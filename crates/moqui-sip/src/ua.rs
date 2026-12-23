@@ -228,6 +228,9 @@ pub struct UaConfig {
     pub realm: String,
     pub guard: GuardPolicy,
     pub limits: RequestLimits,
+    /// Take and give no MD5 digest: a challenge offers SHA-256 alone, an MD5 answer is as none, and a trunk's MD5
+    /// challenge is not answered.
+    pub refuse_md5: bool,
     pub user_agent: String,
     /// The registrar for desk and soft phones (V4); `None` keeps it off, and a REGISTER is refused.
     pub registrar: Option<RegistrarConfig>,
@@ -417,6 +420,8 @@ struct Inner {
     /// The registrar's other realms (lower case), each with its own nonces: device domains besides the configured
     /// realm ([`Ua::set_device_realms`]).
     device_realms: Mutex<HashMap<String, NonceBook>>,
+    /// [`UaConfig::refuse_md5`].
+    refuse_md5: bool,
     /// The listeners open now, each as it opened: at the start or later ([`Ua::open_missing`]).
     bound: Mutex<Bound>,
     /// The UDP and TCP listeners [`UaConfig`] set, which [`Ua::open_missing`] opens while they are not open.
@@ -959,6 +964,7 @@ impl Ua {
                 NONCE_SECONDS,
             )),
             device_realms: Mutex::new(HashMap::new()),
+            refuse_md5: config.refuse_md5,
             bound: Mutex::default(),
             udp_set: config.udp,
             tcp_set: config.tcp,
@@ -1078,7 +1084,10 @@ impl Ua {
     /// host does not resolve is logged and kept: its registration or pings say it failed, and the others load.
     pub async fn set_trunks(&self, trunks: Vec<TrunkConfig>) {
         let mut entries = HashMap::new();
-        for trunk in trunks {
+        for mut trunk in trunks {
+            if self.inner.refuse_md5 {
+                trunk.credentials.refuse_md5();
+            }
             let targets = resolve::targets(&*self.inner.resolver, &trunk.host, trunk.port, trunk.transport).await;
             if targets.is_empty() {
                 tracing::warn!("SIP trunk {} ({}) did not resolve", trunk.id, trunk.host);
@@ -2217,7 +2226,8 @@ impl Inner {
         let header_name = if proxy { "Proxy-Authorization" } else { "Authorization" };
         let given = header_values(&tx.original.headers, header_name)
             .into_iter()
-            .find_map(|v| Authorization::parse(&v));
+            .find_map(|v| Authorization::parse(&v))
+            .filter(|auth| !self.refuse_md5 || auth.algorithm != Some(Algorithm::Md5));
         let method = tx.original.method.to_string();
         let ip = source.map(|source| source.ip());
         // the answer's response covers its own uri: one for another Request-URI may be a valid answer moved onto this
@@ -2282,13 +2292,17 @@ impl Inner {
             // challenge to the source, and no failed attempt
             None | Some((Verdict::Stale | Verdict::Foreign, _)) => {
                 let stale = matches!(verdict, Some((Verdict::Stale, _)));
-                let algorithms = [Algorithm::Sha256, Algorithm::Md5];
+                let algorithms: &[Algorithm] = if self.refuse_md5 {
+                    &[Algorithm::Sha256]
+                } else {
+                    &[Algorithm::Sha256, Algorithm::Md5]
+                };
                 let challenges = match realm.as_deref() {
                     Some(realm) => lock(&self.device_realms)
                         .get(realm)
-                        .map(|book| book.challenges(now_secs(), &algorithms, stale, ip))
+                        .map(|book| book.challenges(now_secs(), algorithms, stale, ip))
                         .unwrap_or_default(),
-                    None => lock(&self.nonces).challenges(now_secs(), &algorithms, stale, ip),
+                    None => lock(&self.nonces).challenges(now_secs(), algorithms, stale, ip),
                 };
                 let headers = challenges
                     .into_iter()

@@ -278,7 +278,9 @@ struct SignIn {
 
 impl SignIn {
     /// Whether the socket's user is still signed in: its HTTP session's user, or its device key's.
-    async fn still_signed_in(&self) -> bool {
+    async fn still_signed_in(&mut self) -> bool {
+        // a re-authentication gives the session a new id, which the socket stands on from then
+        self.session_id = moqui_core::user::session::current_id(&self.factory, &self.session_id);
         let current = match &self.key_hash {
             Some(hash) => {
                 let hash = hash.clone();
@@ -478,7 +480,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         listener,
     } = opened;
     let by_key = key_hash.is_some();
-    let sign_in = SignIn {
+    let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
         session_id: session_id.clone(),
         user_id,
@@ -666,7 +668,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                 }
                 // Typing is use: a developer in a terminal all afternoon is not logged out for it (§5.2).
                 if std::mem::take(&mut typed) && !by_key {
-                    moqui_core::user::session::note_use(&factory, &session_id);
+                    moqui_core::user::session::note_use(&factory, &sign_in.session_id);
                 }
             }
         }
@@ -690,7 +692,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         ..
     } = opened;
     let by_key = key_hash.is_some();
-    let sign_in = SignIn {
+    let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
         session_id,
         user_id,

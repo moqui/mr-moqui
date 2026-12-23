@@ -23,8 +23,9 @@ use std::sync::Arc;
 use moqui_lib::object::Value;
 
 use crate::entity::load_feed::{error_chain, load_entity_data, LoadOptions};
-use crate::entity::{EntityDataWriter, EntityFacade};
+use crate::entity::{DataFileType, EntityDataWriter, EntityFacade};
 use crate::seal::{file, Keeper, Mode, SealConf};
+use crate::transaction::TransactionAttribute;
 
 struct Scratch(PathBuf);
 
@@ -82,7 +83,29 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
         .entity_name("moqui.test.Foo")
         .entity_name("moqui.security.SecretKeyring");
     writer.full(true);
-    let (backup, _) = writer.text().unwrap();
+    // as a service runs: in a transaction whose cache is on, which holds a row it wrote and answers a find with rows
+    // it opened
+    let tx = facade.transactions_for("moqui.test.TestSecret").unwrap();
+    let (backup, _) = tx
+        .run(TransactionAttribute::Cache, None, || {
+            for (entity, fields) in [
+                ("moqui.test.Foo", &[("fooId", "R2")][..]),
+                (
+                    "moqui.test.TestSecret",
+                    &[("fooId", "R2"), ("secretText", "made in the backup's transaction")][..],
+                ),
+            ] {
+                let mut row = facade.make_value(entity)?;
+                for (name, value) in fields {
+                    row.set(*name, Value::string(*value));
+                }
+                row.create(&facade)?;
+            }
+            assert_eq!(read_secret(&facade, "R1").as_deref(), Some("kept across the restore"));
+            writer.text()
+        })
+        .unwrap();
+    assert_eq!(writer.left_out(), None);
     let keyring_at = backup.find("SecretKeyring").expect("the keyring is in the backup");
     assert!(keyring_at < backup.find("TestSecret").unwrap(), "{backup}");
     assert!(!backup.contains("kept across the restore"), "{backup}");
@@ -94,6 +117,10 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
     std::fs::write(&path, &backup).unwrap();
     load_entity_data(&clean, path.to_str().unwrap(), &LoadOptions::default()).unwrap();
     assert_eq!(read_secret(&clean, "R1").as_deref(), Some("kept across the restore"));
+    assert_eq!(
+        read_secret(&clean, "R2").as_deref(),
+        Some("made in the backup's transaction")
+    );
 
     // under another seal the same backup's value does not open, and the load refuses it by name rather than store
     // its ciphertext as text (the default store path, as a data file's records take)
@@ -123,4 +150,153 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
         error_chain(&refused)
     );
     assert_eq!(read_secret(&foreign, "R1"), None);
+}
+
+/// A full backup says how many values of encrypted fields it is without and which: one in a format of Moqui Java or in
+/// plain text, which a restore would lose. So also for the records written below another, in a transaction with a cache
+/// and with none, in each file type. One that has them all, and a file that leaves encrypted fields out by rule, say
+/// nothing. A value it has is the text the row holds, not one sealed again.
+#[test]
+fn a_full_backup_says_which_encrypted_values_it_is_without() {
+    const JAVA: &str = "00112233445566778899aabbccddeeff";
+    const SERVER: &str = "moqui.basic.email.EmailServer";
+    const TOKEN: &str = "moqui.basic.email.EmailServerAccessToken";
+    let scratch = Scratch::new();
+    let keeper = Keeper::open(&file::path_in(&scratch.0), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    let facade = crate::testing::open();
+    crate::seal::keyring::install(&facade, Arc::new(keeper));
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for id in ["S1", "S2", "S3"] {
+        let mut server = facade.make_value(SERVER).unwrap();
+        server.set("emailServerId", Value::string(id));
+        server.create(&facade).unwrap();
+        let mut token = facade.make_value(TOKEN).unwrap();
+        token.set("emailServerId", Value::string(id));
+        token.set("accessToken", Value::string("the plain token"));
+        token.create(&facade).unwrap();
+    }
+    let tx = facade.transactions_for(TOKEN).unwrap();
+    let store = |id: &str, stored: &str| {
+        tx.with_reserve(|conn| {
+            conn.execute(
+                "UPDATE \"email_server_access_token\" SET \"access_token\" = ? WHERE \"email_server_id\" = ?",
+                &[Value::string(stored), Value::string(id)],
+            )
+        })
+        .unwrap();
+    };
+    let stored: Vec<String> = facade
+        .find(TOKEN)
+        .unwrap()
+        .stored()
+        .list()
+        .unwrap()
+        .values()
+        .iter()
+        .map(|row| row.sealed_field("accessToken").unwrap().stored.to_string())
+        .collect();
+    assert_eq!(stored.len(), 3);
+    let written = |entity: &str, file_type: DataFileType, full: bool, cache: TransactionAttribute| {
+        let mut writer = EntityDataWriter::new(&facade);
+        writer
+            .entity_name(entity)
+            .dependent_levels(1)
+            .file_type(file_type)
+            .full(full);
+        let (text, _) = tx.run(cache, None, || writer.text()).unwrap();
+        (text, writer.left_out().unwrap_or_default().to_string())
+    };
+    // the tokens by themselves, then each below its server, which a CSV does not write
+    let cases = || {
+        use TransactionAttribute::{Cache, UseOrBegin};
+        [
+            (TOKEN, DataFileType::Xml, UseOrBegin),
+            (TOKEN, DataFileType::Xml, Cache),
+            (TOKEN, DataFileType::Json, Cache),
+            (TOKEN, DataFileType::Csv, Cache),
+            (SERVER, DataFileType::Xml, UseOrBegin),
+            (SERVER, DataFileType::Xml, Cache),
+            (SERVER, DataFileType::Json, Cache),
+        ]
+    };
+    for (entity, file_type, cache) in cases() {
+        let (text, left_out) = written(entity, file_type, true, cache);
+        assert!(stored.iter().all(|value| text.contains(value)), "{entity}: {text}");
+        assert_eq!(left_out, "", "{entity}");
+    }
+    store("S2", JAVA);
+    store("S3", "never encrypted");
+    for (entity, file_type, cache) in cases() {
+        let (text, left_out) = written(entity, file_type, true, cache);
+        assert_eq!(text.matches("v2:").count(), 1, "{entity}: {text}");
+        assert!(!text.contains(JAVA) && !text.contains("never encrypted"), "{text}");
+        for part in [
+            "not complete",
+            "2 values",
+            "accessToken of moqui.basic.email.EmailServerAccessToken (2)",
+            "rewrap",
+        ] {
+            assert!(left_out.contains(part), "{entity}: {left_out}");
+        }
+        assert_eq!(written(entity, file_type, false, cache).1, "", "{entity}");
+    }
+}
+
+/// A find of stored rows in a transaction with a cache sees what the transaction holds and has not written, of the
+/// entity and of a view's members, and gives each encrypted value as the database has it. Any other find there answers
+/// from memory, opened, which is why a path that carries ciphertext asks for stored rows. A sim needs a real
+/// database: moqui-host's `a_find_of_stored_rows_is_sealed_in_a_sim`.
+#[test]
+fn a_find_of_stored_rows_sees_held_writes_and_opens_nothing() {
+    const SECRET: &str = "moqui.test.TestSecret";
+    let scratch = Scratch::new();
+    let keeper = Keeper::open(&file::path_in(&scratch.0), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    let facade = crate::testing::open();
+    crate::seal::keyring::install(&facade, Arc::new(keeper));
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("H1"));
+    foo.create(&facade).unwrap();
+    let write = |text: &str| {
+        let mut secret = facade.make_value(SECRET)?;
+        secret.set("fooId", Value::string("H1"));
+        secret.set("secretText", Value::string(text));
+        secret.create_or_update(&facade).map(|_| ())
+    };
+    // it makes the field key too: this database shows a transaction only what was there when it began
+    write("before").unwrap();
+    let sealed_in = |find: crate::entity::EntityFind| {
+        let row = find.list()?.into_values().pop().unwrap();
+        let sealed = row.sealed_field("secretText").map(|sealed| sealed.stored.to_string());
+        let read = row.get("secretText").and_then(Value::as_str).map(str::to_string);
+        Ok::<_, moqui_lib::error::Error>((sealed, read))
+    };
+    let tx = facade.transactions_for(SECRET).unwrap();
+    let held = tx
+        .run(TransactionAttribute::Cache, None, || {
+            write("held")?;
+            let ordinary = sealed_in(facade.find(SECRET)?)?;
+            assert_eq!(ordinary, (None, Some("held".to_string())), "opened, from memory");
+            let (sealed, read) = sealed_in(facade.find(SECRET)?.stored())?;
+            assert_eq!(read.as_deref(), Some("held"));
+            Ok::<_, moqui_lib::error::Error>(sealed.expect("as stored"))
+        })
+        .unwrap();
+    assert!(held.starts_with("v2:"), "{held}");
+    let after = sealed_in(facade.find(SECRET).unwrap()).unwrap();
+    assert_eq!(after.0.as_deref(), Some(held.as_str()), "the text the row holds");
+
+    // a view, whose member the transaction holds a write of
+    let of_view = tx
+        .run(TransactionAttribute::Cache, None, || {
+            write("held again")?;
+            sealed_in(facade.find("moqui.test.FooAndSecret")?.stored())
+        })
+        .unwrap();
+    assert!(of_view.0.is_some_and(|sealed| sealed.starts_with("v2:")));
+    assert_eq!(of_view.1.as_deref(), Some("held again"));
 }

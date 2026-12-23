@@ -285,6 +285,18 @@ fn decode(text: &str, snapshot: &str) -> Result<Source, Error> {
     Ok((conf, crypt, Zones { database, server }, password_hash_type))
 }
 
+/// The import's gate on Java's encrypted fields: settings that give Java's crypt key (`has_crypt`) ask for its
+/// ciphertext to be read, which this runtime does only with `entity-facade@crypt-read-java` on (`reads_java`).
+pub(super) fn check_reads_java(has_crypt: bool, reads_java: bool) -> Result<(), Error> {
+    if has_crypt && !reads_java {
+        return Err(Error::new(
+            "The source settings give Java's crypt key, and this runtime does not read the formats of Moqui Java: \
+             set entity-facade@crypt-read-java to true for the import (moqui_conf__entity_facade__crypt_read_java=true)",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

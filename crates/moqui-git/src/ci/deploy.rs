@@ -1403,7 +1403,7 @@ fn post(
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
     let client = moqui_lib::http::RestClient::new()
-        .deny_internal_addresses(!private)
+        .private_network(private)
         .timeout(timeout())
         .max_response_bytes(1024 * 1024)
         .truncate_body(true)

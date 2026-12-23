@@ -1,10 +1,14 @@
 # License gate for the static graph. The accepted set is plans/archive/License-Review.md.
-# `cargo deny check` is the default feature graph on x86_64-unknown-linux-gnu.
+# `cargo deny check` is the graph of what a release has: its server archives' targets (SBOM_TARGETS in
+# scripts/moq/release.sh, which scripts/moq-test.sh holds this list to), with the default features. The ML helper is
+# released with Vulkan, so the nightly job, ./moq advisories and ./moq release-audit add
+# `--features moqui-ml-helper/vulkan`: named here it would be asked of the apps outside the workspace too, which are
+# checked with this file each for its own target (./moq deny-apps).
 # Servo (an in-process PDF alternate once planned as `pdf-servo`) is not linked.
 # MPL-2.0 is not in the allow list, so it would fail this check until it has its own review.
 
 [graph]
-targets = ["x86_64-unknown-linux-gnu"]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 all-features = false
 
 [advisories]

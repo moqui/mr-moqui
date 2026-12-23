@@ -24,6 +24,8 @@ ARG WITH_CHROMIUM=0
 ARG WITH_JAVA=0
 ARG WITH_DESKTOP=0
 ARG TAURI_CLI_VERSION
+# checks the crates' security advisories (ci.xml's nightly jobs, ./moq advisories)
+ARG CARGO_DENY_VERSION=0.22.3
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -75,6 +77,8 @@ RUN test -n "$RUST_VERSION" \
     && if [ "$WITH_DESKTOP" = "1" ]; then test -n "$TAURI_CLI_VERSION" \
         && CARGO_HOME=/usr/local/cargo /usr/local/cargo/bin/cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked \
         && rm -rf /usr/local/cargo/registry /usr/local/cargo/git; fi \
+    && CARGO_HOME=/usr/local/cargo /usr/local/cargo/bin/cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked \
+    && rm -rf /usr/local/cargo/registry /usr/local/cargo/git \
     && chmod -R a+rX /usr/local/rustup /usr/local/cargo
 ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 

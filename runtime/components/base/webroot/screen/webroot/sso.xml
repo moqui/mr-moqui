@@ -17,12 +17,15 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
 
-    <!-- a plain sign-in, which any link may start; never a re-authentication, whatever its parameters say -->
+    <!-- a plain sign-in, never a re-authentication, whatever its parameters say; one another site started asks first, on a
+        page with a button (ASVS 7.6.2) -->
     <transition name="login" read-only="true" require-session-token="false">
         <parameter name="authFlowId"/>
         <parameter name="returnTo"/>
+        <parameter name="asked"/>
         <actions>
             <set field="reauth" value="false"/>
+            <set field="askFirst" value="true"/>
             <service-call name="org.moqui.sso.AuthServices.login#User" in-map="context"/>
         </actions>
         <default-response type="none"/>
@@ -34,11 +37,15 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="returnTo"/>
         <actions>
             <set field="reauth" value="true"/>
+            <set field="askFirst" value="false"/>
             <service-call name="org.moqui.sso.AuthServices.login#User" in-map="context"/>
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- each provider has an address of its own, /sso/callback/{authFlowId}, registered there: an answer that comes to
+        another one's than the browser was sent to is refused -->
     <transition name="callback" read-only="true" require-session-token="false">
+        <path-parameter name="authFlowId"/>
         <actions>
             <service-call name="org.moqui.sso.AuthServices.handle#Callback" in-map="context"/>
             <set field="moquiAuthFlowReturnTo" from="ec.web.sessionAttributes.moquiAuthFlowReturnTo"/>
@@ -68,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="appLogin" read-only="true" require-session-token="false">
         <parameter name="authFlowId"/><parameter name="codeChallenge"/><parameter name="codeChallengeMethod"/>
-        <parameter name="state"/><parameter name="redirectUri"/><parameter name="deviceName"/>
+        <parameter name="state"/><parameter name="redirectUri"/><parameter name="deviceName"/><parameter name="asked"/>
         <actions>
             <service-call name="org.moqui.sso.AuthServices.start#AppLogin" in-map="context"/>
         </actions>

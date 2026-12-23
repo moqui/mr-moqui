@@ -428,10 +428,34 @@ impl RecordGuard {
 /// `value`'s fields as a bulk path carries them (an export, a snapshot, a backup, a sync partner's replica;
 /// plans/archive/Sealed-Secrets.md §3.10): each encrypted field as the `v2` text it is stored as, which only this keyring opens
 /// and only for this row, or left out when the value holds it opened (a value in a format of Moqui Java, which a
-/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it.
+/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it. `value` is of a find that read the
+/// rows as stored ([`EntityFind::stored`](crate::entity::EntityFind::stored)): in a transaction-cache frame any other
+/// gives them opened, and every encrypted field would be left out.
 #[must_use]
 pub fn ciphertext_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
-    unopened_fields(facade, value, false)
+    unopened_fields(facade, value, false, &mut |name| {
+        tracing::warn!(
+            "{}.{name} is left out of a bulk copy: its value is not in the v2 format (a rewrap moves it), and it is \
+             never carried in clear",
+            value.entity_name()
+        );
+    })
+}
+
+/// How many values of encrypted fields a file was written without, by `<field> of <entity>` ([`ciphertext_fields`]).
+pub(crate) type LeftOut = BTreeMap<String, u64>;
+
+/// [`ciphertext_fields`], with each value it leaves out counted in `left_out` for the writer to say.
+pub(crate) fn counted_ciphertext_fields(
+    facade: &EntityFacade,
+    value: &crate::entity::EntityValue,
+    left_out: &mut LeftOut,
+) -> crate::entity::FieldMap {
+    unopened_fields(facade, value, false, &mut |name| {
+        *left_out
+            .entry(format!("{name} of {}", value.entity_name()))
+            .or_default() += 1;
+    })
 }
 
 /// `value`'s fields for an answer that says only whether each encrypted field is set ([`RecordGuard::Answer`]): as
@@ -439,13 +463,14 @@ pub fn ciphertext_fields(facade: &EntityFacade, value: &crate::entity::EntityVal
 /// `<field>IsSet`. Nothing is decrypted to build it.
 #[must_use]
 pub fn answer_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
-    unopened_fields(facade, value, true)
+    unopened_fields(facade, value, true, &mut |_| {})
 }
 
 fn unopened_fields(
     facade: &EntityFacade,
     value: &crate::entity::EntityValue,
     keep_opened: bool,
+    left_out: &mut dyn FnMut(&str),
 ) -> crate::entity::FieldMap {
     let encrypted = sensitive::generic_access(facade, value.entity_name()).encrypted;
     if encrypted.is_empty() {
@@ -476,11 +501,7 @@ fn unopened_fields(
             Some(held) if held.is_null() || keep_opened => {
                 out.insert(std::sync::Arc::from(name.as_str()), held.clone());
             }
-            Some(_) => tracing::warn!(
-                "{}.{name} is left out of a bulk copy: its value is not in the v2 format (a rewrap moves it), and it is \
-                 never carried in clear",
-                value.entity_name()
-            ),
+            Some(_) => left_out(name),
         }
     }
     out
@@ -489,6 +510,8 @@ fn unopened_fields(
 /// The guard of one render, with the [`sensitive::GenericAccess`] of each entity met.
 struct GuardCache {
     kind: RecordGuard,
+    /// What the related records were rendered without, for a data file's writer.
+    left_out: std::cell::RefCell<LeftOut>,
     access: std::cell::RefCell<std::collections::HashMap<String, Rc<sensitive::GenericAccess>>>,
 }
 
@@ -496,6 +519,7 @@ impl GuardCache {
     fn new(kind: RecordGuard) -> Option<Self> {
         (kind != RecordGuard::Full).then(|| Self {
             kind,
+            left_out: std::cell::RefCell::default(),
             access: std::cell::RefCell::default(),
         })
     }
@@ -1105,7 +1129,8 @@ fn push_related(
     {
         return Ok(());
     }
-    let rows = related_rows(facade, relationship, fields, one)?;
+    let stored = ctx.guard.is_some_and(|guard| guard.kind.carries_ciphertext());
+    let rows = related_rows(facade, relationship, fields, one, stored)?;
     if rows.is_empty() {
         return Ok(());
     }
@@ -1116,9 +1141,12 @@ fn push_related(
     let mut records = Vec::new();
     for row in rows {
         let child_name = row.entity_name().to_string();
-        let child_fields = match ctx.guard.map(|guard| guard.kind) {
-            Some(kind) if kind.carries_ciphertext() => ciphertext_fields(facade, &row),
-            Some(RecordGuard::Answer) => answer_fields(facade, &row),
+        let child_fields = match ctx.guard.map(|guard| (guard.kind, guard)) {
+            Some((RecordGuard::Backup, guard)) => {
+                counted_ciphertext_fields(facade, &row, &mut guard.left_out.borrow_mut())
+            }
+            Some((kind, _)) if kind.carries_ciphertext() => ciphertext_fields(facade, &row),
+            Some((RecordGuard::Answer, _)) => answer_fields(facade, &row),
             _ => row.fields().clone(),
         };
         let depth = ctx.depth + 1;
@@ -1167,10 +1195,14 @@ fn related_rows(
     relationship: &Relationship,
     source_fields: &crate::entity::FieldMap,
     one: bool,
+    stored: bool,
 ) -> Result<Vec<EntityValue>, Error> {
     let target = load_snap(facade, &relationship.related)?;
     let pairs = relationship.key_pairs.clone();
     let mut find = facade.find(&target.full_name)?;
+    if stored {
+        find = find.stored();
+    }
     let mut bound = false;
     for (source_name, target_name) in pairs {
         let Some(value) = source_fields.get(source_name.as_str()) else {
@@ -1896,7 +1928,8 @@ fn xml_body(nodes: &[RecordNode], prefix: &str, iso: bool) -> String {
 /// The records of one entity as the data writer writes them between the file's start and end: XML
 /// elements, or JSON objects each followed by a comma, with dependents to `levels` or the `master`
 /// definition. With the text, how many records it holds: as Java's writer, in XML each nested record counts too,
-/// and in JSON each top record counts once.
+/// and in JSON each top record counts once. What the nested records of a full backup were written without is added to
+/// `left_out`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn data_body(
     facade: &EntityFacade,
@@ -1908,6 +1941,7 @@ pub(crate) fn data_body(
     prefix: &str,
     iso: bool,
     guard: RecordGuard,
+    left_out: &mut LeftOut,
 ) -> Result<(String, u64), Error> {
     let mut nodes = Vec::with_capacity(records.len());
     let guard = GuardCache::new(guard);
@@ -1920,6 +1954,11 @@ pub(crate) fn data_body(
             master,
             guard.as_ref(),
         )?);
+    }
+    if let Some(guard) = guard {
+        for (name, count) in guard.left_out.into_inner() {
+            *left_out.entry(name).or_default() += count;
+        }
     }
     if !json {
         let count = nodes.iter().map(xml_record_count).sum();

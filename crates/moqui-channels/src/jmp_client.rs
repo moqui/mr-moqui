@@ -20,7 +20,7 @@
 //! - **Config** (`configJson`, kept encrypted): `jid` and `password` (an app password where the server has them),
 //!   `number`, `gateway` (`cheogram.com`); optionally `host` and `port` (else the domain's SRV records), `directTls`,
 //!   `caPem` (a CA the server's certificate is checked against besides the public roots, for a private server or a
-//!   test) and `allowInternalAddresses` (a test's).
+//!   test) and `allowInternalAddresses` (a test's; ignored on a production instance).
 //! - **One connection a bridge in a cluster**: the node holding its lease (`NamedLock` scope `EdgeSender` `jmp-client:<bridge>`,
 //!   [`crate::lease`]; at most `chat@jmp-client-node-max` a node) runs its session on a thread of its own. A send on
 //!   another node is tried again until it reaches the holder's queue (not connected there).
@@ -263,11 +263,13 @@ impl Login {
                 direct,
             }),
             ca_pem: text("caPem"),
-            allow_internal: bridge
-                .config
-                .get("allowInternalAddresses")
-                .and_then(Json::as_bool)
-                .unwrap_or(false),
+            // a test's, which a production instance ignores, as every other adapter does
+            allow_internal: !moqui_core::web::is_production()
+                && bridge
+                    .config
+                    .get("allowInternalAddresses")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
         })
     }
 
