@@ -1127,6 +1127,13 @@ fn end_sessions_using(
         visit_set.insert(id);
     }
     let every = visit_ids.is_none();
+    // their browsers get no more pushes; a session that only timed out does not come here, and its browser keeps them
+    crate::service::web_push::forget_sessions(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
     // the sessions: those this node holds live (an eventual flush may not have written them yet) and the rows
     let mut ids: BTreeSet<String> = lock_sessions(factory)
         .sessions

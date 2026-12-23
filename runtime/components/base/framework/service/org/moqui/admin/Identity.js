@@ -188,6 +188,7 @@ const renewedMark = "renewed:"
 const SSH_KEY = "moqui.security.UserSshKey"
 const SIP_DEVICE = "moqui.call.SipDevice"
 const FACTOR = "moqui.security.UserAuthcFactor"
+const WEB_PUSH = "moqui.security.user.WebPushSubscription"
 const ACCOUNT = "moqui.security.UserAccount"
 const DAY = 86400000
 const accessKinds = ["sessions", "loginKeys", "appPasswords", "sshKeys", "sipDevices", "agents"]
@@ -756,8 +757,8 @@ function revokeOwnAccess(p) {
 // ===== revoke#AllAccess (plans/archive/Sealed-Secrets.md §3.12, S15) =====
 // Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
 // The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
-// that asks kept so its operator can go on), loginKeys (access tokens, device and sign-in keys, MCP clients' grants),
-// appPasswords (XMPP's sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
+// that asks kept so its operator can go on; with the pushes of the browsers whose sessions end), loginKeys (access
+// tokens, device and sign-in keys, MCP clients' grants), appPasswords (XMPP's sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
 // delegated sessions), ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
 // (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
 // job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
@@ -795,6 +796,21 @@ function endRows(entity, live, set) {
     return ended
 }
 
+// Every browser's push subscription but the asking session's, also of an account no session row names. A native app's
+// registration ends with its device key.
+function endBrowserPushes(me) {
+    const devices = find(WEB_PUSH, {}).selectFields("webPushSubscriptionId,userId,visitId,pushProviderEnumId").list()
+    for (const row of Array.from(devices)) {
+        if ((row.pushProviderEnumId || "PushWeb") !== "PushWeb") continue
+        if (row.userId === me && row.visitId && row.visitId === ec.user.visitId) continue
+        try {
+            row.delete()
+        } catch (error) {
+            ec.logger.error("revoke#AllAccess: a browser's pushes to " + row.userId + " were not ended: " + error.message)
+        }
+    }
+}
+
 function endEverywhere(kind, me, pausedJobNames) {
     const now = ec.user.nowTimestamp
     const open = field => row => (ms(row[field]) ?? Infinity) > nowMs()
@@ -814,6 +830,7 @@ function endEverywhere(kind, me, pausedJobNames) {
         const others = rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId)
         if (others.length) ended += Number(UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId)))
         endRows(ACCOUNT, row => row.userId !== me && row.hasLoggedOut !== "Y", {hasLoggedOut: "Y"})
+        endBrowserPushes(me)
         return ended
     }
     if (kind === "loginKeys") {

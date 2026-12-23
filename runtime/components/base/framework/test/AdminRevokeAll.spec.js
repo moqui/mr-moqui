@@ -68,6 +68,8 @@ spec({
         // the target's credentials of several kinds, and a job that runs
         make("moqui.server.Visit", {visitId: "SPEC_RVA_VISIT", userId: targetId, fromDate: now})
         make("moqui.server.HttpSession", {sessionId: "SPEC_RVA_SESSION", userId: targetId, visitId: "SPEC_RVA_VISIT", sessionToken: "t"})
+        make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "SPEC_RVA_PUSH", userId: targetId, visitId: "SPEC_RVA_VISIT",
+            pushProviderEnumId: "PushWeb", endpointHash: "spec-rva", createdDate: now})
         make("moqui.security.UserLoginKey", {loginKey: "SPEC_RVA_KEY", userId: targetId, fromDate: now, description: "Spec key"})
         make("moqui.security.UserAppPassword", {appPasswordId: "SPEC_RVA_APP", userId: targetId, name: "Spec mail",
             passwordHash: "spec-rva", createdDate: now})
@@ -95,6 +97,7 @@ spec({
             ["moqui.security.UserSshKey", "sshKeyId", "SPEC_RVA_SSH"],
             ["moqui.security.UserAppPassword", "appPasswordId", "SPEC_RVA_APP"],
             ["moqui.security.UserLoginKey", "loginKey", "SPEC_RVA_KEY"],
+            ["moqui.security.user.WebPushSubscription", "webPushSubscriptionId", "SPEC_RVA_PUSH"],
             ["moqui.server.HttpSession", "sessionId", "SPEC_RVA_SESSION"]
         ])
             ec.entity.find(entityName).condition(field, id).disableAuthz().deleteAll()
@@ -122,6 +125,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
                 grant: one("moqui.agent.AgentMcpOAuthGrant", {mcpOAuthGrantId: "SPEC_RVA_GRANT"}).revokedDate != null,
                 ingest: one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_RVA_INGEST"}).revoked == "Y",
                 delegation: one("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_RVA_DELEGATION"}).revokedDate != null,
+                push: one("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "SPEC_RVA_PUSH"}) == null,
                 job: one("moqui.service.job.ServiceJob", {jobName: JOB}).paused == "Y",
                 loggedOut: one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y",
                 operatorIn: one("moqui.security.UserAccount", {userId: operatorId}).hasLoggedOut != "Y"
@@ -140,7 +144,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
             "ciTokens", "ingestKeys", "shareLinks", "callLinks", "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
         revoked.revokedCounts.loginKeys >= 1 && revoked.revokedCounts.jobs >= 1
         revoked.pausedJobNames.includes(JOB)
-        after.key && after.grant && after.app && after.ssh && after.fast && after.ingest && after.delegation && after.job
+        after.key && after.grant && after.app && after.push && after.ssh && after.fast && after.ingest && after.delegation && after.job
         // the web session itself is ended at commit (end_user_sessions), which the spec rolls back: counted here
         revoked.revokedCounts.sessions >= 1
         after.loggedOut && after.operatorIn

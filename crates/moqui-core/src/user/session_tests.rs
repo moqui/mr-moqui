@@ -549,6 +549,58 @@ fn every_session_of_a_user_ends_and_a_disabled_account_signs_out() {
     assert_eq!(signed_in(&factory, cookie), None);
 }
 
+/// A browser's pushes end with its session: with one session of the user its own subscription goes, with every session
+/// all but the asking browser's, one that names no visit too; a native app's registration is its device key's.
+#[test]
+fn a_browsers_pushes_end_with_its_session_and_an_apps_do_not() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    const DEVICE: &str = "moqui.security.user.WebPushSubscription";
+    let guard = bind(&factory, None, None, false).unwrap();
+    set_user("ada", "ada");
+    start_deferred_visit().unwrap();
+    let here = visit_id().unwrap().unwrap();
+    for visit in ["V_ONE", "V_TWO"] {
+        let mut row = facade.make_value(VISIT).unwrap();
+        row.set("visitId", Value::string(visit));
+        row.set("userId", Value::string("ada"));
+        row.create(&facade).unwrap();
+    }
+    for (id, provider, visit) in [
+        ("HERE", "PushWeb", Some(here.as_str())),
+        ("ONE", "PushWeb", Some("V_ONE")),
+        ("TWO", "PushWeb", Some("V_TWO")),
+        ("NO_VISIT", "PushWeb", None),
+        ("APP", "PushFcm", Some("V_TWO")),
+    ] {
+        let mut row = facade.make_value(DEVICE).unwrap();
+        row.set("webPushSubscriptionId", Value::string(id));
+        row.set("userId", Value::string("ada"));
+        row.set("pushProviderEnumId", Value::string(provider));
+        row.set("endpointHash", Value::string(id));
+        row.set("visitId", visit.map_or(Value::Null, Value::string));
+        row.create(&facade).unwrap();
+    }
+    let left = || {
+        let rows = facade
+            .find(DEVICE)
+            .unwrap()
+            .order_by("webPushSubscriptionId", false)
+            .list()
+            .unwrap();
+        rows.iter()
+            .map(|row| text(row, "webPushSubscriptionId"))
+            .collect::<Vec<_>>()
+    };
+    end_user_sessions("ada", Some(&["V_ONE".to_string()])).unwrap();
+    assert_eq!(left(), ["APP", "HERE", "NO_VISIT", "TWO"]);
+    end_user_sessions("ada", None).unwrap();
+    assert_eq!(left(), ["APP", "HERE"]);
+    drop(guard);
+}
+
 /// Another server ended a session this one holds live (its `end#UserVisit` deleted the row and published
 /// `session-end`): the live copy is dropped, so its cookie starts over signed out and no flush writes the row back.
 #[test]

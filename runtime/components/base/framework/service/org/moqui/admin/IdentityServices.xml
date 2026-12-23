@@ -77,8 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
             lacks (bounded delegation), is refused and counted. Ending another account's sessions also needs the caller's sign-in in
             the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode reauthRequired and the
             X-Moqui-Reauth header; a caller with authorization disabled passes); the caller's own do not. Its next request starts
-            over signed out and its notification socket closes at its next check. Credentials (keys, app passwords) are left:
-            revoke#AccountAccess ends them.</description>
+            over signed out, its browser gets no more pushes, and its notification socket closes at its next check. Credentials
+            (keys, app passwords) are left: revoke#AccountAccess ends them.</description>
         <in-parameters>
             <parameter name="sessionKeyList" type="List"/>
             <parameter name="userId"/>
@@ -163,8 +163,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="revoke" noun="AllAccess" allow-remote="false" transaction="ignore">
         <description>Containment in an incident (plans/archive/Sealed-Secrets.md §3.12, docs/security/Incident-Response.md): every
             credential of every account ended at once, and the jobs and agent triggers paused. Kinds (kindList narrows
-            them): sessions (every server, each account's hasLoggedOut set; the caller's own other visits too, the one
-            asking kept), loginKeys (MCP clients' OAuth grants too), appPasswords, sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared
+            them): sessions (every server, each account's hasLoggedOut set, with their browsers' pushes; the caller's own
+            other visits too, the one asking kept), loginKeys (MCP clients' OAuth grants too), appPasswords, sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared
             devices), passDelegations (PASS), ciTokens (CI runners, runner pool registrations, job tokens), ingestKeys
             (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), agents (every
             trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
