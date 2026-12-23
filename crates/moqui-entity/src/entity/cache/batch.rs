@@ -26,11 +26,13 @@ use super::hold::Held;
 use std::sync::Arc;
 
 use moqui_db::dialect::Dialect;
+use moqui_db::json_field;
 use moqui_db::model::EntityDefinition;
 use moqui_db::sql::Lock;
 use moqui_lib::object::Value;
 
 use super::super::sql_cache;
+use super::super::value::put_update;
 use super::{bind_columns, pk_condition, present_columns, EntityFacade, FieldMap, Op};
 use crate::driver::DbConnection;
 
@@ -71,7 +73,14 @@ fn merge(facade: &EntityFacade, writes: impl Iterator<Item = Rc<Held>>) -> Vec<M
                 (merged.operation, held.operation),
                 (Op::Create | Op::Upsert | Op::Update, Op::Update) | (Op::Create | Op::Upsert | Op::Update, Op::Upsert)
             );
-            if !joins {
+            // an update of a json field removes its null keys, which an upsert (its values may be a new row's) cannot
+            // say: the two go out apart
+            let apart = match (merged.operation, held.operation) {
+                (Op::Update, Op::Upsert) => has_document(&merged.sealed),
+                (Op::Upsert, Op::Update) => has_document(&held.sealed),
+                _ => false,
+            };
+            if !joins || apart {
                 return false;
             }
             if at + 1 == out.len() {
@@ -82,9 +91,16 @@ fn merge(facade: &EntityFacade, writes: impl Iterator<Item = Rc<Held>>) -> Vec<M
         match target {
             Some(at) => {
                 let merged = &mut out[at];
-                merged
-                    .sealed
-                    .extend(held.sealed.iter().map(|(name, value)| (name.clone(), value.clone())));
+                if merged.operation == Op::Update {
+                    // two updates: the later one's keys of a json field over the earlier one's, a removed one still null
+                    for (name, value) in &held.sealed {
+                        let value =
+                            json_field::merge_patches(merged.sealed.get(name).filter(|_| is_document(value)), value);
+                        merged.sealed.insert(name.clone(), value);
+                    }
+                } else {
+                    put_update(&mut merged.sealed, &held.sealed);
+                }
                 merged.writes += 1;
                 // a write merged into a quiet create changes it: it goes out as a create
                 merged.if_missing = false;
@@ -109,6 +125,15 @@ fn merge(facade: &EntityFacade, writes: impl Iterator<Item = Rc<Held>>) -> Vec<M
         }
     }
     out
+}
+
+/// Whether a written value is a json field's document or patch: no other field holds a map.
+fn is_document(value: &Value) -> bool {
+    matches!(value, Value::Map(_))
+}
+
+fn has_document(values: &FieldMap) -> bool {
+    values.values().any(is_document)
 }
 
 /// Whether an update sets a field of one of its entity's type-one relationship keys (a foreign key).
