@@ -2184,7 +2184,7 @@ function linkRead(p) {
     }
     const maxFailed = setting("link-max-failed-tries", 10)
     if ((Number(row.failedTries) || 0) >= maxFailed) return linkRefused(403, "LINK_LOCKED")
-    if (ec.user.singleUseCodeHash(row.tokenSelector + "." + secret) !== row.tokenHash) {
+    if (!System.secretEquals(ec.user.singleUseCodeHash(row.tokenSelector + "." + secret), row.tokenHash)) {
         row.failedTries = (Number(row.failedTries) || 0) + 1
         row.update()
         noteAuthFailure()

@@ -30,17 +30,25 @@ use crate::web::WebResponse;
 
 /// A factory with the framework services, two service workers for the async mail, an SMTP server
 /// row, and the seed email templates.
-struct Flow {
+pub(super) struct Flow {
     _env: Env,
-    factory: Arc<ExecutionContextFactory>,
+    pub(super) factory: Arc<ExecutionContextFactory>,
     facade: EntityFacade,
 }
 
 impl Flow {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
+        Self::open_with("")
+    }
+
+    /// One whose conf is `conf`.
+    pub(super) fn open_with(conf: &str) -> Self {
         let env = Env::new();
-        let context =
-            ExecutionContextFactory::test_context_in("", ServicePools::bounded(2, 16), crate::context::framework_dir());
+        let context = ExecutionContextFactory::test_context_in(
+            conf,
+            ServicePools::bounded(2, 16),
+            crate::context::framework_dir(),
+        );
         let facade = crate::testing::open();
         context.factory().set_entity(facade.clone());
         let _entered = context.enter();
@@ -87,7 +95,7 @@ impl Flow {
         value.create(&self.facade).unwrap();
     }
 
-    fn user(&self, username: &str, email: &str) {
+    pub(super) fn user(&self, username: &str, email: &str) {
         let stored = crate::user::hash_password("Secret1!").unwrap();
         let mut account = self.facade.make_value("moqui.security.UserAccount").unwrap();
         account.set("userId", Value::string(username));
@@ -114,7 +122,7 @@ impl Flow {
         out
     }
 
-    fn post(&self, path: &str, body: &str, session: &mut Session) -> WebResponse {
+    pub(super) fn post(&self, path: &str, body: &str, session: &mut Session) -> WebResponse {
         let mut post = request("POST", path);
         post.set_header("content-type", "application/x-www-form-urlencoded");
         post.body = body.as_bytes().to_vec();
@@ -128,7 +136,7 @@ impl Flow {
     }
 
     /// The user the server holds for `session`: empty when nobody is signed in.
-    fn signed_in(&self, session: &Session) -> String {
+    pub(super) fn signed_in(&self, session: &Session) -> String {
         crate::user::session::flush_dirty(&self.factory).unwrap();
         let cookie = session.cookie.as_deref().expect("a session cookie");
         let session_id = crate::user::verify_session_cookie(cookie)
@@ -159,14 +167,14 @@ impl Flow {
 }
 
 /// The session cookie and CSRF token a browser would carry from one response to the next.
-#[derive(Default)]
-struct Session {
-    cookie: Option<String>,
-    token: Option<String>,
+#[derive(Clone, Default)]
+pub(super) struct Session {
+    pub(super) cookie: Option<String>,
+    pub(super) token: Option<String>,
 }
 
 impl Session {
-    fn follow(&mut self, response: &WebResponse) {
+    pub(super) fn follow(&mut self, response: &WebResponse) {
         if let Some(set_cookie) = header_value(response, "Set-Cookie") {
             if let Some(value) = set_cookie
                 .split(';')
@@ -560,6 +568,196 @@ fn a_second_factor_code_on_the_screens_signs_in_the_pre_authenticated_user() {
         assert_eq!(response.status, 302, "{path}: {}", response.body_text());
         assert_eq!(flow.signed_in(&session), "ada", "{path}");
     }
+}
+
+/// An email factor of `user_id`, verified: its id.
+fn email_factor(flow: &Flow, user_id: &str) -> String {
+    let factor_id = format!("{user_id}-mail");
+    let mut factor = flow.facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    factor.set("factorId", Value::string(&factor_id));
+    factor.set("userId", Value::string(user_id));
+    factor.set("factorTypeEnumId", Value::string("UafEmail"));
+    factor.set("factorOption", Value::string(format!("{user_id}-codes@example.com")));
+    factor.set("needsValidation", Value::string("N"));
+    factor.set("fromDate", crate::user::stamp_value(1));
+    factor.create(&flow.facade).unwrap();
+    factor_id
+}
+
+/// Make the code just sent to `user_id` be `code`. Its row is the server's, with the attempt the server bound it to;
+/// the code itself is only in the mail.
+fn read_mail(flow: &Flow, user_id: &str, code: &str) {
+    let context = flow.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let changed = flow
+        .facade
+        .find("moqui.security.UserAuthcFactor")
+        .unwrap()
+        .eq("userId", Value::string(user_id))
+        .eq("factorTypeEnumId", Value::string("UafSingleUse"))
+        .condition(moqui_db::sql::Condition::is_not_null("fromFactorId"))
+        .update_all([(
+            "factorOption".to_string(),
+            Value::string(crate::user::single_use_hash(code).unwrap()),
+        )])
+        .unwrap();
+    assert_eq!(changed, 1, "one code was sent to {user_id}");
+}
+
+/// The Desktop, Mobile and remote terminal clients (`moqui-lib` `remote_login`) sign in by the password, `sendOtp`, then
+/// the password and the code in one `/rest/login` of the same session. The code is good there, also after a wrong one,
+/// and in no other session, for no other account and beside no wrong password.
+#[test]
+fn a_sent_code_beside_the_password_signs_in_only_in_the_session_that_asked_for_it() {
+    let flow = Flow::open();
+    for name in ["ada", "bob"] {
+        flow.user(name, &format!("{name}@example.com"));
+        email_factor(&flow, name);
+    }
+    let form = |name: &str, password: &str, code: &str| {
+        format!("username={name}&password={password}&code={code}&createLoginKey=true&deviceName=Laptop")
+    };
+    let asked = |name: &str, code: &str| {
+        let mut session = Session::default();
+        let response = flow.post("/rest/login", &form(name, "Secret1!", ""), &mut session);
+        assert_eq!(
+            json(&response)["secondFactorRequired"],
+            true,
+            "{}",
+            response.body_text()
+        );
+        let response = flow.post("/rest/sendOtp", &format!("factorId={name}-mail"), &mut session);
+        assert!(
+            json(&response)["singleUseFactorId"].is_string(),
+            "{}",
+            response.body_text()
+        );
+        read_mail(&flow, name, code);
+        session
+    };
+    let signs_in = |session: &mut Session, form: &str| {
+        let response = flow.post("/rest/login", form, session);
+        response.status == 200 && json(&response)["loginKey"].is_string()
+    };
+    let mut own = asked("ada", "246810");
+    let mut bobs = asked("bob", "135791");
+
+    assert!(
+        !signs_in(&mut Session::default(), &form("ada", "Secret1!", "246810")),
+        "another session of the same account"
+    );
+    let mut waiting = Session::default();
+    flow.post("/rest/login", &form("ada", "Secret1!", ""), &mut waiting);
+    assert!(
+        !signs_in(&mut waiting, &form("ada", "Secret1!", "246810")),
+        "another session that waits for a code itself"
+    );
+    assert!(
+        !signs_in(&mut bobs, &form("bob", "Secret1!", "246810")),
+        "another account's"
+    );
+    assert!(
+        !signs_in(&mut bobs, &form("bob", "Wrong9!x", "135791")),
+        "a wrong password"
+    );
+
+    assert!(!signs_in(&mut own, &form("ada", "Secret1!", "000000")), "a wrong code");
+    assert!(signs_in(&mut own, &form("ada", "Secret1!", "246810")));
+    assert_eq!(flow.signed_in(&own), "ada");
+    assert_eq!(
+        flow.row_text("moqui.security.UserAccount", "userId", "ada", "successiveFailedLogins"),
+        "0",
+        "the right code is no failed login"
+    );
+}
+
+/// The terminal's sign-in dialog over SSH gives each step a context of its own, so it carries the attempt itself.
+#[test]
+fn a_code_the_terminal_dialog_sent_signs_in_with_its_attempt_alone() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let factor_id = email_factor(&flow, "ada");
+    let attempt = flow
+        .as_user(None, || crate::user::send_login_code("ada", "Secret1!", &factor_id))
+        .unwrap();
+    read_mail(&flow, "ada", "246810");
+    let login = |password: &str, attempt: Option<&str>| {
+        flow.as_user(None, || {
+            crate::user::login_with_code("ada", password, "246810", attempt)
+        })
+    };
+    assert!(matches!(
+        login("Secret1!", None),
+        Ok(crate::user::CodeLogin::CodeNeeded { .. })
+    ));
+    login("Wrong9!x", Some(&attempt)).unwrap_err();
+    assert_eq!(
+        login("Secret1!", Some(&attempt)).unwrap(),
+        crate::user::CodeLogin::LoggedIn
+    );
+}
+
+/// A PASS sign-in is two calls in one session of the authority, the password then the code
+/// (`org.moqui.public.AccountServices`), whichever frontend and transport they come by.
+#[test]
+fn a_sent_code_completes_the_pass_session_that_asked_for_it() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let factor_id = email_factor(&flow, "ada");
+    let call = |name: &str, input: &[(&str, &str)]| {
+        let input = input
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+            .collect();
+        let out = crate::service::sync(
+            &format!("org.moqui.public.AccountServices.{name}"),
+            &BTreeMap::from([("input".to_string(), Value::Map(input))]),
+        );
+        crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+        match out.map(|mut out| out.remove("result")) {
+            Ok(Some(Value::Map(result))) => format!("{result:?}"),
+            other => format!("{other:?}"),
+        }
+    };
+    let password = [("username", "ada"), ("password", "Secret1!")];
+    let send = || {
+        let parameters = BTreeMap::from([("factorId".to_string(), Value::string(&factor_id))]);
+        crate::service::sync("org.moqui.impl.UserServices.send#ExternalAuthcCode", &parameters).unwrap();
+        let errors = crate::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        read_mail(&flow, "ada", "246810");
+    };
+    flow.as_user(None, || {
+        let _web = crate::web::install(BTreeMap::new());
+        let started = call("start#Session", &password);
+        assert!(started.contains("secondFactorRequired"), "{started}");
+        send();
+    });
+    flow.as_user(None, || {
+        let _web = crate::web::install(BTreeMap::new());
+        call("start#Session", &password);
+        let other = call("complete#Session", &[("code", "246810")]);
+        assert!(
+            !other.contains("\"authenticated\": Bool(true)"),
+            "another session: {other}"
+        );
+    });
+    // half a minute later: a factor gets one code in it
+    flow.facade
+        .find("moqui.security.UserAuthcFactor")
+        .unwrap()
+        .condition(moqui_db::sql::Condition::is_not_null("fromFactorId"))
+        .delete_all()
+        .unwrap();
+    flow.as_user(None, || {
+        let _web = crate::web::install(BTreeMap::new());
+        call("start#Session", &password);
+        send();
+        call("complete#Session", &[("code", "000000")]);
+        let done = call("complete#Session", &[("code", "246810")]);
+        assert!(done.contains("\"authenticated\": Bool(true)"), "{done}");
+    });
 }
 
 #[test]

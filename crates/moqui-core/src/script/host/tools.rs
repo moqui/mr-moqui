@@ -324,15 +324,23 @@ macro_rules! tools_js {
         w.allEntities = () => { ops.push(["allEntities", true]); return w; };
         w.dependentRecords = (flag) => { ops.push(["dependentLevels", flag ? 2 : 0]); return w; };
         w.orderBy = (fields) => { for (const field of Array.from(fields || [])) ops.push(["orderBy", field]); return w; };
-        w.file = (filename) => host.writeData(ops, "file", filename, null).count;
-        w.directory = (path) => host.writeData(ops, "directory", path, null).count;
-        w.zipFile = (within, zipFilename) => host.writeData(ops, "zipFile", within, zipFilename).count;
+        // what the full backup written last is without, or null: the values no restore of it would bring back
+        let leftOut = null;
+        w.getLeftOut = () => leftOut;
+        const write = (mode, first, second) => {
+            const written = host.writeData(ops, mode, first, second);
+            leftOut = written.leftOut;
+            return written;
+        };
+        w.file = (filename) => write("file", filename, null).count;
+        w.directory = (path) => write("directory", path, null).count;
+        w.zipFile = (within, zipFilename) => write("zipFile", within, zipFilename).count;
         w.zipDirectory = (within, zipFilename) => {
             if (typeof zipFilename !== "string") throw new Error("zipDirectory to a stream is not available; write a zip file and send it as a resource");
-            return host.writeData(ops, "zipDirectory", within, zipFilename).count;
+            return write("zipDirectory", within, zipFilename).count;
         };
         // Java's writer(Writer): the text comes back, and the caller sends it.
-        w.text = () => host.writeData(ops, "text", null, null).text;
+        w.text = () => write("text", null, null).text;
         return w;
     };
     ec.entity.makeDataLoader = function () {
@@ -1918,7 +1926,7 @@ pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Resul
     Err(refused(format!("{text} is a path of its own")))
 }
 
-/// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text}`.
+/// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text, leftOut}`.
 fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let ops = call.value_or_null(0);
     let mode = call.text_or_empty(1);
@@ -2001,6 +2009,10 @@ fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             count
         }
     };
+    out.insert(
+        "leftOut".to_string(),
+        writer.left_out().map_or(Value::Null, Value::string),
+    );
     out.insert(
         "count".to_string(),
         Value::I64(i64::try_from(count).unwrap_or(i64::MAX)),

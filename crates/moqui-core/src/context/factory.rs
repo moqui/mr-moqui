@@ -525,6 +525,7 @@ impl ExecutionContextFactory {
         *write(&RUNNING) = Arc::downgrade(&factory);
         factory.pools.attach(&factory);
         // The host calls cluster::start after the entity facade is installed.
+        crate::outbound::install_hosts();
         install_session_flush(&factory);
         crate::user::session::install_session_end(&factory);
         crate::live_settings::install(&factory);

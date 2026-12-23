@@ -300,17 +300,17 @@ feature("another user still changes their own password", {
     when() {
         ec.artifactExecution.disableAuthz()
         try {
-            call(USER_SERVICES + "create#UserAccount", { username: "demo.spec.other", newPassword: "Other-pass-1",
-                newPasswordVerify: "Other-pass-1", emailAddress: "demo.spec.other@example.com" })
+            call(USER_SERVICES + "create#UserAccount", { username: "demo.spec.other", newPassword: "Lantern-quartz-41!",
+                newPasswordVerify: "Lantern-quartz-41!", emailAddress: "demo.spec.other@example.com" })
         } finally {
             ec.artifactExecution.enableAuthz()
         }
         logout()
-        login("demo.spec.other", "Other-pass-1")
-        const errors = errorsOf(USER_SERVICES + "update#Password", { oldPassword: "Other-pass-1",
-            newPassword: "Other-pass-2", newPasswordVerify: "Other-pass-2" })
+        login("demo.spec.other", "Lantern-quartz-41!")
+        const errors = errorsOf(USER_SERVICES + "update#Password", { oldPassword: "Lantern-quartz-41!",
+            newPassword: "Harbour-quartz-49!", newPasswordVerify: "Harbour-quartz-49!" })
         logout()
-        login("demo.spec.other", "Other-pass-2")
+        login("demo.spec.other", "Harbour-quartz-49!")
         const userId = ec.user.userId
         logout()
         login("john.doe")

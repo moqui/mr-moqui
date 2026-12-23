@@ -20,22 +20,23 @@
 // again here.
 
 const USERS = [
-    { username: "sec.view.only", password: "SecView1!!", group: "SEC_VIEW_GROUP" },
-    { username: "sec.none.only", password: "SecNone1!!", group: "SEC_NONE_GROUP" },
-    { username: "test.load", password: "TestLoad1!!", group: "TEST_LOAD_GROUP" },
-    { username: "sec.all.only", password: "SecAll1!!", group: "SEC_ALL_GROUP" },
-    { username: "sec.lock.test", password: "SecLock1!!", group: "SEC_VIEW_GROUP" },
-    { username: "sec.ent.view", password: "SecEntView1!!", group: "SEC_ENT_VIEW_GROUP" },
-    { username: "sec.ent.all", password: "SecEntAll1!!", group: "SEC_ENT_ALL_GROUP" },
-    { username: "sec.api.view", password: "SecApiView1!!", group: "SEC_API_VIEW_GROUP" },
-    { username: "sec.api.all", password: "SecApiAll1!!", group: "SEC_API_ALL_GROUP" },
-    { username: "sec.key.http", password: "SecKeyHttp1!!", group: "SEC_ENT_VIEW_GROUP" },
-    { username: "sec.tap.user", password: "SecTapUser1!!", group: "SEC_TAP_GROUP" },
+    { username: "sec.view.only", password: "Heath-ridge-83!", group: "SEC_VIEW_GROUP" },
+    { username: "sec.none.only", password: "Thistle-ridge-70!", group: "SEC_NONE_GROUP" },
+    { username: "test.load", password: "Iris-ridge-84!", group: "TEST_LOAD_GROUP" },
+    { username: "sec.all.only", password: "Garnet-ridge-57!", group: "SEC_ALL_GROUP" },
+    { username: "sec.lock.test", password: "Ochre-ridge-65!", group: "SEC_VIEW_GROUP" },
+    { username: "sec.ent.view", password: "Kelp-ridge-61!", group: "SEC_ENT_VIEW_GROUP" },
+    { username: "sec.ent.all", password: "Jasper-ridge-60!", group: "SEC_ENT_ALL_GROUP" },
+    { username: "sec.api.view", password: "Indigo-ridge-59!", group: "SEC_API_VIEW_GROUP" },
+    { username: "sec.api.all", password: "Hazel-ridge-58!", group: "SEC_API_ALL_GROUP" },
+    { username: "sec.key.http", password: "Nectar-ridge-64!", group: "SEC_ENT_VIEW_GROUP" },
+    { username: "sec.tap.user", password: "Yarrow-ridge-74!", group: "SEC_TAP_GROUP" },
     // the security proofs' password users (test/proofs/V6Authentication), whose passwords they change: set again below
-    { username: "sec.pw.proof", password: "SecPwProof1!!", group: "SEC_NONE_GROUP" },
-    { username: "sec.pw.long", password: "SecPwLong1!!", group: "SEC_NONE_GROUP" },
+    { username: "sec.pw.proof", password: "Violet-ridge-72!", group: "SEC_NONE_GROUP" },
+    { username: "sec.pw.long", password: "Umber-ridge-71!", group: "SEC_NONE_GROUP" },
+    { username: "sec.pw.screen", password: "Zinnia-ridge-88!", group: "SEC_NONE_GROUP" },
     // the MCP OAuth proofs' user (test/proofs/V10OAuth), in the seed's group that may use the MCP server
-    { username: "sec.mcp.oauth", password: "SecMcpOAuth1!!", group: "AGENT_MCP_USERS" },
+    { username: "sec.mcp.oauth", password: "Pewter-ridge-66!", group: "AGENT_MCP_USERS" },
 ]
 
 // hash_login_key("sec-test-login-key-fixed-40-chars-value"): SHA-256 hex, empty salt (login-key/@encrypt-hash-type,
@@ -46,7 +47,7 @@ const LOGIN_KEY_HASH = "27d4afeaef1da1588baac5f07ee8feaecf7e67e10947764177bd98c8
 // holds an expired login key; sec.signin.wrong takes the wrong credentials; sec.signin.closed is disabled for good and
 // sec.signin.ended past its end date, each with a key that is otherwise good. All are set again on every run. The keys'
 // plaintexts are the spec's; these are their SHA-256 hex, as LOGIN_KEY_HASH.
-const SIGNIN_PASSWORD = "SecSignIn1!!"
+const SIGNIN_PASSWORD = "Walnut-ridge-73!"
 const SIGNIN_KEY_HASHES = {
     expired: "d74e2aded912982371d421734ec5f3bca1854fce0a7e3ad861b364593f4a5452",
     closed: "a329ba7eb36e4376f2006a90ad448977b77d28bc8c71dc4cda4704b01d649468",
@@ -58,19 +59,19 @@ const MFA_CODE = "87654321"
 const MFA_PROOF_CODES = { SEC_MFA_PROOF_A: "70316001", SEC_MFA_PROOF_B: "70316002" }
 // the vault spec's users (test/client/VaultShared.spec.js): username, password, factor and single-use code
 const VAULT_USERS = [
-    ["sec.vault.a", "SecVaultA1!!", "SEC_VAULT_A", "70318001"],
-    ["sec.vault.b", "SecVaultB1!!", "SEC_VAULT_B", "70318002"],
-    ["sec.vault.c", "SecVaultC1!!", "SEC_VAULT_C", "70318003"],
+    ["sec.vault.a", "Zephyr-ridge-75!", "SEC_VAULT_A", "70318001"],
+    ["sec.vault.b", "Acorn-ridge-76!", "SEC_VAULT_B", "70318002"],
+    ["sec.vault.c", "Basalt-ridge-77!", "SEC_VAULT_C", "70318003"],
     // the lease spec's (test/client/VaultLease.spec.js): d makes an operational vault, so it holds VAULT_ADMIN
-    ["sec.vault.d", "SecVaultD1!!", "SEC_VAULT_D", "70318004"],
-    ["sec.vault.e", "SecVaultE1!!", "SEC_VAULT_E", "70318005"],
+    ["sec.vault.d", "Clover-ridge-78!", "SEC_VAULT_D", "70318004"],
+    ["sec.vault.e", "Drift-ridge-79!", "SEC_VAULT_E", "70318005"],
 ]
 // the recovery spec's users (test/client/VaultRecovery.spec.js): two recovery holders, who hold VAULT_RECOVERY through
 // SEC_VAULT_RECOVERY_GROUP, and a member whose vault they recover
 const VAULT_RECOVERY_USERS = [
-    ["sec.vault.r1", "SecVaultR1!!", "SEC_VAULT_R1", "70318011", "SEC_VAULT_RECOVERY_GROUP"],
-    ["sec.vault.r2", "SecVaultR2!!", "SEC_VAULT_R2", "70318012", "SEC_VAULT_RECOVERY_GROUP"],
-    ["sec.vault.m", "SecVaultM1!!", "SEC_VAULT_M", "70318013", "SEC_NONE_GROUP"],
+    ["sec.vault.r1", "Fern-ridge-81!", "SEC_VAULT_R1", "70318011", "SEC_VAULT_RECOVERY_GROUP"],
+    ["sec.vault.r2", "Gorse-ridge-82!", "SEC_VAULT_R2", "70318012", "SEC_VAULT_RECOVERY_GROUP"],
+    ["sec.vault.m", "Elm-ridge-80!", "SEC_VAULT_M", "70318013", "SEC_NONE_GROUP"],
 ]
 // AT_SERVICE push name is the service's own name. The transition frame for POST /apps/setPreference is
 // "{screen.location}/{transition}" (screen/render.rs), this location, not the "location#name" artifact-hit name.
@@ -121,7 +122,7 @@ const ensureUser = ({ username, password, group }) => {
     }
     return userId
 }
-// The account's own key, as getLoginKey makes it: no description, which would make it an access token (git's alone).
+// The account's own key, as getLoginKey makes it (its scope account).
 // `days` from now to its end (a negative number: a key that has ended).
 const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
     if (one("moqui.security.UserLoginKey", { loginKey: hash }) != null) return
@@ -129,18 +130,20 @@ const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
     const fromDate = new Date(now - (days < 0 ? 2 * 24 * 60 * 60 * 1000 : 0))
     const thruDate = new Date(now + days * 24 * 60 * 60 * 1000)
     const row = ec.entity.makeValue("moqui.security.UserLoginKey")
-    row.setFields({ loginKey: hash, userId, fromDate, thruDate }, true, null, null)
+    row.setFields({ loginKey: hash, userId, scope: "account", fromDate, thruDate }, true, null, null)
     row.create()
 }
 // Consuming the code sets thruDate; a later run puts the same hash back and clears thruDate.
-const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE) => {
+// `attemptHash`: the sign-in a code sent to the account's email belongs to; none for a printed one.
+const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE, attemptHash = null) => {
     const hashed = ec.user.singleUseCodeHash(code)
+    const fromFactorId = attemptHash && "UserAccountEmail"
     const existing = one("moqui.security.UserAuthcFactor", { factorId })
     if (existing == null) {
         const row = ec.entity.makeValue("moqui.security.UserAuthcFactor")
         row.setFields({
             factorId, userId, factorTypeEnumId: "UafSingleUse", factorOption: hashed,
-            fromDate: ec.user.nowTimestamp, needsValidation: "N",
+            fromDate: ec.user.nowTimestamp, needsValidation: "N", attemptHash, fromFactorId,
         }, true, null, null)
         row.create()
         return
@@ -148,6 +151,8 @@ const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE) =>
     existing.userId = userId
     existing.factorTypeEnumId = "UafSingleUse"
     existing.factorOption = hashed
+    existing.attemptHash = attemptHash
+    existing.fromFactorId = fromFactorId
     existing.thruDate = null
     existing.needsValidation = "N"
     existing.update()
@@ -205,7 +210,7 @@ spec({
             for (const user of USERS) ensureUser(user)
             // the proofs change sec.pw.proof's and sec.pw.long's passwords and try wrong ones: their passwords and their
             // counts of failed logins are set again on every run, so a database kept between runs takes the proofs again
-            for (const [username, password] of [["sec.pw.proof", "SecPwProof1!!"], ["sec.pw.long", "SecPwLong1!!"]]) {
+            for (const [username, password] of [["sec.pw.proof", "Violet-ridge-72!"], ["sec.pw.long", "Umber-ridge-71!"], ["sec.pw.screen", "Zinnia-ridge-88!"]]) {
                 updateAccount({
                     userId: one("moqui.security.UserAccount", { username }).userId,
                     currentPassword: ec.user.hashPassword(password), passwordSalt: "", passwordHashType: "argon2",
@@ -213,8 +218,8 @@ spec({
                     disabledDateTime: null,
                 })
             }
-            const ipV4 = ensureUser({ username: "sec.ip.v4", password: "SecIpV41!!", group: "SEC_NONE_GROUP" })
-            const ipLoop = ensureUser({ username: "sec.ip.loop", password: "SecIpLoop1!!", group: "SEC_NONE_GROUP" })
+            const ipV4 = ensureUser({ username: "sec.ip.v4", password: "Maple-ridge-63!", group: "SEC_NONE_GROUP" })
+            const ipLoop = ensureUser({ username: "sec.ip.loop", password: "Lilac-ridge-62!", group: "SEC_NONE_GROUP" })
             updateAccount({ userId: ipV4, ipAllowed: "10.99.99.99" })
             updateAccount({ userId: ipLoop, ipAllowed: "127.*.*.*,::1" })
             ensureLoginKey(one("moqui.security.UserAccount", { username: "sec.key.http" }).userId)
@@ -235,15 +240,37 @@ spec({
             ensureLoginKey(signinOpen, SIGNIN_KEY_HASHES.expired, -1)
             ensureLoginKey(signinClosed, SIGNIN_KEY_HASHES.closed)
             ensureLoginKey(signinEnded, SIGNIN_KEY_HASHES.ended)
-            const mfaId = ensureUser({ username: "sec.mfa.totp", password: "SecMfaTotp1!!", group: "SEC_NONE_GROUP" })
+            const mfaId = ensureUser({ username: "sec.mfa.totp", password: "Saffron-ridge-69!", group: "SEC_NONE_GROUP" })
             ensureMfa(mfaId)
             // the code proof (6.6.3) uses one code and locks the account with wrong ones: both codes come back and the
             // account is unlocked on every run
-            const mfaProofId = ensureUser({ username: "sec.mfa.proof", password: "SecMfaProof1!!", group: "SEC_NONE_GROUP" })
+            const mfaProofId = ensureUser({ username: "sec.mfa.proof", password: "Russet-ridge-68!", group: "SEC_NONE_GROUP" })
             for (const [factorId, code] of Object.entries(MFA_PROOF_CODES)) ensureMfa(mfaProofId, factorId, code)
             updateAccount({ userId: mfaProofId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
+            // the once proof (6.5.1) uses its code and a sent code of its own, the attempt proof (6.6.2) is refused a code
+            // sent in another sign-in: all come back on every run
+            const mfaOnceId = ensureUser({ username: "sec.mfa.once", password: "Mango-ridge-89!", group: "SEC_NONE_GROUP" })
+            ensureMfa(mfaOnceId, "SEC_MFA_ONCE", "70316004")
+            // a spare, unused: an account whose printed codes are all used asks for none
+            ensureMfa(mfaOnceId, "SEC_MFA_ONCE_SPARE", "70316014")
+            const mfaAttemptId = ensureUser({ username: "sec.mfa.attempt", password: "Olive-ridge-90!", group: "SEC_NONE_GROUP" })
+            ensureMfa(mfaAttemptId, "SEC_MFA_ATTEMPT_A", "703165", "the digest of another sign-in's attempt")
+            ensureMfa(mfaAttemptId, "SEC_MFA_ATTEMPT_B", "703166")
+            // the reset proof (6.4.3): a password reset#Password would have mailed, and a code
+            const mfaResetId = ensureUser({ username: "sec.mfa.reset", password: "Papaya-ridge-91!", group: "SEC_NONE_GROUP" })
+            ensureMfa(mfaResetId, "SEC_MFA_RESET", "70316007")
+            ensureMfa(mfaResetId, "SEC_MFA_RESET_SPARE", "70316017")
+            updateAccount({
+                userId: mfaResetId, currentPassword: ec.user.hashPassword("Papaya-ridge-91!"), passwordSalt: "",
+                passwordHashType: "argon2", passwordBase64: "N", disabled: "N", successiveFailedLogins: 0,
+                disabledDateTime: null, requirePasswordChange: "N",
+                resetPassword: ec.user.hashPassword("mailedResetPassword22c"), resetPasswordSetDate: ec.user.nowTimestamp,
+            })
+            for (const userId of [mfaOnceId, mfaAttemptId]) {
+                updateAccount({ userId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
+            }
             // the burst proof (6.6.3) locks it with wrong codes sent at once: unlocked on every run
-            const mfaBurstId = ensureUser({ username: "sec.mfa.burst", password: "SecMfaBurst1!!", group: "SEC_NONE_GROUP" })
+            const mfaBurstId = ensureUser({ username: "sec.mfa.burst", password: "Quince-ridge-67!", group: "SEC_NONE_GROUP" })
             ensureMfa(mfaBurstId, "SEC_MFA_BURST", "70316003")
             updateAccount({ userId: mfaBurstId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
             // the vault spec signs each in with the password and its code: the code comes back on every run
@@ -492,7 +519,7 @@ feature("the security proof fixtures", {
         row.loginKey != null
         row.loginKey.userId == row.keyAccount.userId
         row.loginKey.description == null
-        row.loginKey.scope == null
+        row.loginKey.scope == "account"
         row.messageType != null
         row.hmac.messageAuthEnumId == "SmatHmacSha256"
         row.hmac.authHeaderName == "X-Moqui-Signature"

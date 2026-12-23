@@ -189,7 +189,7 @@ impl S3Client {
     /// stored row supplied.
     #[must_use]
     pub fn deny_internal_addresses(mut self, deny: bool) -> Self {
-        self.http = self.http.deny_internal_addresses(deny);
+        self.http = self.http.private_network(!deny);
         self
     }
 

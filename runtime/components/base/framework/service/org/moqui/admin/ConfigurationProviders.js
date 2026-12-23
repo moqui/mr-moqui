@@ -47,6 +47,7 @@ const CONNECTION_MANAGE = "ADMIN_CONNECTION_MANAGE"
 const ACCESS_VIEW = "ADMIN_ACCESS_VIEW"
 const ACCESS_MANAGE = "ADMIN_ACCESS_MANAGE"
 
+const assurance = ["requiredAcr", "requiredAmr", "maxSignInMinutes"]
 // Each type's row: the fields a stored secret depends on (endpoint), the other fields changed here (those of retest are
 // what a sign-in is verified by: a change of one needs a new test too, the secret kept), its write-only secrets, and which
 // fields are URLs, flags or enumerations.
@@ -54,11 +55,13 @@ const types = {
     AftOidc: {
         entity: "moqui.security.sso.OidcFlow",
         label: "OpenID Connect",
-        endpoint: ["clientTypeEnumId", "clientId", "discoveryUri", "realm", "baseUri", "appleTeamId", "appleKeyId"],
-        other: ["preferredJwsAlgorithmEnumId", "useNonce"],
+        endpoint: ["clientTypeEnumId", "clientId", "discoveryUri", "issuer", "realm", "baseUri", "appleTeamId", "appleKeyId"],
+        // assurance: what the provider must say of the user's sign-in there (ASVS 6.8.4); a change of it is one of who signs
+        // in (signInChanged)
+        other: ["preferredJwsAlgorithmEnumId", "useNonce", ...assurance],
         retest: ["preferredJwsAlgorithmEnumId", "useNonce"],
         secrets: ["secret"],
-        urls: ["discoveryUri", "baseUri"],
+        urls: ["discoveryUri", "issuer", "baseUri"],
         flags: ["useNonce"],
         enums: {clientTypeEnumId: "OidcClientType", preferredJwsAlgorithmEnumId: "OidcJwsAlgorithm"}
     },
@@ -187,7 +190,8 @@ function described(flow, context) {
         inbound: flow.inbound === "Y",
         readiness: state,
         readinessText: readinessTexts[state],
-        callbackUrl: flow.inbound === "Y" ? "" : context.root ? context.root + "/sso/callback" : "/sso/callback",
+        // each provider has its own (service/sso.rs callback_uri)
+        callbackUrl: flow.inbound === "Y" ? "" : (context.root || "") + "/sso/callback/" + encodeURIComponent(flow.authFlowId),
         // whether the server may reach the provider at an internal address (an instance administrator's choice)
         // (Y, or not N on an instance that is not production: the sign-in's rule, outbound::deny_private_network)
         privateNetwork:
@@ -405,6 +409,12 @@ function configurationChanges(p, type, sub) {
         else if (field === "scope") {
             value = plainText(p[field], field)
             if (!/^[\w.:\/ -]*$/.test(value)) throw new Error("scope is space separated names")
+        } else if (field === "requiredAcr" || field === "requiredAmr") {
+            value = plainText(p[field], field)
+            if (!/^[\w.:\/#+ -]*$/.test(value)) throw new Error(field + " is space separated values")
+        } else if (field === "maxSignInMinutes") {
+            value = plainText(p[field], field)
+            if (!/^([1-9]\d{0,6})?$/.test(value)) throw new Error("maxSignInMinutes is a whole number of minutes, 1 or more")
         } else value = plainText(p[field], field)
         const stored = type.flags.includes(field) ? (sub?.[field] === "Y" ? "Y" : "N") : text(sub?.[field])
         if (value !== stored) changes[field] = value || null
@@ -447,6 +457,7 @@ const auditedFields = [
     "defaultUserGroupId",
     "clientId",
     "discoveryUri",
+    "issuer",
     "realm",
     "baseUri",
     "authorizeUrl",
@@ -670,6 +681,7 @@ function storeIdentityProvider(p) {
                 !!roleRows ||
                 !!fieldRows ||
                 "reauthPrompts" in subChanges ||
+                assurance.some(field => field in subChanges) ||
                 endpointChanged ||
                 Object.keys(newSecrets).length > 0))
     if (signInChanged && !ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent)

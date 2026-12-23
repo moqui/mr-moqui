@@ -107,7 +107,7 @@ fn the_setup_secret_is_this_servers_and_no_other() {
     let ctx = crate::context::ExecutionContextFactory::test_context();
     let _entered = ctx.enter();
     let expected = secret(ctx.factory()).0.clone();
-    assert_eq!(expected.len(), 24);
+    assert_eq!(expected.len(), 34);
     assert!(initial_admin_local());
     assert!(super::super::with_client_ip("127.0.0.1", initial_admin_local));
     super::super::with_client_ip("203.0.113.5", || {

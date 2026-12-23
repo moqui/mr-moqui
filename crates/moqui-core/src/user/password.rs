@@ -17,7 +17,7 @@
 use moqui_lib::codec::{constant_time_eq, hex_encode};
 
 use argon2::{
-    password_hash::{PasswordHasher, PasswordVerifier},
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Algorithm, Argon2, Params, Version,
 };
 use base64::Engine;
@@ -33,13 +33,67 @@ const ARGON2: &str = "argon2";
 /// Hash `plain` with argon2id (v1.3) at the conf's cost ([`policy::argon2_cost`]). The salt comes from `getrandom`
 /// inside the argon2 crate.
 pub fn hash_password(plain: &str) -> Result<String, Error> {
-    let cost = policy::argon2_cost();
-    let params = Params::new(cost.memory_kib, cost.passes, 1, None)
-        .map_err(|err| Error::new(format!("argon2 refused the password cost of the conf: {err}")))?;
-    let hashed = Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+    let hashed = conf_argon2()?
         .hash_password(plain.as_bytes())
         .map_err(|err| Error::new(format!("argon2 hash failed: {err}")))?;
     Ok(hashed.to_string())
+}
+
+/// Argon2id at the conf's cost ([`policy::argon2_cost`]).
+fn conf_argon2() -> Result<Argon2<'static>, Error> {
+    let cost = policy::argon2_cost();
+    let params = Params::new(cost.memory_kib, cost.passes, 1, None)
+        .map_err(|err| Error::new(format!("argon2 refused the password cost of the conf: {err}")))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
+/// The argon2id hashes of a batch of codes, as [`hash_password`] makes them but with one random salt for the batch, so
+/// a guess is checked against all of them for the cost of one hash ([`batch_match`]).
+pub(crate) fn hash_batch(codes: &[String]) -> Result<Vec<String>, Error> {
+    let argon2 = conf_argon2()?;
+    let mut salt = [0_u8; 16];
+    getrandom::fill(&mut salt).map_err(|err| Error::new(format!("random source failed: {err}")))?;
+    codes
+        .iter()
+        .map(|code| {
+            argon2
+                .hash_password_with_salt(code.as_bytes(), &salt)
+                .map(|hashed| hashed.to_string())
+                .map_err(|err| Error::new(format!("argon2 hash failed: {err}")))
+        })
+        .collect()
+}
+
+/// The index in `stored` of the argon2 hash `plain` matches ([`hash_batch`]), with one hash made for each salt and
+/// cost among them. A stored text that is not an argon2id hash matches nothing.
+pub(crate) fn batch_match(plain: &str, stored: &[String]) -> Option<usize> {
+    let mut made: Vec<(&str, Option<String>)> = Vec::new();
+    let mut found = None;
+    for (index, hash) in stored.iter().enumerate() {
+        // `$argon2id$v=19$m=..,t=..,p=..$salt` is the batch; the rest is this code's hash
+        let Some((batch, _)) = hash.rsplit_once('$').filter(|_| hash.starts_with("$argon2id$")) else {
+            continue;
+        };
+        if !made.iter().any(|(of, _)| *of == batch) {
+            made.push((batch, hash_like(plain, hash)));
+        }
+        let mine = made.iter().find(|(of, _)| *of == batch).and_then(|(_, mine)| mine.as_ref());
+        if mine.is_some_and(|mine| constant_time_eq(mine.as_bytes(), hash.as_bytes())) {
+            found = Some(index);
+        }
+    }
+    found
+}
+
+/// `plain` hashed with the salt and the cost of the argon2id hash `like`; `None` when that cannot be read.
+fn hash_like(plain: &str, like: &str) -> Option<String> {
+    let parsed = PasswordHash::new(like).ok()?;
+    let params = Params::try_from(&parsed).ok()?;
+    let salt = parsed.salt.as_ref()?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_with_salt(plain.as_bytes(), salt.as_ref())
+        .ok()
+        .map(|hashed| hashed.to_string())
 }
 
 /// Whether `stored`, an argon2 PHC string, was made under the conf's cost ([`policy::argon2_cost`]) or is not
@@ -202,6 +256,25 @@ mod tests {
         assert!(under_cost("$argon2i$v=19$m=65536,t=3,p=1$c2FsdHNhbHQ$aGFzaA"));
         assert!(!under_cost("$argon2id$v=19$m=262144,t=4,p=1$c2FsdHNhbHQ$aGFzaA"));
         assert!(!under_cost("not a hash"));
+    }
+
+    /// ASVS v5.0.0-6.5.2: the printed codes of a batch are argon2id hashes with one random salt, another batch's with
+    /// another; a guess finds its code in either batch, and one that is no code of them finds none.
+    #[test]
+    fn a_batch_of_codes_shares_one_random_salt_and_each_code_is_found() {
+        let codes = ["12345678".to_string(), "00000001".to_string()];
+        let first = hash_batch(&codes).unwrap();
+        let second = hash_batch(&codes[..1]).unwrap();
+        let salt = |hash: &str| hash.rsplit_once('$').unwrap().0.to_string();
+        assert!(first[0].starts_with("$argon2id$v=19$m=65536,t=3,p=1$"), "{}", first[0]);
+        assert_eq!(salt(&first[0]), salt(&first[1]));
+        assert_ne!(salt(&first[0]), salt(&second[0]));
+        assert_ne!(first[0], first[1]);
+
+        let stored = ["not a hash".to_string(), first[1].clone(), second[0].clone()];
+        assert_eq!(batch_match("00000001", &stored), Some(1));
+        assert_eq!(batch_match("12345678", &stored), Some(2));
+        assert_eq!(batch_match("12345679", &stored), None);
     }
 
     #[test]

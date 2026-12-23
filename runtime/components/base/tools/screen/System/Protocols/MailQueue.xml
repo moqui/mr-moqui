@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="updatedDate_from"/><parameter name="updatedDate_thru"/>
     <parameter name="pageIndex"/>
 
-    <transition name="retryOutcome">
+    <transition name="retryOutcome" method="post">
         <actions>
             <!-- the list's filters come back as one value, so the page returns to the list as it was (a form's own field named
                 state or binding would take the row's) -->
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="settleOutcome">
+    <transition name="settleOutcome" method="post">
         <actions>
             <!-- the list's filters come back as one value, so the page returns to the list as it was (a form's own field named
                 state or binding would take the row's) -->

@@ -5,7 +5,7 @@
 // account screens, while the full name changes as before. An empty value clears a stored one, and is a change like any
 // other: it does not re-enable such an account or lift its address rule.
 // Run: ./moq test tools --spec UsersRest
-const PASSWORD = "Users-rest-spec-7!"
+const PASSWORD = "Lagoon-quartz-7!"
 const ADMIN = "USERSREST_SPEC_ADMIN"
 const OTHER = "USERSREST_SPEC_OTHER"
 const SEALED = "USERSREST_SPEC_SEALED"

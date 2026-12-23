@@ -604,7 +604,9 @@ H(username:realm:password), as RFC 7616 and RFC 8760 define it.
 
 - **Profiles.** A standard phone has a SHA-256 verifier only. The registrar challenges with SHA-256 first and MD5 second
   (RFC 8760), and an MD5 answer from a standard phone fails: it counts against its source like any failed digest. The
-  legacy profile keeps an MD5 verifier too, for a phone that has no SHA-256; choose it only for such a phone.
+  legacy profile keeps an MD5 verifier too, for a phone that has no SHA-256; choose it only for such a phone. Where
+  every phone and trunk has SHA-256, set `sip-server@md5-digest` to false: MD5 is then not offered or taken, a trunk that
+  asks for it gets no answer, and no legacy phone is made.
 - **New password** (`rotate#SipDeviceCredential`) makes a new password for the same username, deletes the old
   verifiers, and ends the phone's registrations on every engine; the phone stops until it has the new one.
 - **Remove** (`revoke#SipDevice`) deletes its verifiers, ends its registrations and hangs up its calls. It cannot

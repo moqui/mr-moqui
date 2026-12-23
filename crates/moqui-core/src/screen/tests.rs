@@ -329,45 +329,6 @@ fn login_sets_a_cookie_and_the_next_request_is_that_user() {
     assert_eq!(header_value(&response, "Authorization"), None);
 }
 
-/// A request sent before its browser had the cookie of a sign-in is answered as nobody's, with no cookie or token that
-/// would take the place of the signed-in session's, and its Visit is not kept. A sign-in sent that early signs in.
-#[test]
-fn a_request_by_the_id_a_sign_in_replaced_sends_no_cookie() {
-    let world = World::open("");
-    world.user("admin", None);
-    let root = webroot().to_string_lossy().into_owned();
-    let cookie_of = |response: &crate::web::WebResponse| {
-        header_value(response, "Set-Cookie")
-            .map(|cookie| cookie.split(';').next().unwrap().split_once('=').unwrap().1.to_string())
-    };
-    let first = serve_at(&world.factory, request("GET", "/rest/login"), &root);
-    let brought = cookie_of(&first).expect("session cookie");
-    let mut login = request("POST", "/rest/login");
-    login.set_header("content-type", "application/x-www-form-urlencoded");
-    login.body = b"username=admin&password=secret".to_vec();
-    login.session_cookie = Some(brought.clone());
-    let signed_in = cookie_of(&serve_at(&world.factory, login.clone(), &root)).expect("signed-in cookie");
-    let visits = || world.facade.find("moqui.server.Visit").unwrap().count().unwrap();
-    let before = visits();
-
-    let mut late = request("GET", "/rest/login");
-    late.session_cookie = Some(brought);
-    let response = serve_at(&world.factory, late, &root);
-    assert_eq!(response.status, 405, "{}", response.body_text());
-    assert_eq!(cookie_of(&response), None);
-    assert_eq!(header_value(&response, "moquiSessionToken"), None);
-    assert_eq!(visits(), before);
-
-    let again = serve_at(&world.factory, login, &root);
-    assert!(
-        again.body_text().contains("\"loggedIn\" : true"),
-        "{}",
-        again.body_text()
-    );
-    let own = cookie_of(&again).expect("a cookie of its own");
-    assert_ne!(own, signed_in);
-}
-
 #[test]
 fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
     let world = World::open(authz_conf());
@@ -383,6 +344,7 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
         let mut row = world.facade.make_value("moqui.security.UserLoginKey").unwrap();
         row.set("loginKey", Value::string(crate::user::hash_login_key(key).unwrap()));
         row.set("userId", Value::string(user));
+        row.set("scope", Value::string(crate::user::ACCOUNT_KEY_SCOPE));
         row.set("fromDate", stamp());
         if expired {
             row.set("thruDate", stamp());
@@ -1623,9 +1585,11 @@ mod modules;
 mod print;
 mod qvt;
 mod render;
+mod renewed_ids;
 mod saved_finds;
 mod scan;
 mod servlets;
+mod session_limits;
 mod shell;
 mod statics;
 mod stream;
@@ -1668,6 +1632,65 @@ fn a_parameter_named_context_reaches_a_rest_service() {
     get.set_header("authorization", basic("admin"));
     let response = serve_at(&world.factory, get, &root);
     assert_eq!(response.status, 200, "{}", response.body_text());
+}
+
+/// ASVS 7.2.4: once a re-authentication's new session cookie is used, a request that was on its way with the old one is
+/// sent round again to the same address of this server, with no cookie that would take the new one's place and nothing
+/// of the page. The browser sends it with the cookie it has by then.
+#[test]
+fn a_request_with_the_id_before_a_reauthentication_is_sent_round_again() {
+    let world = World::open("");
+    world.user("admin", None);
+    let root = webroot().to_string_lossy().into_owned();
+    let cookie_of = |response: &crate::web::WebResponse| {
+        header_value(response, "Set-Cookie").map(|cookie| {
+            let pair = cookie.split(';').next().unwrap();
+            pair.split_once('=').unwrap().1.to_string()
+        })
+    };
+    let mut login = request("POST", "/rest/login");
+    login.set_header("content-type", "application/x-www-form-urlencoded");
+    login.body = b"username=admin&password=secret".to_vec();
+    let response = serve_at(&world.factory, login.clone(), &root);
+    let old = cookie_of(&response).expect("session cookie");
+    let token = header_value(&response, "moquiSessionToken").unwrap();
+    let ask = |session: &str, method: &str, path: &str| {
+        let mut asked = request(method, path);
+        asked.session_cookie = Some(session.to_string());
+        asked.set_header("moquiSessionToken", &token);
+        asked
+    };
+    login.session_cookie = Some(old.clone());
+    let response = serve_at(&world.factory, login, &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let new = cookie_of(&response).expect("a new session cookie for the same user's sign-in");
+    assert_ne!(new, old);
+    // not used yet: the old cookie is taken
+    assert_eq!(
+        serve_at(&world.factory, ask(&old, "GET", "/ReAuth/check"), &root).status,
+        200
+    );
+    let response = serve_at(&world.factory, ask(&new, "GET", "/ReAuth/check"), &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    for (method, path, query, to) in [
+        ("GET", "/ReAuth/check", None, "/ReAuth/check"),
+        (
+            "POST",
+            "/ReAuth/password",
+            Some("a=1&b=%2F"),
+            "/ReAuth/password?a=1&b=%2F",
+        ),
+        ("GET", "//other.example/x", None, "/other.example/x"),
+        ("GET", "/\\other.example/x", None, "/other.example/x"),
+    ] {
+        let mut asked = ask(&old, method, path);
+        asked.raw_query = query.map(str::to_string);
+        let response = serve_at(&world.factory, asked, &root);
+        assert_eq!(response.status, 307, "{path}");
+        assert_eq!(header_value(&response, "Location").as_deref(), Some(to));
+        assert_eq!(cookie_of(&response), None, "{path}");
+        assert_eq!(response.body_text(), "", "{path}");
+    }
 }
 
 /// SEC-WEB-84: a re-authentication at an identity provider starts only by a POST with the session token: a signed-in

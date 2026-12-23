@@ -33,7 +33,7 @@ use moqui_lib::object::{convert_checked, is_java_type, to_plain_string, Value};
 use super::csv::load_csv_reader;
 use super::json::load_json_reader;
 use super::xml::{load_xml_reader, load_xml_text};
-use super::zip::load_zip_reader;
+use super::zip::{load_zip_reader, ZipRoom};
 use super::{error_chain, with_load_slot, DataFileService, LoadFailure, LoadOptions, LoadResult};
 use crate::entity::facade::EntityFacade;
 use crate::entity::fk::fk_scope;
@@ -213,7 +213,14 @@ fn load_file(facade: &EntityFacade, location: &str, path: &Path, options: &LoadO
         }
         "zip" => {
             let file = open_data(path, location)?;
-            load_zip_reader(facade, location, BufReader::new(file), options, 0)
+            load_zip_reader(
+                facade,
+                location,
+                BufReader::new(file),
+                options,
+                0,
+                &mut ZipRoom::default(),
+            )
         }
         _ => Err(Error::new(format!("unsupported data file {location}"))),
     }

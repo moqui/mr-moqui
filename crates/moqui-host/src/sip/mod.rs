@@ -135,6 +135,8 @@ pub(crate) struct SipSettings {
     /// `sip-server/limits@max-connections-per-source`, `sip-server/limits@max-connections-per-unknown-source`,
     /// `sip-server/limits@unauthenticated-seconds`, `sip-server/limits@max-unknown-connections`.
     pub limits: RequestLimits,
+    /// `sip-server@md5-digest`: whether phones and trunks that know no other digest are taken (true unless set).
+    pub md5_digest: bool,
     /// The realm of the digest challenges and the domain phones register to: `sip-server@domain`, else the public address,
     /// else `moqui`.
     pub domain: String,
@@ -267,6 +269,7 @@ pub(crate) fn settings_from(property: &dyn Fn(&str) -> String) -> Result<Option<
         public,
         ca_file,
         limits: limits_from(property),
+        md5_digest: moqui_core::context::conf_env::switch_on(&or("sip-server@md5-digest", "true")),
         domain,
         registrar: phones::registrar_from(property),
     }))
@@ -980,6 +983,7 @@ impl SipNode {
             realm: settings.domain.clone(),
             guard: GuardPolicy::default(),
             limits: settings.limits,
+            refuse_md5: !settings.md5_digest,
             user_agent: "Moqui".to_string(),
             registrar: settings.registrar.map(|limits| {
                 phones::registrar_config(factory, limits, &settings.domain, dedicated, Arc::clone(&paired))

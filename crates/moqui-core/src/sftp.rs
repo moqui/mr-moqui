@@ -385,17 +385,20 @@ impl SftpClient {
     /// A client for a `SystemMessageRemote`: to `host` (`host` or `host:port`) as `username`, with the remote's
     /// `privateKey` (and `publicKey`) when it has one, else its `password`, and the host key pinned to its
     /// `sshHostKeyHash` when set, and kept off internal addresses as its `allowPrivateNetwork` says
-    /// (`outbound::deny_private_network`). The SFTP sync, the backup mirror, and a git push mirror connect so.
+    /// (`outbound::deny_private_network`) and, whatever that says, to the hosts of the deployer's list. The SFTP sync, the backup mirror, and a git push mirror connect so.
     ///
     /// # Errors
     ///
-    /// A bad port in `host`.
+    /// A bad port in `host`, or a host that is not on the list.
     pub fn for_remote(remote: &crate::entity::EntityValue, host: &str, username: &str) -> Result<Self, Error> {
         let field = |name: &str| match remote.get(name) {
             None | Some(moqui_lib::object::Value::Null) => String::new(),
             Some(value) => moqui_lib::object::to_plain_string(value),
         };
         let mut client = Self::new(host, username, None)?;
+        if let Some(refusal) = moqui_lib::net::outbound_refusal(&client.config.host, client.config.port, None) {
+            return Err(Error::new(refusal));
+        }
         let private_key = field("privateKey");
         if private_key.is_empty() {
             client.password(&field("password"));

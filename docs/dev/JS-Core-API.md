@@ -169,7 +169,7 @@ the user services call.
 | `logoutLocal()` | Ends this context's login only (Java's `logoutLocal`), writing nothing to the account: the end of a job's `internalLoginUser`, so the person's own sessions go on; true unless it failed |
 | `getLoginKey(expireHours)` | A new login key (an API key) of the signed-in user; an error with nobody signed in |
 | `passwordRules` | The password policy of the conf: `{minLength, minDigits, minOthers}` |
-| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange}` |
+| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, sentCodeMinutes, sentCodesPerHour, phoneCodes}` |
 | `hashPassword(password)` | A new argon2 password hash |
 | `passwordsMatch(plain, stored, hashType, salt, base64)` | Whether the plain text matches a stored hash, argon2 or a legacy digest; an empty stored hash never matches |
 | `checkOldPassword(userId, oldPassword)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, `ipAllowed`, one check at a time): `password` when it is the current password, `resetPassword` when it is a reset password in date, else null. A null or unknown user, a locked or terminated account, an address not allowed and a wrong password are all null and take as long; a wrong one counts as a failed login |
@@ -183,7 +183,13 @@ the user services call.
 | `canonicalUsername(username)` | The username's canonical form: Unicode NFKC, trimmed, case folded. Every sign-in finds the account by it (`UserAccount.canonicalUsername`), and no two accounts have one form ([Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)). Changes nothing |
 | `initialAdminLocal` | Whether this request comes from this machine (a loopback peer straight to the listener, no proxy's forwarding header), so the first administrator's form needs no setup secret |
 | `initialAdminAllowed(setupSecret)` | Whether this request may create the first administrator: `initialAdminLocal`, or `setupSecret` is the one-time secret the server wrote to its startup log while no account exists (dashes, spaces and case aside) |
-| `singleUseCodeHash(code)` | The stored form of a single-use code |
+| `passwordRefused(password, userId)` | Why the password may not become the account's, as the message to show, or null: common or breached, a name of the account, the host or the organization in it (`user-facade/password@screen`), or a word of `@refuse-words`. The length and character minimums are `passwordRules`. For a new password only, never a sign-in |
+| `secondFactorRequired(userId)` | Whether the user signs in with a second factor (`get#UserAuthcFactorRequired`): they have one, or are in a group with `requireAuthcFactor` (`signInFactors(userId).required`) |
+| `signInFactors(userId)` | What a sign-in asks for after the password: `{required, factorIds, accountEmail}`. `factorIds` are the factors whose code is taken; with none, `accountEmail` is whether the account has an address a code can be sent to ([the rule](../security/Sign-In-Pathways.md#which-factor-a-sign-in-asks-for)) |
+| `singleUseCodeHash(code)` | The stored form of a single-use code that was sent |
+| `printedCodeHashes(codes)` | The stored forms of a batch of printed codes, in their order: argon2id with one random salt for the batch |
+| `matchSingleUseCode(code, storedHashes)` | The index of the stored single-use code (`UserAuthcFactor.factorOption`) the code is, or -1; one argon2 hash for each batch of printed codes among them |
+| `codeAttempt()` | The digest of what a sent code belongs to, which it keeps (`UserAuthcFactor.attemptHash`) and is taken in alone: the attempt of a session that proved a password and waits for the code (`preAuthenticated`), the session of a signed-in user, or the login key of a request signed in by one |
 | `randomCode(width)` | A random number of `width` digits (6) as text, zero padded |
 | `randomString(length)` | Random URL-safe text of the length |
 | `serverGrant(purpose, subject, ttlSeconds)` | A token for the subject, valid `ttlSeconds` (3600; at most 7 days), keyed by a key the server derives for the purpose from its own secret (`webapp-list/webapp[webroot]/session-config@cookie-key`), which no script reads: to sign a value handed to a client (a page's nonce) where `ec.resource.makeGrant` would need a key of the script's own. An error with no purpose or no server secret |
@@ -367,8 +373,8 @@ Change sets, version notes and change logs are described in
 | `releaseProtectedContent(contentUseId, use)` | Release only this use after its retention date. Shared blobs remain until no longer referenced. |
 | `digestText(text, algorithm)` | The digest of text's UTF-8 bytes, lower-case hex (`sha256` by default, or `sha1`) |
 | `hmac(key, message, encoding)` | HMAC-SHA256 of the message with a secret key (both as UTF-8), lower-case hex, or unpadded URL-safe base64 with `base64url`: the same for the same key and message (a keyed derivation; `makeGrant` for a token that expires); refused without a key |
-| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location, refusing output over `maxBytes` (4 GB) |
-| `extractArchive(source, target, limits)` | Unpacks an archive under a location, within the limits |
+| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location; past `maxBytes` (4 GB) it writes nothing |
+| `extractArchive(source, target, limits)` | Unpacks a tar, gzipped or not, under a location. One past `limits` (`maxEntries`, `maxBytes`) is an error and nothing is written |
 | `writeZip(target, entries)` | A zip of the files at the entries' locations (`[{path, location, stored}]`), each deflated, or with `stored` true as it is (a file already compressed, such as a map archive): `{count, size, failures: [{path, error}]}` |
 | `writeTarGz(target, entries)` | A `.tar.gz` of entries |
 | `extractText(location, cacheKey, maxChars, cacheOnly)` | The text of a PDF, workbook, text file, DOCX, ODT, PPTX, ODP, RTF or EPUB (100000 characters), kept under `runtime://tmp/file-text` by the key; `""` when it has none; null with `cacheOnly` when not extracted yet. PDF and Office document cache entries include the document reader byte limit and character count. A workbook contributes visible sheets only. If no spreadsheet slot is free, the call throws and keeps nothing |
@@ -880,6 +886,7 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `directory(path)` | Writes a file for each entity into a directory; the number of records |
 | `zipFile(filenameWithinZip, zipFilename)`, `zipDirectory(pathWithinZip, zipFilename)` | The same into a zip file |
 | `text()` | The data as text |
+| `getLeftOut()` | What the file or text written last is without, as a sentence to show, or null: values of encrypted fields that are not in this server's format, which a full backup (its user holds `ADMIN_BACKUP_DOWNLOAD`) cannot carry. The file is written all the same, so say it |
 
 ```js
 const messages = [], failures = []
@@ -1495,7 +1502,7 @@ Members Moqui Java does not have.
 |---|---|
 | `ec` | `search`, `llm` |
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
-| `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `preAuthenticated`, `keepPasswordProof`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
+| `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `preAuthenticated`, `keepPasswordProof`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `passwordRefused`, `secondFactorRequired`, `signInFactors`, `printedCodeHashes`, `matchSingleUseCode`, `codeAttempt`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |

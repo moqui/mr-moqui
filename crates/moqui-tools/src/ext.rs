@@ -252,6 +252,10 @@ fn check_address(conf: &moqui_core::driver::ConfDb) -> Result<(), Error> {
         .resolve(conf.host.trim(), port)
         .map(|_| ())
         .map_err(|err| {
+            // a host off the deployer's list is refused by that setting, whatever this one says
+            if err.message().contains("outbound-hosts") {
+                return err;
+            }
             Error::new(format!(
                 "{err}: an external database is at a public address unless {PRIVATE_NETWORK_SETTING} is true"
             ))

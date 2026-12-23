@@ -221,32 +221,51 @@ pub(crate) fn remove_links_out(root: &Path, made: &[PathBuf]) -> usize {
     removed
 }
 
-/// [`unpack`] with the limits: the entries' bytes (`entry.size()`, counted before each is written) and their count.
+/// Read `tar` through and refuse it past `max_bytes` of its entries, those that will be skipped too, or `max_entries`
+/// of them. It stops at the entry that passes a limit.
+fn check_limits<R: std::io::Read>(mut tar: tar::Archive<R>, max_bytes: u64, max_entries: usize) -> Result<(), String> {
+    let unread = |err: std::io::Error| format!("the archive does not read: {err}");
+    let mut bytes = 0u64;
+    for (index, entry) in tar.entries().map_err(unread)?.enumerate() {
+        if index >= max_entries {
+            return Err(format!("the archive has more than {max_entries} entries"));
+        }
+        bytes = bytes.saturating_add(entry.map_err(unread)?.size());
+        if bytes > max_bytes {
+            return Err(format!("the archive unpacks to more than {max_bytes} bytes"));
+        }
+    }
+    Ok(())
+}
+
+/// [`unpack`] with the limits: the entries' bytes (`entry.size()`) and their count, of the whole archive, read through
+/// once before the first of them is written.
 /// An entry that is not a regular file, a directory or a link that stays inside the workspace (a device, a FIFO, a
 /// sparse file, a link out) is skipped, and one whose path would leave the workspace too, as `tar` refuses it.
-/// Past a limit the unpack stops with an error, which the runner logs as a cache not restored; what it wrote stays.
+/// Past a limit nothing is written, and the error is what the runner logs as a cache not restored.
 ///
 /// # Errors
 ///
 /// When the archive does not read, an entry cannot be written, or the archive passes a limit (SEC-GIT-95).
 pub fn unpack_within(archive: &Path, workspace: &Path, max_bytes: u64, max_entries: usize) -> Result<usize, String> {
-    let file = File::open(archive).map_err(|err| format!("{}: {err}", archive.display()))?;
-    let mut tar = tar::Archive::new(GzDecoder::new(file));
+    let open = || {
+        File::open(archive)
+            .map(|file| tar::Archive::new(GzDecoder::new(file)))
+            .map_err(|err| format!("{}: {err}", archive.display()))
+    };
+    check_limits(open()?, max_bytes, max_entries)?;
+    let mut tar = open()?;
     tar.set_overwrite(true);
     let root = workspace
         .canonicalize()
         .map_err(|err| format!("{}: {err}", workspace.display()))?;
-    let (mut count, mut seen, mut bytes) = (0, 0usize, 0u64);
+    let mut count = 0;
     let mut made_links: Vec<PathBuf> = Vec::new();
     for entry in tar
         .entries()
         .map_err(|err| format!("the archive does not read: {err}"))?
     {
         let mut entry = entry.map_err(|err| format!("the archive does not read: {err}"))?;
-        seen += 1;
-        if seen > max_entries {
-            return Err(format!("the archive has more than {max_entries} entries"));
-        }
         let kind = entry.header().entry_type();
         let wanted = match kind {
             tar::EntryType::Regular | tar::EntryType::Continuous | tar::EntryType::Directory => true,
@@ -268,10 +287,6 @@ pub fn unpack_within(archive: &Path, workspace: &Path, max_bytes: u64, max_entri
         };
         if !wanted {
             continue;
-        }
-        bytes = bytes.saturating_add(entry.size());
-        if bytes > max_bytes {
-            return Err(format!("the archive unpacks to more than {max_bytes} bytes"));
         }
         // unpack_in answers false for a path that would leave the directory
         let link = (kind == tar::EntryType::Symlink)

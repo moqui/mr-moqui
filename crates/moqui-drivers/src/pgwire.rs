@@ -493,7 +493,7 @@ fn type_of(oid: u32) -> Type {
 }
 
 impl Wire {
-    /// Connect, authenticate (cleartext, MD5 or SCRAM-SHA-256) and wait for the server to be ready, within
+    /// Connect, authenticate (SCRAM-SHA-256; cleartext or MD5 not over plain TCP) and wait for the server to be ready, within
     /// [`CONNECT_TIMEOUT`].
     pub(super) fn connect(
         endpoint: &Endpoint,
@@ -597,6 +597,15 @@ impl Wire {
                     self.flush()?;
                 }
                 Message::AuthenticationMd5Password(body) => {
+                    // an MD5 digest is a password to whoever reads it (the hash the server keeps signs in, and a guess
+                    // is quick to try), so it goes where one in clear text goes
+                    if matches!(self.stream, Stream::Tcp(_)) {
+                        return Err(Error::new(
+                            "postgres connect: the server asks for an MD5 digest of the password over a connection \
+                             without TLS, and this client does not send it: use TLS (sslmode), or set the role's \
+                             password again with the server's password_encryption at scram-sha-256",
+                        ));
+                    }
                     let password = password.ok_or_else(need_password)?;
                     let hash =
                         postgres_protocol::authentication::md5_hash(user.as_bytes(), password.as_bytes(), body.salt());

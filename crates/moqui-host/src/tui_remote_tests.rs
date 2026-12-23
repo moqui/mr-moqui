@@ -165,7 +165,19 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
                 (403, vec![], r#"{"errors": "no session"}"#.to_string())
             }
         }
-        ("/rest/login", Some(code)) if code == "123456" => {
+        // a sent code is good only in the session that asked for it: the first try there is wrong and moves the
+        // session to a new id, and the second is posted to that one
+        ("/rest/login", Some(code)) if code == "000000" => {
+            assert_eq!(request.headers.get("cookie").map(String::as_str), Some("JSESSIONID=s1"));
+            (
+                200,
+                vec![("Set-Cookie", "JSESSIONID=s2; Path=/; HttpOnly")],
+                r#"{"secondFactorRequired": true}"#.to_string(),
+            )
+        }
+        ("/rest/login", Some(code))
+            if code == "123456" && request.headers.get("cookie").map(String::as_str) == Some("JSESSIONID=s2") =>
+        {
             (200, vec![], r#"{"loggedIn": true, "loginKey": "K1"}"#.to_string())
         }
         _ => (
@@ -192,6 +204,7 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
         }
     );
     assert_eq!(http.send_code("ada", "Secret1!", "F1").unwrap(), "F1");
+    assert!(matches!(http.login("ada", "Secret1!", "000000"), Err(LinkError::Code(_))));
     assert_eq!(http.user(), None);
     http.login("ada", "Secret1!", "123456").unwrap();
     assert_eq!(http.user().as_deref(), Some("ada"));
@@ -199,7 +212,10 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
 
     let taken = lock(&taken).clone();
     let paths: Vec<&str> = taken.iter().map(|request| request.path.as_str()).collect();
-    assert_eq!(paths, ["/rest/login", "/rest/login", "/rest/sendOtp", "/rest/login"]);
+    assert_eq!(
+        paths,
+        ["/rest/login", "/rest/login", "/rest/sendOtp", "/rest/login", "/rest/login"]
+    );
     // the pre-authenticating login asks for no key
     assert_eq!(taken[1].form.get("createLoginKey"), None);
     assert_eq!(taken[2].form.get("factorId").map(String::as_str), Some("F1"));

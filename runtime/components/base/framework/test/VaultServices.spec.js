@@ -7,7 +7,7 @@
 const A = "VAULTSPEC_A"
 const B = "VAULTSPEC_B"
 const C = "VAULTSPEC_C"
-const PASSWORD = "Vault-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 const SERVICES = "org.moqui.security.VaultServices."
 // a personal key's two public halves: 1216 bytes of the hybrid (MLKEM768-X25519) key's length, then an Ed25519 key
 // (crates/moqui-vault testdata/vectors.json); the server stores them as given

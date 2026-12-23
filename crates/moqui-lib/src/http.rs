@@ -272,7 +272,9 @@ macro_rules! configured {
             AddressGuard::Off => {}
             // A proxy named in the environment stays in use here: the name is then the proxy's to resolve, and only an
             // address written out is checked.
-            AddressGuard::LinkLocal => builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal)),
+            AddressGuard::LinkLocal | AddressGuard::Private => {
+                builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal));
+            }
             AddressGuard::Internal => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly)),
         }
         if settings.no_proxy {
@@ -395,6 +397,18 @@ impl RestClient {
         self.transport = OnceLock::new();
         self.abortable_transport = OnceLock::new();
         self
+    }
+
+    /// The guard of an address that a user or a stored row gives: [`deny_internal_addresses`](Self::deny_internal_addresses),
+    /// or with `allowed` (the row's `allowPrivateNetwork`, a `...-private-network` setting) an internal address too,
+    /// but no link-local or metadata one and, as under the full guard, no host off the deployer's list.
+    #[must_use]
+    pub fn private_network(self, allowed: bool) -> Self {
+        let mut client = self.deny_internal_addresses(!allowed);
+        if allowed {
+            client.guard = AddressGuard::Private;
+        }
+        client
     }
 
     /// Refuse every request whose URL is not https, before anything is sent: a client that carries a credential with
@@ -936,35 +950,52 @@ pub fn redacted(url: &str) -> String {
     }
 }
 
-/// Which addresses a client refuses: none, link-local and metadata only, or every internal one.
+/// Which addresses a client refuses: none, link-local and metadata only (also with the hosts off the deployer's list,
+/// for an address a row that allows the private network gives), or every internal one and those hosts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AddressGuard {
     Off,
     LinkLocal,
+    Private,
     Internal,
 }
 
 impl AddressGuard {
-    /// Refuse a URL whose host is an address this guard refuses, written out. A name is left to the resolver.
+    /// Refuse a URL whose host is an address this guard refuses, written out, and, but for the conf's own addresses
+    /// (`LinkLocal`), one that is not on the deployer's list ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
     fn check_literal(self, url: &reqwest::Url) -> Result<(), Error> {
         let refused = match self {
             Self::Off => return Ok(()),
-            Self::LinkLocal => host_ip(url).is_some_and(crate::net::link_local_address),
+            Self::LinkLocal | Self::Private => link_local_literal(url),
             Self::Internal => internal_literal(url),
         };
         if refused {
-            let what = if self == Self::LinkLocal {
-                "a link-local"
-            } else {
+            let what = if self == Self::Internal {
                 "an internal"
+            } else {
+                "a link-local"
             };
             return Err(Error::new(format!(
                 "{} is {what} address and is not allowed here",
                 redacted(url.as_str())
             )));
         }
-        Ok(())
+        match self {
+            Self::Internal | Self::Private => outbound_refusal(url).map_or(Ok(()), |refusal| Err(Error::new(refusal))),
+            _ => Ok(()),
+        }
     }
+}
+
+/// [`crate::net::outbound_refusal`] of `url`, for a client built outside [`RestClient`] with the [`PublicOnly`]
+/// resolver, which asks it before each request.
+pub fn outbound_refusal(url: &reqwest::Url) -> Option<String> {
+    let host = url.host_str().unwrap_or_default();
+    crate::net::outbound_refusal(
+        host,
+        url.port_or_known_default().unwrap_or_default(),
+        Some(url.as_str()),
+    )
 }
 
 /// Refuse a URL whose host is an address `guard` refuses, written out; with a guard, also one with no host.

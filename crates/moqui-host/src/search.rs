@@ -247,11 +247,14 @@ pub fn build_embedder(
     None
 }
 
-/// The TLS of a search url: none for `sslmode=disable`, else what its `sslmode` and `sslrootcert` say.
+/// The TLS of a search url: none for `sslmode=disable`, else what its `sslmode`, `sslrootcert`, `sslcert` and `sslkey`
+/// say.
 #[cfg(feature = "postgres")]
 fn url_tls(url: &moqui_core::search::conf::PostgresUrl) -> Option<crate::db::pg_tls::TlsOptions> {
-    url.tls
-        .then(|| crate::db::pg_tls::TlsOptions::new(url.tls_verify, &url.tls_root_cert))
+    url.tls.then(|| {
+        crate::db::pg_tls::TlsOptions::new(url.tls_verify, &url.tls_root_cert)
+            .client(&url.tls_client_cert, &url.tls_client_key)
+    })
 }
 
 #[cfg(feature = "postgres")]

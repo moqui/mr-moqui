@@ -17,7 +17,7 @@
 // chat.crypto.b, who has no key backup, reads an older message once b's first device verifies it by emoji: that device forwards
 // the room key the new one asks for.
 // Run: ./moq accept basic-comms --spec EncryptedChatFlow
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 const SECRET = "Encrypted lunch plans 7f3a"
 const LATER = "After c left 91be"
 // a 1x1 PNG
