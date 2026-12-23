@@ -1995,8 +1995,11 @@
         color, auto (a terminal, and not NO_COLOR), always or never, files staying plain. The level and color are read
         before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
-        address, route; no query and no headers), for tracing a client's failing calls. -->
-    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"/>
+        address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
+        "hidden" for each IP address in a line but loopback's, for a server whose log is to have none of its clients'
+        (a public demo); an operator needs them to see who was refused. -->
+    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
+            client-address="true"/>
 
     <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's

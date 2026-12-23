@@ -9,7 +9,7 @@ table, and what a status claims, is in the [index](README.md).
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
 | v5.0.0-14.1.1 | 2 | Sensitive data inventoried and given protection levels | Application | field `encrypt="true"`, `entity/sensitive.rs` lists, conf secrets (`conf_schema::attribute_secret`), `context/identity.rs` secret names; own secrets in Attack-Surface-Data Assets (map) | - |
-| v5.0.0-14.1.2 | 2 | Each protection level has written handling rules | Application | none; Attack-Surface-Data "Threat model: stored secrets" (map) | - |
+| v5.0.0-14.1.2 | 2 | Each protection level has written handling rules | Application | the framework's classes and the goals of each (encryption, integrity, access, privacy, logging, retention), with where the code does less: [Data-Classes](../Data-Classes.md#goals); an application puts its own fields in them | - |
 
 ## V14.2 General Data Protection
 
