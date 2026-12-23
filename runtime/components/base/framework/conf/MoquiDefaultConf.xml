@@ -2143,14 +2143,15 @@
             authority and name, "verify-ca" the authority only, "require" encrypts without checking (libpq and pgjdbc),
             and none falls back to a connection without TLS. sslrootcert is a PEM file of the authorities to trust in
             place of the public ones, such as a managed database's own (with it "require" checks as "verify-ca", as in
-            libpq). For a server, set them in runtime/.env:
+            libpq). sslcert and sslkey are PEM files of the certificate this server shows a Postgres server and of its
+            key, for a role that signs in by certificate and so has no password here. For a server, set them in runtime/.env:
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__host=db.example.com
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__user=moqui
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=...
             The datasource's own inline-jdbc (xa-properties, or jdbc-uri) is read after these, for a conf from Java. -->
         <datasource group-name="transactional" database-conf-name="embedded" host="127.0.0.1" port="" database="moqui"
-                user="" password="" sslmode="" sslrootcert="" schema-name=""
+                user="" password="" sslmode="" sslrootcert="" sslcert="" sslkey="" schema-name=""
                 runtime-add-missing="false" startup-add-missing="true" pg-stat-statements="false">
             <!-- by default no inline-jdbc or jndi-jdbc elements, use default from database conf -->
         </datasource>
@@ -2160,7 +2161,7 @@
             their own (docs/Run-Deploy.md "Content database"). With database-conf-name empty it is the database named by
             database in the embedded cluster when the transactional datasource is embedded, and the transactional
             database itself when that is an external server. postgres, mysql or mysql8 name a server for it: host, port,
-            user, password, sslmode and sslrootcert, each empty for the transactional datasource's, so setting only
+            user, password, sslmode, sslrootcert, sslcert and sslkey, each empty for the transactional datasource's, so setting only
             moqui_conf__entity_facade__datasource__CONTENT__database_conf_name puts it in the database named by database
             on the transactional server. One transaction spans it and the transactional database, which commits after
             it, without two-phase commit. pool-maxsize is the transactional pool's, 90: a transaction can hold a
@@ -2168,7 +2169,7 @@
             webapp's 4 transfer-workers, each reading a window of a streamed download (81), as the transactional pool
             does when the content shares it. -->
         <datasource group-name="content" database-conf-name="" host="" port="" database="moqui_content"
-                user="" password="" sslmode="" sslrootcert="" schema-name=""
+                user="" password="" sslmode="" sslrootcert="" sslcert="" sslkey="" schema-name=""
                 runtime-add-missing="false" startup-add-missing="true" pg-stat-statements="false">
             <inline-jdbc pool-maxsize="90"/>
         </datasource>

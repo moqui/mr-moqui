@@ -3710,7 +3710,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="host" type="xs:string"><xs:annotation><xs:documentation>The server's host name or
                 address, or a Unix socket directory for Postgres. For a group other than transactional, empty is the
-                transactional datasource's, as are port, user, password, sslmode and sslrootcert. The datasource's own
+                transactional datasource's, as are port, user, password, sslmode, sslrootcert, sslcert and sslkey. The datasource's own
                 inline-jdbc xa-properties or jdbc-uri (a conf from Java) replace these
                 attributes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="xs:string"><xs:annotation><xs:documentation>Empty is the server's
@@ -3726,6 +3726,8 @@ along with this software (see the LICENSE.md file). If not, see
                 reached over TLS: disable connects without it, require encrypts without checking the certificate,
                 verify-ca checks its authority, and empty or verify-full its authority and
                 name.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sslcert" type="xs:string"><xs:annotation><xs:documentation>A PEM file of the certificate this server shows a Postgres server, the chain after it, for a role that signs in by certificate (pg_hba.conf hostssl ... cert). With sslkey, and read at the start. Not for MySQL.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sslkey" type="xs:string"><xs:annotation><xs:documentation>The PEM file of the key of sslcert.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sslrootcert" type="xs:string"><xs:annotation><xs:documentation>A PEM file of the
                 authorities to trust in place of the public ones.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="schema-name" type="xs:string"/>

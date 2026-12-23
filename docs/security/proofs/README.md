@@ -66,13 +66,13 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 6 | 0 | 0 | 1 | 0 |
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 22 | 0 | 0 | 9 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 13 | 2 | 0 | 9 | 0 |
-| [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 3 | 5 | 0 | 4 | 0 |
+| [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
 | [V13 Configuration](V13-Configuration.md) | 21 | 7 | 3 | 0 | 11 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 5 | 2 | 4 | 10 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 11 | 3 | 0 | 3 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 6 | 0 | 0 | 6 | 0 |
-| **All** | 345 | 157 | 25 | 32 | 116 | 15 |
+| **All** | 345 | 158 | 25 | 32 | 115 | 15 |
 
 ## Running the proofs
 

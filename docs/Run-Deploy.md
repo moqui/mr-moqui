@@ -1192,14 +1192,18 @@ moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=...
 | `schema-name` | | Empty for the default schema |
 | `user`, `password` | `moqui`, ... | |
 | `sslmode` | | Empty is verified TLS. `verify-full` checks the authority and the name, `verify-ca` the authority only and needs `sslrootcert` (it trusts that file alone, as libpq does; without it the connection is refused), `require` encrypts without checking, and `disable` turns TLS off (for a local dev server only) |
+| `sslrootcert` | `/etc/moqui/db-ca.pem` | A PEM file of the authorities to trust instead of the public ones |
+| `sslcert`, `sslkey` | `/etc/moqui/db-client.pem`, `/etc/moqui/db-client.key` | PEM files of a certificate this server shows a Postgres server (its chain after it) and of its key, read at the start; keep the key file readable by the server's user alone |
 
-On MySQL (`mysql`, `mysql8`) the same `sslmode` and `sslrootcert` apply (SEC-DAT-97). An upgrade from a build before
-this changes two things: `sslmode=require` now encrypts without checking the certificate, where before the mode was
-ignored and the certificate checked in full (set `verify-full` to keep that); and a conf connection with no mode
-(`database-conf` `jdbc-uri` style, no `sslmode`) is `verify-full` to a server off loopback and plain to `127.0.0.1`,
+With `sslcert` and `sslkey` the server signs in by certificate in place of an unchanging password: in Postgres's
+`pg_hba.conf` a line such as `hostssl moqui moqui 10.0.0.0/8 cert` takes a certificate of `ssl_ca_file`'s authority whose
+common name is the role, and `password` stays empty. The search database's url takes the same as parameters
+(`?sslrootcert=...&sslcert=...&sslkey=...`). A renewed certificate is used from the next start.
+
+On MySQL (`mysql`, `mysql8`) the same `sslmode` and `sslrootcert` apply, and `sslcert` is refused. A conf connection with
+no `sslmode` (`database-conf` `jdbc-uri` style) is `verify-full` to a server off loopback and plain to `127.0.0.1`,
 `localhost` or `::1`. A MySQL server with no TLS needs `sslmode=disable`, a database extract from it too
 (`jdbc_extract`).
-| `sslrootcert` | `/etc/moqui/db-ca.pem` | A PEM file of the authorities to trust instead of the public ones |
 
 `entity-facade@crypt-pass`, made into `seal.json` by `moqui operator init`, is the key of encrypted fields; it moves
 with the database in the recovery bundle. The datasource's `password` is a bootstrap secret too, read before the
@@ -1240,7 +1244,7 @@ else uses `ec.resource`. No foreign key or view-entity crosses between the conte
 | empty, external transactional database | the transactional database itself, with no second database |
 | `postgres`, `mysql` or `mysql8` | its `database` on that server |
 
-For a server of its own, set its `host`, `port`, `user`, `password`, `sslmode` and `sslrootcert`
+For a server of its own, set its `host`, `port`, `user`, `password`, `sslmode`, `sslrootcert`, `sslcert` and `sslkey`
 (`moqui_conf__entity_facade__datasource__CONTENT__host` and the rest). Each one left empty takes the transactional
 datasource's. So setting only `moqui_conf__entity_facade__datasource__CONTENT__database_conf_name=postgres` puts the
 content in a `moqui_content` database on the transactional server, which must exist. Its `schema-name` names a schema,
