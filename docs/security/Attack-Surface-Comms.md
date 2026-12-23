@@ -722,13 +722,16 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event` as the federation
   bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is a
   `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a
-  probe is answered only for a contact subscribed to them. A remote file link is fetched by the federation bridge's
+  probe is answered only for a contact subscribed to them. A receipt counts only for a message of the conversation with
+  the JID it came from. A remote file link is fetched by the federation bridge's
   adapter with the SMS adapters' guards: public addresses over HTTPS only (`s2s-allow-internal` lifts both, never for
   link-local or metadata), three redirects, the bridge's size cap, an unsafe content type stored as
   `application/octet-stream`. A room is reached from another server only when its owner opened it
   (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity but an
   outside member from joining (agents keep out of the room from then on), a nickname
-  clash is refused (with a local member's name, on an exact match only), and its messages are reflected only to the room's remote occupants. One a moderator took out loses
+  clash is refused (with a local member's username or shown name too, compared without case, letter width, spaces and invisible characters;
+  look-alike letters of two alphabets are not compared), the members see each as `<nick> (<server>)`, a room holds at
+  most 1000 people of other servers and 500 of one, a person at most 10 apps, and its messages are reflected only to the room's remote occupants. One a moderator took out loses
   every occupant row with the removal and is refused until a moderator invites them; a blocked domain's occupants, and
   its subdomains', are out with the block. The block closes the domain's streams both ways and ends its federated calls
   within 10 seconds on each node (`xmpp/blocks.rs`), refuses new ones, and holds in the script at once. A `from` of one of this server's

@@ -992,7 +992,8 @@ along with this software (see the LICENSE.md file). If not, see
             together, the least of those not failed, and failed (the delivery failed) only when every recipient failed. The
             room hears of a change (push#DeliveryState). read (RCS: read on the phone) is past delivered and never taken back. With a final
             status (delivered, read, failed), providerContentId: the content the adapter made for the send, for it to delete
-            (note#DeliveryContent). Out: found (a delivery of that message), changed, providerContentId.</description>
+            (note#DeliveryContent). externalRoomId, from an adapter whose network's messages do not say who may answer for them
+            (XMPP federation): the conversation the receipt came in; one of a delivery to another conversation is not found. Out: found (a delivery of that message), changed, providerContentId.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="remoteEventId" required="true"/>
@@ -1001,6 +1002,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="receiptDate" type="Timestamp"/>
             <parameter name="recipientNumber"/>
             <parameter name="otherRemoteEventId"/>
+            <parameter name="externalRoomId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="found" type="Boolean"/>
@@ -1015,6 +1017,8 @@ along with this software (see the LICENSE.md file). If not, see
                     .condition('remoteEventId', id).forUpdate(true).disableAuthz().list())[0] : null
             const row = byRemote(remoteEventId) || byRemote(otherRemoteEventId)
             if (!row) return
+            if (externalRoomId && ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', row.chatRoomBridgeId)
+                    .disableAuthz().one()?.externalRoomId !== externalRoomId) return
             found = true
             // the message is done: the content made for its send may go
             if (['delivered', 'read', 'failed'].includes(status) && row.providerContentId) providerContentId = row.providerContentId

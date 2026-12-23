@@ -293,10 +293,17 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const joined = join("guest@remote.test/phone", "Guest")
         const taken = join("other@else.test/pc", "guest")
         const local = join("other@else.test/pc", "fed.spec.a")
+        // a member's name as the room shows it, in another case and spacing, is theirs too
+        const shown = join("other@else.test/pc", "FED a")
         const other = join("other@else.test/pc", "Other")
         const stranger = say("nobody@remote.test/x", "hi", "g0")
         const said = say("guest@remote.test/phone", "Hello room", "g1")
         const stored = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: id, originEnumId: "CeoInbound"}).count())
+        const guestName = sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "guest@remote.test").one()?.displayName)
+        // a person's apps in the room: the ten that joined last
+        for (let app = 0; app < 11; app++) join("apps@else.test/app" + app, "App" + app)
+        const apps = as(null, "get#RemoteOccupants", {chatRoomId: id}).occupantList.filter((occupant) => occupant.jid.startsWith("apps@")).length
+        sys(() => ec.entity.find("moqui.xmpp.XmppRemoteOccupant").condition({chatRoomId: id}).condition("occupantJid", "like", "apps@%").deleteAll())
         const left = join("guest@remote.test/phone", "Guest", "unavailable")
         const occupantsLeft = sys(() => ec.entity.find("moqui.xmpp.XmppRemoteOccupant").condition("chatRoomId", id).count())
         const closedAgain = owner({chatRoomId: id, federationEnabled: false})
@@ -308,15 +315,18 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
             row.update()
         })
         const timed = owner({chatRoomId: id, federationEnabled: true})
-        return {closed, opened, joined, taken, local, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}
+        return {closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}
     },
-    then({closed, opened, joined, taken, local, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}) {
+    then({closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}) {
         closed.reasonCode == "notFederated"
         opened.errors == ""
         joined.outcome == "joined"
         joined.occupantList.some((occupant) => occupant.jid == "guest@remote.test/phone" && occupant.nick == "Guest")
         taken.reasonCode == "nickTaken"
         local.reasonCode == "nickTaken"
+        shown.reasonCode == "nickTaken"
+        guestName == "Guest (remote.test)"
+        apps == 10
         other.outcome == "joined"
         stranger.reasonCode == "notOccupant"
         said.outcome == "reflect" && said.nick == "Guest"

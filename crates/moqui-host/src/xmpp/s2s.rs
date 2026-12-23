@@ -1079,6 +1079,8 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json) -> Vec<Element> 
                 "badNick" => ("modify", "jid-malformed"),
                 // taken out by a moderator (XEP-0045 §7.2.7)
                 "removed" => ("auth", "forbidden"),
+                // as a room at its most occupants (XEP-0045 §7.2.9)
+                "roomFull" => ("wait", "service-unavailable"),
                 _ => ("auth", "registration-required"),
             };
             vec![stanza_error(stanza, kind, condition, None)]

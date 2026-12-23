@@ -46,6 +46,13 @@ const MAX_TEXT = 20000
 const MAX_CONTACTS = 1000
 /** The most requests of other servers' people kept for a user until they answer. */
 const MAX_REQUESTS = 200
+/** The most of those from one server, so no server's people keep the others' from asking. */
+const MAX_DOMAIN_REQUESTS = 50
+/** The most people of other servers in a room, and of one server: a big public room's, half of it for one server. */
+const MAX_ROOM_PEOPLE = 1000
+const MAX_DOMAIN_PEOPLE = 500
+/** The most of one person's apps in a room: past it the one that joined longest ago goes, which a lost connection may have left. */
+const MAX_APPS = 10
 /** The people of other networks as actors and members (ChatExternal.js). */
 const people = (op, p) => ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js').execute(op, p)
 
@@ -276,6 +283,14 @@ function requestCount(userId) {
   return find(ROSTER).condition('userId', userId).condition('requestOnly', 'Y').count()
 }
 
+/** Whether no other request is kept for the user from `jid`'s server. */
+function requestsFull(userId, jid) {
+  if (requestCount(userId) >= MAX_REQUESTS) return true
+  // a domain never holds a LIKE wildcard other than _, which any character meets: at worst a few more are counted
+  return find(ROSTER).condition('userId', userId).condition('requestOnly', 'Y')
+    .condition('jid', 'like', '%@' + domainOf(jid)).count() >= MAX_DOMAIN_REQUESTS
+}
+
 /** Store `fields` on the roster item of `userId` and `jid`, made when there is none. */
 function putRosterItem(userId, jid, fields) {
   let item = rosterItem(userId, jid)
@@ -308,7 +323,7 @@ function presenceIn(userId, type, fromJid) {
       // already allowed to see the user: answered at once
       if (subscription === 'from' || subscription === 'both') return { outcome: 'reply', reply: 'subscribed', userId }
       if (item) putRosterItem(userId, fromJid, { askIn: 'Y' })
-      else if (requestCount(userId) >= MAX_REQUESTS) return { outcome: 'refused', reasonCode: 'tooManyRequests' }
+      else if (requestsFull(userId, fromJid)) return { outcome: 'refused', reasonCode: 'tooManyRequests' }
       else putRosterItem(userId, fromJid, { askIn: 'Y', requestOnly: 'Y' })
       return { outcome: 'route', userId }
     }
@@ -374,9 +389,9 @@ function receiveRemote(p) {
   if (p.stanza === 'presence') return presenceIn(userId, String(p.type || ''), fromJid)
   if (p.stanza !== 'message' || p.type === 'error' || p.type === 'groupchat') return { outcome: 'refused', reasonCode: 'notTaken' }
   if (!blank(p.receivedId)) {
-    // a receipt (XEP-0184) of a message the user sent: delivered to the remote's client
+    // a receipt (XEP-0184) of a message the user sent in their conversation with this JID: delivered to its client
     ec.service.sync().name('org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt').parameters({ chatBridgeId: FEDERATION,
-      remoteEventId: String(p.receivedId), status: 'delivered' }).disableAuthz().call()
+      remoteEventId: String(p.receivedId), externalRoomId: pairKey(toJid, fromJid), status: 'delivered' }).disableAuthz().call()
     if (blank(p.body)) return { outcome: 'accepted', userId }
   }
   if (!messageAllowed(userId, toJid, fromJid)) return { outcome: 'refused', reasonCode: 'notContact' }
@@ -551,6 +566,49 @@ function inviteRemoteMember(p) {
   return {}
 }
 
+/** Whether the room takes no other person of `domain`: the people of other servers who are members now are counted. */
+function roomFull(chatRoomId, domain) {
+  const actorIds = Array.from(find(MEMBER).condition({ chatRoomId, userId: null, leftDate: null }).selectField('chatActorId').list())
+    .map((row) => row.chatActorId)
+  if (actorIds.length >= MAX_ROOM_PEOPLE) return true
+  if (actorIds.length < MAX_DOMAIN_PEOPLE) return false
+  const externalIds = Array.from(find('moqui.chat.ChatActor').condition('chatActorId', 'in', actorIds).selectField('chatExternalUserId').list())
+    .map((row) => row.chatExternalUserId).filter((id) => id)
+  if (!externalIds.length) return false
+  return Array.from(find(EXTERNAL_USER).condition('chatExternalUserId', 'in', externalIds).condition('chatBridgeId', FEDERATION)
+    .selectField('externalUserId').list()).filter((row) => domainOf(row.externalUserId) === domain).length >= MAX_DOMAIN_PEOPLE
+}
+
+/** Marks that say nothing of their own: control, direction and line marks. */
+const NOT_IN_A_NAME = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u
+
+/**
+ * A name as people tell names apart: one form of its letters' width and case (as usernames, ec.user.canonicalUsername), no
+ * spaces, and none of the characters that show nothing. Look-alike letters of two alphabets stay two names, which is why
+ * what a member is shown of someone else's server always names the server (outsideName).
+ */
+function nameForm(name) {
+  return ec.user.canonicalUsername(String(name || '').replace(/[\p{Cf}\u115f\u1160\u3164\uffa0]/gu, '')).replace(/\s+/gu, '')
+}
+
+/** What this server's people see of an occupant: the nickname and the server it is from. */
+function outsideName(nick, jid) {
+  const domain = domainOf(jid)
+  return nick + ' (' + (domain.length > 150 ? '…' + domain.slice(-149) : domain) + ')'
+}
+
+/** Whether `nick` is another occupant's, or looks like a member's username or shown name. */
+function nickTaken(chatRoomId, occupantJid, nick) {
+  const form = nameForm(nick)
+  if (rows(OCCUPANT, { chatRoomId }).some((row) => row.occupantJid !== occupantJid && nameForm(row.nick) === form)) return true
+  const memberIds = rows(MEMBER, { chatRoomId }).filter((row) => row.userId && !row.leftDate).map((row) => row.userId)
+  for (let i = 0; i < memberIds.length; i += 500) {
+    if (Array.from(find('moqui.security.UserAccount').condition('userId', 'in', memberIds.slice(i, i + 500)).selectField('userId,username,userFullName').list())
+      .some((account) => nameForm(account.username) === form || nameForm(account.userFullName) === form)) return true
+  }
+  return false
+}
+
 /** The room's mapping on the federation bridge by its own JID, made the first time someone of another server joins. */
 function ensureRoomMapping(chatRoomId, roomJid) {
   const externalRoomId = bare(roomJid)
@@ -564,9 +622,9 @@ function ensureRoomMapping(chatRoomId, roomJid) {
 
 /**
  * A presence of a user of another server to a room (XEP-0045), in a transaction: available joins it (or changes the
- * nickname) when the room is open to other servers, nobody took them out and the nickname is free, unavailable leaves
- * it (they stay an outside member, whom a moderator may take out). outcome: joined (occupants, subject), left, or refused
- * (notFederated, removed, badNick, nickTaken).
+ * nickname) when the room is open to other servers and has room, nobody took them out and the nickname is free and not
+ * like a member's name, unavailable leaves it (they stay an outside member, whom a moderator may take out). outcome:
+ * joined (occupants, subject), left, or refused (notFederated, removed, badNick, nickTaken, roomFull).
  */
 function roomPresence(p) {
   const occupantJid = String(p.from || '').trim().toLowerCase()
@@ -577,27 +635,30 @@ function roomPresence(p) {
   if (!blank(p.type)) return { outcome: 'refused', reasonCode: 'notTaken' }
   const room = federatedRoom(p.chatRoomId)
   if (!room) return { outcome: 'refused', reasonCode: 'notFederated' }
+  const nick = String(p.nick || '').trim()
+  if (!nick || Array.from(nick).length > MAX_NICK || NOT_IN_A_NAME.test(nick) || !nameForm(nick)) return { outcome: 'refused', reasonCode: 'badNick' }
+  const jid = bare(occupantJid)
+  const known = memberOfJid(p.chatRoomId, jid)
+  if ((!known || known.leftDate) && roomFull(p.chatRoomId, domainOf(jid))) return { outcome: 'refused', reasonCode: 'roomFull' }
   // the person's actor before the room's lock, as ingest#Event takes the two
   federationBridge()
-  const { chatActorId } = people('externalActor', { chatBridgeId: FEDERATION, externalUserId: bare(occupantJid), displayName: String(p.nick || '').trim().slice(0, MAX_NICK) || null })
+  const { chatActorId } = people('externalActor', { chatBridgeId: FEDERATION, externalUserId: jid, newName: outsideName(nick, jid) })
   // the room's row lock: two joins with one nickname at once take it once
   find(ROOM).condition('chatRoomId', p.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
-  const nick = String(p.nick || '').trim()
-  if (!nick || Array.from(nick).length > MAX_NICK || /[\u0000-\u001f]/.test(nick)) return { outcome: 'refused', reasonCode: 'badNick' }
-  const taken = rows(OCCUPANT, { chatRoomId: p.chatRoomId }).some((row) => row.occupantJid !== occupantJid && String(row.nick).toLowerCase() === nick.toLowerCase())
-  // a local member's nickname is their username (the XMPP sessions')
-  const memberIds = rows(MEMBER, { chatRoomId: p.chatRoomId }).filter((row) => row.userId && !row.leftDate).map((row) => row.userId)
-  const localNick = memberIds.length > 0 && find('moqui.security.UserAccount').condition('userId', 'in', memberIds).condition('username', nick).count() > 0
-  if (taken || localNick) return { outcome: 'refused', reasonCode: 'nickTaken' }
+  if (nickTaken(p.chatRoomId, occupantJid, nick)) return { outcome: 'refused', reasonCode: 'nickTaken' }
   ensureRoomMapping(p.chatRoomId, p.roomJid)
   // an outside member from now on, before a first message: the members see them, and the room counts as one with people from outside
   if (people('ensureMember', { chatRoomId: p.chatRoomId, chatActorId, chatBridgeId: FEDERATION, comeBack: true }).removed)
     return { outcome: 'refused', reasonCode: 'removed' }
+  people('externalActor', { chatBridgeId: FEDERATION, externalUserId: jid, displayName: outsideName(nick, jid) })
   const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
   if (existing) {
     existing.setFields({ nick }, true, null, null)
     existing.update()
   } else {
+    const apps = rows(OCCUPANT, { chatRoomId: p.chatRoomId }).filter((row) => bare(row.occupantJid) === jid)
+      .sort((a, b) => Number(a.joinedDate) - Number(b.joinedDate))
+    for (const row of apps.slice(0, Math.max(apps.length - MAX_APPS + 1, 0))) row.delete()
     const row = ec.entity.makeValue(OCCUPANT)
     row.setFields({ chatRoomId: p.chatRoomId, occupantJid, nick, joinedDate: ec.user.nowTimestamp }, true, null, null)
     row.create()
@@ -617,7 +678,7 @@ function roomMessage(p) {
   if (blank(text) && !media.length) return { outcome: 'refused', reasonCode: 'notTaken' }
   const item = { itemId: 'm', type: 'message', externalRoomId: bare(p.roomJid),
     externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
-    externalUserId: bare(occupantJid), displayName: occupant.nick, text: text.slice(0, MAX_TEXT), originDate: Date.now(),
+    externalUserId: bare(occupantJid), displayName: outsideName(occupant.nick, occupantJid), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
     media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
   const transactionId = ('xmpp:' + occupantJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
   const outcome = ingestMarked(transactionId, item)
