@@ -12,8 +12,8 @@ const day = 86400000
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
-    // setFields leaves who made it to the create
-    if (fields.createdByUserId) row.set("createdByUserId", fields.createdByUserId)
+    // setFields leaves who made it and when to the create
+    for (const name of ["createdByUserId", "createdDate"]) if (fields[name]) row.set(name, fields[name])
     row.create()
 }
 const share = id => ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", id).disableAuthz().one()

@@ -2695,7 +2695,7 @@ fn the_sender_is_an_address_and_a_name() {
             "jane.doe+list@example.com",
             "Doe, Jane",
         ),
-        ("dave@[IPv6:2001:db8::1]", "dave@[IPv6:2001:db8::1]", ""),
+        ("Dave <dave@[IPv6:2001:db8::1]>", "dave@[IPv6:2001:db8::1]", "Dave"),
     ] {
         let raw = format!("From: {from}\r\nTo: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n");
         let parsed = super::store::parse_message(raw.as_bytes()).unwrap();
