@@ -55,6 +55,15 @@ service sees its own parameters and nothing of its caller (`IsolatedContext`, as
 - **Undeclared in-parameters are dropped.** The call keeps only the declared in-parameters (and, for an entity-auto
   service, a declared field's `<field>_changeReason`). A service with `validate="false"` keeps every name it was
   given, and still converts the declared ones.
+- **A parameter for a record takes a record.** One declared `type="EntityValue"` (or `EntityList`, or a list of them)
+  saves a service the find its caller has made. In a call that comes from no service (a transition, REST, an agent's
+  tool) it takes only an entity value that was found; a map or a list of maps there is dropped with a warning in the
+  log, and the service finds the record itself.
+- **An entity-auto call writes related records too.** A map, or a list of maps, under the name of a relationship
+  the entity declares is stored with it, when that is `mutable` (a type many one is unless it says not, a type one only
+  when it says so). An entity that only its own services write (a user's groups and login keys, for one) is refused
+  there: call its service instead. A screen's call with the whole context (`in-map="context"`, or a transition's
+  `service-call` with no `in-map`) leaves the maps out; a screen that stores related records names them in its `in-map`.
 - **An unset name is null.** Reading a name nothing set gives `null`, not a `ReferenceError`. `typeof unset` is
   `"object"`. Test presence with `== null`.
 - **A bare assignment sets the context.** `total = 5` writes the top frame of the stack. A `const`, `let`, `var` or

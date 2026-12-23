@@ -484,18 +484,22 @@ module.exports = {
             loaded.then(() => this.calcOpenWith({ workbookLocation: location }));
         },
         // ---- the grid ----
+        // Tabulator takes a string from a formatter as HTML: a value, a title and a list's label go to it as a text node
+        // (for the list, an element)
         tabulatorColumn(column) {
             const vm = this;
             const def = { title: column.title || column.name, field: column.name, headerSort: !column.encrypted, headerFilter: column.encrypted || column.type === 'binary' ? false : 'input',
                 headerMenu: () => vm.headerMenu(column), resizable: true };
             if (def.headerFilter) def.headerFilterParams = { elementAttributes: { 'aria-label': (moqui.l10n?.localize('Filter by {field}') || 'Filter by {field}').replace('{field}', () => def.title) } };
             if (column.type === 'number') { def.hozAlign = 'right'; def.cssClass = 'm-grid-numeric'; }
-            def.formatter = (cell) => vm.formatCell(cell, column);
+            def.titleFormatter = () => document.createTextNode(String(def.title));
+            def.formatter = (cell) => document.createTextNode(vm.formatCell(cell, column));
             if (this.saveEntity && column.editable && !column.encrypted && column.editor) {
                 // a date-time comes as epoch milliseconds: its own editor over datetime-local, which commits nothing unchanged
                 def.editor = column.editor === 'datetime' ? vm.dateTimeEditor : column.editor;
                 if (column.editor === 'list') {
                     def.editorParams = { autocomplete: true, filterRemote: true, allowEmpty: !column.notNull, listOnEmpty: true,
+                        itemFormatter: (label) => { const item = document.createElement('span'); item.textContent = label == null ? '' : String(label); return item; },
                         valuesLookup: (cell, term) => moqui.request(vm.url('gridLookup'), { params: { entityName: vm.saveEntity, field: column.field || column.name,
                             term: term || '' } }).then((result) => ((result.json && result.json.options) || []).map((option) => ({ label: option.label, value: option.value })),
                             () => []) };

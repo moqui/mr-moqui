@@ -94,7 +94,8 @@ along with this software (see the LICENSE.md file). If not, see
         WikiServices clone#WikiSpace; Big-Reviews1 2.2). Sealed (MoquiDefaultConf authz sealed-permissions), so only a holder grants
         it; ADMIN's here. -->
     <!-- The administrator of the hosted repositories (Big-Reviews1 2.2): a drive's and a wiki space's mirror made and its URL
-        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), and, in an application's
+        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), a repository's place on the
+        disk set (Git.eecas.xml), and, in an application's
         screens that ask it before they call the GitServices (IronStone Projects' Code settings, Commons' Files and
         Knowledge), a mirror made, changed and fetched and a repository collected, checked, exported and imported. Sealed
         (MoquiDefaultConf authz sealed-permissions); ADMIN's here, an application grants it to its own group. -->

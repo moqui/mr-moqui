@@ -469,8 +469,9 @@ fn assemble_node(
     let mut column_info: Vec<(String, Vec<String>)> = Vec::new();
 
     if let Some(mut extends) = base.attribute("extends").filter(|text| !text.is_empty()) {
-        if dynamic {
+        if dynamic && extends.contains("${") {
             extends = script::expand(&extends)?;
+            refuse_foreign_location(factory, def, &extends)?;
         }
         let as_of_form = as_of_form.or_else(|| AsOf::declared_on(&base).then_some(&base));
         let found = extends_node(facade, factory, def, &extends, depth, dynamic, as_of_form)?;
@@ -631,6 +632,30 @@ fn conditional_header_title(field: &MNode) {
     }
 }
 
+/// Refuse an `extends` made from the context whose location is not a component's file, the screen itself or a `DbForm`:
+/// a form's attributes run as server script, and a request or a record that names a location (a file kept as content)
+/// gives no script.
+fn refuse_foreign_location(factory: &ExecutionContextFactory, def: &ScreenDef, extends: &str) -> Result<(), Error> {
+    let Some((location, _)) = extends.split_once('#') else {
+        return Ok(());
+    };
+    if location == def.location
+        || is_db_form(location)
+        || super::sri::component_file(factory, &def.location, location)
+    {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "A form in {} extends {extends}, which is not a form of a component's screen or a DbForm",
+        def.location
+    )))
+}
+
+/// Whether the location part of an `extends` names a form made of `DbForm` records.
+fn is_db_form(location: &str) -> bool {
+    location == "moqui.screen.form.DbForm" || location == "DbForm"
+}
+
 fn extends_node(
     facade: &ScreenFacade,
     factory: &ExecutionContextFactory,
@@ -647,7 +672,7 @@ fn extends_node(
     if location == def.location {
         return assemble_node(facade, factory, def, form_name, depth + 1, dynamic, as_of_form);
     }
-    if location == "moqui.screen.form.DbForm" || location == "DbForm" {
+    if is_db_form(location) {
         return db_form_node(form_name, AsOf::of_form(as_of_form)?);
     }
     let other = facade.screen_def(factory, location)?;

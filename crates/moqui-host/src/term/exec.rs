@@ -42,15 +42,21 @@ pub(crate) const EXEC_ENV: &str = "MOQUI_TERM_EXEC";
 const HELPER_PROPERTY: &str = "terminal_exec_helper";
 
 /// The program `term-exec` becomes: `{"argv": [...], "arg0": "-bash"}`, `arg0` the name it sees as its own (a login
-/// shell's starts with `-`).
-struct ExecSpec {
-    argv: Vec<String>,
-    arg0: Option<String>,
+/// shell's starts with `-`). For a program as another account ([`super::runas`]) also `env`, all of its environment as
+/// `[name, value]` pairs, and `directories`, the first of which the account may enter is where it starts: the helper
+/// starts as root, so both are given as data and taken only once it is the account.
+#[derive(Default)]
+pub(crate) struct ExecSpec {
+    pub argv: Vec<String>,
+    pub arg0: Option<String>,
+    pub env: Option<Vec<(String, String)>>,
+    pub directories: Vec<String>,
 }
 
 impl ExecSpec {
-    fn to_json(&self) -> String {
-        serde_json::json!({"argv": self.argv, "arg0": self.arg0}).to_string()
+    pub fn to_json(&self) -> String {
+        serde_json::json!({"argv": self.argv, "arg0": self.arg0, "env": self.env, "directories": self.directories})
+            .to_string()
     }
 
     fn from_json(text: &str) -> Result<Self, String> {
@@ -66,7 +72,25 @@ impl ExecSpec {
             .get("arg0")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string);
-        Ok(Self { argv, arg0 })
+        let env = value.get("env").and_then(serde_json::Value::as_array).map(|pairs| {
+            pairs
+                .iter()
+                .filter_map(|pair| Some((pair.get(0)?.as_str()?.to_string(), pair.get(1)?.as_str()?.to_string())))
+                .collect()
+        });
+        let directories = value
+            .get("directories")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|directory| directory.as_str().map(str::to_string))
+            .collect();
+        Ok(Self {
+            argv,
+            arg0,
+            env,
+            directories,
+        })
     }
 }
 
@@ -118,7 +142,18 @@ pub fn term_exec() -> i32 {
     if let Err(err) = rustix::process::ioctl_tiocsctty(stdin.as_fd()) {
         return fail(format!("term-exec: the terminal did not become this session's: {err}"));
     }
+    if !spec.directories.is_empty()
+        && !spec
+            .directories
+            .iter()
+            .any(|directory| std::env::set_current_dir(directory).is_ok())
+    {
+        return fail(format!("term-exec: may not enter {}", spec.directories.join(" or ")));
+    }
     let mut command = std::process::Command::new(program);
+    if let Some(env) = &spec.env {
+        command.env_clear().envs(env.iter().map(|(name, value)| (name, value)));
+    }
     command
         .args(args)
         .env_remove(EXEC_ENV)
@@ -205,6 +240,7 @@ pub(crate) fn start(
     let spec = ExecSpec {
         argv: argv.to_vec(),
         arg0: arg0.map(str::to_string),
+        ..ExecSpec::default()
     }
     .to_json();
     let child = {
