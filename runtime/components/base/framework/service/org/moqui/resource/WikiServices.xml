@@ -1310,6 +1310,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (!KINDS.includes(repositoryKind)) { ec.message.addError(`Unknown space storage ${repositoryKind} (db, local or remote)`); return }
             const isAdmin = ec.artifactExecution.authzDisabled() || ec.user.hasPermission('GIT_REPOSITORY_ADMIN')
             if (repositoryKind === 'remote' && !isAdmin) { ec.message.addError(ec.l10n.localize('Only an administrator adds a mirror')); return }
+            // where a repository is on the server's disk, as for a drive (FileServices.create#Drive)
+            if (localPath && !isAdmin) { ec.message.addError(ec.l10n.localize('Only an administrator sets where a repository is on the disk')); return }
             if (repositoryKind === 'remote' && !remoteUrl) { ec.message.addError(ec.l10n.localize('A mirror needs the URL to fetch')); return }
             // a credential in the URL would be kept in clear and shown with the repository: it goes in username and
             // accessToken (SEC-GIT-16); an ssh user (git@host) is not one
@@ -1330,6 +1332,8 @@ along with this software (see the LICENSE.md file). If not, see
                 rootPageDirectory = `git://${repositoryId}`
                 return
             }
+            // a new repository has the space's own id and place; another name for one is an administrator's to choose
+            if (given && !isAdmin) { ec.message.addError(ec.l10n.localize('You may not change that repository')); return }
             const repo = ec.entity.makeValue('moqui.resource.GitRepository')
             const remote = repositoryKind === 'remote'
             repo.setFields({repositoryId: repositoryId, description: description || `Wiki space ${wikiSpaceId}`,
@@ -3936,7 +3940,33 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- A blog post is its page's: whoever may change the page writes the post, its categories and its image. -->
+    <service verb="check" noun="WikiBlogAccess" allow-remote="false">
+        <description>That the current user may write a blog post (wikiBlogId): they may change the page it has, and the page it
+            gets (wikiPageId), by get#WikiPageAccess. An error otherwise; a post or page the user may not view, and a post with
+            no page, is not found.</description>
+        <in-parameters>
+            <parameter name="wikiBlogId"/>
+            <parameter name="wikiPageId"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const writable = (pageId, notFound) => {
+                const access = pageId ? ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageAccess')
+                        .parameters({wikiPageId: pageId}).call() : null
+                if (access?.canUpdate) return true
+                ec.message.addError(access?.canView ? ec.l10n.localize('You may not change this page') : notFound)
+                return false
+            }
+            if (wikiBlogId) {
+                const blog = ec.entity.find('moqui.resource.wiki.WikiBlog').condition('wikiBlogId', wikiBlogId).disableAuthz().one()
+                if (!writable(blog?.wikiPageId, `Blog post ${wikiBlogId} not found`) || blog.wikiPageId === wikiPageId) return
+            }
+            if (wikiPageId) writable(wikiPageId, `Wiki page ${wikiPageId} not found`)
+        ]]></script></actions>
+    </service>
     <service verb="create" noun="WikiBlog">
+        <description>A blog post of a page the user may change (check#WikiBlogAccess): wikiPageId, or a new page of the space
+            with blogText (update#WikiPage), named by the title.</description>
         <in-parameters>
             <auto-parameters entity-name="moqui.resource.wiki.WikiBlog" include="nonpk">
                 <exclude field-name="smallImageLocation"/></auto-parameters>
@@ -3960,6 +3990,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="A page name is too long"/></if>
             <if condition="!blogText &amp;&amp; !wikiPageId">
                 <return error="true" message="Blog text or Wiki Page required to create a blog article"/></if>
+            <service-call name="org.moqui.resource.WikiServices.check#WikiBlogAccess" in-map="{wikiPageId:wikiPageId}"/>
             <if condition="blogText">
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="context"
                         in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:title, parentPath:wikiSpaceId, wikiType:'html', pageText:blogText}"/>
@@ -3979,6 +4010,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="update" noun="WikiBlog">
+        <description>Changes a blog post, for a user who may change its page, and the page it gets with another wikiPageId
+            (check#WikiBlogAccess). With blogText the page's text too (update#WikiPage).</description>
         <in-parameters>
             <auto-parameters entity-name="moqui.resource.wiki.WikiBlog" include="nonpk">
                 <exclude field-name="smallImageLocation"/></auto-parameters>
@@ -3995,6 +4028,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="Invalid title (letters, digits, [.,'-_:()!? ] only)"/></if>
             <if condition="title &amp;&amp; encodeURIComponent(title).replace(/%[0-9A-F]{2}/g, '_').length &gt; 240">
                 <return error="true" message="A page name is too long"/></if>
+            <service-call name="org.moqui.resource.WikiServices.check#WikiBlogAccess" in-map="{wikiBlogId:wikiBlogId, wikiPageId:wikiPageId}"/>
             <if condition="blogText">
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="context"
                         in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:title, parentPath:wikiSpaceId, wikiType:'html', pageText:blogText}"/>

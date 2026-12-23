@@ -936,6 +936,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `mail-delivery@mx-override`, `mail-delivery@dns-offline` | empty | Testing and staging only: `domain=host:port` pairs (`*` for any) used in place of the MX, and `true` for no DNS query |
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
+| `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
 | `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
@@ -971,7 +972,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
    could replace it would have root through the sudoers line, and `term-exec` refuses to run otherwise. The usual
    `/opt/moqui` is the `moqui` user's, so `--print-setup` then prints the lines that install a copy at
    `/usr/local/libexec/moqui/moqui` and name it in `run-as-exec`. Install the copy again at each upgrade, with the
-   server's binary.
+   server's binary: with a copy of another version host sessions end as they start (`term-exec: --run-as needs …`).
 3. Install the sudoers line with `visudo -f /etc/sudoers.d/moqui-term`: the server's user may run only
    `<moqui> term-exec *` as root, with no password and `!use_pty`.
 4. Write `/etc/moqui/run-as.conf`, owned by root and writable by no one else: the `group` whose members may be used,
@@ -979,7 +980,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
 5. Set `<terminal run-as="person"/>` (with `run-as-exec` when step 2 made a copy), and on System › Terminal Sessions
    map each user to their OS account.
 
-The server then starts `sudo -n -- <moqui> term-exec --run-as <account>`; `term-exec` checks the account against the
+The server then starts `sudo -n -- <moqui> term-exec --run-as <account> --spec-file <path>`; `term-exec` checks the account against the
 file as root, gives it the pty, drops to it for the program and ends it when the session ends. A user with no account
 is refused host sessions.
 
@@ -2166,12 +2167,16 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    `db/`, `.env`, `cert/` and `log/` are not in the archive, so they stay. `MoquiConf.xml` is replaced, which is why
    per-host settings belong in `.env`.
-4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
+4. Where host sessions run as people's own accounts (`terminal@run-as="person"`) by a root-owned copy of the binary
+   (`terminal@run-as-exec`), install that copy again from the new one
+   ([Host sessions as people's own accounts](#host-sessions-as-peoples-own-accounts)).
+5. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
    which needs the database user's right to alter tables; without it, add each new column by hand before the upgrade:
    since the Runtime-Config release, `cluster_member.listener_summary`, `VARCHAR(255)`, `ClusterMember.listenerSummary`,
    without which a member logs once that its listener summary is not written and goes on; since December 2026,
    `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
-   without which no repository row is written). New seed data is not
+   without which no repository row is written, and `entity_filter.some_records_only`, `CHAR(1)`, `EntityFilter.someRecordsOnly`,
+   without which every find of a user with entity filters fails). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 

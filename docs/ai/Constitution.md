@@ -52,8 +52,10 @@ One whole document, never merged:
 
 1. **An internal organization's own document**: Mantle's, one `PartyContent` of type `PcntConstitution` per
    organization, the JSON in the resource its `contentLocation` names (`dbresource://mantle/content/party/<id>/constitution/Constitution.json`
-   by default). It applies to the organization's members while it is their active organization (the
-   `ACTIVE_ORGANIZATION` preference, under the same rule as `get#PartyOrganizationInfo`).
+   by default), which must be in that folder of the organization: a row with its file anywhere else is logged and not
+   used, and the services of a party's other files do not write the type. It applies to the organization's members
+   while it is their active organization (the `ACTIVE_ORGANIZATION` preference, under the same rule as
+   `get#PartyOrganizationInfo`).
 2. **The instance's own document**: `runtime/conf/Constitution.json`.
 3. **The shipped default.**
 

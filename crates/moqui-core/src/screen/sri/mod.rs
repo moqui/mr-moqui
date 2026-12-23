@@ -58,6 +58,7 @@ pub use layout::form_list_column_char_widths;
 pub use menu_items::menu_items;
 pub(super) use menu_items::{screen_check, screen_permitted};
 pub use options::{field_transition_value, get_field_options};
+pub(crate) use sections::component_file;
 pub use sections::{
     append_to_after_screen_writer, append_to_script_writer, check_widget_condition, render_active_screen,
     render_include_screen, render_section, render_section_include, render_section_value, render_subscreen, render_text,

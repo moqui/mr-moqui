@@ -558,6 +558,8 @@ pub(super) const MOQ_TASKS: &[&str] = &[
     "android",
     "release-audit",
     "release-test",
+    "sbom",
+    "advisories",
     "compat-check",
     "completion",
     "help",

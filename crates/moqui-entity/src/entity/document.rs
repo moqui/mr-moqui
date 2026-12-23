@@ -255,10 +255,52 @@ pub fn documents_json(
     thru: Option<Timestamp>,
     pretty: bool,
 ) -> Result<(String, usize), Error> {
+    json_of(facade, data_document_ids, condition, from, thru, pretty, false)
+}
+
+/// [`documents_json`] for the user in place: of the rows of each document's view, those a find of theirs reads, under the
+/// entity filters of the artifact running it.
+///
+/// # Errors
+///
+/// As [`documents_json`]; also when the user may not view a document's view.
+pub fn user_documents_json(
+    facade: &EntityFacade,
+    data_document_ids: &[String],
+    condition: Option<Condition>,
+    from: Option<Timestamp>,
+    thru: Option<Timestamp>,
+    pretty: bool,
+) -> Result<(String, usize), Error> {
+    json_of(facade, data_document_ids, condition, from, thru, pretty, true)
+}
+
+/// `condition` with the entity filters of a find of the document's view, whose members have the entity aliases of the
+/// document's query.
+fn user_condition(facade: &EntityFacade, id: &str, condition: Option<Condition>) -> Result<Option<Condition>, Error> {
+    let view = format!("DataDocument.{id}");
+    let _artifact = super::value::EntityArtifact::push(facade, &view, "view", "list")?;
+    Ok((crate::hooks::get().entity_filters)(&view, condition))
+}
+
+fn json_of(
+    facade: &EntityFacade,
+    data_document_ids: &[String],
+    condition: Option<Condition>,
+    from: Option<Timestamp>,
+    thru: Option<Timestamp>,
+    pretty: bool,
+    for_user: bool,
+) -> Result<(String, usize), Error> {
     let mut out = String::new();
     let mut written = 0_usize;
     for id in data_document_ids {
-        for document in data_documents(facade, id, condition.clone(), from, thru)? {
+        let condition = if for_user {
+            user_condition(facade, id, condition.clone())?
+        } else {
+            condition.clone()
+        };
+        for document in data_documents(facade, id, condition, from, thru)? {
             if written > 0 {
                 out.push_str(",\n");
             }

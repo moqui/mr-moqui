@@ -92,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="repositoryKind"><default-field title="Kind"><display/></default-field></field>
                     <field name="branch"><default-field tooltip="main when empty"><text-line size="20"/></default-field></field>
                     <field name="localPath"><default-field title="Local Path"
-                            tooltip="The bare repository of a local or remote kind; relative to the runtime directory unless absolute, runtime/git/ID when empty">
+                            tooltip="The bare repository of a local or remote kind: a name under runtime/git, or a path under a root the conf lists; runtime/git/ID when empty">
                         <text-line size="50"/></default-field></field>
                     <field name="remoteUrl"><default-field title="Remote URL"><text-line size="60"/></default-field></field>
                     <field name="username"><default-field><text-line size="30"/></default-field></field>

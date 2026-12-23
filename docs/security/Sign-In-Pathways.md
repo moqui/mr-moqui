@@ -134,16 +134,17 @@ set before still signs in, and is checked when it is next changed.
   cannot sign in.
 - One code is sent each half minute to an address or phone, and `user-facade/login@sent-codes-per-hour` (10) an hour for an
   account, wherever it signs in: the sign-in page, a program, SSH, a PASS site. The code by email that confirms who is
-  signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`). Somebody who
-  knows the password can use up the hour's codes, again each hour, and so keep the owner from a sent code; an
-  authenticator or a printed code still signs in.
+  signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`). The limit is the
+  account's, whoever asks, so it can also hold its owner up: an account that must always get in should have an
+  authenticator or printed codes, which do not count toward it
+  ([limits that can disrupt a sign-in](Attack-Surface-Web.md#limits-that-can-disrupt-a-sign-in)).
 - A PASS site sends codes too, from its own pages and for a site on another server (`send#SessionCode`): only after the
   right password, to an address shown in part, and with the same answer whether or not a sign-in waits. A signed-in
   visitor has one sent the same way for a form that asks for the password and a code (a new password, Git access): it is
   good in that sign-in at the site alone (the session, or the delegation of a site on another server), and only beside the
-  password. That button does not ask for the password itself. So whoever has a visitor's open session sees the account's
-  addresses and phones in part, and can use up the hour's codes; they reach no code, and change nothing without the
-  password.
+  password. That button does not ask for the password itself: an open session shows the account's addresses and phones in
+  part, and what it asks for counts toward the account's codes of the hour. It shows no code, and nothing changes without
+  the password.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
   only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator

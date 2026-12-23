@@ -90,6 +90,9 @@ The kinds of repository behave as they do for `git://` locations:
 
 A repository is created on the Git Repositories tools screen (System, Resources), by
 `mantle.work.GitServices.create#ProjectRepository` from a project's Repositories tab, or as a `GitRepository` row.
+A project's members get rights in the repositories linked to it, so an existing repository is linked to a project
+(`add#ProjectRepository`) by a person who manages the project and may also change the repository's settings (its delete
+right), or who administers repositories (`GIT_REPOSITORY_ADMIN`).
 An empty repository can be cloned; the first push to one whose row names no branch makes `main` (or `master`, or the
 first branch pushed) its default branch.
 
