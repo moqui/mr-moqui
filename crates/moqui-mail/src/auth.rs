@@ -905,17 +905,39 @@ pub struct Verdict {
     pub domain: String,
     /// The checks did not finish (a timeout, a failure): the message is not judged now, and the listener answers 451.
     pub temp_error: bool,
-    /// Why the message is refused before any policy is asked: its author is not one domain ([`author_refusal`]). Its
-    /// `dmarc` is then [`DmarcAction::Reject`] too, and the listener answers 550 with this text.
+    /// Why the message is refused before any policy is asked: its header block is not one of fields
+    /// ([`header_refusal`]) or its author is not one domain ([`author_refusal`]). Its `dmarc` is then
+    /// [`DmarcAction::Reject`] too, and the listener answers 550 with this text.
     pub refused: Option<String>,
+}
+
+/// Why a message with a header block that is not one of fields is refused, or none: a line that is neither a field (a
+/// name, a colon) nor the continuation of one, or a control character in a name (RFC 5322 section 2.2). The checks here
+/// and the mailbox ([`super::store::parse_message`]) read such a block each in its own way, so what one judged would not
+/// be what the other keeps.
+fn header_refusal(raw: &[u8]) -> Option<String> {
+    let (head, _) = super::delivery::split_head(raw);
+    let fields = super::delivery::header_fields(head);
+    let is_field = |field: &&[u8]| {
+        let line = field.split(|byte| *byte == b'\n').next().unwrap_or_default();
+        let name = line.iter().position(|byte| *byte == b':').map(|colon| &line[..colon]);
+        name.is_some_and(|name| {
+            !name.is_empty()
+                && !matches!(name[0], b' ' | b'\t')
+                && !name.iter().any(|byte| byte.is_ascii_control() && *byte != b'\t')
+        })
+    };
+    (fields.is_empty() || !fields.iter().all(is_field))
+        .then(|| "The message's header block has a line that is not a header field".to_string())
 }
 
 /// Why a message whose author is not one domain is refused, or none: more than one `From` field, no `From` address,
 /// or `From` addresses of more than one domain. DMARC judges one author domain and `mail-auth` passes over such a
 /// message (an empty result, no policy), while the stored sender is the first address, so `From: ceo@bank.example,
 /// x@evil.example` would come in as the bank's whatever its policy (RFC 7489 section 6.6.1; plans/archive/Security-Review-Medium.md
-/// SEC-MAIL-81).
-fn author_refusal(raw: &[u8], addresses: &[String]) -> Option<String> {
+/// SEC-MAIL-81). The first address must also be the one the mailbox will show (`stored`), so the author judged is the
+/// author kept.
+fn author_refusal(raw: &[u8], addresses: &[String], stored: &str) -> Option<String> {
     let (head, _) = super::delivery::split_head(raw);
     let fields = super::delivery::header_fields(head)
         .into_iter()
@@ -933,6 +955,9 @@ fn author_refusal(raw: &[u8], addresses: &[String]) -> Option<String> {
         .collect();
     match domains.len() {
         0 => Some("The message names no From address: one author is required".to_string()),
+        1 if addresses.first().map(String::as_str) != Some(stored.to_lowercase().as_str()) => {
+            Some("The message's From field cannot be read as one author".to_string())
+        }
         1 => None,
         _ => {
             Some("The message's From addresses are of more than one domain: one author domain is required".to_string())
@@ -1100,14 +1125,21 @@ async fn verify_with(raw: &[u8], session: &Session, authserv_id: &str, records: 
             };
         }
     };
-    let Some(mut message) = AuthenticatedMessage::parse(raw) else {
-        return Verdict {
-            field: format!("Authentication-Results: {authserv_id}; none (not a message)\r\n"),
-            summary: "not a message".to_string(),
-            ..Verdict::default()
-        };
+    // a message these checks cannot read is refused, not let in unjudged
+    let malformed = |why: String| Verdict {
+        field: format!("Authentication-Results: {authserv_id}; dmarc=permerror (not a well formed message)\r\n"),
+        dmarc: DmarcAction::Reject,
+        summary: "dmarc=permerror (not a well formed message)".to_string(),
+        refused: Some(why),
+        ..Verdict::default()
     };
-    if let Some(why) = author_refusal(raw, message.from_addresses()) {
+    if let Some(why) = header_refusal(raw) {
+        return malformed(why);
+    }
+    let Some(mut message) = AuthenticatedMessage::parse(raw) else {
+        return malformed("The message has no header fields that can be read".to_string());
+    };
+    if let Some(why) = author_refusal(raw, message.from_addresses(), &super::store::from_address(raw)) {
         return Verdict {
             field: format!("Authentication-Results: {authserv_id}; dmarc=permerror (no single author domain)\r\n"),
             dmarc: DmarcAction::Reject,

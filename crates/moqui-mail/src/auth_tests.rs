@@ -140,6 +140,26 @@ fn a_message_whose_author_is_not_one_domain_is_refused() {
     assert_eq!(check(MESSAGE.as_bytes(), "192.0.2.1", "reject").refused, None);
 }
 
+/// The forms of a header block mail comes in are judged as any message: folded and empty fields, a blank before a colon,
+/// an encoded name, a group beside the author, bare line feeds, no body. The author judged is the one the mailbox keeps.
+#[test]
+fn an_ordinary_header_block_is_judged() {
+    for raw in [
+        "From: Ann <ann@example.com>\r\nTo: bob@example.org,\r\n\tcy@example.org\r\nSubject:\r\n\r\nHello.\r\n",
+        "Subject : Hello\r\nFrom: =?utf-8?Q?Ann_=C3=89?=\r\n <Ann@Example.com>\r\nX-Note: a: b\r\n\r\nHello.\r\n",
+        "From: ann@example.com\r\nTo: undisclosed-recipients:;\r\n\r\n",
+        "From: ann@example.com\r\nSubject: Hello\r\n",
+        "From: \"Example, Ann\" <ann@example.com>\nSubject: Hello\n\nNot a field\n",
+    ] {
+        let verdict = check(raw.as_bytes(), "192.0.2.1", "reject");
+        assert_eq!(
+            (verdict.refused, verdict.dmarc, verdict.domain.as_str()),
+            (None, DmarcAction::Accept, "example.com"),
+            "{raw:?}"
+        );
+    }
+}
+
 #[test]
 fn the_record_and_the_signing_domain() {
     let record = test_key().record();

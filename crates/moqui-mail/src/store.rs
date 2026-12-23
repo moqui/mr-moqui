@@ -18,7 +18,7 @@
 //! by In-Reply-To and References into `rootEmailMessageId` and `parentEmailMessageId`. A reply that arrived before
 //! the message it answers is taken into that message's thread when it comes.
 
-use mail_parser::{MessageParser, PartRole, TextList};
+use mail_parser::{Message, MessageParser, PartRole, TextList};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
@@ -138,16 +138,7 @@ pub(super) fn parse_message(raw: &[u8]) -> Result<Parsed, String> {
         })
         .unwrap_or_default()
     };
-    let (from_address, from_name) = message
-        .from()
-        .and_then(|list| list.first())
-        .map(|addr| {
-            (
-                addr.address().unwrap_or_default().to_string(),
-                addr.name().unwrap_or_default().to_string(),
-            )
-        })
-        .unwrap_or_default();
+    let (from_address, from_name) = first_from(&message);
     let mut htmls = Vec::new();
     for index in 0..message.html_body().len() {
         if let Some(html) = message.body_html(index) {
@@ -201,6 +192,28 @@ pub(super) fn parse_message(raw: &[u8]) -> Result<Parsed, String> {
         files,
         has_attachment,
     })
+}
+
+/// The address and name of the first mailbox of the `From` field, each empty when absent.
+fn first_from(message: &Message<'_>) -> (String, String) {
+    message
+        .from()
+        .and_then(|list| list.first())
+        .map(|addr| {
+            (
+                addr.address().unwrap_or_default().to_string(),
+                addr.name().unwrap_or_default().to_string(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// The `From` address [`parse_message`] keeps of `raw`, read from its header block alone; empty when there is none.
+pub(super) fn from_address(raw: &[u8]) -> String {
+    MessageParser::default()
+        .parse_headers(raw)
+        .map(|message| first_from(&message).0)
+        .unwrap_or_default()
 }
 
 /// An id in angle brackets, as Message-ID headers are written.

@@ -223,7 +223,8 @@ The SMTP listener runs in internet mode (`moqui_conf__smtp_server__internet=true
 `connections-per-minute`), checks SPF, DKIM, DMARC and ARC after the data, removes any `Authentication-Results`
 claiming its name, refuses a DMARC failure whose policy is reject (550) and files a quarantine one in Junk. A message
 whose author is not one domain (two `From` fields, no `From` address, or `From` addresses of two domains), which DMARC
-cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1).
+cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1). So is a message whose header block cannot be read, one
+with a line that is neither a field nor the continuation of one.
 
 - **Hourly limits.** `smtp-server` `internet-messages-per-hour` (1000) and `internet-bytes-per-hour` (1073741824, 1 GiB)
   limit the messages stored in an hour from one client address (IPv6 by its /64), over all its connections, and from
