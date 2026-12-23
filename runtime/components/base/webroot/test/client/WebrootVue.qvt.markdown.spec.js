@@ -219,7 +219,7 @@ feature("the data grid loads rows, edits, saves with a refused row, pastes a ran
             cell.getElement().querySelector("input").blur()
             const format = (field, value) => grid.getColumn(field).getDefinition().formatter({
                 getValue: () => value, getElement: () => document.createElement("div")
-            })
+            }).textContent
             return {display, unchanged: cell.getValue() === raw, undo: grid.getHistoryUndoSize(),
                 empty: format("created", null), text: format("description", "00123")}
         })
