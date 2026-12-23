@@ -20,6 +20,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O3. An app shows amounts, margins and party details only as its own read allows today; the shared read never widens what an app shows.
 - O4. The order desk reach is for sales orders of the user's own organizations. It is not a Sales read: no list, count, search result or
   link of Sales opens because of it.
+- O5. A held order that was approved or sent before the hold still counts as approved: it changes, and is cancelled, only by a proposal,
+  so a hold is no way round one. The same holds for each part of an order approved part by part.
 
 **Custom fields**
 
@@ -311,12 +313,12 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 
 | Batch | Lane | State |
 |---|---|---|
-| 1 | Framework | building |
+| 1 | Framework | in review |
 | 2 | Framework | |
-| 3 | Orders | building |
+| 3 | Orders | review 1 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | building |
+| 6 | Tasks | in review |
 | 7 | Tasks | |
 | 8 | Tasks | |
 | 9 | Tasks | |
