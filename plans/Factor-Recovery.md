@@ -1,7 +1,7 @@
 # Recovering a lost second factor
 
-Status 2026-12-23: design, for the owner's approval; not built. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open
-half of SEC-BOS-145 ([proofs](../docs/security/proofs/V6-Authentication.md), [Remaining-Work](Remaining-Work.md)).
+Status 2026-12-23: design approved as written; not built. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
+SEC-BOS-145 ([proofs](../docs/security/proofs/V6-Authentication.md), [Remaining-Work](Remaining-Work.md)).
 
 ## The problem
 
@@ -67,7 +67,9 @@ in clear, and a sealed account needs a second administrator.
 
 ## Decisions for the owner
 
-1. The customer wait: 72 hours, or shorter.
-2. The second administrator for accounts with sealed permissions. An instance with only one administrator would need
-   `moqui operator` to approve.
-3. Whether PASS customers get self-service at all, or only the site's staff may start it.
+1. The customer wai## The owner's decisions (2026-12-23)
+
+1. A customer waits 72 hours.
+2. An account with sealed permissions needs a second administrator. Where an instance has only one, `moqui operator`
+   approves.
+3. PASS customers may start a recovery themselves; it is on by default.

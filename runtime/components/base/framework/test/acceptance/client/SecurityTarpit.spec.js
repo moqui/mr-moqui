@@ -1,6 +1,6 @@
 // A01 tarpit velocity over HTTP, ported from Moqui Java (framework/test/test_z_tarpit.py). These skip while
 // tarpit-enabled is false: conf/MoquiLoadTestConf.xml, which moqui test-client framework --serve uses, turns the
-// screen, transition and service tarpits off, and runtime/conf/MoquiProductionConf.xml leaves them on.
+// screen, transition and service tarpits off. ./moq test-limits runs them on a server with the tarpits on, where a skip fails.
 
 // The fixture user can log in from here, else the feature skips. A session of its own, not logged out: a REST logout
 // ends every session of the user (UserAccount.hasLoggedOut).

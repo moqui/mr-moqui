@@ -644,9 +644,8 @@ left:
 - **For the reading units:** the MySQL driver's `transmute` of a lifetime (E5); a group name used as a permission in
   mr-boss's `PriceNotices.js` and mr-pass's `ReportEvidence.js` (D19); `eventUrl` in invitations, and how an inbox matches
   a sender (D17, D18); the four untriaged shapes of P5 (unbounded work, git, sign-in entry points, global flags).
-- **For Remaining-Work** ([its row](Remaining-Work.md#sessions-notifications-and-security)): the proofs from an address that
-  is not loopback as a standing run, tests of the limits, the entry points as a baseline, the l10n scan as a lint,
-  gitleaks in the release audit, LIKE escaping, a Gradle lock, and fuzzing the MMS, mesh and GGUF parsers.
+- **For Remaining-Work** ([its row](Remaining-Work.md#sessions-notifications-and-security)): the entry points as a baseline,
+  the l10n scan as a lint, gitleaks in the release audit, LIKE escaping, a Gradle lock, and fuzzing the MMS, mesh and GGUF parsers.
 
 ### What the reading starts from
 
