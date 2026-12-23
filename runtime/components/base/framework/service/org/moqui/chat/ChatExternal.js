@@ -9,7 +9,7 @@ const EXTERNAL_USER = 'moqui.chat.ChatExternalUser'
 const ACTOR = 'moqui.chat.ChatActor'
 const MEMBER = 'moqui.chat.ChatRoomMember'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
+const { find } = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 /** The actor (chatActorId) of `externalUserId` on the bridge, made with its external user the first time; its name and avatar kept current. */
 function externalActor(p) {

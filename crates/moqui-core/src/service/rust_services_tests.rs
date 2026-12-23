@@ -52,6 +52,8 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::chat_bridge::edge::apply_edge_webhook",
         "moqui_core::service::chat_bridge::edge::replay_refused_webhooks",
         "moqui_core::service::chat_bridge::edge::store_edge_media",
+        "moqui_core::service::chat_bridge::files::check_bridge_files",
+        "moqui_core::service::chat_bridge::files::wake_bridge_files",
         "moqui_core::service::chat_bridge::get_bridge_capabilities",
         "moqui_core::service::chat_bridge::get_local_actors",
         "moqui_core::service::chat_bridge::lookup_bridge_number",

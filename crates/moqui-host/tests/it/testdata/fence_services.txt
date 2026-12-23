@@ -47,7 +47,7 @@ org.moqui.call.CallTranscriptServices: drain#FileTranscripts drain#RecordingTran
 org.moqui.call.SipDeviceServices: claim#SipDigestNonce compute#SipDigestResponse make#SipCredential
 org.moqui.call.SmsServices: receive#JmpStanza
 org.moqui.call.VoicemailServices: convert#GreetingAudio
-org.moqui.chat.ChatBridgeServices: apply#EdgeWebhook replay#RefusedWebhooks store#BridgeMedia store#EdgeMedia
+org.moqui.chat.ChatBridgeServices: apply#EdgeWebhook replay#RefusedWebhooks store#BridgeMedia store#EdgeMedia wake#BridgeFiles
 org.moqui.chat.ChatCommandServices: handle#NodeLine queue#NodeLine run#Help run#Status
 org.moqui.chat.ChatExpiryServices: wake#ChatExpiry
 org.moqui.chat.ChatKeyServices: derive#ChatStoreKey

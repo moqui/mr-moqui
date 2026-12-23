@@ -376,7 +376,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="RoomNotice" type="rust" location="moqui_host::xmpp::s2s::send_room_notice"
-            authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+            authenticate="anonymous-all" allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (XmppFederation.js, once a change of a federated room commits): the room's stanzas (XEP-0045)
             to people on other servers: kind removed (unavailable with status 301, taken out by a moderator), closed
             (unavailable with status 322, the room takes nobody of other servers now) or invite (a mediated invitation from
