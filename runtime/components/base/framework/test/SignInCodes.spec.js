@@ -1,8 +1,8 @@
 // The second factor's codes (UserServices, crates/moqui-core/src/user/factor.rs): how long a sent one lasts and that it
 // belongs to the session that asked, how printed ones are stored, and which factors a sign-in offers.
 // The client's view is test/proofs/V6Authentication; which factor a sign-in asks for, case by case, is factor_tests.rs, and
-// here what the services make of it.
-// In-process proofs of OWASP ASVS 5.0.0 v5.0.0-6.5.2, 6.5.5, 6.6.1 and 6.6.2 (docs/security/proofs/V6-Authentication.md).
+// here what the services make of it; a code sent for a PASS sign-in is mr-pass's SecondFactorCode.
+// In-process proofs of OWASP ASVS 5.0.0 v5.0.0-6.5.2, 6.5.5, 6.6.1, 6.6.2 and 6.6.3 (docs/security/proofs/V6-Authentication.md).
 // Run: ./moq test framework --spec SignInCodes
 const USER = "SIGNINCODES_SPEC"
 const FACTOR = "moqui.security.UserAuthcFactor"
@@ -127,5 +127,38 @@ feature("a sign-in offers a phone only once it was verified, else a code to the 
         off.required == true
         off.ids == ["UserAccountEmail"]
         off.made == null
+    }
+})
+
+// A signed-in user has codes sent to verify factors of their own; a sign-in's go through the same service.
+feature("an account has so many codes sent in an hour, over all its factors, and one more is refused", {
+    when() {
+        noFactors()
+        const capture = ec.factory.getTool("MailCapture")
+        const mails = ["one", "two", "three"].map(name =>
+            call("create#UserAuthcFactorEmail", {userId: USER, factorOption: name + "-codes@example.invalid"}).factorId)
+        const send = factorId => call("send#ExternalAuthcCode", {factorId})
+        capture.enable()
+        try {
+            ec.user.internalLoginUser("signincodes.spec")
+            return withConf("user-facade/login@sent-codes-per-hour", "2", () =>
+                ({first: send(mails[0]), again: send(mails[0]), second: send(mails[1]), third: send(mails[2])}))
+        } finally {
+            logout()
+            ec.factory.waitWorkerPoolEmpty()
+            capture.reset()
+            noFactors()
+        }
+    },
+    then({first, again, second, third}) {
+        first.errors == ""
+        first.singleUseFactorId != null
+        // the half minute of one address: not counted for the hour
+        again.errors.includes("wait half a minute")
+        again.limited == true
+        second.errors == ""
+        third.errors.includes("Too many codes were sent for this account within an hour")
+        third.limited == true
+        third.singleUseFactorId == null
     }
 })

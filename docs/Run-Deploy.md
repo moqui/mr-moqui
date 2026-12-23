@@ -1139,6 +1139,8 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 | `password@refuse-words` | empty | More words a new password may not contain, comma separated |
 | `password@refuse-words-service` | empty | A service that answers the organization's names as the list `words`; mr-mantle sets its own |
 | `login@sent-code-minutes` | 10 | How long a code sent by email or text message is good for; 10 is the most |
+| `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
+| `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |
 | `login@phone-codes` | `true` | Whether a text message to a phone may be a second factor |
 
 What each rule refuses, and which second factor a sign-in asks for, is in

@@ -1275,6 +1275,14 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="sent-code-minutes" type="xs:positiveInteger" default="10">
                 <xs:annotation><xs:documentation>How long a second factor's code sent by email or text message is good
                     for: 10 at most, a higher value counts as 10</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sent-codes-per-hour" type="xs:positiveInteger" default="10">
+                <xs:annotation><xs:documentation>The second factor's codes an account may have sent in an hour, to all its
+                    addresses and phones, whoever asks; past it one is refused. Also one each half minute for each address or
+                    phone.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="authenticator-drift-steps" type="xs:nonNegativeInteger" default="1">
+                <xs:annotation><xs:documentation>The steps of 30 seconds before and after the present one whose authenticator
+                    app code is taken: 1 at most, a higher value counts as 1. 0 takes the present code only, so a phone whose
+                    clock is off cannot sign in.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="phone-codes" type="boolean" default="true">
                 <xs:annotation><xs:documentation>Whether a text message to a phone may be a second factor. False sets up and
                     sends none; an account with a phone still needs its second factor, by its other factors or, with none,

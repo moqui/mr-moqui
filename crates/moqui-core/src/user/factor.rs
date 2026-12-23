@@ -152,7 +152,8 @@ pub fn totp_secret() -> String {
     super::totp::base32(&bytes)
 }
 
-/// True when `code` is the authenticator code for `secret` now, or one period either side.
+/// True when `code` is the authenticator code for `secret` now, or within the drift that the conf accepts
+/// (`login@authenticator-drift-steps`, one period either side unless set to 0).
 ///
 /// A secret that is not base32, or is too short to be a TOTP key, never matches.
 pub fn totp_code_valid(secret: &str, code: &str) -> bool {
@@ -162,18 +163,24 @@ pub fn totp_code_valid(secret: &str, code: &str) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    super::totp::matches(&key, code.trim(), now)
+    super::totp::matches(&key, code.trim(), now, super::policy::authenticator_drift_steps())
 }
 
-/// The step of the authenticator code `code` for `secret` now (one step either side), when it is after `after`, the last
-/// step a code of this factor was taken for (`UserAuthcFactor.lastTotpStep`): a code works once (SEC-WEB-12). `None` when
-/// the code is not valid now or its step was already used.
+/// The step of the authenticator code `code` for `secret` now (with the drift of [`totp_code_valid`]), when it is after
+/// `after`, the last step a code of this factor was taken for (`UserAuthcFactor.lastTotpStep`): a code works once
+/// (SEC-WEB-12). `None` when the code is not valid now or its step was already used.
 pub fn totp_code_step(secret: &str, code: &str, after: Option<u64>) -> Option<u64> {
     let key = super::totp::key(secret)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    super::totp::matching_step(&key, code.trim(), now, after)
+    super::totp::matching_step(
+        &key,
+        code.trim(),
+        now,
+        super::policy::authenticator_drift_steps(),
+        after,
+    )
 }
 
 /// The authenticator code for `secret` now, as an app shows it. For the tests that sign in with one (other crates'
@@ -308,12 +315,10 @@ mod tests {
         let key = super::super::totp::key(secret).unwrap();
         assert_eq!(super::super::totp::code(&key, 59 / 30), "287082");
         assert_eq!(super::super::totp::code(&key, 1_111_111_109 / 30), "081804");
-        assert!(super::super::totp::matches(&key, "287082", 59));
-        assert!(
-            super::super::totp::matches(&key, "287082", 59 + 30),
-            "one period of drift is allowed"
-        );
-        assert!(!super::super::totp::matches(&key, "287082", 59 + 90));
+        let matches = |time, drift| super::super::totp::matches(&key, "287082", time, drift);
+        assert!(matches(59, 1));
+        assert!(matches(59 + 30, 1), "one period of drift is allowed");
+        assert!(!matches(59 + 90, 1));
         let now = totp_code_now(secret);
         assert!(totp_code_valid(&secret.to_ascii_lowercase(), &now));
         assert!(!totp_code_valid(secret, "12345"));

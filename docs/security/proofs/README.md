@@ -60,19 +60,19 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 20 | 3 | 1 | 7 | 0 |
 | [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 8 | 2 | 1 | 3 | 2 |
 | [V5 File Handling](V5-File-Handling.md) | 13 | 5 | 0 | 2 | 6 | 0 |
-| [V6 Authentication](V6-Authentication.md) | 47 | 21 | 3 | 2 | 18 | 3 |
+| [V6 Authentication](V6-Authentication.md) | 47 | 30 | 4 | 1 | 9 | 3 |
 | [V7 Session Management](V7-Session-Management.md) | 19 | 8 | 0 | 3 | 8 | 0 |
 | [V8 Authorization](V8-Authorization.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 6 | 0 | 0 | 1 | 0 |
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 22 | 0 | 0 | 9 | 5 |
-| [V11 Cryptography](V11-Cryptography.md) | 24 | 7 | 0 | 0 | 17 | 0 |
+| [V11 Cryptography](V11-Cryptography.md) | 24 | 8 | 0 | 0 | 16 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 3 | 5 | 0 | 4 | 0 |
 | [V13 Configuration](V13-Configuration.md) | 21 | 7 | 3 | 0 | 11 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 5 | 2 | 4 | 10 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 11 | 3 | 0 | 3 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 6 | 0 | 0 | 6 | 0 |
-| **All** | 345 | 149 | 22 | 32 | 127 | 15 |
+| **All** | 345 | 159 | 23 | 31 | 117 | 15 |
 
 ## Running the proofs
 

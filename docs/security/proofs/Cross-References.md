@@ -350,19 +350,19 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-6.4.2](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
-| [3.1.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#lookupver) Look-Up Secret Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | Printed codes are kept as argon2id with a random salt for each batch, which 3.1.2.2 asks for a secret under 112 bits. Only the codes printed before that, and sent codes (out-of-band, below), are SHA-256 with a fixed salt. |
+| [3.1.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#lookupver) Look-Up Secret Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | Printed codes are kept as argon2id with a random salt for each batch, which 3.1.2.2 asks for a secret under 112 bits. Only sent codes (out-of-band, below) are SHA-256 with a fixed salt. |
 |  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.5.4](V6-Authentication.md) | Framework | `random_codes_have_the_width_and_strings_are_url_safe` (`factor.rs`) |  |
 | [3.1.3.2](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band-verifiers) Out-of-Band Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A sent code is good for 10 minutes (`user-facade/login@sent-code-minutes`; 3.1.3.2 allows no longer) and only in the sign-in attempt that asked for it (6.5.5, 6.6.2). |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.4](V6-Authentication.md) | Framework | `random_codes_have_the_width_and_strings_are_url_safe` (`factor.rs`) |  |
-|  | [v5.0.0-6.5.5](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
+|  | [v5.0.0-6.5.5](V6-Authentication.md) | Configuration | `SignInCodes` (spec); `policy.rs` |  |
 |  | [v5.0.0-6.6.2](V6-Authentication.md) | Framework | `V6Authentication`; `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
 | [3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstnOOB) Authentication Using the Public Switched Telephone Network | [v5.0.0-6.6.1](V6-Authentication.md) | Framework | `SignInCodes` (spec) | A phone counts only once verified, and the page that adds one says the risk; `user-facade/login@phone-codes` `false` takes none. |
 | [3.1.4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#single-factor-otp-verifiers) Single-Factor OTP Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A TOTP code is taken once, for a step after the last, and is good one step either side of its 30 seconds. |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.5.5](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
+|  | [v5.0.0-6.5.5](V6-Authentication.md) | Configuration | `SignInCodes` (spec); `policy.rs` |  |
 | [3.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#throttle) Rate Limiting (Throttling) | [v5.0.0-6.1.1](V6-Authentication.md) | Framework | document | The account lock is on by default (3 failures, 5 minutes); per-client limits need web protection. Wrong codes count as passwords do, those sent at once too (6.6.3). |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |

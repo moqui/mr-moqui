@@ -153,10 +153,18 @@ along with this software (see the LICENSE.md file). If not, see
             description="How long a sign-in code sent by email or text message may be used, 10 at most" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@sent-code-minutes" sequenceNum="2122"
             operatorNote="Set sent-code-minutes on user-facade login in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.sentCodesPerHour" title="Sent codes in an hour" settingGroup="Sign-in policy"
+            description="How many sign-in codes one account may have sent in an hour, by email and text message together" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/login/@sent-codes-per-hour" sequenceNum="2123"
+            operatorNote="Set sent-codes-per-hour on user-facade login in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.phoneCodes" title="Codes by text message" settingGroup="Sign-in policy"
             description="Whether a text message to a phone may be a second factor" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@phone-codes" sequenceNum="2124"
             operatorNote="Set phone-codes on user-facade login in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.authenticatorDrift" title="Drift of authenticator codes" settingGroup="Sign-in policy"
+            description="1 also takes an authenticator app's code of the 30 seconds before and after; 0 only the present one" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/login/@authenticator-drift-steps" sequenceNum="2126"
+            operatorNote="Set authenticator-drift-steps on user-facade login in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.historyStore" title="Sign-in history kept" settingGroup="Sign-in policy"
             description="Whether each sign-in leaves a history row, which Sessions and the new-device notice read" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@history-store" sequenceNum="2130"

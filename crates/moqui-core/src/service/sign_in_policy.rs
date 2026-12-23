@@ -43,7 +43,7 @@ const WEBAPP: &str = "webroot";
 
 /// The attributes answered: the `user-facade` child (or `session-config` of the web session), the attribute, and the
 /// value the code falls back to when the conf has none (`user/policy.rs`, `user/session.rs`).
-const ATTRIBUTES: [(&str, &str, &str); 17] = [
+const ATTRIBUTES: [(&str, &str, &str); 19] = [
     ("password", "min-length", "8"),
     ("password", "min-digits", "0"),
     ("password", "min-others", "0"),
@@ -58,6 +58,8 @@ const ATTRIBUTES: [(&str, &str, &str); 17] = [
     ("login", "max-failures", "3"),
     ("login", "disable-minutes", "5"),
     ("login", "sent-code-minutes", "10"),
+    ("login", "sent-codes-per-hour", "10"),
+    ("login", "authenticator-drift-steps", "1"),
     ("login", "phone-codes", "true"),
     ("login", "history-store", "true"),
     ("session-config", "timeout", ""),
@@ -111,6 +113,8 @@ fn get_sign_in_policy_values(
                 // over its most it is used as that
                 let value = value.map(|value| match *name {
                     "sent-code-minutes" => crate::user::policy::sent_code_minutes().to_string(),
+                    "sent-codes-per-hour" => crate::user::policy::sent_codes_per_hour().to_string(),
+                    "authenticator-drift-steps" => crate::user::policy::authenticator_drift_steps().to_string(),
                     _ => value,
                 });
                 (

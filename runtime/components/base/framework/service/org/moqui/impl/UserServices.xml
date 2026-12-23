@@ -921,7 +921,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <return/>
             </if>
 
-            <!-- TOTP codes are checked as the samstevens verifier did: SHA1, 6 digits, 30 seconds, one period of drift. -->
+            <!-- TOTP codes are checked as the samstevens verifier did: SHA1, 6 digits, 30 seconds, one period of drift
+                (none with user-facade/login@authenticator-drift-steps 0). -->
             <iterate list="userAuthcFactorList" entry="userAuthcFactor">
                 <if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafTotp'">
                     <!-- This checks to see whether the secret key stored in the database matches the input code at this
@@ -1019,6 +1020,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <!-- this service is for external use, don't return the code: <parameter name="code"/> -->
+            <parameter name="limited" type="Boolean"><description>True with the error of a limit: one code each half minute
+                for a factor, and user-facade/login@sent-codes-per-hour for the account.</description></parameter>
         </out-parameters>
         <actions>
             <set field="username" from="ec.user.preAuthenticated('passwordChange')?.username || ec.user.username"/>
@@ -1036,21 +1039,28 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="fromDate" operator="greater" from="new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - 30000).toISOString()"/>
             </entity-find-count>
             <if condition="recentSendCount &gt; 0">
+                <set field="limited" from="true"/>
                 <return error="true" message="A code was sent a moment ago: wait half a minute before asking for another"/></if>
 
             <!-- before the sign-in only what it offers (get#UserAuthcFactorInfo): not a phone never verified. A signed-in
-                user may have a code sent to verify a factor of their own, one in date. -->
-            <entity-find-count entity-name="moqui.security.UserAuthcFactor" count-field="inDateCount">
-                <date-filter/><econdition field-name="factorId"/></entity-find-count>
-            <if condition="!ec.user.userId || !inDateCount">
-                <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="offered"
-                        in-map="{userId: userAccount.get('userId')}"/>
-                <if condition="!Array.from(offered?.sendableFactors || []).some(factor =&gt; factor.factorId === factorId)">
-                    <if condition="factorId === 'UserAccountEmail'">
-                        <return error="true" message="User has other authentication factors configured, cannot use account email address"/></if>
-                    <return error="true" message="Authentication factor ${factorId} not found"/>
-                </if>
+                user may have a code sent to verify any factor of their own that is in date. -->
+            <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="factorInfo"
+                    in-map="{userId: userAccount.get('userId')}"/>
+            <set field="offered" from="Array.from(factorInfo?.sendableFactors || []).concat(ec.user.userId ? Array.from(factorInfo?.userAuthcFactorList || []) : [])"/>
+            <if condition="!offered.some(factor =&gt; factor.factorId === factorId)">
+                <if condition="factorId === 'UserAccountEmail'">
+                    <return error="true" message="User has other authentication factors configured, cannot use account email address"/></if>
+                <return error="true" message="Authentication factor ${factorId} not found"/>
             </if>
+
+            <!-- and so many an hour for the account, over all its factors and sessions: counted at once and in its own
+                transaction, so requests side by side do not pass it -->
+            <service-call name="org.moqui.public.AccountServices.record#Attempt" out-map="sentOut" transaction="force-new"
+                    in-map="{input: {key: 'sentCode:' + userAccount.get('userId'), limit: ec.user.loginRules.sentCodesPerHour, windowMillis: 3600000}}"/>
+            <if condition="!sentOut?.result?.allowed">
+                <set field="limited" from="true"/>
+                <log level="warn" message="A code for the sign-in of user ${userAccount.get('userId')} was refused: the account had ${ec.user.loginRules.sentCodesPerHour} sent within the hour"/>
+                <return error="true" message="Too many codes were sent for this account within an hour: try again later"/></if>
 
             <!-- special case for email OTP with UserAccount.emailAddress -->
             <if condition="factorId === 'UserAccountEmail'">

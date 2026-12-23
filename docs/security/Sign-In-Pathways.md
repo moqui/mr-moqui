@@ -107,7 +107,13 @@ set before still signs in, and is checked when it is next changed.
 - A code sent by mail or text is good for `user-facade/login@sent-code-minutes` (10, and never more: a higher setting
   counts as 10 and is logged at start), once, and only in the sign-in that asked for it: in the session where the
   password was given, which a program that signs in at `/rest/login` has to keep. A printed code is good for a year,
-  once, anywhere. An authenticator's code is taken for its 30 seconds and the ones before and after, about 90 seconds.
+  once, anywhere. An authenticator's code is taken for its 30 seconds and the ones before and after, about 90 seconds;
+  with `user-facade/login@authenticator-drift-steps` 0 for its own 30 seconds only, and then a phone whose clock is off
+  cannot sign in.
+- One code is sent each half minute to an address or phone, and `user-facade/login@sent-codes-per-hour` (10) an hour for an
+  account, whoever asks and wherever: the sign-in page, a program, SSH, a PASS site.
+- A PASS site sends codes too, from its own pages and for a site on another server (`send#SessionCode`): only after the
+  right password, to an address shown in part, and with the same answer whether or not a sign-in waits.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
   only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator
