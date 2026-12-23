@@ -30,8 +30,18 @@ pub const LOCKED: &str = "moqui.test.TestCustomLocked";
 const VIEW: &str = "moqui.test.TestCustomView";
 const COUNT: &str = "moqui.test.TestCustomCount";
 const AUDIT: &str = "moqui.entity.EntityAuditLog";
-/// The entities whose tables the checks need.
-pub const ENTITIES: [&str; 4] = [CUSTOM, LOCKED, AUDIT, "moqui.entity.SequenceValueItem"];
+/// The entities whose tables the checks need, the custom field definitions a search form reads among them.
+pub const ENTITIES: [&str; 9] = [
+    CUSTOM,
+    LOCKED,
+    AUDIT,
+    "moqui.entity.SequenceValueItem",
+    "moqui.entity.CustomField",
+    "moqui.entity.CustomFieldOption",
+    "moqui.entity.CustomFieldScreen",
+    "moqui.entity.CustomFieldRecordType",
+    "moqui.entity.CustomFieldUserGroup",
+];
 
 /// Names no find, write or index takes as a key.
 pub const HOSTILE: [&str; 12] = [
@@ -81,6 +91,23 @@ fn value_of(facade: &EntityFacade, entity: &str, id: &str, fields: Option<Value>
         value.set("customFields", fields);
     }
     value
+}
+
+/// Define `keys` of `entity` as custom fields, each `(key, fieldTypeEnumId)`, for the paths that take no other.
+pub fn define(facade: &EntityFacade, entity: &str, keys: &[(&str, &str)]) {
+    for (key, type_id) in keys {
+        let mut field = facade.make_value("moqui.entity.CustomField").unwrap();
+        let id = format!("{}.{key}", entity.rsplit('.').next().unwrap_or(entity));
+        for (name, value) in [
+            ("customFieldId", id.as_str()),
+            ("entityName", entity),
+            ("fieldKey", key),
+            ("fieldTypeEnumId", type_id),
+        ] {
+            field.set(name, text(value));
+        }
+        field.create(facade).unwrap();
+    }
 }
 
 fn read(facade: &EntityFacade, entity: &str, id: &str) -> EntityValue {

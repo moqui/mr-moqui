@@ -2240,6 +2240,14 @@ fn run_entity(
             return Err(LibError::new(refusal));
         }
     }
+    // a generic call, and one a request makes with no service between them, takes only the custom fields the user may
+    // change (docs/data/Custom-Fields.md); a service's own body decided what it writes, and a load is trusted
+    let direct = call.generic || (call.from_request && !call.command && !call.trusted_load);
+    if direct && verb != "delete" {
+        if let Some(refusal) = crate::entity::custom_fields::write_refusal(facade, noun, parameters) {
+            return Err(LibError::new(refusal));
+        }
+    }
     // the entities only their own services write (the database audit, SQL run tokens, external connections, ETL
     // mappings and runs): never through an entity-auto service, whoever calls it
     if crate::entity::sensitive::is_audit_entity(noun) {

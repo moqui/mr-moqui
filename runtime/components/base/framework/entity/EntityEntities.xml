@@ -67,6 +67,106 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="seqNum" type="number-integer"/>
     </entity>
 
+    <!-- ========== Custom Fields ========== -->
+
+    <!-- A field users add to an entity with custom-fields="true" (docs/data/Custom-Fields.md, Definitions). Its values are
+        in the record's customFields. Written only by org.moqui.impl.CustomFieldServices and data files. -->
+    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <entity entity-name="CustomField" package="moqui.entity" use="configuration" optimistic-lock="true"
+            short-alias="customFieldDefinitions">
+        <field name="customFieldId" type="id" is-pk="true"/>
+        <field name="entityName" type="text-medium" enable-audit-log="true"><description>The full name of an entity with
+            custom-fields="true". Never changed.</description></field>
+        <field name="fieldKey" type="text-short" enable-audit-log="true"><description>The key of the value in customFields: a
+            lower-case letter, then letters and digits, at most 60. Never changed, and not used again when the field
+            ends.</description></field>
+        <field name="label" type="text-medium" enable-audit-log="true"/>
+        <field name="help" type="text-medium" enable-audit-log="true"/>
+        <field name="fieldTypeEnumId" type="id" enable-audit-log="true"><description>Fixed once a record has a
+            value.</description></field>
+        <field name="isRequired" type="text-indicator" enable-audit-log="true"/>
+        <field name="defaultValue" type="text-medium" enable-audit-log="true"><description>The value of a new record that is
+            given none.</description></field>
+        <field name="minValue" type="text-short" enable-audit-log="true"><description>The least number or
+            date.</description></field>
+        <field name="maxValue" type="text-short" enable-audit-log="true"><description>The greatest number or
+            date.</description></field>
+        <field name="maxLength" type="number-integer" enable-audit-log="true"><description>The most characters of a
+            text.</description></field>
+        <field name="sequenceNum" type="number-integer" enable-audit-log="true"/>
+        <field name="showInList" type="text-indicator" enable-audit-log="true"><description>Y: a column of the entity's
+            lists. Otherwise a user can choose it as one.</description></field>
+        <field name="isFilter" type="text-indicator" enable-audit-log="true"><description>Y: in the find options of the
+            entity's lists.</description></field>
+        <field name="isIndexed" type="text-indicator" enable-audit-log="true"><description>Y: the key has an index for its
+            ranges and order.</description></field>
+        <field name="typeFieldName" type="text-medium" enable-audit-log="true"><description>The entity's field that the values
+            in CustomFieldRecordType are of, such as purposeEnumId.</description></field>
+        <field name="limitToGroups" type="text-indicator" enable-audit-log="true"><description>Y: only the groups in
+            CustomFieldUserGroup see the field, and nobody when there are none. Otherwise whoever reads the record sees and
+            changes it.</description></field>
+        <field name="thruDate" type="date-time" enable-audit-log="true"><description>When the field ended. Its values
+            stay.</description></field>
+        <relationship type="one" title="CustomFieldType" related="moqui.basic.Enumeration" short-alias="fieldTypeEnum">
+            <key-map field-name="fieldTypeEnumId" related="enumId"/></relationship>
+        <relationship type="many" related="moqui.entity.CustomFieldOption" short-alias="options">
+            <key-map field-name="customFieldId"/></relationship>
+        <relationship type="many" related="moqui.entity.CustomFieldScreen" short-alias="screens">
+            <key-map field-name="customFieldId"/></relationship>
+        <relationship type="many" related="moqui.entity.CustomFieldRecordType" short-alias="recordTypes">
+            <key-map field-name="customFieldId"/></relationship>
+        <relationship type="many" related="moqui.entity.CustomFieldUserGroup" short-alias="userGroups">
+            <key-map field-name="customFieldId"/></relationship>
+        <index name="CUST_FIELD_KEY" unique="true"><index-field name="entityName"/><index-field name="fieldKey"/></index>
+        <seed-data>
+            <moqui.basic.EnumerationType description="Custom Field Type" enumTypeId="CustomFieldType"/>
+            <moqui.basic.Enumeration description="Text" enumId="CftText" enumTypeId="CustomFieldType" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Long text" enumId="CftLongText" enumTypeId="CustomFieldType" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Whole number" enumId="CftInteger" enumTypeId="CustomFieldType" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="Decimal number" enumId="CftDecimal" enumTypeId="CustomFieldType" sequenceNum="4"/>
+            <moqui.basic.Enumeration description="Date" enumId="CftDate" enumTypeId="CustomFieldType" sequenceNum="5"/>
+            <moqui.basic.Enumeration description="Date and time" enumId="CftDateTime" enumTypeId="CustomFieldType" sequenceNum="6"/>
+            <moqui.basic.Enumeration description="Yes or no" enumId="CftYesNo" enumTypeId="CustomFieldType" sequenceNum="7"/>
+            <moqui.basic.Enumeration description="One of a list" enumId="CftChoice" enumTypeId="CustomFieldType" sequenceNum="8"/>
+            <moqui.basic.Enumeration description="Several of a list" enumId="CftChoices" enumTypeId="CustomFieldType" sequenceNum="9"/>
+            <moqui.basic.Enumeration description="User" enumId="CftUser" enumTypeId="CustomFieldType" sequenceNum="10"/>
+            <moqui.basic.Enumeration description="Party" enumId="CftParty" enumTypeId="CustomFieldType" sequenceNum="11"/>
+            <moqui.basic.Enumeration description="Link" enumId="CftLink" enumTypeId="CustomFieldType" sequenceNum="12"/>
+        </seed-data>
+    </entity>
+    <!-- a value of a field of a list -->
+    <entity entity-name="CustomFieldOption" package="moqui.entity" use="configuration">
+        <field name="customFieldId" type="id" is-pk="true"/>
+        <field name="optionValue" type="text-short" is-pk="true"><description>What a record stores: letters, digits, dot, dash
+            and underscore, at most 60.</description></field>
+        <field name="label" type="text-medium" enable-audit-log="true"/>
+        <field name="sequenceNum" type="number-integer" enable-audit-log="true"/>
+        <field name="thruDate" type="date-time" enable-audit-log="true"><description>When the option ended: a record that has
+            it still shows its label.</description></field>
+        <relationship type="one" related="moqui.entity.CustomField" short-alias="customField"/>
+    </entity>
+    <!-- a screen the field is shown on; with none it is shown wherever the entity's custom fields are -->
+    <entity entity-name="CustomFieldScreen" package="moqui.entity" use="configuration">
+        <field name="customFieldId" type="id" is-pk="true"/>
+        <field name="screenPath" type="text-medium" is-pk="true" enable-audit-log="true"><description>The path under the apps root, such as
+            Projects/WorkItems/WorkItemDetail.</description></field>
+        <relationship type="one" related="moqui.entity.CustomField" short-alias="customField"/>
+    </entity>
+    <!-- a type of record the field is for, a value of CustomField.typeFieldName; with none it is for all -->
+    <entity entity-name="CustomFieldRecordType" package="moqui.entity" use="configuration">
+        <field name="customFieldId" type="id" is-pk="true"/>
+        <field name="typeValue" type="id" is-pk="true" enable-audit-log="true"/>
+        <relationship type="one" related="moqui.entity.CustomField" short-alias="customField"/>
+    </entity>
+    <!-- a group that sees a field with CustomField.limitToGroups Y -->
+    <entity entity-name="CustomFieldUserGroup" package="moqui.entity" use="configuration">
+        <field name="customFieldId" type="id" is-pk="true"/>
+        <field name="userGroupId" type="id" is-pk="true" enable-audit-log="true"/>
+        <field name="mayChange" type="text-indicator" enable-audit-log="true"/>
+        <relationship type="one" related="moqui.entity.CustomField" short-alias="customField"/>
+        <relationship type="one" related="moqui.security.UserGroup" short-alias="userGroup"/>
+    </entity>
+
     <!-- ========================================================= -->
     <!-- moqui.entity.view -->
     <!-- ========================================================= -->

@@ -104,6 +104,15 @@ fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDri
         "moqui.entity.feed.DataFeedPending",
     ];
     facade.check_tables(&others).unwrap();
+    // what a request reads and writes, and an export has, are the defined keys
+    let keys = [
+        ("severity", "CftText"),
+        ("weight", "CftDecimal"),
+        ("tags", "CftChoices"),
+        ("note", "CftText"),
+        ("size", "CftDecimal"),
+    ];
+    checks::define(facade, checks::CUSTOM, &keys);
     let runtime = dir.join("runtime");
     let component = runtime.join("components/addon/jsonfields");
     std::fs::create_dir_all(component.join("service/jsonfields")).unwrap();
@@ -192,6 +201,8 @@ fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDri
     let rest = |verb: &str, fields: &str| facade.rest(verb, checks::CUSTOM, &parameters(fields));
     rest("update", r#"{"severity": "low", "note": null}"#).unwrap();
     assert!(rest("update", r#"{"a.b": "low"}"#).is_err());
+    let undefined = rest("update", r#"{"severity": "high", "other": "x"}"#).unwrap_err();
+    assert!(undefined.to_string().contains("no custom field other"), "{undefined}");
     let stored = facade
         .find(checks::CUSTOM)
         .unwrap()
@@ -596,6 +607,11 @@ fn json_fields_on_mysql() {
         "TEST_CUSTOM_LOCKED",
         "ENTITY_AUDIT_LOG",
         "SEQUENCE_VALUE_ITEM",
+        "CUSTOM_FIELD_OPTION",
+        "CUSTOM_FIELD_SCREEN",
+        "CUSTOM_FIELD_RECORD_TYPE",
+        "CUSTOM_FIELD_USER_GROUP",
+        "CUSTOM_FIELD",
     ] {
         moqui_core::driver::DbConnection::execute(&mut conn, &format!("DROP TABLE IF EXISTS `{table}`"), &[]).unwrap();
     }

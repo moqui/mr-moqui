@@ -20,6 +20,15 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.screen.form.DbFormField"/>
         <link type="implements" artifact="entity:moqui.screen.form.FormResponse"/>
     </statement>
+    <statement id="dcf4k">
+        <text>Custom Field of an entity has a key, a label, a type, its options, the screens and record types it is for, and
+            the groups that see or change it.</text>
+        <link type="implements" artifact="entity:moqui.entity.CustomField"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldOption"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldScreen"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldRecordType"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldUserGroup"/>
+    </statement>
     <statement id="d0ug6">
         <text>Workbook has its sheets and each edit of them.</text>
         <link type="designs" ref="story/PrintAndConvert#a9g2v"/>

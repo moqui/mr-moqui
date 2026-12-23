@@ -83,6 +83,8 @@ pub struct EntityHooks {
     pub agent_id: fn() -> Option<String>,
     /// The user is in the group.
     pub in_group: fn(&str) -> Result<bool, Error>,
+    /// The user holds the permission.
+    pub has_permission: fn(&str) -> Result<bool, Error>,
     /// The user's locale (`ec.user.locale`).
     pub locale: fn() -> String,
     /// The user's time zone, else the server's.
@@ -180,6 +182,7 @@ impl EntityHooks {
         visit_id: || None,
         agent_id: || None,
         in_group: |_| Ok(false),
+        has_permission: |_| Ok(false),
         locale: || "en_US".to_string(),
         time_zone: moqui_lib::object::text_time_zone,
         entity_eca_disabled: || false,

@@ -31,6 +31,7 @@ moqui_entity::hooks::submit! {
         visit_id: || crate::user::visit_id().ok().flatten(),
         agent_id: || ExecutionContext::with_current(|ec| ec.agent_origin()).flatten().map(|origin| origin.agent_id),
         in_group: crate::user::is_in_group,
+        has_permission: crate::user::has_permission,
         locale: crate::l10n::locale,
         time_zone: crate::l10n::time_zone,
         entity_eca_disabled: || ExecutionContext::with_current(|ec| ec.entity_eca_disabled()) == Some(true),

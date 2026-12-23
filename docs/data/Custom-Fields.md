@@ -2,7 +2,7 @@
 
 Named values in one column of a record, for fields an application's users define: the `json` field type, how a find reads
 one key of it, how an update changes only the keys given, and the indexes. An entity with `custom-fields="true"` has such
-a field, `customFields`, audited and indexed.
+a field, `customFields`, audited and indexed, and [definitions](#definitions) that say what its keys are and who sees them.
 
 ```xml
 <entity entity-name="OrderHeader" package="mantle.order" custom-fields="true">
@@ -14,9 +14,9 @@ const heavy = ec.entity.find("mantle.order.OrderHeader").condition("customFields
     .condition("customFields.weight:number-decimal", "greater", 2).orderBy("-customFields.weight:number-decimal").list()
 ```
 
-The entity layer checks the names and the kinds of values. It knows no definitions: which keys an entity has, their
-options and who may see or set them are the services' to check, so a path that reads or writes the field with no such
-service (the entity REST calls, an entity-auto service, a data file) checks none of that.
+The entity layer checks the names and the kinds of values of every write. Against the definitions, a script's own finds
+and writes are not checked: what they show and store is theirs to decide. The paths that take any entity's fields from a
+request or show them all are limited to what the user may see and change ([Who sees a field](#who-sees-a-field)).
 
 ## The field
 
@@ -229,6 +229,52 @@ An entity-auto service, the entity REST calls, a data file and an export take it
 file it is JSON: the text of an XML attribute or a CSV cell, an object in a JSON file. A load merges it as any update.
 
 A row with no custom field spends no room on it: a null column is a bit, and the row is not in the index.
+
+## Definitions
+
+A row of `moqui.entity.CustomField` defines one key of one entity:
+
+| Field | What it says |
+|---|---|
+| `entityName`, `fieldKey` | The entity's full name and the key. The pair is unique, a field that ended included, so old values never come back with a new meaning |
+| `label`, `help`, `sequenceNum` | What a form shows, and the order: by number, those without one last |
+| `fieldTypeEnumId` | The type, below |
+| `isRequired`, `defaultValue`, `minValue`, `maxValue`, `maxLength` | What a value must be |
+| `showInList`, `isFilter`, `isIndexed` | A column of the entity's lists, in their find options, an index of its own |
+| `typeFieldName` | The entity's field that the values of `CustomFieldRecordType` are of |
+| `limitToGroups` | `Y` limits the field to the groups of `CustomFieldUserGroup` |
+| `thruDate` | When the field ended: forms and lists leave it out, and the values stay |
+
+| Entity | Its rows |
+|---|---|
+| `CustomFieldOption` | The values of a list, each with its label. One that ended still has its label on a record that holds it |
+| `CustomFieldScreen` | The screens the field is on, as paths under the apps root. With none it is on every screen that shows the entity's custom fields. This is about where a field is shown, and keeps nothing secret |
+| `CustomFieldRecordType` | The types of record the field is for. With none, all |
+| `CustomFieldUserGroup` | With `limitToGroups` `Y`, the groups that see the field, and `mayChange` `Y` for those that change it |
+
+| Type (`fieldTypeEnumId`) | Compares and is stored as |
+|---|---|
+| `CftText`, `CftLongText`, `CftLink` | `text-medium`, `text-very-long`, `text-long` |
+| `CftInteger`, `CftDecimal` | `number-integer`, `number-decimal` |
+| `CftDate`, `CftDateTime` | `date`, `date-time` |
+| `CftYesNo` | `text-indicator` |
+| `CftChoice`, `CftChoices`, `CftUser`, `CftParty` | `id`; `CftChoices` is a list of option values |
+
+The definitions are read once and kept until one changes, on every server of a cluster. The generic tools, the entity REST
+calls and a mapping of an ETL import cannot write them: a service or a data file does.
+
+### Who sees a field
+
+Whoever reads a record sees its custom fields and changes them, but for a field with `limitToGroups` `Y`: only its groups
+see it, and only the groups with `mayChange` `Y` change it. With `Y` and no group nobody does, so a lost row never opens a
+field. Administrators are a group as any other. A job that runs as no user sees no limited field.
+
+A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, and changed by nobody. The first time one is
+left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
+is one.
+
+In Rust, `moqui_entity::entity::custom_fields` answers who sees and changes a field: `custom_field_access(facade, entity)` for a record's
+`customFields`, and `sensitive::generic_access` for any field, a view's aliases among them.
 
 ## Tests
 

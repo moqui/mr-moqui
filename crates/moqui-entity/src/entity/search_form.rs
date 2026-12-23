@@ -80,20 +80,39 @@ impl EntityFind {
             .map(str::to_string)
             .collect();
         let (fields, json) = self.search_fields(input, defaults)?;
+        let access = super::sensitive::generic_access(&self.facade, self.entity_name());
         self = self.read_input(json.into_iter().find(|field| !skip.contains(field)));
+        // a custom field the user may not see is a name the entity does not have: a read leaves it out, a bulk change is
+        // refused
+        let unseen: Vec<String> = fields
+            .iter()
+            .map(|field| &field.name)
+            .filter(|name| access.custom.hides(name) && given_input(input, name))
+            .cloned()
+            .collect();
+        self = self.leave_out_names(unseen);
+        if self.generic_input {
+            // the audit log has the values of custom fields too
+            if let Some(condition) = access.custom.audit_condition() {
+                self = self.condition(condition);
+            }
+        }
         // The input is a request's (plans/archive/Security-Review-Medium.md SEC-DAT-01): a password field takes no condition or
         // order from it, whose row count or order would read the stored hash a prefix at a time; an encrypted field takes
         // no order, no condition on a generic find (its entity named by the request, `generic_input`), and only an
-        // `equals` on a screen's or script's own find, whose author chose the entity. The caller's own defaults and
-        // default order may name any field.
-        let access = super::sensitive::generic_access(&self.facade, self.entity_name());
+        // `equals` on a screen's or script's own find, whose author chose the entity; a custom field the user may not see
+        // takes none, whose row count would read it a value at a time. The caller's own defaults and default order may
+        // name any field.
         let mut input_skip = skip.clone();
         let mut equals_only = BTreeSet::new();
         // An encrypted field is found by value only through its blind index (plans/archive/Sealed-Secrets.md §3.2): one without
         // takes no condition from the input, and is named in the log when the input gives it one.
         let (blind, unsearchable) = self.encrypted_search_fields()?;
         for field in &fields {
-            if access.is_secret(&field.name) || (self.generic_input && access.hidden(&field.name)) {
+            if access.is_secret(&field.name)
+                || access.custom.hides(&field.name)
+                || (self.generic_input && access.hidden(&field.name))
+            {
                 input_skip.insert(field.name.clone());
             } else if skips_key(&skip, &field.name) {
                 // a json key left alone by its name without the type, or with its whole field
@@ -475,6 +494,16 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
         _ => return None,
     };
     Some(condition)
+}
+
+/// Whether `input` has a value for the field `name`: its own, or a range, period or operator of it.
+fn given_input(input: &BTreeMap<String, Value>, name: &str) -> bool {
+    input.iter().any(|(given, value)| {
+        given
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+            && !is_empty(value)
+    })
 }
 
 /// Whether `skip` names the json key `name` without its type, or its whole field.

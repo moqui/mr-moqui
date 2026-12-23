@@ -384,8 +384,14 @@ fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
 /// a name whose key is not one, makes no condition.
 #[test]
 fn keys_of_a_json_field_are_searched_by_name() {
+    let facade = crate::testing::open();
+    let keys = [
+        ("severity", "CftText"),
+        ("weight", "CftDecimal"),
+        ("tags", "CftChoices"),
+    ];
+    crate::testing::json_fields::define(&facade, "moqui.test.TestCustom", &keys);
     let search = |pairs: &[(&str, &str)], skip: &str| {
-        let facade = crate::testing::open();
         let find = facade.find("moqui.test.TestCustom").unwrap();
         find.search_form_map(&input(pairs), &BTreeMap::new(), skip, "", false)
             .unwrap()
@@ -409,6 +415,26 @@ fn keys_of_a_json_field_are_searched_by_name() {
             ),
         ]
     );
+    // a key the user may not see, here one no definition names, is as an unknown name: no condition, no order, and a bulk
+    // change by the input is refused
+    let unseen = search(
+        &[
+            ("testMedium", "x"),
+            ("customFields.other", "y"),
+            ("orderByField", "customFields.other,-customFields.weight:number-decimal"),
+        ],
+        "",
+    );
+    assert_eq!(
+        conditions(&unseen),
+        [Condition::equals("testMedium", Value::string("x"))]
+    );
+    assert_eq!(
+        unseen.context.get("orderByField").and_then(Value::as_str),
+        Some("-customFields.weight:number-decimal")
+    );
+    let refused = unseen.find.delete_all().unwrap_err();
+    assert!(refused.message().contains("customFields.other"), "{refused}");
     let many = [("customFields.tags", "a,b"), ("customFields.tags_op", "in")];
     assert_eq!(
         conditions(&search(&many, "")),
