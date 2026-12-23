@@ -1641,6 +1641,13 @@ fn resource_digests_archives_and_line_windows() {
                 && ec.resource.getLocationText(dir + "/out/dump/rows.sql") === "first\r\nsecond\nthird";
         })()"#,
     );
+    // ASVS 5.2.3: past its entries or bytes an archive is refused before a file of it is written
+    holds(
+        r#"["maxEntries", "maxBytes"].every((name, i) => {
+            try { ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/over" + i, {[name]: [2, 1000][i]}); return false }
+            catch (e) { return !ec.resource.getLocationReference(dir + "/over" + i + "/dump/rows.sql").exists }
+        }) && ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/within", {maxEntries: 3, maxBytes: 100000}).entries.length === 1"#,
+    );
     holds(
         r#"(function () {
             const first = ec.resource.readLines(dir + "/out/dump/rows.sql", 0, 2, 1000);

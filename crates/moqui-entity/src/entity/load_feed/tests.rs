@@ -690,6 +690,51 @@ fn zip_nesting_and_entry_names_are_bounded() {
     assert!(load_entity_data(&facade, bad.to_str().unwrap(), &LoadOptions::default()).is_err());
 }
 
+/// ASVS 5.2.3: what a zip data file holds, its nested zips' content included, is checked from its directory before a row
+/// of it is loaded, and an entry that inflates to more than it says is refused.
+#[test]
+fn a_zip_past_its_entries_or_bytes_is_refused_before_a_row_is_loaded() {
+    use super::zip::{load_zip_reader, ZipRoom};
+    let csv = |id: &str| format!("moqui.test.TestEntity,seed\ntestId,testMedium\n{id},zipped\n").into_bytes();
+    let (one, two) = (csv("ZR1"), csv("ZR2"));
+    let size = one.len() as u64;
+    let facade = crate::testing::open();
+    let count = || facade.find("moqui.test.TestEntity").unwrap().list().unwrap().len();
+    let load = |archive: &[u8], mut room: ZipRoom| {
+        let reader = std::io::Cursor::new(archive.to_vec());
+        load_zip_reader(&facade, "room.zip", reader, &LoadOptions::default(), 0, &mut room)
+    };
+    let flat = zip_of(&[("1.csv", &one), ("2.csv", &two)], CompressionMethod::Deflated);
+    for room in [ZipRoom::of(1, 2 * size), ZipRoom::of(2, 2 * size - 1)] {
+        let err = load(&flat, room).unwrap_err();
+        assert!(err.to_string().contains("not loaded: it holds 2 entries"), "{err}");
+    }
+    assert_eq!(count(), 0);
+    // the same zip in another takes from the same room: its own entry and bytes, then what is in it
+    let nested = zip_of(&[("inner.zip", &flat)], CompressionMethod::Deflated);
+    let inner = flat.len() as u64;
+    let err = load(&nested, ZipRoom::of(3, inner + 2 * size - 1)).unwrap_err();
+    assert!(err.to_string().contains("room.zip!inner.zip is not loaded"), "{err}");
+    assert_eq!(count(), 0);
+    // an entry whose directory gives a smaller size than it has
+    let mut lying = flat.clone();
+    for (start, field) in [(b"PK\x03\x04", 22), (b"PK\x01\x02", 24)] {
+        let mut from = 0;
+        while let Some(at) = lying[from..].windows(4).position(|window| window == start) {
+            let at = from + at + field;
+            lying[at..at + 4].copy_from_slice(&7_u32.to_le_bytes());
+            from = at;
+        }
+    }
+    let err = load(&lying, ZipRoom::of(2, 14)).unwrap_err();
+    assert!(format!("{err:?}").contains("larger than its declared"), "{err:?}");
+    assert_eq!(count(), 0);
+    // the controls: each loads with just enough room
+    assert_eq!(load(&flat, ZipRoom::of(2, 2 * size)).unwrap(), 2);
+    assert_eq!(load(&nested, ZipRoom::of(3, inner + 2 * size)).unwrap(), 2);
+    assert_eq!(count(), 2);
+}
+
 #[test]
 fn json_decodes_surrogate_pairs_and_bounds_nesting() {
     let super::json::Json::Object(pairs) = super::json::parse_json(r#"{"note":"smile \ud83d\ude00"}"#).unwrap() else {
