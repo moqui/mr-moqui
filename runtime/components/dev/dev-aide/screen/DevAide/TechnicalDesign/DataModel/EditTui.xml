@@ -400,6 +400,7 @@ along with this software (see the LICENSE.md file). If not, see
             dataRows = ((view && view.data && view.data.rows) || [])
             dataColumns = dataRows.length ? Object.keys(dataRows[0]).filter((name) => name !== 'lastUpdatedStamp').slice(0, 8) : []
             dataCount = (view && view.data && view.data.count) || 0
+            dataWithheld = (view && view.data && view.data.withheld) || ''
             // a date-time comes in the rows as the text of its epoch milliseconds: shown in the user's zone, as the Data Grid does
             const typeOf = Object.fromEntries((definition.fields || []).map((field) => [field.name, field.type || '']))
             dataRows = dataRows.map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) => [name, value == null ? ''
@@ -658,6 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-body></container-box>
                 </widgets></section>
                 <label text="${dataCount} rows; the first ${dataRows.length}:" type="p" condition="dataRows.length"/>
+                <label text="${dataWithheld}" type="p" style="m-muted" condition="dataWithheld"/>
                 <render-mode>
                     <text type="tui"><![CDATA[${JSON.stringify(dataRows.length ? [{t: 'formList', id: 'TableRows', name: 'TableRows',
                         columns: dataColumns.map((name) => ({title: name})),

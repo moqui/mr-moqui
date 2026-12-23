@@ -271,7 +271,8 @@ function userName(userId) {
 }
 
 // Bounded delegation for an account-wide action on another user (review R1): a user in a privileged group the caller is not
-// in, or holding through a current group a sealed permission the caller lacks, holds access the caller could not be given,
+// in, in a group only the holders of a permission the caller lacks assign (CapabilityBundle.delegablePermissionId), or
+// holding through a current group a sealed permission the caller lacks, holds access the caller could not be given,
 // so the caller may not change, sign out or take over that account (its sign-in fields, factors, locks, sessions,
 // credentials, Login as). The refusal's reason, or null when the caller may act; an instance administrator holds every one.
 // The one rule is the framework's (user::held_beyond), which the git sync and the ETL owner checks ask too.

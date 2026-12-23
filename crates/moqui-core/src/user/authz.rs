@@ -1504,8 +1504,10 @@ pub fn view_only_problem(user_id: &str) -> Result<Option<String>, Error> {
 
 /// Bounded delegation for an action taken as or on another account (SEC-ADM-05, Identity.js `heldBeyond`): the reason
 /// the current user may not act as `user_id`, or None when they may. An account in a privileged group the current user
-/// is not in, or holding through a current group a sealed permission the current user lacks, holds access the current
-/// user could not be given.
+/// is not in, in a group only the holders of a permission assign (its `CapabilityBundle`'s `delegablePermissionId`)
+/// that the current user is neither in nor holds the permission for, or holding through a current group a sealed
+/// permission the current user lacks, holds access the current user could not be given. A member of `ADMIN` administers
+/// the members of every such bundle.
 ///
 /// # Errors
 ///
@@ -1539,6 +1541,24 @@ pub fn held_beyond(user_id: &str) -> Result<Option<String>, Error> {
         if privileged.contains(group) && !super::is_in_group(group)? {
             return Ok(Some(format!(
                 "The account is in the privileged group {group}, which you are not in"
+            )));
+        }
+        let delegable = {
+            let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+            facade
+                .find("moqui.security.CapabilityBundle")?
+                .eq("userGroupId", Value::string(group))
+                .one()?
+                .map(|bundle| text(&bundle, "delegablePermissionId"))
+                .unwrap_or_default()
+        };
+        if !delegable.is_empty()
+            && !super::has_permission(&delegable)?
+            && !super::is_in_group(group)?
+            && !super::is_in_group("ADMIN")?
+        {
+            return Ok(Some(format!(
+                "The account is in the group {group}, which only holders of {delegable} assign"
             )));
         }
     }

@@ -25,8 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
     <trigger>A developer asks for a branch, or a branch of their copy, to be merged.</trigger>
     <step id="tdisv"><text>Try the merge without making it, again after each push, and say whether it
         conflicts.</text></step>
-    <step id="tm0or"><text>Count the approvals of those who may push, of the present commits where the rule says
-        so.</text></step>
+    <step id="tm0or"><text>Count the approvals of those who may push, each of the commit its reviewer read, and of the
+        present commits where the rule says so.</text></step>
     <step id="tmgs0"><text>Refuse until the target's rules are met: approvals, successful checks, a method they
         allow.</text></step>
     <step id="twnzc"><text>Ask the hosting application whether these commits may enter, such as whether their
