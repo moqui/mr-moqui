@@ -1888,6 +1888,20 @@ dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, s
 read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
 server logs an error when it runs as root, since every child of it would be root too.
 
+#### Memory encryption
+
+While the server is unsealed its keys, and the data it works on, are plain in memory. The server keeps them from core
+dumps, from other processes of its user and, for the root key, from swap (above); it does not encrypt memory, and
+nothing in it checks whether the host does. That is a choice of the host, for a server whose hardware or hypervisor
+others can reach:
+
+- **A confidential virtual machine**, AMD SEV-SNP or Intel TDX, as the cloud providers offer it: the hypervisor's owner
+  cannot read the guest's memory. In the guest, `dmesg | grep -i "memory encryption"` names what is active.
+- **Memory encryption of the whole machine**, AMD SME or TSME, or Intel TME, turned on in the firmware: it protects
+  against someone who takes the memory modules. The kernel's log names SME; TSME and TME are seen in the firmware's
+  setup.
+- **Swap** off, or on an encrypted volume: only the root key's page is kept out of it.
+
 #### Where secrets live
 
 No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../plans/archive/Sealed-Secrets.md) §3.1, S4):

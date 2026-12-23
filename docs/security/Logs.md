@@ -1,0 +1,77 @@
+# Logs and event records
+
+Every log the server writes and every table that records who did what: what is in it, its format, where it is kept, who
+can read it and for how long. What each application adds is in its own documents. How a line is written, and what is
+kept out of it, is [Logs and spans](Attack-Surface-Data.md#logs-and-spans); how to use them after a breach is
+[Incident response](Incident-Response.md). All times are UTC.
+
+## Where log lines go
+
+A line goes to these places and no other (`crates/moqui-host/src/logging.rs`):
+
+| Log | Format | Kept in | Read by | How long |
+| --- | --- | --- | --- | --- |
+| Server log, `moqui.log` (all) and `moqui-error.log` (WARN and ERROR) | One line an event: time, level, `[thread]`, target, `[user ID]`, message, fields; control characters escaped | `logging@dir` (`runtime://log`), files `0600`, directory `0700`; empty writes none | The server's user and host root | `logging@max-files` (30) rolled files of each kind, one a day or at `logging@max-size-mb` (100). A size and a count, not a number of days |
+| Console | The same, for people | stderr, so the service manager's journal or the container's log | Who reads those on the host | The host decides |
+| Log records and errors, `otel_logs` and `otel_errors` | OpenTelemetry fields, with the trace, user and visit | The search database, or OpenSearch | System › Monitor: who has `SYSTEM_APP`, seeded to `ADMIN` | `telemetry@log-retention-days` (7), `telemetry@error-retention-days` (90) |
+| Spans and metrics, `otel_spans` and `otel_metrics` | The same: routes, artifacts, SQL with its literals replaced, durations | The same | The same | `telemetry@span-retention-days` (7); metrics by `minute-` (7), `hour-` (90) and `day-retention-days` (730) |
+| Session replays, `browser_replays` | rrweb events | The same | `MONITOR_REPLAY` as well; each one opened is logged | `telemetry@replay-retention-days` (7) |
+| A collector outside the server | OTLP over HTTP, all of the telemetry above | `telemetry@otlp-endpoint`; empty, the default, sends nothing | Who runs it | Who runs it |
+| Live views | The lines as they are written | Nowhere: the log pane of the terminal client (`moqui tui`, and over SSH its WARN and ERROR lines for an administrator) | Who may open those | - |
+| Embedded database, `start.log` | PostgreSQL's own | The data directory, `runtime/db/embedded` | The server's user and host root | Not rolled |
+
+`logging@request-log` (false) adds a line for each HTTP request: method, redacted path, status, time, user, client
+address, route. `logging@level` (`info`) sets the least level of the console and `moqui.log`.
+
+## Security lines
+
+The security events that have a line of their own in the server log, and so in `otel_logs`:
+
+| Target | A line for | Has | Limit |
+| --- | --- | --- | --- |
+| `moqui::security::event`, WARN | Each of: a membership of a privileged group, or of one with a sealed permission, added or changed, a component deployed, every credential ended (`revoke#AllAccess`), the server sealed or unsealed, a key rotated, the keyring reset | The event's kind, and a detail with no secret | None |
+| `moqui::security::signin`, INFO, and WARN for a refusal | Each sign-in attempt by any path | Result, method, second factor, name, account, address; never the credential | A client's refusals: 30 a minute, then a count. A key's repeated successes: one a minute |
+| `moqui::security::refused`, WARN | A request refused for its anti-forgery token, site or origin, or by the web protection | Kind (`csrf`, `cross_site`, `origin`, `web_protection`), client, what was asked for | 5 a minute for each client and kind, then a count |
+
+The counters `moqui.security.events`, `.signin_failures`, `.decrypts` (reads of encrypted fields) and `.refusals` have
+no such limit, and the shipped `security-*` alert rules watch the first three; a rule tells no one until a copy of it names a contact
+([Security alerts](Incident-Response.md)).
+
+## Tables of events
+
+All are rows of the server's database. "Generic tools" are the Tools entity screens, entity REST and data loads.
+
+| Table | A row for | Written | Read by | Kept |
+| --- | --- | --- | --- | --- |
+| `moqui.security.UserLoginHistory` | A sign-in or failed one of an account: account, time, visit, result; not the password tried | With `user-facade/login@history-store` (true); at most one failure a minute for an account, and one success a minute for each visit | The account's page in System › Security, the readiness report | No end |
+| `moqui.security.ArtifactAuthzFailure` | A use of a screen, service, entity or operation refused by authorization: artifact, action, user, address | Always; not for a check that only lists what a user may do | Generic tools | No end |
+| `moqui.security.ArtifactTarpitLock` | An artifact closed to a user by the tarpit until a time | When a tarpit rule trips | The account's page | No end |
+| `moqui.entity.EntityAuditLog` | A change of a field with `enable-audit-log`: old and new value, who, when, visit, artifact stack. An encrypted field's values are encrypted | With the change, in its transaction | `ADMIN_AUDIT_VIEW`; applications show parts as history. Generic tools cannot write it | `purge_EntityAuditLog_daily`: nothing until its `daysToKeep` and `entityNames` are set |
+| `moqui.security.AuthzHistory` | A change of an authorization row, and an ended membership or permission: before, after, who | By entity rules | `ADMIN_ACCESS_VIEW`, in the access review. Not by generic tools | No end |
+| `moqui.security.SecretAccessLog` | A read of an encrypted field, a use of a secret; reads on hot paths as a count a minute. Never a value | Always | `ADMIN_ACCESS_VIEW`. Not by generic tools | `seal@secret-access-retention-days` (365), `purge_SecretAccessLog_daily` |
+| `moqui.database.DatabaseAudit` | What ran outside the entity facade: each SQL statement of the SQL console, database jobs, grid saves, loads, ETL; who and how many rows | In a transaction of its own, for a failure too | Who ran a statement, their own history in the SQL console; the rest by SQL. Not by generic tools | `tools@database-audit-days` (90), `DatabaseAuditPurge` |
+| `moqui.security.vault.VaultEvent` | A change of a vault, its members or items, a lease, a machine's use of an item | In the change's transaction: with no event there is no change | The vault's members; a person their own | No end |
+| `moqui.agent.AgentAuditLog` | A holder of `AgentAudit` opened another person's conversation or run, and why | Before it is shown | System › LLM | No end |
+| `moqui.agent.AgentRun` and its events, `moqui.llm.LlmCall` | What an agent did for whom; a model call's cost, and its text only with `llm-facade/content-log@enabled` (false), secrets removed | As it runs | The person; `AgentAdmin` the lists; `AgentAudit` the content | `llm-facade/retention@run-days` (90), `@conversation-days` (365), `content-log@retention-days` (14) for the text |
+| `moqui.service.job.ServiceJobRun` | A run of a service job: parameters as given, results, errors | Always; a success of a job with `errorHistoryOnly` is removed | `ADMIN_OPERATION_VIEW`, without the parameters | 30 days, `clean_ServiceJobRun_daily` `daysToKeep` |
+| `moqui.server.Visit` | A web session: first request, referrer, browser, address, place where one is known | With `server-stats@visit-enabled` (true) | System | `purge_Visit_daily`: nothing until its `daysToKeep` is set, and never one an order, payment or sign-in names |
+| `moqui.resource.GitUpdate` | A push, fetch or import of a repository: who, address, refs before | Always | The repository's page | 90 days, `clean_GitUpdates_daily`; the log of a pipeline job `git-ci@log-retention-days` (90) |
+| `moqui.server.DeployedComponentHistory` | A component deployed or removed: commit, who, report | Always | Generic tools; no screen lists it | No end |
+| `moqui.call.VoiceAuthFailure`, `VoicemailPinFailure` | Refused SIP sign-ins of an address, wrong voicemail PINs: counts, not a line each | On each failure | System › Voice › Fraud, the blocked addresses | An address's until an administrator clears it; a mailbox's a day after its last failure |
+
+"No end" means that no job deletes the rows. A deployer who has a period to keep to has no setting for these tables,
+and deletes with SQL or partitions them ([Logs that grow](../Run-Deploy.md#logs-that-grow)).
+
+## Used for
+
+`UserLoginHistory` and the sign-in lines answer who signed in; `ArtifactAuthzFailure` and the refused lines, who tried
+what; `EntityAuditLog`, `AuthzHistory` and `VaultEvent`, who changed what; `SecretAccessLog`, who read a secret;
+`DatabaseAudit`, what was done past the entity layer. Rows and files can be changed by who holds the server's user or
+its database, so evidence that has to survive a taken-over server goes to a collector outside it as it is written:
+`telemetry@otlp-endpoint`.
+
+## What the deployer decides
+
+How long each of these is kept, for the law and the contracts that apply; who gets `SYSTEM_APP`, `ADMIN_AUDIT_VIEW` and
+`ADMIN_ACCESS_VIEW`; whether to send the telemetry to a separate store. The defaults above are only what the software
+does until someone chooses.
