@@ -475,6 +475,18 @@ fn an_install_of_an_earlier_build_gets_the_pgvector_a_databases_owner_may_make()
     assert_eq!(std::fs::read_to_string(&control).unwrap(), ours);
 }
 
+/// A conf that gives a superuser for an external Postgres is warned of, and the role of the documented grants is not.
+#[test]
+fn a_superuser_of_an_external_server_is_told_apart() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let password = &cluster.server.settings().password;
+    let admin = cluster.driver_as(BOOTSTRAP_SUPERUSER, password, DATABASE);
+    assert!(crate::entity_db::warn_superuser("Datasource test", &admin));
+    assert!(!crate::entity_db::warn_superuser("Datasource test", &driver));
+}
+
 #[test]
 fn a_restores_list_leaves_out_an_extension_with_its_comment_and_grants() {
     let contents = "; Archive created at 2026-12-23\n\

@@ -248,6 +248,42 @@ pub(crate) fn create_pg_stat_statements(
     }
 }
 
+/// Warn when the role a conf gives for an external Postgres (`what`: a datasource, the search store) is a superuser: a
+/// statement someone slips into a query then reads the database server's files and runs programs there (ASVS 13.2.2).
+/// The start goes on: the server and its roles are the deployer's (docs/Run-Deploy.md, The database's role). Answers
+/// whether the role was one.
+pub fn warn_superuser(what: &str, driver: &dyn DbDriver) -> bool {
+    let asked = driver.connect().and_then(|mut conn| {
+        conn.query_once(
+            "SELECT current_setting('is_superuser') AS superuser, current_user::text AS name",
+            &[],
+        )
+    });
+    let rows = match asked {
+        Ok(rows) => rows,
+        // the pool that opens next says why
+        Err(err) => {
+            tracing::debug!(error = %err, "Could not ask what the role of {what} is");
+            return false;
+        }
+    };
+    let text = |name: &str| {
+        rows.first()
+            .and_then(|row| row.get(name))
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let superuser = text("superuser") == "on";
+    if superuser {
+        tracing::warn!(
+            "{what} signs in to its Postgres server as {}, a superuser: give it a role that only owns its database \
+             (docs/Run-Deploy.md, The database's role)",
+            text("name")
+        );
+    }
+    superuser
+}
+
 /// The driver for a datasource of a server this process does not start (Postgres or MySQL), for an entity group
 /// beside `transactional`. `None` for the embedded cluster, whose database the caller opens on the cluster
 /// ([`EntityDb::embedded_database_driver`]).
@@ -259,7 +295,11 @@ pub fn server_driver(conf: &DatasourceConf) -> Result<Option<Arc<dyn DbDriver>>,
     match conf.kind {
         DatasourceKind::Embedded => Ok(None),
         DatasourceKind::Mysql => mysql_driver(conf).map(Some),
-        DatasourceKind::Postgres => postgres_dyn_driver(conf).map(Some),
+        DatasourceKind::Postgres => {
+            let driver = postgres_dyn_driver(conf)?;
+            warn_superuser(&format!("Datasource {}", conf.group), &*driver);
+            Ok(Some(driver))
+        }
     }
 }
 
@@ -461,6 +501,7 @@ fn open_embedded(
 #[cfg(feature = "postgres")]
 fn open_postgres(conf: DatasourceConf) -> Result<EntityDb, Error> {
     let driver = postgres_driver(&conf)?;
+    warn_superuser(&format!("Datasource {}", conf.group), &driver);
     create_pg_stat_statements(&conf, &driver, None);
     Ok(EntityDb {
         conf,

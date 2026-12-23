@@ -265,6 +265,7 @@ fn external_tx(url: &str, user: Option<&str>, password: Option<&str>) -> Result<
         url.port,
         url_tls(&url).as_ref(),
     )?;
+    crate::db::entity_db::warn_superuser("The search store", &driver);
     TransactionManager::new(Arc::new(driver), search_pool())
 }
 
@@ -286,6 +287,7 @@ fn read_tx(url: &str, conf: &moqui_core::search::conf::PostgresConf) -> Result<T
     .options(format!(
         "-c default_transaction_read_only=on -c statement_timeout={timeout_ms}"
     ));
+    crate::db::entity_db::warn_superuser("The search store's replica", &driver);
     let pool = PoolConfig {
         reserve: 0,
         idle_timeout: Some(Duration::from_secs(60)),

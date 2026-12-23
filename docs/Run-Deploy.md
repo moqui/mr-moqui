@@ -1257,7 +1257,8 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
   itself. In a database it does not own it needs `GRANT CONNECT, CREATE, TEMPORARY ON DATABASE` and `GRANT USAGE, CREATE
   ON SCHEMA public`.
 - Never `SUPERUSER`, `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`: a hole in a query
-  is then the database server's host.
+  is then the database server's host. At start the server warns when the role of a datasource, or of the search
+  store's `url`, is a superuser, and goes on.
 - `moqui_sql_reader` is optional: `CREATE ROLE moqui_sql_reader NOLOGIN; GRANT moqui_sql_reader TO moqui;` with `SELECT`
   on the tables. A read-only run of the SQL runner takes it when it is there. On a superuser's connection such a run is
   refused without it.
