@@ -86,7 +86,7 @@ mr-moqui to the helper, each with its `id`:
 |---|---|---|
 | `hello` | `protocol`, `min_protocol`, `client`, `client_version` | `hello`, or `error` `version` |
 | `get_identity` | | `identity` |
-| `send_direct` | `to` (an address), `text`, `want_ack` | `accepted` once the radio took it; with `want_ack`, a `delivery` later |
+| `send_direct` | `to` (an address), `text`, `want_ack`, `public_key` (whose radio it is for) | `accepted` once the radio took it; with `want_ack`, a `delivery` later |
 | `send_channel` | `channel` (an index or a name), `text` | `accepted` |
 | `set_name` | `name`, `short_name` | `accepted` |
 | `set_position` | `lat`, `lon`, `alt_m`, `precision_m`, `at` | `accepted` |

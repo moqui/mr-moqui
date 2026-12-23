@@ -470,7 +470,8 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   written by a thread of its own through a bounded queue, so a helper that does not read never holds up a caller. It
   is stopped by closing its standard input, then its process group killed after 3 seconds. At most 1,024 nodes are
   kept, the least recently heard going first; a key the node list puts on two nodes is refused until a PKC message
-  from one settles it (a PKC message's key always wins); events before the hello are dropped.
+  from one settles it (a PKC message's key always wins); a node reported with a new key is no longer found by the one
+  before, so a person whose radio has a new key links it again; events before the hello are dropped.
 - **Who a sender is (trust).** A registered address is a node's public key (`ChatAddress.externalKey`, its 32 bytes
   in hex), never its node number. A direct message names its sender by that key only when it came encrypted to our
   radio's key by the sender's (Meshtastic's PKC, firmware 2.5 and later): the helper marks it `pkc` with the key the
@@ -487,7 +488,8 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   acknowledgement did not come) is accepted too, logged as relayed, since sending it again would most likely double a
   message the recipient has; not delivered is tried again on the mesh's schedule, unless its reason will not change
   (`TOO_LARGE`, `BAD_REQUEST`, `NOT_AUTHORIZED`: failed); a radio with its queue full is a wait, not an attempt. A
-  direct message to a node whose key the radio does not hold is refused by the radio and tried again.
+  direct message names the public key it is for ([Mesh-Helper](Mesh-Helper.md#answers-and-events)); one to a node whose
+  key is another, or not known, is refused and tried again.
 - **Channels** are the radio's, set up in its own app: mr-moqui never sets one or handles its key. A mapping's
   `ch:<name>` is the radio's channel of that name, `ch:<index>` by its index, and `ch:Public` the primary (index 0)
   unless one is named so; one not on the radio is logged and left out. A channel message names its sending node, shown
