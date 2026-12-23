@@ -362,7 +362,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 10 | Tasks | |
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
-| 13 | Quantity: billing a line sold by the box; three older billing faults | reviewed twice, fixing |
+| 13 | Quantity: billing a line sold by the box; three older billing faults | fixed, in review 3; a plain line billed twice at the same moment is being fixed |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 13 |
 | 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
 
