@@ -361,7 +361,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | reviewed twice, fixing |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 13 |
-| 15 | Orders: a new card through the processor's vault (O12) | in design |
+| 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
