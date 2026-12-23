@@ -16,6 +16,7 @@
 //! rows read once and kept until one changes, and which of them the current user may see and change. The values are in
 //! the record's `customFields` ([`moqui_db::json_field`]).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
@@ -38,7 +39,8 @@ const AUDIT_ENTITY_NAME: &str = "changedEntityName";
 const AUDIT_FIELD_NAME: &str = "changedFieldName";
 const AUDIT_VALUES: [&str; 2] = ["oldValueText", "newValueText"];
 
-/// The permission to define any custom field, and to see in a generic read a key no definition names.
+/// The permission to define any custom field, and to see the values of every one: of a field limited to groups the user is
+/// not in, and of a key no definition names.
 pub const ADMIN_PERMISSION: &str = "CUSTOM_FIELD_ADMIN";
 
 /// A view of views deeper than this is not followed: its aliases of a json field are left out.
@@ -193,8 +195,8 @@ impl CustomField {
         self.type_field_name.is_none() || self.record_types.is_empty() || self.record_types.iter().any(|t| t == value)
     }
 
-    /// What `viewer` may do with the values of the field. An administrator is asked as anyone is: one outside the
-    /// groups sees no value of a limited field.
+    /// What `viewer` may do with the values of the field. An administrator of the fields sees those of a limited one
+    /// without being in a group, and changes them only as a member of one that may.
     fn grant(&self, viewer: &Viewer<'_>) -> Grant {
         if !self.limited {
             return Grant::Change;
@@ -207,6 +209,9 @@ impl CustomField {
             if grant < Grant::Change && (viewer.in_group)(group) {
                 grant = grant.max(if *may_change { Grant::Change } else { Grant::See });
             }
+        }
+        if grant == Grant::None && (viewer.administers)() {
+            grant = Grant::See;
         }
         grant
     }
@@ -241,6 +246,8 @@ enum Grant {
 struct Viewer<'a> {
     signed_in: bool,
     in_group: &'a dyn Fn(&str) -> bool,
+    /// Whether they hold [`ADMIN_PERMISSION`] in this call, so not when a run or a credential withholds it.
+    administers: &'a dyn Fn() -> bool,
 }
 
 /// Every definition, as read at a generation.
@@ -317,6 +324,11 @@ fn load(facade: &EntityFacade) -> Result<ByEntity, Error> {
         ) else {
             continue;
         };
+        // a key is written into SQL and into the forms' scripts: whoever wrote the row, nothing else is one
+        if !moqui_db::json_field::is_key(&key) {
+            tracing::error!("custom field {id} of {entity_name} is left out: {key:?} is not a key of a json field");
+            continue;
+        }
         let type_id = text(row, "fieldTypeEnumId").unwrap_or_default();
         let field_type = CustomFieldType::from_enum_id(&type_id).unwrap_or_else(|| {
             tracing::error!("custom field {id} ({entity_name} {key}) has the unknown type {type_id:?}: read as text");
@@ -397,7 +409,8 @@ fn millis(row: &EntityValue, name: &str) -> Option<i64> {
 }
 
 /// Whether `field` of the entity `entity_name`, a key of its `customFields` with a type or not, or the whole of them, has
-/// values only some groups see: what a copy for every reader (a data document, its search index) leaves out.
+/// values only some groups see: what a copy for every reader (a data document, its search index) leaves out. An old or a
+/// new value of the audit log is one while any entity has a limited field.
 ///
 /// # Errors
 ///
@@ -405,7 +418,8 @@ fn millis(row: &EntityValue, name: &str) -> Option<i64> {
 pub fn is_limited(facade: &EntityFacade, entity_name: &str, field: &str) -> Result<bool, Error> {
     let (name, key) = JsonKey::split(field).map_or((field, None), |(name, rest)| (name, Some(bare_key(rest))));
     if name != CUSTOM_FIELDS {
-        return Ok(false);
+        let audited = audit_names(facade, entity_name, 0).is_some_and(|names| names.values.iter().any(|of| of == name));
+        return Ok(audited && has_limited(&*definitions(facade)?));
     }
     let full_name = facade.with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))?;
     Ok(custom_fields(facade, &full_name)?.is_some_and(|defined| {
@@ -434,23 +448,23 @@ pub fn entity_names(facade: &EntityFacade) -> Vec<String> {
 }
 
 /// What the current user may do with the custom fields of one entity: the one rule for every path that reads or writes
-/// `customFields` without the custom field services. A field limited to groups is seen by a user in one of them, and
-/// changed by one in a group that may. A key no definition names is seen by a holder of [`ADMIN_PERMISSION`] and
-/// changed by nobody. With no user a limited field and an undefined key are not seen.
+/// `customFields` without the custom field services. A field limited to groups is seen by a user in one of them and by a
+/// holder of [`ADMIN_PERMISSION`], and changed by one in a group that may. A key no definition names is seen by a holder
+/// of that permission and changed by nobody. With no user a limited field and an undefined key are not seen.
 #[derive(Clone, Debug)]
 pub struct CustomFieldAccess {
     entity_name: Arc<str>,
     grants: BTreeMap<String, Grant>,
-    types: BTreeMap<String, CustomFieldType>,
-    /// Whether the user sees a key no definition names, once one was met.
-    sees_undefined: OnceLock<bool>,
+    defined: Option<Arc<CustomFields>>,
+    /// Whether the user holds [`ADMIN_PERMISSION`], and so sees a key no definition names, once that was asked.
+    administers: OnceLock<bool>,
     /// The definitions could not be read, so nothing is seen.
     unread: bool,
     facade: Option<EntityFacade>,
 }
 
 impl CustomFieldAccess {
-    fn new(entity_name: &str, defined: Option<&CustomFields>, viewer: &Viewer<'_>) -> Self {
+    fn new(entity_name: &str, defined: Option<&Arc<CustomFields>>, viewer: &Viewer<'_>) -> Self {
         let fields = defined.map_or(&[][..], |defined| &defined.fields);
         Self {
             entity_name: Arc::from(entity_name),
@@ -458,11 +472,8 @@ impl CustomFieldAccess {
                 .iter()
                 .map(|field| (field.key.clone(), field.grant(viewer)))
                 .collect(),
-            types: fields
-                .iter()
-                .map(|field| (field.key.clone(), field.field_type))
-                .collect(),
-            sees_undefined: OnceLock::new(),
+            defined: defined.cloned(),
+            administers: OnceLock::new(),
             unread: false,
             facade: None,
         }
@@ -474,7 +485,7 @@ impl CustomFieldAccess {
         match self.grants.get(key) {
             Some(grant) => *grant >= Grant::See,
             None => {
-                let seen = *self.sees_undefined.get_or_init(sees_undefined);
+                let seen = self.sees_all();
                 if !seen {
                     self.note_undefined(key);
                 }
@@ -489,12 +500,17 @@ impl CustomFieldAccess {
         self.grants.get(key) == Some(&Grant::Change)
     }
 
-    /// The keys of a definition whose values the user does not see.
-    pub fn hidden_keys(&self) -> impl Iterator<Item = &str> {
+    /// The keys of the definitions whose values the user sees.
+    fn seen_keys(&self) -> impl Iterator<Item = &str> {
         self.grants
             .iter()
-            .filter(|(_, grant)| **grant == Grant::None)
+            .filter(|(_, grant)| **grant >= Grant::See)
             .map(|(key, _)| key.as_str())
+    }
+
+    /// Whether the user sees every key, one no definition names too.
+    fn sees_all(&self) -> bool {
+        *self.administers.get_or_init(administers)
     }
 
     /// A record's `customFields` with only the keys the user sees; null when that is none of them.
@@ -541,8 +557,8 @@ impl CustomFieldAccess {
     }
 }
 
-/// Whether the current user sees a key no definition names.
-fn sees_undefined() -> bool {
+/// Whether the current user administers the custom fields: holds [`ADMIN_PERMISSION`] in this call.
+fn administers() -> bool {
     (hooks::get().user_id)().is_some_and(|id| !id.is_empty())
         && (hooks::get().has_permission)(ADMIN_PERMISSION).unwrap_or_else(|err| {
             tracing::error!("the permission {ADMIN_PERMISSION} was not read, so it is taken as not held: {err}");
@@ -559,6 +575,8 @@ fn bare_key(name: &str) -> &str {
 /// is seen or changed, and the log says so.
 #[must_use]
 pub fn custom_field_access(facade: &EntityFacade, full_name: &str) -> CustomFieldAccess {
+    // asked once, and only when a field is limited to groups the user is not in
+    let holds = OnceCell::new();
     let viewer = Viewer {
         signed_in: (hooks::get().user_id)().is_some_and(|id| !id.is_empty()),
         in_group: &|group| {
@@ -567,17 +585,21 @@ pub fn custom_field_access(facade: &EntityFacade, full_name: &str) -> CustomFiel
                 false
             })
         },
+        administers: &|| *holds.get_or_init(administers),
     };
     let mut access = match custom_fields(facade, full_name) {
-        Ok(defined) => CustomFieldAccess::new(full_name, defined.as_deref(), &viewer),
+        Ok(defined) => CustomFieldAccess::new(full_name, defined.as_ref(), &viewer),
         Err(err) => {
             tracing::error!("the custom fields of {full_name} are not shown: their definitions were not read: {err}");
             let mut access = CustomFieldAccess::new(full_name, None, &viewer);
-            access.sees_undefined = OnceLock::from(false);
+            access.administers = OnceLock::from(false);
             access.unread = true;
             return access;
         }
     };
+    if let Some(holds) = holds.into_inner() {
+        access.administers = OnceLock::from(holds);
+    }
     access.facade = Some(facade.clone());
     access
 }
@@ -609,6 +631,21 @@ pub fn write_refusal(facade: &EntityFacade, entity_name: &str, parameters: &BTre
     })
 }
 
+/// Why a generic delete of `entity_name` by conditions on `names` is refused: one is a custom field the user does not see,
+/// or a key no definition names, whose value the rows it takes would tell.
+#[must_use]
+pub fn condition_refusal<'a>(
+    facade: &EntityFacade,
+    entity_name: &str,
+    names: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let mut keys = names.filter(|name| JsonKey::split(name).is_some()).peekable();
+    keys.peek()?;
+    let limits = CustomFieldLimits::of(facade, entity_name);
+    let refused: Vec<&str> = keys.filter(|name| limits.hides(name)).collect();
+    (!refused.is_empty()).then(|| format!("{entity_name} has no {}", refused.join(", ")))
+}
+
 /// `value` with every `customFields` that is a map left out, at any depth: an answer made of plain maps no longer knows
 /// the entity of a record in it, so whose limits apply. A `customFields` that is no map is another system's, and stays.
 /// A service that answers custom fields gives the list of `get#CustomFieldValues`.
@@ -626,61 +663,59 @@ pub fn strip_custom_fields(value: Value) -> Value {
     }
 }
 
-/// The condition that leaves out of a find of `EntityAuditLog` the changes of the custom fields of `entity_names` the
-/// current user does not see; `None` when they see them all. `entity` and `field` are the find's names of
+/// The rows of a find of the audit log that are of no custom field, by its name of `changedFieldName`.
+fn of_no_custom_field(field: &str) -> Condition {
+    Condition::or(vec![
+        Condition::is_null(field),
+        Condition::not_like(field, Value::string(format!("{CUSTOM_FIELDS}%"))),
+    ])
+}
+
+fn audited_names<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<Value> {
+    keys.map(|key| Value::string(moqui_db::json_field::key_name(CUSTOM_FIELDS, key)))
+        .collect()
+}
+
+/// Whether a custom field of any entity is limited to groups.
+fn has_limited(defined: &ByEntity) -> bool {
+    defined
+        .values()
+        .any(|entity| entity.fields.iter().any(|field| field.limited))
+}
+
+/// The rows of a find of the audit log but the changes of custom fields of the entity `name` the current user does not
+/// see, a key no definition names among them; `None` when they see them all. `entity` and `field` are the find's names of
 /// `changedEntityName` and `changedFieldName`.
-fn audit_condition_of(
-    facade: &EntityFacade,
-    entity_names: impl IntoIterator<Item = String>,
-    (entity, field): (&str, &str),
-) -> Option<Condition> {
-    let mut all = Vec::new();
-    for name in entity_names {
-        let full_name = facade
-            .with_entity(&name, |entity, _, _| Ok(entity.full_name.clone()))
-            .unwrap_or(name);
-        let access = custom_field_access(facade, &full_name);
-        let hidden = if access.unread {
-            Condition::not_like(field, Value::string(format!("{CUSTOM_FIELDS}.%")))
-        } else {
-            let keys: Vec<Value> = access
-                .hidden_keys()
-                .map(|key| Value::string(moqui_db::json_field::key_name(CUSTOM_FIELDS, key)))
-                .collect();
-            if keys.is_empty() {
-                continue;
-            }
-            Condition::not_in(field, keys)
-        };
-        all.push(Condition::or(vec![
-            Condition::not_equals(entity, Value::string(full_name)),
-            hidden,
-        ]));
+fn seen_changes(facade: &EntityFacade, name: &str, (entity, field): (&str, &str)) -> Option<Condition> {
+    let access = custom_field_access(facade, name);
+    if access.sees_all() {
+        return None;
     }
-    (!all.is_empty()).then(|| Condition::and(all))
+    let mut shown = vec![
+        Condition::not_equals(entity, Value::string(name)),
+        of_no_custom_field(field),
+    ];
+    let seen = audited_names(access.seen_keys());
+    if !seen.is_empty() {
+        shown.push(Condition::is_in(field, seen));
+    }
+    Some(Condition::or(shown))
 }
 
-/// The entities with a custom field limited to groups; `None` when the definitions were not read, so nothing is known.
-fn limited_entities(facade: &EntityFacade) -> Option<Vec<String>> {
-    match definitions(facade) {
-        Ok(defined) => Some(
-            defined
-                .iter()
-                .filter(|(_, defined)| defined.fields.iter().any(|field| field.limited))
-                .map(|(name, _)| name.clone())
-                .collect(),
-        ),
-        Err(err) => {
-            tracing::error!("no custom field's change is shown: the definitions were not read: {err}");
-            None
-        }
-    }
-}
-
-/// [`audit_condition_of`] for a find of `EntityAuditLog` itself: `ec.entity.customFieldAuditCondition`.
+/// [`seen_changes`] of each of `entity_names`, for a find of `EntityAuditLog` itself:
+/// `ec.entity.customFieldAuditCondition`.
 #[must_use]
 pub fn audit_condition(facade: &EntityFacade, entity_names: Vec<String>) -> Option<Condition> {
-    audit_condition_of(facade, entity_names, (AUDIT_ENTITY_NAME, AUDIT_FIELD_NAME))
+    let full_name = |name: String| {
+        facade
+            .with_entity(&name, |entity, _, _| Ok(entity.full_name.clone()))
+            .unwrap_or(name)
+    };
+    let all: Vec<Condition> = entity_names
+        .into_iter()
+        .filter_map(|name| seen_changes(facade, &full_name(name), (AUDIT_ENTITY_NAME, AUDIT_FIELD_NAME)))
+        .collect();
+    (!all.is_empty()).then(|| Condition::and(all))
 }
 
 /// The names `EntityAuditLog`'s fields have in it, or in a view of it.
@@ -896,13 +931,15 @@ impl CustomFieldLimits {
                         limits.hidden.push(name);
                     }
                 }
+                Origin::Unknown if administers() => {}
                 Origin::Unknown => limits.hidden.push(name),
             }
         }
         if let Some(names) = audit_names(facade, entity_name, 0) {
             if names.entity.is_none() || names.field.is_none() {
                 // a row that does not say which field it is of may be of a limited one
-                if limited_entities(facade).is_none_or(|limited| !limited.is_empty()) {
+                let limited = definitions(facade).map_or(true, |defined| has_limited(&defined));
+                if limited && !administers() {
                     limits.hidden.extend(names.values);
                 }
             } else {
@@ -918,10 +955,30 @@ impl CustomFieldLimits {
     pub fn audit_condition(&self) -> Option<Condition> {
         let (facade, names) = self.audit.as_ref()?;
         let (entity, field) = (names.entity.as_deref()?, names.field.as_deref()?);
-        let Some(limited) = limited_entities(facade) else {
-            return Some(Condition::not_like(field, Value::string(format!("{CUSTOM_FIELDS}.%"))));
+        if administers() {
+            return None;
+        }
+        let defined = match definitions(facade) {
+            Ok(defined) => defined,
+            Err(err) => {
+                tracing::error!("no custom field's change is shown: the definitions were not read: {err}");
+                return Some(of_no_custom_field(field));
+            }
         };
-        audit_condition_of(facade, limited, (entity, field))
+        // a change of any entity's key that no definition names is left out too, so the ones to show are named
+        let mut names: Vec<&String> = defined.keys().collect();
+        names.sort();
+        let mut shown = vec![of_no_custom_field(field)];
+        for name in names {
+            let seen = audited_names(custom_field_access(facade, name).seen_keys());
+            if !seen.is_empty() {
+                shown.push(Condition::and(vec![
+                    Condition::equals(entity, Value::string(name)),
+                    Condition::is_in(field, seen),
+                ]));
+            }
+        }
+        Some(Condition::or(shown))
     }
 
     /// Take out of `fields`, a record's, the old and the new value of an audit log row of a custom field the user does
@@ -942,7 +999,7 @@ impl CustomFieldLimits {
                 .zip(read(&names.entity))
                 .is_some_and(|(key, entity)| custom_field_access(facade, &entity).may_see(key)),
         });
-        if !seen {
+        if !seen && !administers() {
             fields.retain(|(name, _)| !names.values.contains(name));
         }
     }
@@ -969,12 +1026,18 @@ impl CustomFieldLimits {
             })
     }
 
+    /// The definition of the key `name` (`customFields.weight`, with a type or not).
+    pub(crate) fn definition(&self, name: &str) -> Option<&CustomField> {
+        let (field, rest) = JsonKey::split(name)?;
+        self.document(field)?.defined.as_ref()?.field(bare_key(rest))
+    }
+
     /// The key `name` (`customFields.weight`) of a number or date field with the type of its definition, as a find compares
     /// and sorts it by; `None` for one that has a type already, that no definition names, or that is compared as text.
     #[must_use]
     pub fn typed_name(&self, name: &str) -> Option<String> {
         let (field, key) = JsonKey::split(name)?;
-        let kind = self.document(field)?.types.get(key)?;
+        let kind = &self.document(field)?.defined.as_ref()?.field(key)?.field_type;
         let as_text = !matches!(
             kind,
             CustomFieldType::Integer | CustomFieldType::Decimal | CustomFieldType::Date | CustomFieldType::DateTime

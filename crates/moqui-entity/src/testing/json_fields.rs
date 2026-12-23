@@ -110,9 +110,9 @@ pub fn define(facade: &EntityFacade, entity: &str, keys: &[(&str, &str)]) {
     }
 }
 
-/// A `TestCustom` record `LIMITED` with the fields `open`, which everyone sees, and `shut`, which is limited to a group
-/// the user is not in. For the test of a path that shows records or takes values: it may show [`OPEN_VALUE`] and never
-/// [`SHUT_VALUE`].
+/// A `TestCustom` record `LIMITED` with the fields `open`, which everyone sees, and `shut`, which is limited to a group.
+/// For the test of a path that shows records or takes values: it always shows [`OPEN_VALUE`], and [`SHUT_VALUE`] only to
+/// those of [`VIEWERS`] who see it, which are made too, and never with no user.
 pub fn limited_record(facade: &EntityFacade) {
     define(facade, CUSTOM, &[("open", "CftText"), ("shut", "CftText")]);
     let mut field = facade
@@ -126,9 +126,22 @@ pub fn limited_record(facade: &EntityFacade) {
     field.update(facade).unwrap();
     let mut group = facade.make_value("moqui.entity.CustomFieldUserGroup").unwrap();
     group.set("customFieldId", text("TestCustom.shut"));
-    group.set("userGroupId", text("NOBODY_HERE"));
+    group.set("userGroupId", text(MEMBERS));
     group.set("mayChange", text("Y"));
     group.create(facade).unwrap();
+    for (user, group) in [("member", MEMBERS), ("admin", ADMINISTRATORS)] {
+        join(facade, user, group);
+    }
+    let mut permission = facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    for (name, value) in [
+        ("userGroupPermissionId", ADMINISTRATORS),
+        ("userGroupId", ADMINISTRATORS),
+        ("userPermissionId", crate::entity::custom_fields::ADMIN_PERMISSION),
+    ] {
+        permission.set(name, text(value));
+    }
+    permission.set("fromDate", crate::hooks::stamp_value(0));
+    permission.create(facade).unwrap();
     let mut record = facade.make_value(CUSTOM).unwrap();
     record.set("testId", text("LIMITED"));
     let values = [("open", OPEN_VALUE), ("shut", SHUT_VALUE)];
@@ -144,9 +157,30 @@ pub fn limited_record(facade: &EntityFacade) {
     record.create(facade).unwrap();
 }
 
+/// Who reads the [`limited_record`]: each user's ID, whether they see `shut` and whether they change it. A member of its
+/// group does both, and an administrator of the custom fields (`CUSTOM_FIELD_ADMIN`) outside the group sees it alone.
+pub const VIEWERS: [(&str, bool, bool); 3] = [
+    ("outsider", false, false),
+    ("member", true, true),
+    ("admin", true, false),
+];
+/// The group that sees and changes `shut` of the [`limited_record`].
+pub const MEMBERS: &str = "CF_MEMBERS";
+/// A group with the permission to administer the custom fields, made with the [`limited_record`].
+pub const ADMINISTRATORS: &str = "CF_ADMINISTRATORS";
+
+/// Put `user` in `group`, for a test whose user has an ID of its own.
+pub fn join(facade: &EntityFacade, user: &str, group: &str) {
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", text(group));
+    member.set("userId", text(user));
+    member.set("fromDate", crate::hooks::stamp_value(0));
+    member.create(facade).unwrap();
+}
+
 /// The value of [`limited_record`] everyone sees.
 pub const OPEN_VALUE: &str = "value-for-all";
-/// The value of [`limited_record`] the user may not see.
+/// The value of [`limited_record`] few see.
 pub const SHUT_VALUE: &str = "value-for-few";
 
 fn read(facade: &EntityFacade, entity: &str, id: &str) -> EntityValue {

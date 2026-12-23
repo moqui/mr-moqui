@@ -26,6 +26,7 @@ use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, is_empty, to_plain_string, Value};
 
+use super::custom_fields::CustomField;
 use super::find::EntityFind;
 use super::params::{entity_columns, view_columns};
 
@@ -39,13 +40,18 @@ pub struct SearchFormResult {
     pub context: BTreeMap<String, Value>,
 }
 
+/// The json fields of a search, each with whether the parameters have a value for it as a whole.
+type JsonFields = Vec<(String, bool)>;
+
 /// A field a search can name: its name, the name the find compares it by (a custom field's with the type of its
-/// definition), its Java type, and whether it is an aggregate of a view.
+/// definition), its Java type, whether it is an aggregate of a view, and a custom field's label.
 struct SearchField {
     name: String,
     on: String,
     java_type: String,
     aggregate: bool,
+    /// What a custom field is called, in the message for a value that is not one of its type.
+    label: Option<String>,
 }
 
 impl EntityFind {
@@ -83,13 +89,16 @@ impl EntityFind {
             .collect();
         let access = super::sensitive::generic_access(&self.facade, self.entity_name());
         let (fields, json) = self.search_fields(input, defaults, &access.custom)?;
-        self = self.read_input(json.into_iter().find(|field| !skip.contains(field)));
-        // a custom field the user may not see is a name the entity does not have: a read leaves it out, a bulk change is
-        // refused
+        let given = json.iter().find(|(name, given)| *given && !skip.contains(name));
+        self = self.read_input(given.map(|(name, _)| name.clone()));
+        // a custom field the user may not see, or that ended and so has no find option, is a name the entity does not have:
+        // a read leaves it out, a bulk change is refused
+        let gone =
+            |name: &str| access.custom.hides(name) || access.custom.definition(name).is_some_and(CustomField::ended);
         let unseen: Vec<String> = fields
             .iter()
             .map(|field| &field.name)
-            .filter(|name| access.custom.hides(name) && given_input(input, name))
+            .filter(|name| gone(name) && given_input(input, name))
             .cloned()
             .collect();
         self = self.leave_out_names(unseen);
@@ -111,9 +120,7 @@ impl EntityFind {
         // takes no condition from the input, and is named in the log when the input gives it one.
         let (blind, unsearchable) = self.encrypted_search_fields()?;
         for field in &fields {
-            if access.is_secret(&field.name)
-                || access.custom.hides(&field.name)
-                || (self.generic_input && access.hidden(&field.name))
+            if access.is_secret(&field.name) || gone(&field.name) || (self.generic_input && access.hidden(&field.name))
             {
                 input_skip.insert(field.name.clone());
             } else if skips_key(&skip, &field.name) {
@@ -150,7 +157,8 @@ impl EntityFind {
             self.process_input(defaults, &skip, &BTreeSet::new(), &fields)?;
             context.extend(defaults.clone());
         }
-        // nor an order from the input on a field it takes no condition on (a skip-fields one too, SEC-AI-08)
+        // nor an order from the input on a field it takes no condition on (a skip-fields one too, SEC-AI-08), nor on a
+        // json field as a whole, whose order tells that of values the user may not see
         let order_by = input
             .get("orderByField")
             .map(to_plain_string)
@@ -158,7 +166,10 @@ impl EntityFind {
                 text.split(',')
                     .filter(|part| {
                         let name = order_field_name(part);
-                        !access.hidden(&name) && !skip.contains(&name) && !skips_key(&skip, &name)
+                        !access.hidden(&name)
+                            && !skip.contains(&name)
+                            && !skips_key(&skip, &name)
+                            && !json.iter().any(|(whole, _)| *whole == name)
                     })
                     .map(|part| {
                         let name = order_field_name(part);
@@ -235,14 +246,14 @@ impl EntityFind {
     }
 
     /// The entity's fields, and the keys of its json fields the parameters name. A json field as a whole is not
-    /// searched, and a name that is not a key of one is like any unknown parameter. Beside them, the json fields the
-    /// parameters have a value for as a whole.
+    /// searched, and a name that is not a key of one is like any unknown parameter. Beside them, the json fields, each
+    /// with whether the parameters have a value for it as a whole.
     fn search_fields(
         &self,
         input: &BTreeMap<String, Value>,
         defaults: &BTreeMap<String, Value>,
         custom: &super::custom_fields::CustomFieldLimits,
-    ) -> Result<(Vec<SearchField>, Vec<String>), Error> {
+    ) -> Result<(Vec<SearchField>, JsonFields), Error> {
         let mut fields = self.entity_search_fields()?;
         let given = |name: &str| {
             [input, defaults]
@@ -252,8 +263,8 @@ impl EntityFind {
         let mut whole = Vec::new();
         fields.retain(|field| {
             let json = field.java_type == JSON_JAVA_TYPE;
-            if json && given(&field.name) {
-                whole.push(field.name.clone());
+            if json {
+                whole.push((field.name.clone(), given(&field.name)));
             }
             !json
         });
@@ -276,6 +287,10 @@ impl EntityFind {
                     on,
                     java_type: key.java_type().to_string(),
                     aggregate: false,
+                    label: custom
+                        .definition(name)
+                        .map(|field| field.label.clone())
+                        .filter(|label| !label.is_empty()),
                 })
             }));
             Ok((fields, whole))
@@ -303,6 +318,7 @@ impl EntityFind {
                         name: name.to_string(),
                         on: name.to_string(),
                         java_type,
+                        label: None,
                     })
                     .collect());
             }
@@ -313,6 +329,7 @@ impl EntityFind {
                     on: name.to_string(),
                     java_type,
                     aggregate: false,
+                    label: None,
                 })
                 .collect())
         })
@@ -564,13 +581,12 @@ fn not_valid(text: &str, field: &SearchField) -> String {
         "Boolean" => "true or false",
         other => other,
     };
-    format!(
-        "{}: '{text}' is not a valid {kind}",
+    let name = field.label.clone().unwrap_or_else(|| {
         moqui_lib::string::camel_case_to_pretty(
-            JsonKey::split(&field.name)
-                .map_or(&*field.name, |(_, rest)| { rest.split(':').next().unwrap_or_default() })
+            JsonKey::split(&field.name).map_or(&*field.name, |(_, rest)| rest.split(':').next().unwrap_or_default()),
         )
-    )
+    });
+    format!("{name}: '{text}' is not a valid {kind}")
 }
 
 /// The converted value, or None after adding the message as a validation error of `field`.

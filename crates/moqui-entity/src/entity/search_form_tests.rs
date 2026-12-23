@@ -229,7 +229,19 @@ fn text_that_does_not_convert_is_left_out_with_a_message_naming_the_field() {
         on: name.to_string(),
         java_type: java_type.to_string(),
         aggregate: false,
+        label: None,
     };
+    let mut weight = field("customFields.weight:number-decimal", "java.math.BigDecimal");
+    assert_eq!(
+        super::convert("heavy", &weight),
+        Err("Weight: 'heavy' is not a valid number".to_string())
+    );
+    weight.label = Some("How heavy?".to_string());
+    assert_eq!(
+        super::convert("heavy", &weight),
+        Err("How heavy?: 'heavy' is not a valid number".to_string()),
+        "a custom field by its label"
+    );
     assert_eq!(
         super::bound(
             Some(&Value::string("zz")),
@@ -417,12 +429,15 @@ fn keys_of_a_json_field_are_searched_by_name() {
         ]
     );
     // a key the user may not see, here one no definition names, is as an unknown name: no condition, no order, and a bulk
-    // change by the input is refused
+    // change by the input is refused; the field as a whole takes no order, which would tell that of such a key
     let unseen = search(
         &[
             ("testMedium", "x"),
             ("customFields.other", "y"),
-            ("orderByField", "customFields.other,-customFields.weight:number-decimal"),
+            (
+                "orderByField",
+                "customFields.other,-customFields,^extraMap,-customFields.weight:number-decimal",
+            ),
         ],
         "",
     );

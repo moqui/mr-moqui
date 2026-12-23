@@ -266,9 +266,10 @@ calls and a mapping of an ETL import cannot write them: a service or a data file
 
 ### Who sees a field
 
-Whoever reads a record sees its custom fields and changes them, but for a field with `limitToGroups` `Y`: only its groups
-see it, and only the groups with `mayChange` `Y` change it. With `Y` and no group nobody does, so a lost row never opens a
-field. Administrators are a group as any other. A job that runs as no user sees no limited field.
+Whoever reads a record sees its custom fields and changes them, but for a field with `limitToGroups` `Y`: its groups see
+it, and only the groups with `mayChange` `Y` change it. General administrators always see it: the holders of
+`CUSTOM_FIELD_ADMIN`, who change its values only as members of a group that may. With `Y` and no group nobody else sees it,
+so a lost row never opens a field. A job that runs as no user sees no limited field.
 
 A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, and changed by nobody. The first time one is
 left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there

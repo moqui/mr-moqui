@@ -395,3 +395,35 @@ pub fn trace_transaction() -> Option<Box<dyn TransactionTrace>> {
 pub fn trace_statement(sql: &str) -> Option<Box<dyn StatementTrace>> {
     (get().trace_statement)(sql)
 }
+
+/// The user of this crate's own tests, which have no framework: none, or one of
+/// [`crate::testing::json_fields::VIEWERS`].
+#[cfg(test)]
+pub(crate) mod viewer {
+    use std::cell::Cell;
+
+    use super::EntityHooks;
+
+    thread_local! {
+        static USER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    /// Run `body` as `user`: `member` is in every group, and `admin` in none and administers the custom fields.
+    pub(crate) fn as_user<T>(user: &'static str, body: impl FnOnce() -> T) -> T {
+        USER.set(Some(user));
+        let result = body();
+        USER.set(None);
+        result
+    }
+
+    inventory::submit! {
+        EntityHooks {
+            user_id: || USER.get().map(str::to_string),
+            in_group: |_| Ok(USER.get() == Some("member")),
+            has_permission: |permission| {
+                Ok(USER.get() == Some("admin") && permission == crate::entity::custom_fields::ADMIN_PERMISSION)
+            },
+            ..EntityHooks::NONE
+        }
+    }
+}
