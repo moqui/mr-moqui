@@ -36,8 +36,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fieldList" type="List"><description>The fields of CustomField, each with options, screens,
                 recordTypes and userGroups, their texts (typeText, entityLabel, screensText, recordTypesText, groupsText),
                 ended, mayEdit, mayLimit (whether they may change its groups) and revision.</description></parameter>
-            <parameter name="entityList" type="List"><description>The entities a field may be of: entityName and
-                label.</description></parameter>
+            <parameter name="entityList" type="List"><description>The entities a field may be of, its own for a
+                customFieldId: entityName and label.</description></parameter>
             <parameter name="typeFieldList" type="List"><description>For the entityName, or the entity of the customFieldId: its
                 fields that say what type a record is, each {name, label, values: [{value, label}]}.</description></parameter>
             <parameter name="screenList" type="List"><description>The screens a field may be on: screenPath, label and
@@ -55,9 +55,9 @@ along with this software (see the LICENSE.md file). If not, see
             anyone else only a field whose screens, those it has and those it is given, are all screens they manage. The
             entity and the key never change, the type and an option's value not once a record has one. A list left out stays
             as it is, and one given replaces what there is: an option left out of it ends when a record has it, and goes
-            when none does. A field a data document has cannot be limited to groups. A limit that a holder of
-            CUSTOM_FIELD_ADMIN set, or to a group that the user's apps do not offer, is changed only by a holder of
-            it.</description>
+            when none does. A field a data document has cannot be limited to groups. A limit that a manager did not
+            set (isAdminLimit is not N), or to a group that the user's apps do not offer, is changed only by a holder of
+            CUSTOM_FIELD_ADMIN, who changes one only when they see the field now.</description>
         <in-parameters>
             <parameter name="customFieldId"/>
             <parameter name="revision"><description>The one find#CustomField gave: the save is refused when the field changed

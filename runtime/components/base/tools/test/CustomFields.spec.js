@@ -91,6 +91,24 @@ const opened = (testId, entityName) => {
     return values => Object.assign(Object.fromEntries(Object.entries(Object.assign({}, customFields, values)).map(([key, value]) => ["customFields." + key, value])),
         {customFieldsRead: JSON.stringify(customFields)})
 }
+// a record with values stored as they are given, by keys with no type, as an import may
+const raw = (testId, customFields, testTypeEnumId = "CftText") => sys(() => ec.entity.makeValue(ENTITY).setAll({testId, testTypeEnumId, customFields}).create())
+// what each form of the page posts that is saved as it was opened, by its record or its name: every field, one with nothing as ""
+function openForms() {
+    const page = String(sys(() => ec.screen.makeTest().rootScreen("component://tools/test/screen/CustomFieldsForms.xml").renderMode("qvt").render("", null, null).output))
+    const text = value => value.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    const found = [...page.matchAll(/:fields-initial="([^"]*)"/g)].map(match => (0, eval)(`(${text(match[1])})`))
+    return Object.fromEntries(found.map(form => [form.testId || form.moquiFormName, Object.fromEntries(Object.entries(form).map(([name, value]) => [name, value ?? ""]))]))
+}
+let forms
+const dialog = ec.screen.makeTest().baseScreenPath("apps/system/Settings/CustomFields/EditField")
+// as john.doe by an access token, which is made for one purpose
+function byToken(run) {
+    const {accessToken} = attempt("org.moqui.impl.UserServices.create#UserAccessToken", {description: "custom fields"})
+    logout()
+    if (!ec.user.loginUserKey(accessToken, "git")) throw new Error("no sign-in by the token")
+    try { return run() } finally { logout(); login("john.doe") }
+}
 const asUser = (username, run) => {
     logout(); login(username, PASSWORD)
     try { return run() } finally { logout(); login("john.doe") }
@@ -318,11 +336,17 @@ feature("a manager of one app defines fields of its screens alone, and limits on
         // the limits that a general administrator set, to a group of the app and to another
         const [ours, theirs] = [["ours", "CUSTOM_FIELD_TEST"], ["theirs", "ADMIN"]].map(([label, userGroupId], at) => define({label, fieldTypeEnumId: "CftText",
             limitToGroups: "Y", userGroups: [{userGroupId, mayChange: "Y"}], isRequired: "Y", defaultValue: label, sequenceNum: 20 + at}).customFieldId)
+        // one from a data file, which does not say whose the limit is
+        const loaded = define({label: "loaded", fieldTypeEnumId: "CftText", limitToGroups: "Y", userGroups: [{userGroupId: "CUSTOM_FIELD_TEST", mayChange: "Y"}],
+            sequenceNum: 23}).customFieldId
+        const row = stored(loaded)
+        sys(() => row.set("isAdminLimit", null).update())
+        const seesOurs = () => attempt(TEST + "get#SeenAs", {username: "john.doe"}).seen.includes("ours")
         const wide = define({label: "Two apps", fieldTypeEnumId: "CftText", screens: [HERE, "other/Screen"], sequenceNum: 22}).customFieldId
         const manager = asUser("cf.manager", () => {
             const found = attempt(SERVICES + "find#CustomField", {})
             make("private", limited)
-            const lifts = [ours, theirs].flatMap(customFieldId => [{limitToGroups: "N"}, {userGroups: [{userGroupId: "ADMIN"}, {userGroupId: "CUSTOM_FIELD_TEST"}]}]
+            const lifts = [ours, theirs, loaded].flatMap(customFieldId => [{limitToGroups: "N"}, {userGroups: [{userGroupId: "ADMIN"}, {userGroupId: "CUSTOM_FIELD_TEST"}]}]
                 .map(change => define(Object.assign({customFieldId}, change)).fields.limitToGroups))
             const renamed = [ours, theirs].map(customFieldId => define({customFieldId, label: "Renamed"}).errors)
             const own = [define({customFieldId: ids.private, limitToGroups: "N"}).errors, define({customFieldId: ids.private, limitToGroups: "Y", userGroups: limited.userGroups}).errors]
@@ -341,13 +365,19 @@ feature("a manager of one app defines fields of its screens alone, and limits on
         })
         // a general administrator sees every value, and changes one only as a member of a group that may
         return {manager, other, set: record("CF3").customFields, admin: {sees: shown("CF1").find(field => field.key == "private"),
+            // by a token they see the one of their own group alone, also when a service of another's token works as them
+            seen: asUser("cf.other", () => [seesOurs(), byToken(seesOurs)]),
+            // and change whom that one is limited to
+            token: byToken(() => [[ours, {}], [theirs, {limitToGroups: "Y", seeGroups: "ADMIN,CUSTOM_FIELD_TEST", changeGroups: "ADMIN"}]].map(([customFieldId, limit], at) =>
+                dialog.render("storeField", Object.assign({customFieldId, label: "Renamed", fieldTypeEnumId: "CftText", screens: HERE, isRequired: "Y",
+                    defaultValue: "theirs", sequenceNum: 20 + at, limitToGroups: "N"}, limit), "post").errorMessages.join())),
             set: save("CF1", {"customFields.private": "x"}).fields, defined: attempt(SERVICES + "find#CustomField", {customFieldId: ids.private}).fieldList[0]},
-            limits: [ours, theirs, ids.private].map(id => stored(id)).map(field => field.limitToGroups + field.isAdminLimit)}
+            limits: [ours, ids.private].map(id => stored(id)).map(field => field.limitToGroups + field.isAdminLimit)}
     },
     then({manager, other, set, admin, limits}) {
-        manager.lifts.length == 4 && manager.lifts.every(error => error == "Only a general administrator changes the groups of this field")
-        manager.renamed.join() == "," && manager.own.join() == "," && limits.join() == "YY,YY,YN"
-        manager.found.fieldList.filter(field => field.mayEdit && !field.mayLimit).map(field => field.fieldKey).join() == "ours,theirs"
+        manager.lifts.length == 6 && manager.lifts.every(error => error == "Only a general administrator changes the groups of this field")
+        manager.renamed.join() == "," && manager.own.join() == "," && limits.join() == "YY,YN"
+        manager.found.fieldList.filter(field => field.mayEdit && !field.mayLimit).map(field => field.fieldKey).join() == "ours,theirs,loaded"
         // one that is on another app's screen too is listed, and is not theirs to change
         manager.found.fieldList.find(field => field.fieldKey == "twoApps").mayEdit == false && manager.wide != ""
         manager.found.entityList.map(entity => entity.label).join() == "Specimen" && manager.found.screenList.length == 1
@@ -362,6 +392,8 @@ feature("a manager of one app defines fields of its screens alone, and limits on
         "userGroups" in manager.group
         manager.set == "" && manager.sees
         other.found == 0 && other.make != ""
+        admin.seen.join() == "true,false"
+        admin.token[0].includes("This sign-in does not show the field") && admin.token[1] == ""
         admin.sees.value == "mine" && !admin.sees.mayChange && "customFields.private" in admin.set
         admin.defined.groupsText == "Testers" && admin.defined.mayEdit && admin.defined.mayLimit
         record("CF1").customFields.private == "mine"
@@ -405,7 +437,6 @@ feature("only a service calls the value services, whoever asks", {
 feature("the dialog of the Custom fields screen stores options by line and groups, and offers what the field has", {
     when() {
         const field = () => attempt(SERVICES + "find#CustomField", {customFieldId: ids.severity}).fieldList[0]
-        const dialog = ec.screen.makeTest().baseScreenPath("apps/system/Settings/CustomFields/EditField")
         const {revision} = field()
         const post = (label, more) => dialog.render("storeField", Object.assign({customFieldId: ids.severity, revision, label, fieldTypeEnumId: "CftChoice", defaultValue: "low",
             optionText: "low = Low\r\nMiddling\r\n", screens: HERE, limitToGroups: "Y", seeGroups: "ADMIN", changeGroups: "CUSTOM_FIELD_TEST"}, more), "post").errorMessages.join()

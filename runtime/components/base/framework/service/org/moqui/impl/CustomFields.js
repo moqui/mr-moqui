@@ -78,10 +78,13 @@ const isScreen = path => {
 // Whether the user may limit a field to these groups: a manager of an app's screens to the ones the app offers.
 const mayLimitTo = (groupIds, managed) => definesAll() || groupIds.every(id => managed.groups.has(id))
 
-// Whether the user may change whom a field is limited to: a manager of an app's screens does not lift or widen the limit
-// that a general administrator set, nor one to a group that the app does not offer, or to none.
-const mayChangeLimit = (field, groupIds, managed) => definesAll() || field?.limitToGroups !== "Y"
-    || (field.isAdminLimit !== "Y" && groupIds.length > 0 && mayLimitTo(groupIds, managed))
+// Whether the user may change whom a field is limited to. A general administrator does who sees the field now, which one
+// signed in by a key for one purpose may not. A manager of an app's screens does not lift or widen the limit that a general
+// administrator set, as any is that is not marked as a manager's, nor one to a group that the app does not offer, or to none.
+const mayChangeLimit = (field, groupIds, managed) => field?.limitToGroups !== "Y" || (definesAll() ? seesNow(field)
+    : field.isAdminLimit === "N" && groupIds.length > 0 && mayLimitTo(groupIds, managed))
+const seesNow = field => Array.from(ec.entity.getCustomFields(field.entityName, true))
+    .some(one => one.customFieldId === field.customFieldId && one.maySee)
 
 // Why the user may not define a field of the entity on these screens; null when they may. A field on every screen, and
 // one on a screen of another app, is only for CUSTOM_FIELD_ADMIN.
@@ -170,15 +173,19 @@ function findDefinitions(p) {
     const labelOf = entityName => {
         if (!labels.has(entityName)) {
             const definition = entityOf(entityName)
-            labels.set(entityName, definition ? {text: entityLabel(definition, managed), typeFields: typeFields(definition)} : {text: entityName, typeFields: []})
+            labels.set(entityName, definition ? entityLabel(definition, managed) : entityName)
         }
         return labels.get(entityName)
+    }
+    const typeFieldsOf = entityName => {
+        const definition = entityOf(entityName)
+        return definition ? typeFields(definition) : []
     }
     const recordTypeLabels = new Map()
     const recordTypeLabel = (entityName, name, value) => {
         const key = entityName + "#" + name
         if (!recordTypeLabels.has(key)) {
-            const typeField = labelOf(entityName).typeFields.find(field => field.name === name)
+            const typeField = typeFieldsOf(entityName).find(field => field.name === name)
             recordTypeLabels.set(key, new Map((typeField ? typeValues(typeField) : []).map(item => [item.value, item.label])))
         }
         return recordTypeLabels.get(key).get(value) || value
@@ -203,19 +210,21 @@ function findDefinitions(p) {
         fieldList.push(Object.assign(field.getMap(), {
             options, screens, recordTypes, userGroups, ended, mayEdit, mayLimit, revision: revisionOf(field, childrenOf(id)),
             typeText: localize(typeLabels.get(field.fieldTypeEnumId) || field.fieldTypeEnumId),
-            entityLabel: labelOf(field.entityName).text,
+            entityLabel: labelOf(field.entityName),
             screensText: screens.map(path => managed.screens.get(path)?.label || path).join(", "),
             recordTypesText: recordTypes.map(value => recordTypeLabel(field.entityName, field.typeFieldName, value)).join(", "),
             groupsText: userGroups.map(group => group.label).join(", ")
         }))
     }
     const entityNames = all ? Array.from(ec.entity.getCustomFieldEntityNames()) : [...entities].filter(name => entityOf(name))
-    const entityList = entityNames.map(name => ({entityName: name, label: labelOf(name).text}))
+    // the entity of a field never changes
+    const asked = blank(p.customFieldId) ? null : fieldList[0]?.entityName
+    const entityList = (asked ? [asked] : entityNames).map(name => ({entityName: name, label: labelOf(name)}))
         .sort((a, b) => a.label.localeCompare(b.label))
     // the types are read for one entity: the one asked for, or the field's
-    const typed = !blank(p.entityName) ? p.entityName : !blank(p.customFieldId) ? fieldList[0]?.entityName : null
+    const typed = !blank(p.entityName) ? p.entityName : asked
     const typeFieldList = entityNames.includes(typed)
-        ? labelOf(typed).typeFields.map(field => ({name: field.name, label: field.label, values: typeValues(field)})) : []
+        ? typeFieldsOf(typed).map(field => ({name: field.name, label: field.label, values: typeValues(field)})) : []
     const groupList = (all ? [...groupLabels].map(([userGroupId, label]) => ({userGroupId, label})) : [...managed.groups.values()])
         .sort((a, b) => a.label.localeCompare(b.label))
     return {fieldList, entityList, typeFieldList, groupList, mayShare: all,
@@ -304,7 +313,8 @@ function storeDefinition(p) {
     const userGroups = p.userGroups == null ? now.userGroups : groupRows(p.userGroups)
     const newLimit = stored?.limitToGroups !== "Y" || !isYes(next.limitToGroups) || groupsText(userGroups) !== groupsText(now.userGroups)
     if (newLimit && !mayChangeLimit(stored, now.userGroups.map(group => group.userGroupId), managed)) {
-        return refuse(localize("Only a general administrator changes the groups of this field"), "limitToGroups")
+        return refuse(localize(definesAll() ? "This sign-in does not show the field, so it does not change its groups"
+            : "Only a general administrator changes the groups of this field"), "limitToGroups")
     }
     if (!recordTypes.length && !blank(p.typeFieldName)) refuse(localize("Choose the types"), "recordTypes")
     const options = optionList(p, stored, next.fieldTypeEnumId)
@@ -317,8 +327,8 @@ function storeDefinition(p) {
     if (fields.label == null) refuse(localize("Give the field a label"), "label")
     if (fields.maxLength != null && !(fields.maxLength >= 1 && fields.maxLength <= 100000)) refuse(localize("Give a length of 1 to 100,000"), "maxLength")
     for (const name of FLAGS) fields[name] = isYes(next[name]) ? "Y" : "N"
-    if (newLimit) fields.isAdminLimit = fields.limitToGroups === "Y" && definesAll() ? "Y" : "N"
-    Object.assign(fields, checkedLimits(next, options))
+    if (newLimit) fields.isAdminLimit = fields.limitToGroups !== "Y" ? null : definesAll() ? "Y" : "N"
+    Object.assign(fields, checkedLimits(next, options, stored))
     if (fields.limitToGroups === "Y") checkGroups(entityName, fields.fieldKey, userGroups, now, stored?.limitToGroups === "Y", managed)
     if (ec.message.hasError()) return {}
 
@@ -394,15 +404,17 @@ function checkedType({fieldTypeEnumId}, stored) {
     return fieldTypeEnumId
 }
 
-// The minimum, the maximum and the default, each a value of the field as it is stored.
-function checkedLimits(next, options) {
+// The minimum, the maximum and the default, each a value of the field as it is stored. A number is read as the user writes
+// it, but not the stored one again: 0.5 is 5 where a dot parts the thousands.
+function checkedLimits(next, options, stored) {
     const type = next.fieldTypeEnumId
     const found = {minValue: null, maxValue: null, defaultValue: null}
     const ranged = NUMBERS.includes(type) || DATES.includes(type)
     const check = (name, field, given) => {
         if (blank(given) || !TYPES.includes(type)) return
         definitionText(String(given), name, LABEL_MAX)
-        const checked = checkValue(Object.assign({type, options, maxLength: next.maxLength}, field), given)
+        const kept = NUMBERS.includes(type) && stored?.fieldTypeEnumId === type && String(given) === stored[name]
+        const checked = checkValue(Object.assign({type, options, maxLength: next.maxLength}, field), kept ? toDecimal(given) : given)
         if (checked.error) refuse(checked.error, name)
         else found[name] = Array.isArray(checked.value) ? checked.value.join(",") : String(checked.value)
     }

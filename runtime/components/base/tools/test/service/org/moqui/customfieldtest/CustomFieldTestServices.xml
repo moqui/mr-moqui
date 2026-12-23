@@ -43,6 +43,15 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{entityName: 'moqui.test.TestCustomLocked', primaryKey: testId ? {testId} : null, screenPath, recordType, includeEnded}"/>
         </actions>
     </service>
+    <service verb="get" noun="SeenAs">
+        <description>The keys of the fields that a user sees when a service of the caller works as them.</description>
+        <in-parameters><parameter name="username" required="true"/></in-parameters>
+        <out-parameters><parameter name="seen" type="List"/></out-parameters>
+        <actions><script>
+            context.seen = ec.artifactExecution.runAsLogin(username, () =>
+                Array.from(ec.entity.getCustomFields('moqui.test.TestCustomLocked', true)).filter(field => field.maySee).map(field => field.key))
+        </script></actions>
+    </service>
     <service verb="get" noun="ManagedScreens">
         <implements service="org.moqui.impl.CustomFieldServices.get#ManagedScreens"/>
         <description>john.doe is an administrator of all fields; anyone else in CUSTOM_FIELD_TEST manages the app's one

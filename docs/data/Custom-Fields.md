@@ -244,7 +244,7 @@ A row of `moqui.entity.CustomField` defines one key of one entity:
 | `showInList`, `isFilter`, `isIndexed` | A column of the entity's lists, in their find options, an index of its own |
 | `typeFieldName` | The entity's field that the values of `CustomFieldRecordType` are of |
 | `limitToGroups` | `Y` limits the field to the groups of `CustomFieldUserGroup`. General administrators always see it |
-| `isAdminLimit` | `Y` when a general administrator set that limit, which [no other changes](#who-defines-a-field) |
+| `isAdminLimit` | `N` when an app's manager set that limit. With `Y`, or none, as from a data file, it is a general administrator's, which [no other changes](#who-defines-a-field) |
 | `thruDate` | When the field ended: forms, lists and the input of a search form leave it out, and the values stay |
 
 | Entity | Its rows |
@@ -338,11 +338,12 @@ Not limited, as whoever has them may read all of the database or decided what is
 | `end#CustomField` | Ends a field, or brings one back with `restore`. Nothing is deleted |
 
 - **`CUSTOM_FIELD_ADMIN`** (granted to `ADMIN`), a general administrator, defines any field, and is needed for one that is on
-  every screen. They [see the values of every field](#who-sees-a-field).
+  every screen. They [see the values of every field](#who-sees-a-field), and change the groups of a limited one only when
+  they see it: not by a credential made for one purpose, unless they are in one of its groups.
 - **A manager of an app's screens** defines the fields that are on those screens alone, and may limit one to groups the app
-  offers. They see its values only as a member of one. The limit that a general administrator set (`isAdminLimit`) stays,
-  and so does one to a group the app does not offer: the manager changes the rest of such a field. A field that is also on
-  another app's screen is in the list of both, and only a general administrator changes it.
+  offers. They see its values only as a member of one. The limit that a general administrator or a data file set
+  (`isAdminLimit` is not `N`) stays, and so does one to a group the app does not offer: the manager changes the rest of such
+  a field. A field that is also on another app's screen is in the list of both, and only a general administrator changes it.
 
   An app says which its screens are with a provider in its root screen, whose service implements `get#ManagedScreens`: it
   checks that the user manages the app's settings, and answers the screens they may open, the groups a field may be limited

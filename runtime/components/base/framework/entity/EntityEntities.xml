@@ -105,8 +105,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="limitToGroups" type="text-indicator" enable-audit-log="true"><description>Y: the groups in
             CustomFieldUserGroup see the field, and general administrators (CUSTOM_FIELD_ADMIN); only the groups with
             mayChange Y change it. Otherwise whoever reads the record sees and changes it.</description></field>
-        <field name="isAdminLimit" type="text-indicator" enable-audit-log="true"><description>Y: a general administrator set
-            the limit to groups, so only one of them changes it.</description></field>
+        <field name="isAdminLimit" type="text-indicator" enable-audit-log="true"><description>N: a manager of an app's screens
+            set the limit to groups, and may change it. Y or none: only a general administrator does.</description></field>
         <field name="thruDate" type="date-time" enable-audit-log="true"><description>When the field ended. Its values
             stay.</description></field>
         <relationship type="one" title="CustomFieldType" related="moqui.basic.Enumeration" short-alias="fieldTypeEnum">

@@ -23,11 +23,18 @@ function withHeld(options, held) {
     return out.concat(added)
 }
 
+// The limits and the default of a number as the user writes numbers, which is how store#CustomField reads them.
+function ownNumbers(field) {
+    if (!["CftInteger", "CftDecimal"].includes(field.fieldTypeEnumId)) return {}
+    return Object.fromEntries(["defaultValue", "minValue", "maxValue"].filter(name => field[name])
+        .map(name => [name, ec.l10n.format(toDecimal(field[name]), null)]))
+}
+
 // What the form shows for a field, or for a new one.
 function values(field) {
     if (!field) return {limitToGroups: "N", isRequired: "N", showInList: "N", isFilter: "N", isIndexed: "N"}
     const groups = change => field.userGroups.filter(group => !change || group.mayChange === "Y").map(group => group.userGroupId)
-    return Object.assign({}, field, {optionText: optionLines(field.options), seeGroups: groups(false), changeGroups: groups(true)})
+    return Object.assign({}, field, ownNumbers(field), {optionText: optionLines(field.options), seeGroups: groups(false), changeGroups: groups(true)})
 }
 
 // What store#CustomField takes of a posted form: a checkbox left clear posts nothing, and an empty choice is an empty list.
