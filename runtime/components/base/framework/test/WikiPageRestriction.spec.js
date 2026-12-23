@@ -10,8 +10,9 @@ function as(userId, name, parameters) {
     ec.artifactExecution.disableAuthz()
     const out = ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).call() || {}
     const errors = ec.message.hasError() ? ec.message.getErrorsString() : ""
-    ec.message.clearErrors()
-    return Object.assign({}, out, {errors})
+    const messages = ec.message.messagesString
+    ec.message.clearAll()
+    return Object.assign({}, out, {errors, messages})
 }
 const make = (entity, fields) => ec.entity.makeValue(entity).setAll(fields).createOrUpdate()
 const save = (wikiSpaceId, parentPath, pageName) =>
@@ -44,7 +45,7 @@ spec({
     }
 })
 
-feature("a page moves with the pages under it, for one who may change them all, and a copy has what its maker may view", {
+feature("a page moves with the pages under it, for one who may change them all, and a copy has what its maker may view and says what it leaves out", {
     when() {
         const team = save("SPWPRA", "", "Team")
         const plan = save("SPWPRA", "Team", "Plan")
@@ -55,16 +56,24 @@ feature("a page moves with the pages under it, for one who may change them all, 
         const planByBen = as(BEN, W + "move#WikiPage", {wikiPageId: plan, toParentPath: "Crew", toPageName: "Plans"})
         const after = paths("SPWPRA")
         const copied = as(BEN, W + "clone#WikiSpace", {baseWikiSpaceId: "SPWPRA", wikiSpaceId: "SPWPRB", copyHistory: true})
-        return {moved, byBen, planByBen, after, copied, copy: paths("SPWPRB"), ana: access(ANA, pay), ben: access(BEN, pay)}
+        const latest = as(BEN, W + "clone#WikiSpace", {baseWikiSpaceId: "SPWPRA", wikiSpaceId: "SPWPRC"})
+        const whole = as(ANA, W + "clone#WikiSpace", {baseWikiSpaceId: "SPWPRA", wikiSpaceId: "SPWPRD"})
+        const copies = [paths("SPWPRB"), paths("SPWPRC"), paths("SPWPRD")]
+        return {moved, byBen, planByBen, after, copied, latest, whole, copies, ana: access(ANA, pay), ben: access(BEN, pay)}
     },
-    then({moved, byBen, planByBen, after, copied, copy, ana, ben}) {
+    then({moved, byBen, planByBen, after, copied, latest, whole, copies, ana, ben}) {
         moved.errors == ""
         moved.movedPageIdList.length == 3
         byBen.errors.includes("A page below this one is restricted")
         planByBen.errors == ""
         after == ["Crew", "Crew/Pay", "Crew/Plans"]
         copied.errors == ""
-        copy == ["Crew", "Crew/Plans"]
+        latest.errors == ""
+        whole.errors == ""
+        copied.messages.includes("Not in the copy, as you may not view them: 1 pages")
+        latest.messages.includes("Not in the copy, as you may not view them: 1 pages")
+        !whole.messages.includes("Not in the copy")
+        copies == [["Crew", "Crew/Plans"], ["Crew", "Crew/Plans"], ["Crew", "Crew/Pay", "Crew/Plans"]]
         ana == [true, true]
         ben == [false, false]
     }

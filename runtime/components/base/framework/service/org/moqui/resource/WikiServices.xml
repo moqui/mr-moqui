@@ -1576,7 +1576,8 @@ along with this software (see the LICENSE.md file). If not, see
             each on git, each with its own author and date and a note naming where it came from), and the WikiPage,
             WikiPageHistory, user, alias and category rows follow with the new version names (copy#WikiPageRows);
             without it each page is written once with its current text (clone#WikiPage). A page the user may not view is
-            left out, with the pages under it when copyHistory is on. The space's members are copied, and the cloning user is an admin of the new space.</description>
+            left out with the pages under it, and a message says how many. The space's members are
+            copied, and the cloning user is an admin of the new space.</description>
         <in-parameters>
             <parameter name="baseWikiSpaceId" required="true"/>
             <parameter name="wikiSpaceId" required="true">
@@ -1673,14 +1674,17 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="create#moqui.resource.wiki.WikiSpaceUser" in-map="{wikiSpaceId:wikiSpaceId, userId:ec.user.userId,
                         allowAdmin:'Y', allowView:'Y', allowUpdate:'Y', receiveNotifications:'N'}"/></if>
 
+            <!-- the pages the user may not view stay out, with those under them, and the user is told how many -->
+            <script><![CDATA[
+                const pageRows = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId).list())
+                        .filter((row) => row.pagePath)
+                hiddenPaths = pageRows.filter((row) => row.restrictView === 'Y' && !ec.service.sync()
+                        .name('org.moqui.resource.WikiServices.get#WikiPageAccess').parameters({wikiPageId: row.wikiPageId}).call().canView)
+                        .map((row) => String(row.pagePath))
+                const count = pageRows.filter((row) => hiddenPaths.some((path) => (row.pagePath + '/').startsWith(path + '/'))).length
+                if (count) ec.message.addMessage(ec.resource.expand('Not in the copy, as you may not view them: ${count} pages', '', {count}), 'warning')
+            ]]></script>
             <if condition="copyHistory"><then>
-                <!-- the pages the user may not view stay out, with those under them -->
-                <script><![CDATA[
-                    hiddenPaths = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId)
-                            .condition('restrictView', 'Y').list()).filter((row) => row.pagePath && !ec.service.sync()
-                            .name('org.moqui.resource.WikiServices.get#WikiPageAccess').parameters({wikiPageId: row.wikiPageId}).call().canView)
-                            .map((row) => String(row.pagePath))
-                ]]></script>
                 <!-- every other file under the base space, oldest version first, then the page records with the new version names -->
                 <service-call name="org.moqui.resource.WikiServices.copy#WikiPageFiles" out-map="copyOut"
                         in-map="{sourceLocation:baseWikiSpace.rootPageLocation, targetLocation:rootPageLocation, withHistory:true,
@@ -1690,7 +1694,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <script><![CDATA[
                     const versionMaps = copyOut.versionMaps || {}
                     const basePages = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId).list())
-                            .filter((row) => !hiddenPaths.some((path) => row.pagePath === path || String(row.pagePath || '').startsWith(path + '/')))
+                            .filter((row) => !hiddenPaths.some((path) => ((row.pagePath || '') + '/').startsWith(path + '/')))
                     const newIds = {}
                     const made = []
                     // each page's rows with the new version names (copy#WikiPageRows), with its aliases, as the new space has none
@@ -1730,7 +1734,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- walk the entire tree of pages under the space root and add them to the flat list and the tree of pages -->
                 <set field="allChildFileFlatList" from="[]"/>
                 <script>baseRootPageDirRef.walkChildTree(allChildFileFlatList, null)</script>
-                <iterate list="allChildFileFlatList" entry="pageInfo">
+                <iterate list="allChildFileFlatList.filter((pageInfo) => !hiddenPaths.some((path) => (pageInfo.path + '/').startsWith(path + '/')))" entry="pageInfo">
                     <service-call name="org.moqui.resource.WikiServices.clone#WikiPage"
                             in-map="{baseWikiSpaceId:baseWikiSpaceId, wikiSpaceId:wikiSpaceId, pagePath:pageInfo.path,
                                 copyAttachments:copyAttachments, publishNew:publishNew}"/>
