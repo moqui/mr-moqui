@@ -855,20 +855,71 @@ fn status_routes_check_the_client_a_proxy_names() {
     let ip = |text: &str| text.parse::<std::net::IpAddr>().unwrap();
     let local = ip("127.0.0.1");
     // a probe on this machine, with no proxy in between
-    assert!(status_request_allowed("", local, local, Direct));
+    assert!(status_request_allowed("", local, local, Direct, false));
     // the local proxy forwarding a client from the internet, or one that names loopback
-    assert!(!status_request_allowed("", local, ip("198.51.100.7"), Direct));
-    assert!(!status_request_allowed("", local, ip("::1"), Direct));
-    assert!(!status_request_allowed("", local, ip("127.0.0.2"), Direct));
+    assert!(!status_request_allowed("", local, ip("198.51.100.7"), Direct, false));
+    assert!(!status_request_allowed("", local, ip("::1"), Direct, false));
+    assert!(!status_request_allowed("", local, ip("127.0.0.2"), Direct, false));
     // the monitor named in status-ips, through the proxy
-    assert!(status_request_allowed("10.0.0.9", local, ip("10.0.0.9"), Direct));
-    assert!(status_request_allowed("10.0.0.9", local, ip("::ffff:10.0.0.9"), Direct));
+    assert!(status_request_allowed("10.0.0.9", local, ip("10.0.0.9"), Direct, false));
+    assert!(status_request_allowed(
+        "10.0.0.9",
+        local,
+        ip("::ffff:10.0.0.9"),
+        Direct,
+        false
+    ));
     // a listed proxy forwarding a client that is not listed
     assert!(!status_request_allowed(
         "10.0.0.2",
         ip("10.0.0.2"),
         ip("198.51.100.7"),
-        Direct
+        Direct,
+        false
+    ));
+    // passed on by a proxy on this machine with no believed header for its client: not a probe of this machine's
+    assert!(!status_request_allowed("127.0.0.1", local, local, Direct, true));
+    // a proxy elsewhere that status-ips lists
+    assert!(status_request_allowed(
+        "10.0.0.2",
+        ip("10.0.0.2"),
+        ip("10.0.0.2"),
+        Direct,
+        true
+    ));
+}
+
+/// A forwarding header says a proxy passed the request on; a believed `client-ip-header` says for whom.
+#[test]
+fn a_forwarded_request_names_its_client_by_the_believed_header_only() {
+    use moqui_core::web::address::ClientAddressing;
+    let local = "127.0.0.1".parse().unwrap();
+    let headers = |names: &[&'static str]| {
+        names
+            .iter()
+            .map(|name| {
+                (
+                    (*name).parse().unwrap(),
+                    axum::http::HeaderValue::from_static("192.0.2.7"),
+                )
+            })
+            .collect::<axum::http::HeaderMap>()
+    };
+    let (unset, real_ip) = (
+        ClientAddressing::new("", Vec::new()),
+        ClientAddressing::new("X-Real-IP", Vec::new()),
+    );
+    assert!(!super::forwarded_unnamed(&headers(&["host"]), local, &unset));
+    assert!(super::forwarded_unnamed(&headers(&["x-forwarded-for"]), local, &unset));
+    assert!(super::forwarded_unnamed(
+        &headers(&["x-forwarded-for"]),
+        local,
+        &real_ip
+    ));
+    assert!(!super::forwarded_unnamed(
+        &headers(&["x-forwarded-for", "x-real-ip"]),
+        local,
+        &real_ip
     ));
 }
 

@@ -1428,6 +1428,9 @@ for SASL EXTERNAL; without one they fall back to dialback, which `s2s-require-va
 `/health` answers `{"ready":true}` to loopback and to the addresses in `webapp-list/webapp[webroot]@status-ips`, and 404 to everyone else.
 Through a reverse proxy whose client-ip header is believed, the client it names must be in `webapp-list/webapp[webroot]@status-ips` too:
 list a monitor that probes through the proxy, or have it probe the port directly.
+While no `client-ip-header` is set, a request a proxy on this machine passed on (one with an `X-Forwarded-For`,
+`Forwarded` or like header) is answered 404: set the header, and list the monitor, for `/health` or `/metrics` through
+that proxy.
 
 The gRPC listener (webroot `grpc-listen-port`, default 4317, at `grpc-listen-bind` or the web bind address) and the edge tunnel
 ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured, and each
