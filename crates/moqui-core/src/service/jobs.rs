@@ -323,6 +323,11 @@ fn pass(shared: &Shared, factory: &Arc<ExecutionContextFactory>) -> Result<PassR
             continue;
         }
         let job_name = &candidate.job_name;
+        // a worker would hold it back for its own job's runs: its lock is not claimed, so it stays due
+        if shared.job_at_its_share(job_name) {
+            report.jobs_active += 1;
+            continue;
+        }
         let ready = match readiness(
             factory,
             &facade,
@@ -672,13 +677,15 @@ fn dispatch(
     if let Some(old) = &ready.reclaimed {
         end_taken_over(facade, old, now_stamp);
     }
-    // Before the worker is queued, so the count includes this row. A submit that fails keeps the row as a failed
-    // start, which counts too. A claim that lost the race returned above and does not count.
+    // Before the worker is queued, so the count includes this row. A call that does not read keeps the row as a failed
+    // start, which counts too; a run the queue has no room for is taken off again. A claim that lost the race returned
+    // above and does not count.
     if history_on_error {
         if let Err(err) = note_started(facade, &job_name) {
             tracing::warn!(job = %job_name, error = %err, "could not count a service job run");
         }
     }
+    let last_run_time = ready.last_run_time;
     let queued = job_name.starts_with(QUEUE_PREFIX);
     let stored_call = field_text(job, "queuedCall");
     // a stored call that does not read never will: the job is paused below, not tried again on every pass
@@ -698,7 +705,7 @@ fn dispatch(
             timeout: job_timeout(job),
             script_limit: script_limit(job),
             job_run_id: run_id.clone(),
-            last_run_time: ready.last_run_time,
+            last_run_time: last_run_time.clone(),
             delete_when_done: queued,
             caller,
             topic: Some(field_text(job, "topic")).filter(|topic| !topic.is_empty()),
@@ -710,11 +717,27 @@ fn dispatch(
             factory: Arc::clone(factory),
         };
         if shared.submit_job(run) {
-            Ok(())
+            Ok(true)
+        } else if lock(&shared.state).stop {
+            Err(Error::new("the service job pool stopped"))
         } else {
-            Err(Error::new("the service job queue is full or the pool stopped"))
+            Ok(false)
         }
     });
+    if let Ok(false) = submitted {
+        // the queue filled since the pass looked: the job is due still, for a later pass or another member
+        tracing::info!(job = %job_name, run = %run_id, "no room in the service job queue; the job waits for a later pass");
+        if let Err(err) = plan.release(&job_name, &run_id, &last_run_time) {
+            tracing::warn!(job = %job_name, run = %run_id, error = %err, "could not clear the job lock");
+        }
+        if history_on_error {
+            if let Err(err) = note_not_started(facade, &job_name) {
+                tracing::warn!(job = %job_name, error = %err, "could not take back the count of a service job run");
+            }
+        }
+        delete_run(facade, &run_id);
+        return Ok(false);
+    }
     if let Err(err) = submitted {
         // As Java's `ScheduledJobRunner`, a run that could not be started is a failed run: the lock is cleared and
         // keeps this pass's run time, and the run row records the error.
@@ -2052,6 +2075,24 @@ fn note_started(facade: &EntityFacade, job_name: &str) -> Result<(), Error> {
     Err(Error::new(format!("could not count a run of {job_name}")))
 }
 
+/// Take off the run [`note_started`] counted: it did not start, and its job is due still.
+fn note_not_started(facade: &EntityFacade, job_name: &str) -> Result<(), Error> {
+    let plan = LockPlan::new(facade)?;
+    for _ in 0..8 {
+        let lock = facade.find(JOB_LOCK)?.eq("jobName", Value::string(job_name)).one()?;
+        let Some(count) = lock
+            .and_then(|lock| number(&lock, "runCount"))
+            .filter(|count| *count > 0)
+        else {
+            return Ok(());
+        };
+        if plan.advance_count(job_name, Some(count), count - 1)? {
+            return Ok(());
+        }
+    }
+    Err(Error::new(format!("could not change the count of {job_name}")))
+}
+
 /// Stop a repeating job that has run `repeatCount` times. True when it was stopped. `lock` is the job's lock row, as the
 /// pass read it.
 fn repeat_exhausted(
@@ -2367,11 +2408,17 @@ impl Shared {
         total - busy
     }
 
+    /// Whether the runs of `job_name` going and waiting are all the job workers take of one job: a pass leaves the job
+    /// for a later one, or another member.
+    fn job_at_its_share(&self, job_name: &str) -> bool {
+        lock(&self.state).at_its_share(job_name, self.runs_of_a_job())
+    }
+
     /// Queue a job run for the job workers. False when the job queue is full or the pool stopped.
     pub(crate) fn submit_job(&self, run: JobRun) -> bool {
         {
             let mut state = lock(&self.state);
-            if state.stop || state.jobs.len() >= self.job_queue_max.max(self.job_pool_max) {
+            if state.stop || !self.job_room(&state, Some(run.job_name())) {
                 return false;
             }
             state.jobs.push_back(super::pool::JobWork::Run(Box::new(run)));

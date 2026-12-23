@@ -292,6 +292,15 @@ impl State {
         self.jobs_running.iter().filter(|running| *running == job_name).count()
     }
 
+    /// Whether `job_name` has its `most` runs going or waiting for a worker: another would be held back for them.
+    pub(crate) fn at_its_share(&self, job_name: &str, most: usize) -> bool {
+        let waiting = self.jobs.iter().filter(|work| match work {
+            JobWork::Run(run) => run.job_name() == job_name,
+            JobWork::Rules(_) => false,
+        });
+        self.runs_of(job_name) + waiting.count() >= most
+    }
+
     /// The first waiting work whose job has fewer than `most` runs going: a run past that keeps its place.
     fn next_job(&mut self, most: usize) -> Option<JobWork> {
         let at = self.jobs.iter().position(|work| match work {
@@ -1110,6 +1119,20 @@ impl Shared {
     pub(crate) fn runs_of_a_job(&self) -> usize {
         self.job_workers.saturating_sub(1).max(1)
     }
+
+    /// Whether the job queue takes one more: a run of `job_name`, or tx rules with none. What a worker will take
+    /// (as [`Shared::job_slots`] counts it) and the runs held back for others of their own job have as many places each,
+    /// so a job started many times takes no other's.
+    pub(crate) fn job_room(&self, state: &State, job_name: Option<&str>) -> bool {
+        let most = self.runs_of_a_job();
+        let startable = state.startable_jobs(most);
+        let ahead = if job_name.is_some_and(|name| state.at_its_share(name, most)) {
+            state.jobs.len() - startable
+        } else {
+            startable
+        };
+        ahead < self.job_queue_max.max(self.job_pool_max)
+    }
 }
 
 /// A job worker: scheduled job runs only, so a long job never holds a service worker, as Java's `jobWorkerPool`.
@@ -1627,7 +1650,7 @@ impl Shared {
     pub(crate) fn submit_rules_job(&self, job: RulesJob) -> bool {
         {
             let mut state = lock(&self.state);
-            if state.stop || state.jobs.len() >= self.job_queue_max.max(self.job_pool_max) {
+            if state.stop || !self.job_room(&state, None) {
                 return false;
             }
             state.jobs.push_back(JobWork::Rules(Box::new(job)));
