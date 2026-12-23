@@ -1585,7 +1585,8 @@ and https redirects; empty is 443, as in Moqui Java. To make generated URLs use 
 Left false, the URLs follow the listeners ([plan](../plans/archive/Runtime-Config.md), §3.9): while plain HTTP is off and HTTPS
 on, as by default, an http:// URL would reach nothing, so the URLs (in mail, notifications, a render with no request)
 are https at `https-host` (else `http-host`) on `https-port`, else the HTTPS listener's own port (8443); only
-`https-enabled` makes the server redirect a screen asked for over http, or refuse a writing transition over http.
+`https-enabled` makes the server redirect a page asked for over http by GET, and refuse anything else over http (a
+transition, a REST call, a write) with 403, so a program with the wrong scheme fails at once.
 
 | Clients reach the server | Set |
 |---|---|

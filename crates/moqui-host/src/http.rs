@@ -1622,6 +1622,10 @@ async fn refuse_on_site_host(
     {
         let mut response = Response::new(axum::body::Body::from("Not found"));
         *response.status_mut() = axum::http::StatusCode::NOT_FOUND;
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
         return response;
     }
     next.run(request).await

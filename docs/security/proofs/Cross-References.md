@@ -154,7 +154,7 @@ listed under both.
 | A05:2025 Injection | [v5.0.0-1.1.1](V1-Encoding-and-Sanitization.md) | Framework | `the_envelope_gives_each_levels_menu_title` (`screen/tests/tui.rs`) | Escaping is on by default, but raw `<text>`, `.fancy` and `encode="false"` output is the builder's (1.2.1). URL building (1.2.2), JSON in scripts (1.2.3), Markdown and CSS (1.3.5) and templates from stored text (1.3.7) are Gaps, and terminal output keeps control characters (1.1.2). Formula injection (1.2.10) is level 3. |
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-1.2.1](V1-Encoding-and-Sanitization.md) | Application | none |  |
-|  | [v5.0.0-1.2.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
+|  | [v5.0.0-1.2.2](V1-Encoding-and-Sanitization.md) | Framework | `sri_methods_called_from_actions` (`screen/tests/widgets.rs`) |  |
 |  | [v5.0.0-1.2.3](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) |  |
 |  | [v5.0.0-1.2.5](V1-Encoding-and-Sanitization.md) | Framework | `no_script_starts_a_process` (`framework_gaps_tests.rs`) |  |
@@ -274,9 +274,9 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-13.2.4](V13-Configuration.md) | Configuration | `host_rejected_by_allowed_hosts_does_not_touch_the_sink` (`moqui-mail`); `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| API8:2023 Security Misconfiguration | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | With `@https-enabled` set, `/rest` redirects to https as the screens do (4.1.2). Some `text/plain` answers name no charset (4.1.1). `/a2a`, `/mcp` and the gateway are off by default. |
-|  | [v5.0.0-4.1.1](V4-API-and-Web-Service.md) | Gap | none |  |
-|  | [v5.0.0-4.1.2](V4-API-and-Web-Service.md) | Gap | none |  |
+| API8:2023 Security Misconfiguration | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | `/a2a`, `/mcp` and the gateway are off by default. |
+|  | [v5.0.0-4.1.1](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
+|  | [v5.0.0-4.1.2](V4-API-and-Web-Service.md) | Framework | `only_a_page_read_over_http_is_redirected_to_https` (`screen/tests/render.rs`) |  |
 |  | [v5.0.0-4.1.3](V4-API-and-Web-Service.md) | Configuration | `V4ApiWebService` |  |
 |  | [v5.0.0-4.2.1](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
 |  | [v5.0.0-13.4.4](V13-Configuration.md) | Configuration | `V13Configuration` (deployment) |  |

@@ -489,8 +489,8 @@ fn full_url(request: &WebRequest) -> String {
             .map(|(name, value)| {
                 format!(
                     "{}={}",
-                    moqui_lib::string::url_encode_if_needed(name),
-                    moqui_lib::string::url_encode_if_needed(value)
+                    moqui_lib::string::url_encode(name),
+                    moqui_lib::string::url_encode(value)
                 )
             })
             .collect::<Vec<_>>()
@@ -1383,6 +1383,9 @@ pub(crate) fn send_json_error(status: u16, message: &str) {
     );
 }
 
+/// The type of a plain text answer made here, with its charset (ASVS 4.1.1).
+const PLAIN_TEXT: &str = "text/plain;charset=UTF-8";
+
 /// `text/plain` with status 200.
 pub(crate) fn send_text_response(text: &str) {
     send_text_response_with(text, None, None);
@@ -1601,7 +1604,7 @@ pub(crate) fn send_resource_response(location: &str, inline: bool, file_name: Op
         );
         send_bytes(
             500,
-            "text/plain",
+            PLAIN_TEXT,
             format!("Resource at {location} cannot be read").into_bytes(),
         );
     }
@@ -1616,7 +1619,7 @@ fn open_or_answer(location: &str) -> Option<crate::context::Opened> {
             tracing::warn!("Sending not found response, resource not found at: {location}");
             send_bytes(
                 404,
-                "text/plain",
+                PLAIN_TEXT,
                 format!("Resource not found at {location}").into_bytes(),
             );
             None
@@ -1628,7 +1631,7 @@ fn open_or_answer(location: &str) -> Option<crate::context::Opened> {
             );
             send_bytes(
                 500,
-                "text/plain",
+                PLAIN_TEXT,
                 format!("Resource at {location} cannot be read").into_bytes(),
             );
             None
@@ -1847,7 +1850,7 @@ pub fn send_pinned_response(
         );
         send_bytes(
             409,
-            "text/plain",
+            PLAIN_TEXT,
             format!("{file_name} changed since it was pinned").into_bytes(),
         );
         return Ok(Pinned::Changed);
@@ -1865,7 +1868,7 @@ pub fn send_pinned_response(
 
 /// 405 for a method a file is not read by, with the methods it is.
 fn refuse_method() {
-    send_bytes(405, "text/plain", b"A file is read with GET or HEAD".to_vec());
+    send_bytes(405, PLAIN_TEXT, b"A file is read with GET or HEAD".to_vec());
     add_header("Allow", "GET, HEAD");
 }
 
@@ -1917,7 +1920,7 @@ pub(crate) fn send_pinned_resource_response(
         tracing::error!("Refusing a pinned response of {location}: {refusal}");
         send_bytes(
             500,
-            "text/plain",
+            PLAIN_TEXT,
             format!("Resource at {location} cannot be sent pinned").into_bytes(),
         );
         return false;
@@ -1942,7 +1945,7 @@ pub(crate) fn send_pinned_resource_response(
             );
             send_bytes(
                 500,
-                "text/plain",
+                PLAIN_TEXT,
                 format!("Resource at {location} cannot be sent").into_bytes(),
             );
             false

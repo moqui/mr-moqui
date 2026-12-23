@@ -1728,7 +1728,9 @@ pub(super) fn check_web_settings(info: &ScreenUrlInfo) -> Result<(), Error> {
 }
 
 /// A screen to render that does not say `require-encryption="false"`, asked for over http when the webapp has https
-/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`).
+/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`). Only a page read by GET or HEAD does, as
+/// a person's browser asks for: anything else (a transition, REST, a write) is refused with 403, since a program that is
+/// redirected goes on sending its credentials and data over http without anyone noticing (ASVS 4.1.2).
 fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &ScreenUrlInfo) -> bool {
     if job.request.https || !info.render_defs().iter().any(|def| def.web.require_encryption) {
         return false;
@@ -1736,6 +1738,12 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     let Some((host, port)) = factory.webapp_https(WEBAPP) else {
         return false;
     };
+    let page = info.target_transition_name.is_none()
+        && (job.method.eq_ignore_ascii_case("get") || job.method.eq_ignore_ascii_case("head"));
+    if !page {
+        web::send_json_error(403, "This address is served over https only");
+        return true;
+    }
     let host = if host.is_empty() {
         web::host_without_port(job.request.header("host").unwrap_or("localhost")).to_string()
     } else {

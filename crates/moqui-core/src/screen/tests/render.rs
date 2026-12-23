@@ -2050,6 +2050,28 @@ fn a_transition_that_writes_refuses_parameters_in_the_url() {
     assert_eq!(mixed.status, 400, "{}", mixed.body_text());
 }
 
+/// v5.0.0-4.1.2: with https on, a page a browser asks for over http goes to https; a transition, a write or a REST call is
+/// refused, so a program that uses the wrong scheme fails at once. Over https each is served.
+#[test]
+fn only_a_page_read_over_http_is_redirected_to_https() {
+    let world = World::open(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" http-host="erp.example" https-enabled="true"
+            https-host="erp.example" https-port=""/></webapp-list></moqui-conf>"#,
+    );
+    let root = fixture_root();
+    let page = serve_at(&world.factory, request("GET", "/Sub"), &root);
+    assert_eq!(page.status, 302, "{}", page.body_text());
+    assert_eq!(location_of_response(&page).as_deref(), Some("https://erp.example/Sub"));
+    for (method, path) in [("POST", "/Sub"), ("GET", "/goUrl"), ("GET", "/byId/7"), ("POST", "/okTx")] {
+        let refused = serve_at(&world.factory, request(method, path), &root);
+        assert_eq!(refused.status, 403, "{method} {path}: {}", refused.body_text());
+        assert!(refused.header("Location").is_none(), "{method} {path}");
+    }
+    let mut secure = request("GET", "/byId/7");
+    secure.https = true;
+    assert_eq!(serve_at(&world.factory, secure, &root).status, 200);
+}
+
 #[test]
 fn a_timestamp_from_a_path_or_formatted_without_a_pattern_shows_formatted() {
     let world = World::open("");
