@@ -19,7 +19,7 @@ const LOAD_USER = "test.load"
 spec({
     setupSpec() {
         try {
-            login(LOAD_USER, params.loadPassword ?? "TestLoad1!!")
+            login(LOAD_USER, params.loadPassword ?? "Iris-ridge-84!")
         } catch (e) {
             skip(`the ${LOAD_USER} user is not on this server (${e.message}): run ` +
                 "moqui test framework --spec ClientFixtures --db existing on its database")
@@ -69,7 +69,7 @@ feature("logins at once get distinct sessions", {
             const page = http.get("/apps/system/Home.qvt")
             const cookie = http.cookies().find((c) => /^(__Host-)?moqui\.session(\.\d+)?$/.test(c.name))
             return { status: page.status, session: cookie ? cookie.value : null }
-        }, { user: LOAD_USER, password: params.loadPassword ?? "TestLoad1!!" })
+        }, { user: LOAD_USER, password: params.loadPassword ?? "Iris-ridge-84!" })
         return { users, out, sessions: new Set(out.results.map((r) => r && r.session)) }
     },
     then({ users, out, sessions }) {
@@ -83,7 +83,7 @@ feature("mixed reads and writes", {
     when() {
         return load({
             users: Number(params.users ?? 4), duration: Number(params.duration ?? 10), rampUp: 2, think: [50, 200],
-            args: { user: LOAD_USER, password: params.loadPassword ?? "TestLoad1!!" },
+            args: { user: LOAD_USER, password: params.loadPassword ?? "Iris-ridge-84!" },
             setup(user, args) { login(args.user, args.password) },            // once per user, not timed
             scenario(user, args) {                                             // repeated until the duration ends
                 http.get("/rest/s1/moqui/basic/enums", { params: { enumTypeId: "UserPreferenceKey" }, accept: "json", name: "s1 enums" })

@@ -11,7 +11,7 @@
 // crates/moqui-core/src/service/user_keys_tests.rs, an authenticator code taken once in screen/tests/authc.rs.
 // Run: ./moq test framework --spec CredentialGuards
 const USER = "org.moqui.impl.UserServices."
-const PASSWORD = "Guard-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 const OWNER = "CREDGUARD_SPEC_OWNER"
 const OTHER = "CREDGUARD_SPEC_OTHER"
 const ADMIN = "CREDGUARD_SPEC_ADMIN"

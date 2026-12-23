@@ -250,7 +250,7 @@ skips when its fixtures are missing:
 spec({
     setupSpec() {
         try {
-            login("test.load", params.loadPassword ?? "TestLoad1!!")
+            login("test.load", params.loadPassword ?? "Iris-ridge-84!")
         } catch (e) {
             skip(`test.load is not on this server (${e.message}): ` +
                 "run moqui test framework --spec ClientFixtures --db existing")
@@ -684,7 +684,7 @@ feature("mixed reads and writes", {
     when() {
         return load({
             users: Number(params.users ?? 4), duration: Number(params.duration ?? 10), rampUp: 2, think: [50, 200],
-            args: { user: "test.load", password: params.loadPassword ?? "TestLoad1!!" },
+            args: { user: "test.load", password: params.loadPassword ?? "Iris-ridge-84!" },
             setup(user, args) { login(args.user, args.password) },          // once per user, not timed
             scenario(user, args) {                                           // repeated until the duration ends
                 http.get("/rest/s1/moqui/basic/enums", { params: { enumTypeId: "UserPreferenceKey" },

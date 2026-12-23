@@ -2,7 +2,7 @@
 // name starts with (docs/security/proofs/V2-Validation-and-Business-Logic.md).
 
 const PW_USER = "sec.pw.proof"
-const PW = "SecPwProof1!!"
+const PW = "Violet-ridge-72!"
 const loggedIn = (res) => res.status == 200 && res.text.replace(/\s/g, "").toLowerCase().includes('"loggedin":true')
 const restLogin = (username, password) => session().post("/rest/login", { json: { username, password }, accept: "json", csrf: false })
 // A burst from this machine: 20 clients at once, each a session of its own sending GET `path` until it is answered 429 or

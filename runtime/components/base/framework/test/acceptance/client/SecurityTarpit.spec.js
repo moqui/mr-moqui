@@ -40,11 +40,11 @@ feature("A01 the dashboard is 429 after the ALL_SCREENS burst", {
 // test_z_tarpit.py: test_transition_tarpit_for_sec_tap_user_returns_429
 // ClientFixtures: sec.tap.user, 3 hits in 60 seconds on component://webroot/screen/webroot/apps.xml/setPreference.
 feature("A01 setPreference is 429 under sec.tap.user's transition tarpit", {
-    given() { requireFixture("sec.tap.user", "SecTapUser1!!") },
+    given() { requireFixture("sec.tap.user", "Yarrow-ridge-74!") },
     when() {
         const s = session()
         const login = s.post("/rest/login", {
-            form: { username: "sec.tap.user", password: "SecTapUser1!!" },
+            form: { username: "sec.tap.user", password: "Yarrow-ridge-74!" },
             accept: "json",
             csrf: false,
         })

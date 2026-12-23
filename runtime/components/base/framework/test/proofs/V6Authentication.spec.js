@@ -24,7 +24,7 @@ const requireFixture = (username, password) => {
 }
 
 const PW_USER = "sec.pw.proof"
-const PW = "SecPwProof1!!"
+const PW = "Violet-ridge-72!"
 // A password change through the sign-in page's form; no sign-in first, as the form needs none.
 const changePassword = (form) => {
     const s = session()
@@ -37,14 +37,14 @@ const changePassword = (form) => {
 // Does not prove: the deployment's own minimum beyond one five-character try, nor the admin and REST password paths.
 feature("v5.0.0-6.2.1: a new password shorter than the minimum length is refused", {
     when() {
-        requireFixture("sec.all.only", "SecAll1!!")
+        requireFixture("sec.all.only", "Garnet-ridge-57!")
         const s = session()
-        s.login("sec.all.only", "SecAll1!!")
+        s.login("sec.all.only", "Garnet-ridge-57!")
         const res = s.post("/Login/changePassword", {
-            form: { username: "sec.all.only", oldPassword: "SecAll1!!", newPassword: "short", newPasswordVerify: "short" },
+            form: { username: "sec.all.only", oldPassword: "Garnet-ridge-57!", newPassword: "short", newPasswordVerify: "short" },
             accept: "json",
         })
-        const still = restLogin("sec.all.only", "SecAll1!!")
+        const still = restLogin("sec.all.only", "Garnet-ridge-57!")
         return { res, still }
     },
     then({ res, still }) {
@@ -206,7 +206,7 @@ feature("v5.0.0-6.4.2: no form of the sign-in page asks for a password hint or a
 
 // sec.pw.long's password, which the 6.2.9 proof changes and ClientFixtures sets again on every run.
 const LONG_USER = "sec.pw.long"
-const LONG_PW = "SecPwLong1!!"
+const LONG_PW = "Umber-ridge-71!"
 
 // A long password is set through the sign-in page's change form and signs in whole; the first 64 or 72 of its
 // characters (where a hash that cuts long passwords would stop) do not.
@@ -214,7 +214,7 @@ const LONG_PW = "SecPwLong1!!"
 feature("v5.0.0-6.2.9: a 128-character password is set and signs in whole, never cut short", {
     given() { needsFixtures(`the user ${LONG_USER}`) },
     when() {
-        const long = `SecPwLong${Date.now()}!`.padEnd(128, "-abcdefghijklmnopqrstuvwxyz")
+        const long = `Harbour${Date.now()}!`.padEnd(128, "-abcdefghijklmnopqrstuvwxyz")
         const inputs = loginInputs(["password", "oldPassword", "newPassword", "newPasswordVerify"])
         const res = changePassword({ username: LONG_USER, oldPassword: LONG_PW, newPassword: long, newPasswordVerify: long })
         // the cut ones first, each a failed sign-in; the whole one then clears the count
@@ -270,8 +270,8 @@ feature("v5.0.0-6.6.3: wrong codes sent at once are each counted, and the accoun
             if (asked.status != 200 || asked.json().secondFactorRequired != true) return { asked: false, status: asked.status }
             const res = http.post("/rest/verifyOtp", { form: { code: String(20000000 + index) }, accept: "json" })
             return { asked: true, status: res.status }
-        }, { user: "sec.mfa.burst", password: "SecMfaBurst1!!" }, { timeout: 60 })
-        return { burst, after: restLogin("sec.mfa.burst", "SecMfaBurst1!!") }
+        }, { user: "sec.mfa.burst", password: "Quince-ridge-67!" }, { timeout: 60 })
+        return { burst, after: restLogin("sec.mfa.burst", "Quince-ridge-67!") }
     },
     then({ burst, after }) {
         burst.errors.length == 0

@@ -7,7 +7,7 @@
 // Run: ./moq test framework --spec RecentAuth
 const A = "RECENTAUTH_SPEC_A"
 const B = "RECENTAUTH_SPEC_B"
-const PASSWORD = "Recent-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 const SERVICES = "org.moqui.sso.RecentAuthServices."
 
 function sys(run) {

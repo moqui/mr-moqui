@@ -7,7 +7,7 @@
 const account = () => {
     if (params.user) return { username: params.user, password: params.password ?? "" }
     needsFixtures("an account to sign in with (or --param user=NAME and MOQUI_TEST_PASSWORD)")
-    return { username: "sec.view.only", password: "SecView1!!" }
+    return { username: "sec.view.only", password: "Heath-ridge-83!" }
 }
 // A session signed in through the login form.
 const formSession = (username, password) => {

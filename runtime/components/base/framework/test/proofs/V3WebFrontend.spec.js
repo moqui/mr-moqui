@@ -136,7 +136,7 @@ feature("v5.0.0-3.5.1: an entity REST POST without the session token is refused 
         })
         // with the fixtures, the narrow VIEW user reads Enumeration: the row is not there
         const got = profile == "fixtures"
-            ? session({ user: "sec.ent.view", password: "SecEntView1!!" })
+            ? session({ user: "sec.ent.view", password: "Kelp-ridge-61!" })
                 .get("/rest/e1/moqui.basic.Enumeration/SEC_SHOULD_NOT_EXIST", { accept: "json" })
             : null
         return { res, got }

@@ -39,7 +39,7 @@ feature("v5.0.0-13.4.1: no source-control metadata is served: /.git and the like
 feature("v5.0.0-13.4.5: the entity REST schema is served only with REST_SCHEMA: #who", {
     where: [
         { who: "anonymous is 401", username: null, path: "/rest/entity.json", status: 401, marker: "Authentication required for REST schema" },
-        { who: "without REST_SCHEMA is 403", username: "sec.api.view", password: "SecApiView1!!", path: "/rest/entity.json", status: 403, marker: "Not authorized for REST schema" },
+        { who: "without REST_SCHEMA is 403", username: "sec.api.view", password: "Indigo-ridge-59!", path: "/rest/entity.json", status: 403, marker: "Not authorized for REST schema" },
         { who: "ADMIN with REST_SCHEMA is 200", username: "john.doe", password: "moqui", path: "/rest/entity.json/moqui.basic.Enumeration", status: 200, marker: "enumId" },
     ],
     given({ username, password }) { if (username) requireFixture(username, password) },
