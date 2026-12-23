@@ -20,10 +20,15 @@
 //! text as a string, a whole number as a number, a decimal as a string (MySQL and SQLite would make it a double), a date
 //! as `YYYY-MM-DD`, a date-time in UTC as `YYYY-MM-DDTHH:MM:SS.sssZ`, yes and no as `Y` and `N`, and several values as a
 //! list of strings. A key without a value is not stored: absent and null are the same.
+//!
+//! A write names a key as a find does: with a type (`weight:number-decimal`) the value is converted to that type's form
+//! or refused ([`JsonKey::stored`]), without one it is stored as the kind it is given as ([`document`]). A number is
+//! never rounded: one that a decimal does not hold with all its digits ([`exact_decimal`]) is refused.
 
 use moqui_lib::error::Error;
 use moqui_lib::json::{from_json, to_json};
 use moqui_lib::object::{basic_convert, basic_convert_text, to_plain_string, Value, ValueMap};
+use rust_decimal::Decimal;
 
 /// The dictionary type of a json field.
 pub const JSON_TYPE: &str = "json";
@@ -68,7 +73,8 @@ pub enum KeyKind {
     DateTime,
 }
 
-/// The declared types a key compares as: dictionary type, how it compares, and the Java type a find reads it as.
+/// The declared types a key compares as and is written as: dictionary type, how it compares, and the Java type a find
+/// reads it as.
 const KEY_TYPES: &[(&str, KeyKind, &str)] = &[
     ("text-medium", KeyKind::Text, "String"),
     ("id", KeyKind::Text, "String"),
@@ -88,13 +94,17 @@ const KEY_TYPES: &[(&str, KeyKind, &str)] = &[
     ("date-time", KeyKind::DateTime, "Timestamp"),
 ];
 
-/// One key of a json field as a find names it: `field.key`, or `field.key:type` with the dictionary type its values
-/// compare as (text when none is given). Only a checked key makes one ([`is_key`]).
+/// The type for yes and no, the one text type whose values are checked.
+const INDICATOR: &str = "text-indicator";
+
+/// One key of a json field as a find or a write names it: `field.key`, or `field.key:type` with the dictionary type its
+/// values compare as and are written as (text when none is given). Only a checked key makes one ([`is_key`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JsonKey {
     field: String,
     key: String,
-    declared: usize,
+    /// The place of its type in [`KEY_TYPES`]; `None` when the name has none.
+    declared: Option<usize>,
 }
 
 impl JsonKey {
@@ -105,18 +115,17 @@ impl JsonKey {
     /// Returns an error for a key that does not match [`is_key`], or a type no key compares as.
     pub fn new(field: &str, key: &str, type_name: Option<&str>) -> Result<Self, Error> {
         check_key(key)?;
-        let declared = match type_name {
-            None => 0,
-            Some(type_name) => KEY_TYPES
-                .iter()
-                .position(|(name, _, _)| *name == type_name)
-                .ok_or_else(|| {
-                    let shown: String = type_name.chars().take(40).collect();
-                    Error::new(format!(
-                        "{shown:?} is not a type the key {key} of a json field compares as"
-                    ))
-                })?,
-        };
+        let declared = type_name
+            .map(|type_name| {
+                KEY_TYPES
+                    .iter()
+                    .position(|(name, _, _)| *name == type_name)
+                    .ok_or_else(|| {
+                        let shown: String = type_name.chars().take(40).collect();
+                        Error::new(format!("{shown:?} is not a type of the key {key} of a json field"))
+                    })
+            })
+            .transpose()?;
         Ok(Self {
             field: field.to_string(),
             key: key.to_string(),
@@ -159,61 +168,105 @@ impl JsonKey {
         key_name(&self.field, &self.key)
     }
 
+    fn declared(&self) -> (&'static str, KeyKind, &'static str) {
+        KEY_TYPES[self.declared.unwrap_or(0)]
+    }
+
     #[must_use]
     pub fn kind(&self) -> KeyKind {
-        KEY_TYPES[self.declared].1
+        self.declared().1
     }
 
     /// The dictionary type the key compares as.
     #[must_use]
     pub fn type_name(&self) -> &'static str {
-        KEY_TYPES[self.declared].0
+        self.declared().0
     }
 
     /// The Java type a find reads the key as.
     #[must_use]
     pub fn java_type(&self) -> &'static str {
-        KEY_TYPES[self.declared].2
+        self.declared().2
     }
 
-    /// `value` as the key's values compare and are stored: its canonical text. For a number also the decimal text.
+    fn wrong(&self) -> Error {
+        Error::new(format!(
+            "the value given for {} is not a {}",
+            self.name(),
+            self.type_name()
+        ))
+    }
+
+    /// `value`, not a list, as the text of the key's kind: a number of any spelling in its one form, a date or a
+    /// date-time of a script's epoch milliseconds, a date or its text likewise. `None` when it is not of the kind.
+    fn text(&self, value: &Value) -> Option<String> {
+        let entry = match self.kind() {
+            KeyKind::Text => value.clone(),
+            KeyKind::Number => return exact_number(value).map(decimal_text),
+            KeyKind::Date => match basic_convert_text(&moment(value), "Date").value {
+                date @ Value::Date(_) => date,
+                _ => return None,
+            },
+            KeyKind::DateTime => match basic_convert_text(&moment(value), "Timestamp").value {
+                stamp @ Value::Timestamp(_) => stamp,
+                _ => return None,
+            },
+        };
+        match scalar(&entry)? {
+            Value::String(text) => Some(text),
+            Value::I64(number) => Some(number.to_string()),
+            _ => None,
+        }
+    }
+
+    /// `value` as the key's values compare: the text of its stored form.
     ///
     /// # Errors
     ///
     /// Returns an error for a value that is not of the key's type.
     pub fn text_of(&self, value: &Value) -> Result<String, Error> {
-        let wrong = || {
-            Error::new(format!(
-                "the value given for {} is not a {}",
-                self.name(),
-                self.type_name()
-            ))
-        };
-        let entry = match self.kind() {
-            KeyKind::Text => value.clone(),
-            KeyKind::Number => match basic_convert(value, "BigDecimal").value {
-                Value::Decimal(number) => Value::Decimal(number),
-                _ => return Err(wrong()),
-            },
-            KeyKind::Date => match basic_convert_text(value, "Date").value {
-                Value::Date(date) => Value::Date(date),
-                _ => return Err(wrong()),
-            },
-            KeyKind::DateTime => match basic_convert_text(value, "Timestamp").value {
-                Value::Timestamp(stamp) => Value::Timestamp(stamp),
-                _ => return Err(wrong()),
-            },
-        };
-        match scalar(&entry) {
-            Some(Value::String(text)) => Ok(text),
-            Some(Value::I64(number)) => Ok(number.to_string()),
-            _ => Err(wrong()),
+        self.text(value).ok_or_else(|| self.wrong())
+    }
+
+    /// `value` as a write stores it: in the one form of the type the key's name has, or as the kind it is given as when
+    /// the name has none. Null for a value that is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the key for a value that is not of the type, or that no key holds.
+    pub fn stored(&self, value: &Value) -> Result<Value, Error> {
+        if moqui_lib::object::is_empty(value) && !matches!(value, Value::Map(_)) {
+            return Ok(Value::Null);
         }
+        // a list is the value of several texts
+        let listed = matches!(value, Value::List(_)) && self.kind() == KeyKind::Text && self.type_name() != INDICATOR;
+        if self.declared.is_none() || listed {
+            let stored = match value {
+                Value::List(items) => list(items),
+                other => scalar(other),
+            };
+            return stored.ok_or_else(|| {
+                Error::new(format!(
+                    "the value given for {} is not one a json field holds: text, a whole number up to 2^53, a decimal \
+                     with all its digits, a date, a date-time, a yes or no, or a list of texts",
+                    self.name()
+                ))
+            });
+        }
+        let text = self.text_of(value)?;
+        if self.type_name() == "number-integer" {
+            let whole = text.parse().ok().and_then(whole);
+            return whole.ok_or_else(|| self.wrong());
+        }
+        if self.type_name() == INDICATOR && !matches!(text.as_str(), "Y" | "N") {
+            return Err(self.wrong());
+        }
+        Ok(Value::String(text))
     }
 
     /// The key's value in `document` as a condition compares it, for a row in memory: its text (of a list, its JSON
     /// text), or its number under a number type. Null when it is absent, the document is not a map, or the value is not
-    /// a number under a number type.
+    /// written as a number (digits, with a sign and a fraction) under a number type.
     #[must_use]
     pub fn read(&self, document: Option<&Value>) -> Value {
         let Some(Value::Map(entries)) = document else {
@@ -227,8 +280,11 @@ impl JsonKey {
         if self.kind() != KeyKind::Number {
             return text;
         }
-        match basic_convert(&text, "BigDecimal").value {
-            Value::Decimal(number) => Value::Decimal(number.normalize()),
+        match text {
+            Value::String(text) if is_number(&text) => match basic_convert(&Value::String(text), "BigDecimal").value {
+                Value::Decimal(number) => Value::Decimal(number.normalize()),
+                _ => Value::Null,
+            },
             _ => Value::Null,
         }
     }
@@ -266,37 +322,146 @@ pub fn key_name(field: &str, key: &str) -> String {
     format!("{field}.{key}")
 }
 
+/// A whole number as stored; `None` past 2^53.
+fn whole(number: i64) -> Option<Value> {
+    (-WHOLE_MAX..=WHOLE_MAX).contains(&number).then_some(Value::I64(number))
+}
+
+/// A decimal in its one form: no exponent, no zeros at its end, no `-0`.
+fn decimal_text(number: Decimal) -> String {
+    if number.is_zero() {
+        return "0".to_string();
+    }
+    number.normalize().to_string()
+}
+
+/// Whether `text` is a number as the databases read one of a key: digits, with a minus and a fraction.
+fn is_number(text: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    match unsigned.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(unsigned),
+    }
+}
+
+/// The number `text` spells (`2.50`, `+2.5`, `.5`, `25e-1`) with all its digits; `None` for a text that is no number,
+/// and for one with more digits than a decimal holds (28 of a fraction, about 28 in all).
+#[must_use]
+pub fn exact_decimal(text: &str) -> Option<Decimal> {
+    let text = text.trim();
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(at) => (&text[..at], text[at + 1..].parse::<i32>().ok()?),
+        None => (text, 0),
+    };
+    let negative = mantissa.starts_with('-');
+    let unsigned = mantissa.strip_prefix(['-', '+']).unwrap_or(mantissa);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let all = format!("{whole}{fraction}");
+    if all.is_empty() || !all.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let digits = all.trim_end_matches('0');
+    let zeros = i64::try_from(all.len() - digits.len()).ok()?;
+    let mut scale = i64::try_from(fraction.len()).ok()? - zeros - i64::from(exponent);
+    let mut digits = digits.trim_start_matches('0').to_string();
+    if digits.is_empty() {
+        return Some(Decimal::ZERO);
+    }
+    if scale < 0 {
+        // a whole number: its zeros again, more of which than a decimal's digits are too many
+        let zeros = usize::try_from(-scale).ok().filter(|zeros| *zeros <= 30)?;
+        digits.push_str(&"0".repeat(zeros));
+        scale = 0;
+    }
+    let number = digits.parse::<i128>().ok()?;
+    Decimal::try_from_i128_with_scale(if negative { -number } else { number }, u32::try_from(scale).ok()?).ok()
+}
+
+/// A number or a text of one with all its digits.
+fn exact_number(value: &Value) -> Option<Decimal> {
+    match value {
+        Value::I32(number) => Some(Decimal::from(*number)),
+        Value::I64(number) => Some(Decimal::from(*number)),
+        Value::Decimal(number) => Some(*number),
+        // the shortest digits that are this double, never an exponent
+        Value::F64(number) => exact_decimal(&number.to_string()),
+        Value::String(text) => exact_decimal(text),
+        _ => None,
+    }
+}
+
+/// A date's or a date-time's value: a number of epoch milliseconds as the text of them, which the conversions read.
+fn moment(value: &Value) -> Value {
+    match value {
+        Value::I32(_) | Value::I64(_) | Value::F64(_) => Value::String(to_plain_string(value)),
+        _ => value.clone(),
+    }
+}
+
 /// One value as stored; `None` for one a json field does not hold. Null for null.
 fn scalar(value: &Value) -> Option<Value> {
-    let whole = |number: i64| (-WHOLE_MAX..=WHOLE_MAX).contains(&number).then_some(Value::I64(number));
     match value {
         Value::Null => Some(Value::Null),
         Value::String(text) => Some(Value::String(text.clone())),
         Value::Bool(flag) => Some(Value::string(if *flag { "Y" } else { "N" })),
         Value::I32(number) => whole(i64::from(*number)),
         Value::I64(number) => whole(*number),
-        Value::F64(number) if number.fract() == 0.0 && number.abs() <= WHOLE_MAX as f64 => whole(*number as i64),
-        // no exponent, no zeros at its end, no `-0`
-        Value::Decimal(number) if number.is_zero() => Some(Value::string("0")),
-        Value::Decimal(number) => Some(Value::String(number.normalize().to_string())),
-        Value::F64(_) => match basic_convert(value, "BigDecimal").value {
-            decimal @ Value::Decimal(_) => scalar(&decimal),
-            _ => None,
-        },
+        Value::F64(number) if number.fract() == 0.0 => {
+            (number.abs() <= WHOLE_MAX as f64).then_some(Value::I64(*number as i64))
+        }
+        // a whole number past 2^53 is no decimal, however it came: a reader of JSON numbers gives one as a decimal
+        Value::Decimal(number) if number.fract().is_zero() && number.abs() > Decimal::from(WHOLE_MAX) => None,
+        Value::Decimal(_) | Value::F64(_) => exact_number(value).map(|number| Value::String(decimal_text(number))),
         Value::Date(date) => Some(Value::String(date.to_string())),
         Value::Timestamp(stamp) => Some(Value::String(stamp.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())),
         Value::Time(_) | Value::Bytes(_) | Value::List(_) | Value::Map(_) | Value::Object(_) => None,
     }
 }
 
-/// `value` as a json field's document, each value in its stored form: a map, or the text of a JSON object (a data file,
-/// a request). A null value stays in it, for an update to remove its key ([`merge`]); an empty text and a list of no values
-/// are null.
+/// A number of a JSON text as a value, with all its digits; `None` when no decimal holds them.
+#[must_use]
+pub fn json_number(text: &str) -> Option<Value> {
+    match text.parse::<i64>() {
+        Ok(number) => Some(Value::I64(number)),
+        Err(_) => exact_decimal(text).map(Value::Decimal),
+    }
+}
+
+/// [`from_json`] with the numbers of [`json_number`], in the document of the json field `field`.
+fn json_value(field: &str, json: &serde_json::Value) -> Result<Value, Error> {
+    Ok(match json {
+        serde_json::Value::Number(number) => json_number(&number.to_string()).ok_or_else(|| {
+            Error::new(format!(
+                "a number given for the json field {field} has more digits than a decimal holds"
+            ))
+        })?,
+        serde_json::Value::Array(items) => Value::List(
+            items
+                .iter()
+                .map(|item| json_value(field, item))
+                .collect::<Result<_, _>>()?,
+        ),
+        serde_json::Value::Object(entries) => Value::Map(
+            entries
+                .iter()
+                .map(|(name, value)| Ok((name.clone(), json_value(field, value)?)))
+                .collect::<Result<_, Error>>()?,
+        ),
+        other => from_json(other),
+    })
+}
+
+/// `value` as a json field's document, each value in its stored form under its key: a map, or the text of a JSON object
+/// (a data file, a request). A name in it is a key, or a key with its type as a find has it (`weight:number-decimal`),
+/// whose value is then converted to that type's form ([`JsonKey::stored`]). A null value stays in it, for an update to
+/// remove its key ([`merge`]); an empty text and a list of no values are null.
 ///
 /// # Errors
 ///
-/// Returns an error for anything but a map, a key that is not one ([`is_key`]), or a value no key holds (a map, a list
-/// of lists, bytes, a whole number past 2^53).
+/// Returns an error for anything but a map, a key that is not one ([`is_key`]), a key given twice (with a type and
+/// without), a value that is not of its key's type, or one no key holds (a map, a list of lists, bytes, a whole number
+/// past 2^53, a decimal with more digits than are kept).
 pub fn document(field: &str, value: &Value) -> Result<Value, Error> {
     let parsed;
     let entries = match value {
@@ -306,7 +471,7 @@ pub fn document(field: &str, value: &Value) -> Result<Value, Error> {
         Value::String(text) => {
             let json: serde_json::Value = serde_json::from_str(text)
                 .map_err(|err| Error::new(format!("the text given for the json field {field} is not JSON: {err}")))?;
-            parsed = from_json(&json);
+            parsed = json_value(field, &json)?;
             match &parsed {
                 Value::Null => return Ok(Value::Null),
                 Value::Map(entries) => entries,
@@ -324,21 +489,12 @@ pub fn document(field: &str, value: &Value) -> Result<Value, Error> {
         }
     };
     let mut out = ValueMap::with_capacity_and_hasher(entries.len(), Default::default());
-    for (key, value) in entries {
-        check_key(key).map_err(|err| Error::new(format!("in the json field {field}: {err}")))?;
-        let stored = match value {
-            Value::String(text) if text.is_empty() => Some(Value::Null),
-            Value::List(items) => list(items),
-            other => scalar(other),
-        };
-        let stored = stored.ok_or_else(|| {
-            Error::new(format!(
-                "the value given for {} is not one a json field holds: text, a whole number up to 2^53, a decimal, a \
-                 date, a date-time, a yes or no, or a list of texts",
-                key_name(field, key)
-            ))
-        })?;
-        out.insert(key.clone(), stored);
+    for (name, value) in entries {
+        let key = JsonKey::of(field, name).map_err(|err| Error::new(format!("in the json field {field}: {err}")))?;
+        let stored = key.stored(value)?;
+        if out.insert(key.key.clone(), stored).is_some() {
+            return Err(Error::new(format!("{} is given twice", key.name())));
+        }
     }
     Ok(Value::Map(out))
 }

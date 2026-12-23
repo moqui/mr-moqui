@@ -73,8 +73,39 @@ pub(super) fn patch_of(from: Option<&Value>, document: &Value) -> Value {
     )
 }
 
+/// What a value gives of a json field it was set to, `document`, when it held `held` as it was read: the keys whose value
+/// changed from that, and each key given as null, which the row may have though the value does not know it. Every key
+/// when it held no document.
+pub(super) fn given_patch(held: Option<&Value>, document: &Value) -> Value {
+    let (Some(Value::Map(held)), Value::Map(given)) = (held, document) else {
+        return document.clone();
+    };
+    let changed = |(key, value): &(&String, &Value)| value.is_null() || held.get(*key) != Some(value);
+    Value::Map(
+        given
+            .iter()
+            .filter(changed)
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}
+
+/// What a value holds after its field `name`, which holds `held`, is set to `value`: of a json field, the only one that
+/// holds a map, `held` with the keys given, each value in its stored form, and `held` as it is when none is given. A map
+/// that is no document stays as given, for the write to refuse.
+pub(super) fn set_document(name: &str, held: Option<&Value>, value: Value) -> Value {
+    let held = held.filter(|held| matches!(held, Value::Map(_)));
+    if held.is_none() && !matches!(value, Value::Map(_)) {
+        return value;
+    }
+    match json_field::document(name, &value) {
+        Ok(patch) => json_field::merge_patches(held, &patch),
+        Err(_) => value,
+    }
+}
+
 /// The merge patch of each json field an update gives (see `write_update`): of one set since the value
-/// was read, the keys that changed from what it held then; else every key given. A field with no key to change goes from
+/// was read, what [`given_patch`] says; else every key given. A field with no key to change goes from
 /// `plain`, so the update leaves it as the row has it.
 pub(super) fn json_patches(entity: &EntityDefinition, before: Option<&Before>, plain: &mut FieldMap) -> FieldMap {
     let mut patches = FieldMap::new();
@@ -85,7 +116,7 @@ pub(super) fn json_patches(entity: &EntityDefinition, before: Option<&Before>, p
         };
         let patch = match before {
             Some(before) => match before.get(name) {
-                Some(held) => patch_of(held.as_ref(), document),
+                Some(held) => given_patch(held.as_ref(), document),
                 // held as it was read
                 None if !key_was_set(entity, before) => continue,
                 None => document.clone(),

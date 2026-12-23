@@ -301,28 +301,34 @@ fn json_field_value(field_type: &str, value: &Json) -> Result<Option<Value>, Err
         // The text as written: `convert_fields` converts it by the field type, so no digits are lost to `f64`.
         Json::Number(text) => Ok(Some(Value::string(text))),
         // a json field: the other types' are records, read before
-        Json::Array(_) | Json::Object(_) => Ok(Some(json_document(value))),
+        Json::Array(_) | Json::Object(_) => json_document(value).map(Some),
     }
 }
 
 /// The value of a json field as it is written, a number with all its digits.
-fn json_document(value: &Json) -> Value {
-    match value {
+///
+/// # Errors
+///
+/// Returns an error for a number with more digits than a decimal holds.
+fn json_document(value: &Json) -> Result<Value, Error> {
+    Ok(match value {
         Json::Null => Value::Null,
         Json::Bool(flag) => Value::Bool(*flag),
-        Json::Number(text) => text
-            .parse()
-            .map(Value::I64)
-            .unwrap_or_else(|_| moqui_lib::object::basic_convert(&Value::string(text), "BigDecimal").value),
+        Json::Number(text) => json_field::json_number(text).ok_or_else(|| {
+            let shown: String = text.chars().take(60).collect();
+            Error::new(format!(
+                "the number {shown} in a json field has more digits than a decimal holds"
+            ))
+        })?,
         Json::String(text) => Value::string(text),
-        Json::Array(items) => Value::List(items.iter().map(json_document).collect()),
+        Json::Array(items) => Value::List(items.iter().map(json_document).collect::<Result<_, _>>()?),
         Json::Object(pairs) => Value::Map(
             pairs
                 .iter()
-                .map(|(name, value)| (name.clone(), json_document(value)))
-                .collect(),
+                .map(|(name, value)| Ok((name.clone(), json_document(value)?)))
+                .collect::<Result<_, Error>>()?,
         ),
-    }
+    })
 }
 
 enum JsonStart {

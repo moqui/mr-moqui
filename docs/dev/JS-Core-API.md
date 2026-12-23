@@ -656,7 +656,7 @@ records may be a second object over the same record, its fields shared, so compa
 | Member | |
 |---|---|
 | `get(field)` | The field, a localized field in the user's locale; a relationship name gives the related value or list; null for any other name |
-| `set(field, value)` | Sets the field, converting text to the field's type; returns the value. A `type="json"` field takes the keys of the map given and keeps its others, a null one goes ([Custom-Fields.md](../data/Custom-Fields.md#writing)); a change inside the map it holds is no change |
+| `set(field, value)` | Sets the field, converting text to the field's type; returns the value. A `type="json"` field takes the keys of the map given and keeps its others, a null one goes; a key compared as a number or a date is named with its type, `{"weight:number-decimal": "2.50"}`, which checks the value and stores it in one form ([Custom-Fields.md](../data/Custom-Fields.md#writing)); a change inside the map it holds is no change |
 | `setString(field, value)`, `setBytes(field, value)` | `set` |
 | `setFields(fields, setIfEmpty, namePrefix, pks)` | Sets the entity's fields from a map or another value: empty values too with `setIfEmpty`; from names with the prefix; `pks` true for the key fields only, false for the others, null for all |
 | `setAll(fields)` | `setFields(fields, true, null, null)` |

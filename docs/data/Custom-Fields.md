@@ -9,7 +9,7 @@ a field, `customFields`, audited and indexed.
 ```
 
 ```js
-order.set("customFields", {severity: "high", weight: toDecimal("2.50"), colour: null}).update()
+order.set("customFields", {severity: "high", "weight:number-decimal": "2.50", colour: null}).update()
 const heavy = ec.entity.find("mantle.order.OrderHeader").condition("customFields.severity", "high")
     .condition("customFields.weight:number-decimal", "greater", 2).orderBy("-customFields.weight:number-decimal").list()
 ```
@@ -43,8 +43,9 @@ is made: a key is in the text of the SQL, and every value is bound.
 | True, false | `Y`, `N` |
 | Several values | A list of strings, without empty ones |
 
-A script gives the value of the kind meant (`toDecimal(...)`, a date-time): a text is stored as it is. A key with no value
-is not stored, so an absent key is null.
+A key with no value is not stored, so an absent key is null. A whole number past 2^53 that is given as a number, and a
+decimal of more digits than are kept (28 of a fraction, about 28 in all), are refused, never rounded. (The body of a REST
+request is read before the field gets it, a number in it to 28 digits: send a longer one as text, with its type.)
 
 A json field cannot be a primary key, encrypted, not-null or localized, and has no default.
 
@@ -85,13 +86,35 @@ change of any key of the field feeds the document.
 
 ## Writing
 
+**Name the type of a key that is compared as a number or a date**, as a find names it: `{"weight:number-decimal": "2.50",
+"seen:date-time": ec.user.nowTimestamp}`. The value is checked against the type and stored in its one form, any spelling of
+a number, and a date or a date and time as its text, a date object or a script's epoch milliseconds. One that does not fit
+is an error that names the key and the type. The row and the audit log have the plain key, `weight`; a map with both `weight`
+and `weight:number-decimal` is an error. The services that write by a field's definition always name the type.
+
+| Type | Takes | Stores |
+|---|---|---|
+| `number-integer` | A whole number within 2^53, or its text | A number |
+| The other number types | A number, or its text | A decimal's string |
+| `date`, `date-time` | A date or a date and time, its text, or epoch milliseconds | Its text |
+| `text-indicator` | True, false, `Y`, `N` | `Y`, `N` |
+| The text and id types | Any one value, or a list of them | A string, or a list of strings |
+
+A key without a type is stored as the kind of value given: a text as it is, so a decimal given as `"2.50"` stays that, and
+a script's date-time, which is the text of its epoch milliseconds, stays those digits. An equality as a number or a date
+does not find such a value on every database.
+
 - **Create** stores the map without its null keys, or null when none is left.
 - **Update** changes the keys in the map given and leaves the others; a key given as null goes. The database merges it in
   the update statement, so two transactions that change different keys of a record keep both. That is so for
   `value.update()`, `updateAll`, `store` and `createOrUpdate`, entity-auto services and a data load.
-- There is no way to replace the whole map. The field set to null or to an empty map changes nothing.
-- After `set` and after the update, the value holds the merged map. A change made inside the map
-  (`order.customFields.severity = "low"`) is not a change of the value: set the field.
+- There is no way to replace the whole map. The field set to null or to an empty map changes nothing, and the value goes on
+  holding what it held.
+- After `set` and after the update, the value holds the merged map: of a value that was read with the field, the record's.
+  One that was made, or read without the field, does not know the record's other keys and holds only those given; a null
+  given for a key it does not hold still removes it. Until the write, a removed key is in the map as null (`fields()` in
+  Rust shows it). A change made inside the map (`order.customFields.severity = "low"`) is not a change of the value: set
+  the field.
 
 An `optimistic-lock` entity checks its `lastUpdatedStamp` as for any update. An update that gives the field reads the
 stored row first, for the audit log and to leave out what does not change. One that does not give it reads nothing more.

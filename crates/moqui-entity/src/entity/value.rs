@@ -40,7 +40,9 @@ mod grant_period;
 mod row_lock;
 use create_values::convert_fields;
 pub(crate) use documents::put_update;
-use documents::{gives_json, gives_keys, has_null_key, json_patches, patch_of, rule_documents, written_patches};
+use documents::{
+    given_patch, gives_json, gives_keys, has_null_key, json_patches, rule_documents, set_document, written_patches,
+};
 
 /// The fields of a record by name. A name is shared, not copied: the rows of one read share each column's name, and a
 /// copy of a map shares its names, as Java's entity values share interned field names.
@@ -688,7 +690,8 @@ impl EntityValue {
 
     /// Set a field. On a value read from the database the first set of a field keeps what it held, as Java's `put`
     /// keeps it in `dbValueMap`, for [`Self::is_field_modified`]. A map given to a json field that holds one changes the
-    /// keys it has and leaves the others, as an update does; a key given as null stays in it, null, until it is written.
+    /// keys it has and leaves the others, as an update does, and a null changes nothing; a key given as null stays in
+    /// the map, null, until it is written.
     pub fn set(&mut self, field: impl IntoFieldName, value: Value) {
         // A name the value holds, or one of its entity's, is shared rather than copied.
         let shared = self
@@ -707,7 +710,12 @@ impl EntityValue {
         };
         if first {
             // what it held, opened: the update compares it with what it is set to
-            let held = self.get(&field).cloned();
+            let mut held = self.get(&field).cloned();
+            if held.as_ref().is_some_and(has_null_key) {
+                // a key an earlier write removed
+                held = held.map(|held| json_field::merge(None, &held));
+                Arc::make_mut(&mut self.fields).insert(field.clone(), held.clone().unwrap_or(Value::Null));
+            }
             self.read.get_mut().before.insert(field.clone(), held);
         }
         self.l10n_memo.replace_without(&field);
@@ -718,11 +726,7 @@ impl EntityValue {
         }
         self.opened = Opened::default();
         let fields = Arc::make_mut(&mut self.fields);
-        let value = match (&value, fields.get(&*field)) {
-            // only a json field holds a map
-            (Value::Map(_), Some(held @ Value::Map(_))) => json_field::merge_patches(Some(held), &value),
-            _ => value,
-        };
+        let value = set_document(&field, fields.get(&*field), value);
         fields.insert(field, value);
     }
 
@@ -756,7 +760,7 @@ impl EntityValue {
         match read.before.get(field) {
             None => false,
             Some(None) => true,
-            Some(Some(old)) => !same_field_value(old, value),
+            Some(Some(old)) => is_changed(old, value),
         }
     }
 
@@ -791,7 +795,7 @@ impl EntityValue {
         read.before.iter().any(|(name, old)| match (old, self.get(name)) {
             (_, None) => false,
             (None, Some(_)) => true,
-            (Some(old), Some(value)) => !same_field_value(old, value),
+            (Some(old), Some(value)) => is_changed(old, value),
         })
     }
 
@@ -1944,7 +1948,7 @@ impl EntityFacade {
                         .into_fields();
                     for (name, document) in &mut plain {
                         if matches!(document, Value::Map(_)) {
-                            let patch = patch_of(before.get(name), document);
+                            let patch = given_patch(before.get(name), document);
                             *document = json_field::merge_patches(row.get(name), &patch);
                         }
                     }
@@ -2755,7 +2759,7 @@ fn modified_fields(
         let (Some(field), Some(value)) = (entity.field(name), plain.get(name)) else {
             continue;
         };
-        if old.as_ref().is_some_and(|old| same_field_value(old, value)) {
+        if old.as_ref().is_some_and(|old| !is_changed(old, value)) {
             continue;
         }
         if field.is_pk {
@@ -2777,6 +2781,15 @@ fn take_unmodified(values: &mut FieldMap, row: &FieldMap, modified: &BTreeSet<Ar
         if &**name != STAMP && !modified.contains(name) {
             values.insert(name.clone(), value.clone());
         }
+    }
+}
+
+/// Whether a field was set to another value than `old`, what it held when it was read: of a json field, whether it gives a
+/// key to change ([`given_patch`]).
+fn is_changed(old: &Value, value: &Value) -> bool {
+    match value {
+        Value::Map(_) => gives_keys(&given_patch(Some(old), value)),
+        _ => !same_field_value(old, value),
     }
 }
 

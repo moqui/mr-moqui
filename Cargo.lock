@@ -5531,6 +5531,7 @@ name = "moqui-db"
 version = "0.1.0"
 dependencies = [
  "moqui-lib",
+ "rust_decimal",
  "serde_json",
  "tracing",
 ]
