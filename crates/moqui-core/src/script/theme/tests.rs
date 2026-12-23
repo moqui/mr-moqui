@@ -931,6 +931,18 @@ fn text_only_elements_and_comments_pass() {
     assert!(rendered.html.contains(markup), "{:?}", rendered.diagnostics);
 }
 
+/// A presentation attribute is CSS: colors, keywords and references to the drawing's own ids pass, in a template and in
+/// an SVG asset.
+#[test]
+fn svg_presentation_attributes_pass() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0 0L8 8\" fill=\"none\" \
+               stroke=\"currentColor\" filter=\"url('#soft')\" clip-path=\"url(#a\\.b)\"/>\
+               <circle r=\"4\" fill=\"url(#shade) #fff\" stroke=\"rgb(0 0 0 / 50%)\" mask=\"url( #cut )\"/></svg>";
+    assert_eq!(sanitize_svg(svg), svg);
+    let block = "blocks/text.html.fancy-locked";
+    assert_eq!(errors(&validate_stone(&[(block, Some(svg))])), Vec::<String>::new());
+}
+
 #[test]
 fn urls_forms_and_assembled_expressions() {
     let block = "blocks/text.html.fancy-locked";
