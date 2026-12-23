@@ -22,6 +22,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   link of Sales opens because of it.
 - O5. A held order that was approved or sent before the hold still counts as approved: it changes, and is cancelled, only by a proposal,
   so a hold is no way round one. The same holds for each part of an order approved part by part.
+- O6. Releasing a hold never authorizes a payment again that was authorized before it (the user, 2026-12-23). One not authorized yet
+  is, as when the order is placed.
 
 **Custom fields**
 
