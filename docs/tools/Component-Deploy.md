@@ -240,6 +240,10 @@ instance, a host at a loopback, private or link-local address is refused too. Si
 a fetch, as they stop every fetch. The access token is kept encrypted on the GitRepository and the
 `DeployedComponent` row. A working clone sends the token as an HTTP header and never writes it into the clone's conf.
 
+A working clone follows a redirect of the URL, as a renamed repository has, but each address on the way is checked as the
+first is, and the token is not sent to another host: give the new URL when the repository moved to one. The other two
+storages follow none on a production instance. Files kept in Git LFS stay as their pointers in every storage.
+
 The services are `preview#ComponentDeploy` (`url`, `branch`, `storage`, `directory`, `username`, `accessToken`),
 `deploy#Component` (`mode` now, restart or restart-now), `discard#ComponentDeploy`, `preview#ComponentUpdate` and
 `update#Component` (`mode` now or restart-now), and for a source server's deployment `deploy#AttestedComponent`

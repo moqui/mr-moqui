@@ -245,20 +245,40 @@ fn check_url(url: &str) -> Result<(), Error> {
             format!("a {scheme} URL is not deployed from; use https:// or ssh://"),
         ));
     }
-    let (host, port) = url_host(url).ok_or_else(|| refused(ErrorKind::BadRequest, "the URL has no host"))?;
     if moqui_core::web::is_production() {
-        if let Err(err) = moqui_lib::net::guarded_addresses(&host, port) {
-            return Err(refused(
-                ErrorKind::BadRequest,
-                if err.to_string().contains("internal address") {
-                    "the URL's host is a loopback, private or link-local address".to_string()
-                } else {
-                    format!("the URL's host {host} was not found")
-                },
-            ));
-        }
+        public_addresses(url)?;
+    } else if url_host(url).is_none() {
+        return Err(refused(ErrorKind::BadRequest, "the URL has no host"));
     }
     Ok(())
+}
+
+/// The addresses of a deploy URL's host as a production instance may fetch from it: the host is on the deployer's list
+/// (`resource-facade@outbound-hosts`; an https URL also by a URL entry), it resolves, and none is a loopback, private
+/// or link-local address. A refusal by the list names the setting.
+fn public_addresses(url: &str) -> Result<Vec<std::net::SocketAddr>, Error> {
+    let url = url.trim();
+    let bad = |text: String| refused(ErrorKind::BadRequest, text);
+    let (host, port) = url_host(url).ok_or_else(|| bad("the URL has no host".to_string()))?;
+    // the list's URL entries take no address with a user in it: the host is what they are asked about
+    let plain = url::Url::parse(url)
+        .ok()
+        .filter(|parsed| parsed.scheme() == "https")
+        .map(|mut parsed| {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.to_string()
+        });
+    if let Some(refusal) = moqui_lib::net::outbound_refusal(&host, port, plain.as_deref()) {
+        return Err(bad(format!("the URL's host {refusal}")));
+    }
+    match moqui_lib::net::public_addresses(&host, port) {
+        Ok(addresses) if !addresses.is_empty() => Ok(addresses),
+        Err(err) if err.to_string().contains("internal address") => Err(bad(
+            "the URL's host is a loopback, private or link-local address".to_string(),
+        )),
+        _ => Err(bad(format!("the URL's host {host} was not found"))),
+    }
 }
 
 /// The host and port of a deploy URL, or of the scp form `user@host:path` read as `ssh://user@host/path`.
@@ -353,20 +373,13 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
             let directory = clone_directory(&runtime, &request.directory, &component_dirs(factory))?;
             std::fs::create_dir_all(&directory).map_err(caught)?;
             let scratch = directory.join(format!(".staging-clone-{stamp}"));
-            let pins = network_allowed(factory, &request.url)?;
+            let (source, config) = network_allowed(factory, request)?;
             git_command_with(
                 None,
-                request,
-                &[
-                    "clone",
-                    "--branch",
-                    &branch,
-                    "--single-branch",
-                    "--",
-                    request.url.trim(),
-                ],
+                &source,
+                &["clone", "--branch", &branch, "--single-branch", "--", source.url.trim()],
                 Some(&scratch),
-                &pins,
+                &config,
             )?;
             let read = std::fs::read(scratch.join("component.xml"))
                 .map_err(|_| {
@@ -611,9 +624,22 @@ fn preview_update_from(
         }
         Storage::Clone => {
             let request = request_of(&row);
-            let pins = network_allowed(factory, &request.url)?;
-            git_command_with(Some(&location), &request, &["fetch", "origin"], None, &pins)?;
             let branch = text(&row, "branch");
+            // the address checked is the one fetched from, not whatever the clone's own config calls origin
+            let (source, config) = network_allowed(factory, &request)?;
+            git_command_with(
+                Some(&location),
+                &source,
+                &[
+                    "fetch",
+                    "--no-recurse-submodules",
+                    "--",
+                    source.url.trim(),
+                    &format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"),
+                ],
+                None,
+                &config,
+            )?;
             let to = git_command(
                 Some(&location),
                 &request,
@@ -1813,11 +1839,16 @@ fn final_location(staged: &Path, name: &str) -> PathBuf {
     staged.with_file_name(name)
 }
 
-/// The checks a fetch from `url` passes before the system `git` makes it for a working clone, as the in-process
-/// fetch of the other storages does (`moqui_git::checkout`): refused in sim mode and by the RemoteCall fence. On a
-/// production instance the configuration that pins it to a public address of the host ([`address_pins`]).
-fn network_allowed(factory: &ExecutionContextFactory, url: &str) -> Result<Vec<(String, String)>, Error> {
-    let redacted = moqui_core::outbound::redacted(url);
+/// The checks a fetch of `request` passes before the system `git` makes it for a working clone, as the in-process
+/// fetch of the other storages does (`moqui_git::checkout`): refused in sim mode and by the RemoteCall fence. Answers
+/// the request to fetch with, at the repository's address after its redirects ([`resolve_redirects`]), and the
+/// configuration that holds `git` to it: it follows no redirect itself, and on a production instance it is pinned to a
+/// public address of the host ([`address_pins`]).
+fn network_allowed(
+    factory: &ExecutionContextFactory,
+    request: &DeployRequest,
+) -> Result<(DeployRequest, Vec<(String, String)>), Error> {
+    let redacted = moqui_core::outbound::redacted(&request.url);
     if factory.entity().is_some_and(|facade| facade.sim_active()) {
         return Err(refused(
             ErrorKind::Conflict,
@@ -1829,37 +1860,113 @@ fn network_allowed(factory: &ExecutionContextFactory, url: &str) -> Result<Vec<(
         &format!("fetch of {redacted}"),
     )
     .map_err(caught)?;
-    if moqui_core::web::is_production() {
-        address_pins(url)
-    } else {
-        Ok(Vec::new())
+    let production = moqui_core::web::is_production();
+    let source = resolve_redirects(request, production, &|url| {
+        if production {
+            public_addresses(url).map(|_| ())
+        } else {
+            Ok(())
+        }
+    })?;
+    let mut config = vec![("http.followRedirects".to_string(), "false".to_string())];
+    if production {
+        config.extend(address_pins(&source.url)?);
     }
+    Ok((source, config))
+}
+
+/// What a smart HTTP fetch asks first, the one request whose redirect `git` follows by itself.
+const INFO_REFS: &str = "/info/refs?service=git-upload-pack";
+
+/// How many redirects of a repository's address are followed.
+const MAX_REDIRECTS: usize = 5;
+
+/// `request` at the address its repository's redirects end at: a renamed or moved repository's. `git` would follow the
+/// first request's redirect to any host, connect there by its own lookup and send the token along; here each address
+/// passes `check` before it is asked, by a client that follows nothing and with `guarded` refuses an internal address.
+/// The username and token go only to the scheme, host and port they were given for. A redirect to http, or to
+/// something other than a repository's address, is refused. A server that does not answer is left for `git` to report,
+/// at the address reached.
+fn resolve_redirects(
+    request: &DeployRequest,
+    guarded: bool,
+    check: &dyn Fn(&str) -> Result<(), Error>,
+) -> Result<DeployRequest, Error> {
+    let bad = |text: &str| {
+        refused(
+            ErrorKind::BadRequest,
+            format!("the repository's address redirects {text}"),
+        )
+    };
+    let mut source = request.clone();
+    let given = match url::Url::parse(request.url.trim()) {
+        Ok(url) if matches!(url.scheme(), "https" | "http") => url,
+        // ssh has no redirects
+        _ => return Ok(source),
+    };
+    let client = moqui_lib::http::RestClient::new()
+        .redirects(0, false)
+        .deny_internal_addresses(guarded);
+    for _ in 0..=MAX_REDIRECTS {
+        check(&source.url)?;
+        let asked = format!("{}{INFO_REFS}", source.url.trim().trim_end_matches('/'));
+        let answer = client.open(moqui_lib::http::OpenRequest {
+            method: moqui_lib::http::Method::Get,
+            url: asked.clone(),
+            headers: basic_authorization(&source)
+                .map(|value| ("Authorization".to_string(), value))
+                .into_iter()
+                .collect(),
+            body: None,
+            timeout: None,
+        });
+        let location = match answer {
+            Ok(answer) if matches!(answer.status, 301 | 302 | 303 | 307 | 308) => answer
+                .headers
+                .into_iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+                .map(|(_, value)| value),
+            _ => None,
+        };
+        let Some(location) = location else {
+            return Ok(source);
+        };
+        let mut next = url::Url::parse(&asked)
+            .and_then(|asked| asked.join(&location))
+            .map_err(|_| bad("to an address that is not a URL"))?;
+        if next.scheme() != "https" && next.scheme() != given.scheme() {
+            return Err(bad("from https to another scheme"));
+        }
+        let same = next.origin() == given.origin();
+        let (user, password) = if same {
+            (given.username(), given.password())
+        } else {
+            source.username = None;
+            source.token = None;
+            ("", None)
+        };
+        let _ = next.set_username(user);
+        let _ = next.set_password(password);
+        source.url = next
+            .as_str()
+            .strip_suffix(INFO_REFS)
+            .ok_or_else(|| bad("to something other than a repository"))?
+            .to_string();
+    }
+    Err(bad(&format!("more than {MAX_REDIRECTS} times")))
 }
 
 /// The `git` configuration that makes a fetch from `url` connect to a public address of its host, the one checked
 /// here, so a name that resolves elsewhere by the time git connects is not followed (SEC-TLS-08): over https curl's
 /// `http.curloptResolve`, over ssh a `core.sshCommand` pinned to the address that checks the host key known for the
-/// name. A host written as an address needs none; one with an internal address, or none, is refused.
+/// name. A host written as an address needs none; one [`public_addresses`] refuses is refused.
 fn address_pins(url: &str) -> Result<Vec<(String, String)>, Error> {
+    let addresses = public_addresses(url)?;
     let (host, port) = url_host(url.trim()).ok_or_else(|| refused(ErrorKind::BadRequest, "the URL has no host"))?;
-    let addresses = moqui_lib::net::guarded_addresses(&host, port).map_err(|err| {
-        let text = if err.to_string().contains("internal address") {
-            "the URL's host is a loopback, private or link-local address".to_string()
-        } else {
-            format!("the URL's host {host} was not found")
-        };
-        refused(ErrorKind::BadRequest, text)
-    })?;
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return Ok(Vec::new());
+    match addresses.first() {
+        Some(address) if host.parse::<std::net::IpAddr>().is_err() => pins_to(url, &host, port, address.ip()),
+        _ => Ok(Vec::new()),
     }
-    let Some(address) = addresses.first().map(std::net::SocketAddr::ip) else {
-        return Err(refused(
-            ErrorKind::BadRequest,
-            format!("the URL's host {host} was not found"),
-        ));
-    };
-    pins_to(url, &host, port, address)
 }
 
 /// The pins of [`address_pins`] for `host` (of `url`) at `address`.
@@ -1912,9 +2019,24 @@ fn git_command_with(
     }
 }
 
+/// The `Authorization` header of the request's token, if it has one: with its username, or `git`.
+fn basic_authorization(request: &DeployRequest) -> Option<String> {
+    use base64::Engine;
+    let token = request.token.as_deref().filter(|token| !token.is_empty())?;
+    let user = request
+        .username
+        .as_deref()
+        .filter(|user| !user.is_empty())
+        .unwrap_or("git");
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{token}"));
+    Some(format!("Basic {basic}"))
+}
+
 /// The `git` process of [`git_command`]. The token goes in the child's environment as configuration
 /// (`GIT_CONFIG_COUNT`, git 2.31), which only this user and root can read, never in its argument list, which every
-/// local user can (SEC-OUT-05).
+/// local user can (SEC-OUT-05), and only for the scheme, host and port of the request's URL. Git LFS fetches nothing:
+/// the repository's own `.lfsconfig` names where from, which no check has seen, so its files stay the pointers they
+/// are, as in the other storages.
 /// `config` adds more `git` configuration the same way (the address pins of a fetch).
 fn git_process_with(
     dir: Option<&Path>,
@@ -1936,17 +2058,10 @@ fn git_process_with(
     } else if let Some(dir) = dir {
         command.current_dir(dir);
     }
-    command.env("GIT_TERMINAL_PROMPT", "0");
+    command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_LFS_SKIP_SMUDGE", "1");
     let mut entries: Vec<(String, String)> = Vec::new();
-    if let Some(token) = request.token.as_deref().filter(|token| !token.is_empty()) {
-        use base64::Engine;
-        let user = request
-            .username
-            .as_deref()
-            .filter(|user| !user.is_empty())
-            .unwrap_or("git");
-        let basic = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{token}"));
-        entries.push(("http.extraHeader".to_string(), format!("Authorization: Basic {basic}")));
+    if let Some((key, basic)) = moqui_git::header_setting(&request.url).zip(basic_authorization(request)) {
+        entries.push((key, format!("Authorization: {basic}")));
     }
     entries.extend(config.iter().cloned());
     if !entries.is_empty() {

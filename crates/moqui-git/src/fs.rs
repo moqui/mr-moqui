@@ -309,6 +309,21 @@ fn network_scheme(url: &str) -> bool {
     })
 }
 
+/// The `git` setting that sends a header with a fetch from the http or https `url`, to its scheme, host and port alone:
+/// `http.<that>/.extraHeader`. A plain `http.extraHeader` goes with every request, those of `git-lfs` to the server the
+/// repository's own `.lfsconfig` names among them. None for another scheme.
+#[must_use]
+pub fn header_setting(url: &str) -> Option<String> {
+    let parts = moqui_lib::net::url_parts(url.trim())?;
+    if !matches!(parts.scheme.as_str(), "http" | "https") {
+        return None;
+    }
+    let host = parts.host?;
+    let host = if host.contains(':') { format!("[{host}]") } else { host };
+    let port = parts.port.map(|port| format!(":{port}")).unwrap_or_default();
+    Some(format!("http.{}://{host}{port}/.extraHeader", parts.scheme))
+}
+
 /// Pin `repo`'s `ssh` to a public address of an ssh remote's host ([`DenyInternal`]); nothing for another scheme.
 fn pin_ssh(repo: &mut gix::Repository, url: &str) -> Result<(), Error> {
     let Some((host, port)) = ssh_host(url) else {
