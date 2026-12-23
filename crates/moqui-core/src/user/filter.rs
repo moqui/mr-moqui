@@ -235,7 +235,7 @@ fn admitted_by_write_maps(entity_name: &str, outside: &[&(String, Condition)], r
             return admitted;
         }
     };
-    for (_, filter) in filters {
+    for AppliedFilter { filter, .. } in filters.filters {
         if filter.write_map.is_empty() || !outside.iter().any(|(id, _)| *id == filter.id) {
             continue;
         }
