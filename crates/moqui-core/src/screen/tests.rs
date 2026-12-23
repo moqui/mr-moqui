@@ -248,8 +248,20 @@ fn login_method_parameter_and_csrf_misses() {
     otp.set_header("content-type", "application/x-www-form-urlencoded");
     otp.body = b"factorId=EMAIL".to_vec();
     otp.session_cookie = Some(session);
-    let response = serve_at(&world.factory, otp, &root);
+    otp.peer_ip = "192.0.2.78".to_string();
+    // v5.0.0-16.3.3: the refusal is a log line with who sent it and what it asked for
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let response = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+        serve_at(&world.factory, otp, &root)
+    });
     assert_eq!(response.status, 401, "{}", response.body_text());
+    let lines = lines.lock().unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Request refused (csrf) from 192.0.2.78: POST /rest/sendOtp")),
+        "{lines:?}"
+    );
 }
 
 #[test]

@@ -28,6 +28,7 @@ use super::signin_core::{self, Credential};
 use crate::context::{Error, ExecutionContext};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{EntityFacade, EntityValue};
+use crate::security_events::{self, SignIn, SignInResult};
 
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
@@ -123,18 +124,73 @@ impl Drop for LocalLogin {
 /// The password check and login of [`login_user`]. True when the session id should rotate: the password was right
 /// and the session did not already hold this user. Credentials that are not valid are noted for the web protection.
 fn password_login(username: &str, password: &str) -> Result<bool, Error> {
-    // A blank form tried no password, so it is not a failure web protection counts.
-    if username.is_empty() || password.is_empty() {
+    let checked = if username.is_empty() || password.is_empty() {
+        // A blank form tried no password, so it is not a failure web protection counts.
         clear_pre_authc();
-        return Err(Error::new(INVALID_LOGIN));
-    }
-    noting_invalid(check_password_login(username, password))
+        Err(Error::new(INVALID_LOGIN))
+    } else {
+        noting_invalid(check_password_login(username, password))
+    };
+    let (result, factor) = match &checked {
+        Err(_) => (SignInResult::Refused, "none"),
+        Ok(_) if session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) => (SignInResult::CodeAsked, "asked"),
+        Ok(_) => (SignInResult::SignedIn, "none"),
+    };
+    log_sign_in(result, Credential::Password, factor, username, "");
+    checked
+}
+
+/// Log a sign-in attempt ([`security_events::note_sign_in`]) from this work's client. The user is `user_id`, else for one
+/// that signed in the user now signed in.
+fn log_sign_in(result: SignInResult, credential: Credential, factor: &str, username: &str, user_id: &str) {
+    let signed_in = (user_id.is_empty() && result == SignInResult::SignedIn)
+        .then(|| session::current_user_id().ok().flatten())
+        .flatten()
+        .unwrap_or_default();
+    // a password in the request's own headers comes with each request of a program, as its key or app password does
+    let basic = || {
+        crate::web::current_request().is_some_and(|request| {
+            request
+                .header("authorization")
+                .is_some_and(|value| crate::web::basic_credentials(value).is_some())
+        })
+    };
+    security_events::note_sign_in(&SignIn {
+        result,
+        method: credential.method(),
+        factor,
+        username,
+        user_id: if user_id.is_empty() { &signed_in } else { user_id },
+        address: &client_ip(),
+        each_request: match credential {
+            Credential::Key | Credential::AppPassword => true,
+            Credential::Password => basic(),
+            _ => false,
+        },
+    });
+}
+
+/// [`log_sign_in`] of an attempt that signed in or was refused, as `result` says.
+fn log_sign_in_result<T, E>(
+    result: &Result<T, E>,
+    credential: Credential,
+    factor: &str,
+    username: &str,
+    user_id: &str,
+) {
+    let ended = if result.is_ok() {
+        SignInResult::SignedIn
+    } else {
+        SignInResult::Refused
+    };
+    log_sign_in(ended, credential, factor, username, user_id);
 }
 
 /// The invalid login error for a credential that is not valid (an unknown, ended or another user's key or app
-/// password), noted for the web protection. A valid key or app password the account's gate then refuses (a lock
+/// password), logged as an attempt of `username` (empty for a key, which names nobody) and noted for the web protection. A valid key or app password the account's gate then refuses (a lock
 /// window) tried nothing wrong and is not noted (SEC-WEB-03).
-fn refused_credential() -> Error {
+fn refused_credential(credential: Credential, username: &str) -> Error {
+    log_sign_in(SignInResult::Refused, credential, "none", username, "");
     crate::web::note_auth_failure();
     Error::new(INVALID_LOGIN)
 }
@@ -234,6 +290,7 @@ pub fn check_old_password(user_id: &str, old_password: &str) -> Result<bool, Err
         other => other,
     };
     if matches!(checked, Ok(false)) {
+        log_sign_in(SignInResult::Refused, Credential::Password, "none", "", user_id);
         crate::web::note_auth_failure();
     }
     checked
@@ -290,6 +347,15 @@ const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorC
 /// Returns a storage error when the account cannot be read or the failure cannot be counted, and the compare
 /// service's errors.
 pub fn check_counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
+    let checked = counted_code(user_id, code);
+    // a right one signs nobody in itself: the sign-in it finishes has its own line
+    if !matches!(checked, Ok(Some(_))) {
+        log_sign_in(SignInResult::Refused, Credential::FactorCode, "code", "", user_id);
+    }
+    checked
+}
+
+fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
     if user_id.is_empty() {
         crate::web::note_auth_failure();
         return Ok(None);
@@ -816,6 +882,8 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
         if let Some(user_id) = &user_id {
             save_history(user_id, result.is_ok());
         }
+        let factor = if second_factor_verified { "code" } else { "asked" };
+        log_sign_in_result(&result, credential, factor, username, "");
     }
     result?;
     if finishes_factor {
@@ -974,6 +1042,12 @@ fn internal_login(
 fn recorded_login(username: &str, person: bool, credential: Credential) -> Result<(), Error> {
     // a key, an app password, an SSH key or an identity provider is a credential: its path gives the client's address
     let (user_id, result) = internal_login(username, false, person, Address::Required, credential);
+    let factor = if credential == Credential::Sso {
+        "the provider's own"
+    } else {
+        "none"
+    };
+    log_sign_in_result(&result, credential, factor, username, user_id.as_deref().unwrap_or_default());
     if let Some(user_id) = user_id {
         save_history(&user_id, result.is_ok());
     }
@@ -1185,7 +1259,7 @@ fn key_scope(row: &EntityValue) -> String {
 /// (`UserLoginKey.scope`) logs in only where `scopes` names it.
 fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Result<(), Error> {
     if key.is_empty() {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     }
     let hashed = password::hash_login_key(key)?;
     let _authz = without_authz();
@@ -1195,25 +1269,25 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         .eq("loginKey", Value::string(&hashed))
         .one()?
     else {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     };
     let user_id = text_field(&row, "userId");
     if session_user.is_some_and(|signed_in| signed_in != user_id) {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     }
     let key_scope = key_scope(&row);
     // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
     if key_scope == PRESENTER_KEY_SCOPE || (!key_scope.is_empty() && !scopes.contains(&key_scope.as_str())) {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     }
     if let Some(thru) = field_millis(&row, "thruDate") {
         if key_ended(thru, now_millis()) {
             save_history(&user_id, false);
-            return Err(refused_credential());
+            return Err(refused_credential(Credential::Key, ""));
         }
     }
     let Some(account) = find_user_id(&facade, &user_id)? else {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     };
     // a key for one service alone signs in its own request alone: the web session keeps its own identity, and gets no
     // cookie or token from it, so a later request by cookie is not the account's. Held only for the login itself, after
@@ -1404,7 +1478,7 @@ pub fn app_password_key(password: &str) -> String {
 fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(), Error> {
     let key = app_password_key(password);
     if username.is_empty() || key.is_empty() {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     }
     let hashed = password::hash_login_key(&key)?;
     let _authz = without_authz();
@@ -1414,28 +1488,28 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
         .eq("passwordHash", Value::string(&hashed))
         .one()?
     else {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     };
     let user_id = text_field(&row, "userId");
     if field_millis(&row, "revokedDate").is_some() {
         save_history(&user_id, false);
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     }
     // made for another protocol (SEC-COM-21)
     if !scope_allows(&row, Some(scope)) {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     }
     // made for a device whose key has ended
     if !device_key_live(&facade, &row)? {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     }
     let Some(account) = find_user_id(&facade, &user_id)? else {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     };
     let account_username = text_field(&account, "username");
     // another user's app password: not a login of this row's user, so nothing is recorded
     if !super::canonical::same_username(&account_username, username) {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::AppPassword, username));
     }
     recorded_login(&account_username, false, Credential::AppPassword)?;
     session::set_app_password_login(true);
@@ -2013,6 +2087,13 @@ pub fn issue_device_key(user_id: &str, device: &str) -> Result<String, Error> {
         };
         let gated = gate_account(&facade, &account, now_millis(), Credential::Sso);
         save_history(user_id, gated.is_ok());
+        log_sign_in_result(
+            &gated,
+            Credential::Sso,
+            "the provider's own",
+            &text_field(&account, "username"),
+            user_id,
+        );
         gated?;
     }
     let device: String = device.trim().chars().take(255).collect();
@@ -2144,7 +2225,7 @@ pub fn make_presenter_key(user_id: &str, mark: &str) -> Result<String, Error> {
 /// refusals (a disabled account).
 pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     if key.is_empty() {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     }
     let hashed = password::hash_login_key(key)?;
     let _authz = without_authz();
@@ -2155,12 +2236,12 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
         .use_cache(false)
         .one()?
     else {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     };
     if text_field(&row, "scope") != PRESENTER_KEY_SCOPE
         || field_millis(&row, "thruDate").is_none_or(|thru| key_ended(thru, now_millis()))
     {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     }
     let user_id = text_field(&row, "userId");
     let mark = text_field(&row, "description");
@@ -2169,10 +2250,10 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
         facade.delete_value_counted(&row)
     })?;
     if taken != 1 || mark.is_empty() {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     }
     let Some(account) = find_user_id(&facade, &user_id)? else {
-        return Err(refused_credential());
+        return Err(refused_credential(Credential::Key, ""));
     };
     // the server signs itself in here, so the history says what for
     let made_for = if session::is_picture(&mark) {
@@ -2184,6 +2265,7 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     let (known, result) = internal_login(&username, false, false, Address::Required, Credential::Key);
     if let Some(user_id) = known {
         save_history_as(&user_id, result.is_ok(), Some(made_for));
+        log_sign_in_result(&result, Credential::Key, "none", &username, &user_id);
     }
     result?;
     session::set_presenter_mark(&mark);
@@ -2506,7 +2588,9 @@ pub(super) fn reauth_password_checked(user_id: &str) -> bool {
 /// counted as a failed login, as at the login form; the user, the session and its id do not change. A right one is
 /// remembered for the code ([`reauth_password_checked`]).
 pub(super) fn check_reauth_password(user_id: &str, password: &str) -> Result<(), Error> {
-    noting_invalid(reauth_password(user_id, password))
+    let checked = noting_invalid(reauth_password(user_id, password));
+    log_sign_in_result(&checked, Credential::Password, "none", "", user_id);
+    checked
 }
 
 fn reauth_password(user_id: &str, password: &str) -> Result<(), Error> {

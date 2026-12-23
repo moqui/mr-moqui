@@ -593,7 +593,9 @@ impl Guard {
         let denied = self.denied(client, Some(host));
         if denied.is_some() || self.banned(key) {
             self.counts.denied.fetch_add(1, Ordering::Relaxed);
-            self.count_rule(denied.as_deref().unwrap_or(BANNED));
+            let rule = denied.as_deref().unwrap_or(BANNED);
+            self.count_rule(rule);
+            log_refused(client, rule);
             return Err(Refused {
                 response: Box::new(refusal(403, "forbidden", close, None)),
             });
@@ -789,7 +791,7 @@ impl Guard {
         };
         self.counts.rate_limited.fetch_add(1, Ordering::Relaxed);
         self.count_rule(&format!("rate-limit {name}"));
-        tracing::debug!("web protection: rate limit {name} refused a request from {client}");
+        log_refused(client, &format!("rate-limit {name}"));
         self.record_key(key, client, Event::RateLimited);
         let seconds = wait.div_ceil(1_000_000_000).max(1);
         Err(Refused {
@@ -826,7 +828,7 @@ impl Guard {
     fn deny(&self, key: IpAddr, client: IpAddr, rule: &str, response: Response) -> Refused {
         self.counts.denied.fetch_add(1, Ordering::Relaxed);
         self.count_rule(rule);
-        tracing::debug!("web protection: a request from {client} was denied by {rule}");
+        log_refused(client, rule);
         self.record_key(key, client, Event::Denied);
         Refused {
             response: Box::new(response),
@@ -1217,6 +1219,12 @@ fn load_shed_response(retry_after: u64) -> Response {
         axum::http::HeaderValue::from_static(crate::shed::OVERLOAD_VALUE),
     );
     response
+}
+
+/// Log a request web protection refused by `rule`, a few lines a minute from one client.
+fn log_refused(client: IpAddr, rule: &str) {
+    use moqui_core::security_events::{note_refusal, REFUSED_PROTECTION};
+    note_refusal(REFUSED_PROTECTION, &client.to_canonical().to_string(), rule);
 }
 
 /// A short plain response for a refusal: `Retry-After` when `retry` is given, `Connection: close` when `close`.

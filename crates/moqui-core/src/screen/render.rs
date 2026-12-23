@@ -2072,6 +2072,7 @@ fn run_transition(
             return Ok(());
         }
         if !job.header_authenticated && !job.new_session && csrf_rejected(job, &transition)? {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CSRF);
             web::send_json_error(401, "Session token is missing or is not valid");
             return Ok(());
         }
@@ -2085,6 +2086,7 @@ fn run_transition(
                 .is_some_and(|site| !site.trim().is_empty());
         if ((!job.header_authenticated && !job.new_session) || page_of_a_program) && cross_site_write(job, &transition)?
         {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CROSS_SITE);
             web::send_json_error(
                 403,
                 "A screen transition that changes data does not run on a GET another site started; use the page's button",
@@ -3164,6 +3166,16 @@ pub(super) fn is_empty(value: Option<&Value>) -> bool {
         Some(Value::String(text)) => text.is_empty(),
         Some(_) => false,
     }
+}
+
+/// Log a write refused because it may not be the page's own (`kind` of [`crate::security_events`]).
+fn log_refused_write(factory: &ExecutionContextFactory, job: &Job<'_>, kind: &'static str) {
+    let detail = format!(
+        "{} {}",
+        job.method.to_ascii_uppercase(),
+        super::token_route::redact(factory, &job.request.path)
+    );
+    crate::security_events::note_refusal(kind, &web::current_client_ip(), &detail);
 }
 
 /// A GET (or HEAD) of a transition that runs actions and is not read-only, started by another site

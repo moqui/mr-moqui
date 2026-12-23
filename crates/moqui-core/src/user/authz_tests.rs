@@ -1032,7 +1032,8 @@ fn a_failed_check_leaves_an_authz_failure_row() {
     let world = world();
     let _entered = world.context.enter();
     session::set_user("nobody", "nobody");
-    assert!(world.facade.find(ENTITY).unwrap().list().is_err());
+    let refused = super::super::with_client_ip("192.0.2.79", || world.facade.find(ENTITY).unwrap().list());
+    assert!(refused.is_err());
     let _guard = world.context.disable_authz();
     let failures = world
         .facade
@@ -1043,6 +1044,11 @@ fn a_failed_check_leaves_an_authz_failure_row() {
         .unwrap();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures.values()[0].get("isDeny").and_then(Value::as_str), Some("N"));
+    // v5.0.0-16.2.1: where the request came from
+    assert_eq!(
+        failures.values()[0].get("clientIpAddress").and_then(Value::as_str),
+        Some("192.0.2.79")
+    );
 }
 
 #[test]

@@ -211,17 +211,17 @@ listed under both.
 |  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Gap | none |  |
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none | No log inventory (16.1.1). A sign-in is logged once a minute per user, never for an unknown user, and with no method (16.3.1). Log lines are not encoded against injection (16.4.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
-|  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none | No log inventory (16.1.1). The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
+|  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `the_file_line_names_the_user_ahead_of_the_message` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_log_lines_stamp_is_its_instant_in_utc` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `log_lines_are_written_only_to_the_named_files` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.4](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_line_reaches_a_configured_collector_as_an_opentelemetry_log_record` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
-|  | [v5.0.0-16.3.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.3.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `every_sign_in_attempt_is_logged_with_its_method_and_no_credential` (`login_tests.rs`) |  |
 |  | [v5.0.0-16.3.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_failed_check_leaves_an_authz_failure_row` (`authz_tests.rs`) |  |
 |  | [v5.0.0-16.3.3](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
 |  | [v5.0.0-16.3.4](V16-Security-Logging-and-Error-Handling.md) | Framework | `an_unexpected_error_and_a_backend_tls_failure_are_logged_at_error` (`web/tests.rs`) |  |
-|  | [v5.0.0-16.4.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.4.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_value_forges_no_entry_and_no_terminal_sequence` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.3](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_logged_line_reaches_a_configured_collector_as_an_opentelemetry_log_record` (`logging_tests.rs`) |  |
 | A10:2025 Mishandling of Exceptional Conditions | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` | Generic error answers, rollback and fail-closed authorization are proved. The Gaps are resource bounds: a multipart upload held in memory (SEC-RTE-82), nested archives in the loader (SEC-DAT-91), the media and signaling paths (SEC-COM-87, SEC-COM-82). A last-resort handler (16.5.4) is level 3. |

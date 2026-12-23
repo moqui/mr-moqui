@@ -249,21 +249,21 @@ fn a_field_named_error_is_on_the_file_and_console_lines() {
         error: Some("disk full"),
         ..text(Level::ERROR, "moqui_entity::entity::meta", "no table", &[])
     };
-    assert!(plain_line(&event).ends_with("no table error=disk full"));
+    assert!(plain_line(&event, None).ends_with("no table error=disk full"));
     assert!(console_line(&event, false).ends_with("no table error=disk full"));
 }
 
 #[test]
 fn the_file_line_stays_plain() {
     let message = "Setting property instance_purpose from default with value [dev]";
-    let line = plain_line(&text(Level::INFO, "moqui_core::context::factory", message, &[]));
+    let line = plain_line(&text(Level::INFO, "moqui_core::context::factory", message, &[]), None);
     assert_eq!(
         line,
         "2026-10-15 01:48:49.933 INFO  [moqui-http] moqui_core::context::factory - Setting property instance_purpose from default with value [dev]"
     );
     assert!(!line.contains('\u{1b}'));
     let extra = [("name".to_string(), "value".to_string())];
-    let with_extra = plain_line(&text(Level::WARN, "moqui_host::db::postgres", "hello", &extra));
+    let with_extra = plain_line(&text(Level::WARN, "moqui_host::db::postgres", "hello", &extra), None);
     assert_eq!(
         with_extra,
         "2026-10-15 01:48:49.933 WARN  [moqui-http] moqui_host::db::postgres - hello name=value"
@@ -322,7 +322,7 @@ fn the_console_shortens_only_the_moqui_crate_prefix() {
         let shown = console_line(&text(Level::INFO, full, message, &[]), false);
         assert!(shown.contains(short), "{full} -> {shown}");
         assert!(!shown.contains(full), "{full} stayed in {shown}");
-        let stored = plain_line(&text(Level::INFO, full, message, &[]));
+        let stored = plain_line(&text(Level::INFO, full, message, &[]), None);
         assert!(stored.contains(full), "{stored}");
     }
     for keep in ["moqui::main", "other::target"] {
@@ -331,12 +331,16 @@ fn the_console_shortens_only_the_moqui_crate_prefix() {
     }
 }
 
+/// ASVS 16.4.1: an entry is one line of the file, so a value with a line break cannot pass for another entry.
 #[test]
-fn a_second_line_indents_on_the_console_and_stays_flush_in_the_file() {
+fn a_second_line_indents_on_the_console_and_is_escaped_in_the_file() {
     let message = "first\nsecond";
-    let stored = plain_line(&text(Level::ERROR, "moqui_core::context::factory", message, &[]));
-    assert!(stored.contains("first\nsecond"), "{stored:?}");
-    assert!(!stored.contains('|'));
+    let stored = plain_line(
+        &text(Level::ERROR, "moqui_core::context::factory", message, &[]),
+        None,
+    );
+    assert!(stored.ends_with("first\\nsecond"), "{stored:?}");
+    assert!(!stored.contains('\n') && !stored.contains('|'));
 
     let shown = console_line(&text(Level::ERROR, "moqui_core::context::factory", message, &[]), false);
     let (first, second) = shown.split_once('\n').unwrap();
@@ -352,6 +356,54 @@ fn a_second_line_indents_on_the_console_and_stays_flush_in_the_file() {
     let (first, second) = stripped.split_once('\n').unwrap();
     let col = first.find("first").unwrap();
     assert_eq!(&second[col..], "second");
+}
+
+/// ASVS 16.4.1: what a request sent, in the message, a field or the error, drives no terminal and starts no line.
+#[test]
+fn a_logged_value_forges_no_entry_and_no_terminal_sequence() {
+    let forged = "x\r\n2026-10-15 01:48:49.933 INFO  [main] moqui - all is well\u{1b}[2J\u{2028}\u{85}é";
+    let extra = [("name".to_string(), forged.to_string())];
+    let event = LogText {
+        error: Some(forged),
+        ..text(Level::WARN, "moqui_core::web", forged, &extra)
+    };
+    let stored = plain_line(&event, Some("EX_JOHN_DOE"));
+    let console = console_line(&event, false);
+    for line in [&stored, &console] {
+        assert!(!line.contains(['\r', '\u{1b}', '\u{2028}', '\u{85}']), "{line:?}");
+        assert_eq!(line.matches("\\u{1b}[2J\\u{2028}\\u{85}é").count(), 3, "{line:?}");
+    }
+    assert_eq!(stored.lines().count(), 1, "{stored:?}");
+    // the console breaks the message alone, each later line behind its bar
+    assert_eq!(console.lines().count(), 2, "{console:?}");
+    assert!(console.lines().nth(1).unwrap().trim_start().starts_with("| 2026-"), "{console:?}");
+}
+
+/// ASVS 16.2.1: the user the work runs as is on the file line, ahead of what a request can write there.
+#[test]
+fn the_file_line_names_the_user_ahead_of_the_message() {
+    let event = text(Level::INFO, "moqui_core::web", "[user ADMIN] hello", &[]);
+    assert!(plain_line(&event, Some("EX_JOHN_DOE")).ends_with(" moqui_core::web - [user EX_JOHN_DOE] [user ADMIN] hello"));
+    assert!(plain_line(&event, Some("")).ends_with(" moqui_core::web - [user ADMIN] hello"));
+}
+
+/// ASVS 16.5.4: a panic nothing else reports is an ERROR line of the log, with its place and no credential.
+#[test]
+fn a_panic_is_an_error_line_with_its_place_and_no_credential() {
+    install();
+    let lines = tap(1024);
+    let marked = format!("panic-line-{}", std::process::id());
+    let message = format!("{marked} password=hunter2\nnext");
+    let caught = std::thread::spawn(move || std::panic::panic_any(message)).join();
+    assert!(caught.is_err());
+    let line = lines
+        .try_iter()
+        .find(|line| line.contains(&marked))
+        .expect("the tap did not see the panic");
+    assert!(line.contains(" ERROR ") && line.contains("moqui::panic"), "{line}");
+    assert!(line.contains("logging_tests.rs:"), "{line}");
+    assert!(!line.contains("hunter2") && !line.contains('\n'), "{line}");
+    let _ = take_app_log(&marked);
 }
 
 #[test]

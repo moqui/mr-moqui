@@ -152,7 +152,57 @@ fn install_subscriber(console: Option<Option<Level>>) {
             next_span: AtomicU64::new(1),
             color,
         });
+        log_panics();
     });
+}
+
+/// Write each panic as an ERROR line, with its place and with what reads as a credential masked, so it is in the log files
+/// and the telemetry and not on stderr alone. Whoever catches the panic answers for the work; this only records it. The
+/// hook before, which writes the message to stderr as it is, stays for a panic of the logging itself, whose locks a line
+/// would wait on, for a debug build (a test's output) and for `RUST_BACKTRACE`.
+fn log_panics() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        thread_local!(static LOGGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        let nested = LOGGING.try_with(|logging| logging.replace(true)).unwrap_or(true);
+        if nested || IN_EVENT.try_with(std::cell::Cell::get).unwrap_or(true) {
+            before(info);
+            return;
+        }
+        let place = info
+            .location()
+            .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
+        let message = info.payload_as_str().unwrap_or("no message");
+        tracing::error!(
+            target: "moqui::panic",
+            "Panic at {place}: {}",
+            moqui_core::telemetry::redact_text(message)
+        );
+        if cfg!(debug_assertions) || std::env::var_os("RUST_BACKTRACE").is_some_and(|value| value != "0") {
+            before(info);
+        }
+        let _ = LOGGING.try_with(|logging| logging.set(false));
+    }));
+}
+
+thread_local! {
+    /// Whether this thread is writing a log line ([`LineSubscriber::event`]), and so holds the log's locks.
+    static IN_EVENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`IN_EVENT`] while it lives, whatever ends the write.
+struct InEvent(bool);
+
+impl InEvent {
+    fn enter() -> Self {
+        Self(IN_EVENT.try_with(|writing| writing.replace(true)).unwrap_or(false))
+    }
+}
+
+impl Drop for InEvent {
+    fn drop(&mut self) {
+        let _ = IN_EVENT.try_with(|writing| writing.set(self.0));
+    }
 }
 
 /// The receivers of [`tap`], each with the least level it takes. A full one drops lines rather than block the thread
@@ -538,6 +588,7 @@ impl Subscriber for LineSubscriber {
     fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
 
     fn event(&self, event: &Event<'_>) {
+        let _writing = InEvent::enter();
         let metadata = event.metadata();
         let mut fields = Fields::default();
         event.record(&mut fields);
@@ -560,7 +611,8 @@ impl Subscriber for LineSubscriber {
         if log_filter::current().to_console(level) {
             let _ = writeln!(std::io::stderr(), "{}", console_line(&text, self.color));
         }
-        let plain = plain_line(&text);
+        let actor = moqui_core::user::current_log_actor();
+        let plain = plain_line(&text, actor.as_ref().and_then(|(user_id, _)| user_id.as_deref()));
         feed_taps(level, &plain);
         // a run that keeps its own log lines (a Try in sim of the dev tools)
         moqui_core::devtools::log_capture::note(&plain);
@@ -578,7 +630,7 @@ impl Subscriber for LineSubscriber {
         entry.insert("logger_name".into(), Value::string(metadata.target()));
         entry.insert("message".into(), Value::String(fields.message));
         entry.insert("source_host".into(), Value::string(host_name()));
-        if let Some((user_id, visitor_id)) = moqui_core::user::current_log_actor() {
+        if let Some((user_id, visitor_id)) = actor {
             if let Some(user_id) = user_id {
                 entry.insert("user_id".into(), Value::String(user_id));
             }
@@ -683,14 +735,34 @@ struct LogText<'a> {
     error: Option<&'a str>,
 }
 
-/// The file line. Same text the files have always stored: no color, full target.
-fn plain_line(text: &LogText<'_>) -> String {
+/// Append `text` with its control characters and line separators written as escapes (`\n`, `\t`, `\u{1b}`), so a value a
+/// request sent neither starts a line of its own, which could read as another entry, nor drives the terminal that shows
+/// the log.
+fn push_escaped(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+/// The file line: one entry on one line, with no color and the full target. `user_id` is the user the work runs as,
+/// ahead of the message, where no logged value can stand for it.
+fn plain_line(text: &LogText<'_>, user_id: Option<&str>) -> String {
     let mut line = String::with_capacity(96 + text.message.len());
     let _ = write!(
         line,
-        "{} {:<5} [{}] {} - {}",
-        text.stamp, text.level, text.thread, text.target, text.message
+        "{} {:<5} [{}] {} - ",
+        text.stamp, text.level, text.thread, text.target
     );
+    if let Some(user_id) = user_id.filter(|user_id| !user_id.is_empty()) {
+        line.push_str("[user ");
+        push_escaped(&mut line, user_id);
+        line.push_str("] ");
+    }
+    push_escaped(&mut line, text.message);
     append_extra(&mut line, text.extra, text.error, false);
     line
 }
@@ -779,11 +851,11 @@ fn push_spaces(out: &mut String, count: usize) {
 }
 
 /// The first line stays on the header. Later lines indent to the message column, with a bar so a
-/// stack trace stays attached to its header.
+/// stack trace stays attached to its header and none reads as an entry; other control characters are escaped.
 fn write_console_message(out: &mut String, message: &str, message_col: usize, color: bool) {
     let mut lines = message.split('\n');
     if let Some(first) = lines.next() {
-        out.push_str(first);
+        push_escaped(out, first);
     }
     let bar_at = message_col.saturating_sub(2);
     for line in lines {
@@ -791,7 +863,7 @@ fn write_console_message(out: &mut String, message: &str, message_col: usize, co
         push_spaces(out, bar_at);
         paint(out, "2", "|", color);
         out.push(' ');
-        out.push_str(line);
+        push_escaped(out, line);
     }
 }
 
@@ -801,7 +873,7 @@ fn append_extra(out: &mut String, extra: &[(String, String)], error: Option<&str
         out.push(' ');
         paint(out, "2", name, color);
         out.push('=');
-        out.push_str(value);
+        push_escaped(out, value);
     }
 }
 
