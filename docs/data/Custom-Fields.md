@@ -117,14 +117,20 @@ Finds need none of these; they make them fast on a large table.
   ec.entity.dropJsonKeyIndex("mantle.order.OrderHeader", "customFields.weight:number-decimal")
   ```
 
-  Both answer true when the index is there, or gone. When the database cannot make one, the server logs an error naming
-  the field and answers false, and finds go on without it. Text and date keys have one index, number keys another. The
-  statements run on a connection of their own and wait for the transactions that wrote to the table: call them where the
-  current transaction has no write to it, as from a job. They check no permission; the service that calls them does.
+  Both answer true when the index is there, or gone. Two servers that change one index at once take turns, and both answer
+  true. When the database cannot make one, or another server is still at it after a minute, the server logs it with the
+  field's name and answers false, and finds go on without it. Text and date keys have one index, number keys another. The
+  statements run on a connection of their own and wait, a minute at most, for the transactions that wrote to the table:
+  call them where the current transaction has no write to it, as from a job. They check no permission; the service that
+  calls them does.
+
+  A build that fails is taken back. On Postgres what is left of it can stay when that has to wait too, an invalid index:
+  every write keeps it up and no find reads it. The next `addJsonKeyIndex` of the key makes it again, and the next start
+  drops it (add it again then); both log it.
 
 | Database | One key's index |
 |---|---|
-| Postgres | An index on the key's expression, made `CONCURRENTLY`. What a failed build leaves is dropped |
+| Postgres | An index on the key's expression, made `CONCURRENTLY` |
 | MySQL, MariaDB | A generated column that is not stored and its index, made without locking the table |
 | SQLite | An index on the expression |
 
