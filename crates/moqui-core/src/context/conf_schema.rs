@@ -714,7 +714,10 @@ pub static CATALOG: &[Unit] = &[
         "logging",
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),
     )
-    .attrs(&[("request-log", Class::Restart("read once"))]),
+    .attrs(&[
+        ("request-log", Class::Restart("read once")),
+        ("client-address", Class::Restart("read once")),
+    ]),
     single("report", Class::Live),
     // CalcGrid: slow-ms and max-ms are read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
     single("calc", Class::Live),

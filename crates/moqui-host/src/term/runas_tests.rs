@@ -84,7 +84,7 @@ fn an_account_is_one_the_file_allows_and_never_root_or_the_servers() {
 }
 
 #[test]
-fn the_spec_rides_in_the_arguments_and_the_environment_is_the_accounts() {
+fn the_spec_rides_in_a_file_of_its_own_and_the_environment_is_the_accounts() {
     let spec = RunSpec {
         argv: vec!["claude".to_string(), "--resume".to_string()],
         arg0: None,
@@ -96,7 +96,11 @@ fn the_spec_rides_in_the_arguments_and_the_environment_is_the_accounts() {
         account_shell: false,
     };
     assert_eq!(RunSpec::decode(&spec.encode()).unwrap(), spec);
-    assert!(RunSpec::decode("not base64 !").is_err());
+    assert!(RunSpec::decode("not JSON !").is_err());
+    let dir = std::env::temp_dir().join(format!("moqui-term-run-as-{}", std::process::id()));
+    let file = spec.write(&dir).unwrap();
+    assert_eq!(RunSpec::decode(&std::fs::read_to_string(&file).unwrap()).unwrap(), spec);
+    std::fs::remove_dir_all(&dir).unwrap();
     let account = Table.account("alice").unwrap();
     let env = environment(&spec.env, &account);
     let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
@@ -104,11 +108,15 @@ fn the_spec_rides_in_the_arguments_and_the_environment_is_the_accounts() {
     assert_eq!(get("USER"), Some("alice"));
     assert_eq!(get("SHELL"), Some("/bin/bash"));
     assert_eq!(get("EDITOR"), Some("vi"));
-    let helper = super::helper("sudo", None, "alice", &spec).unwrap();
+    let helper = super::helper("sudo", None, "alice", &file).unwrap();
     assert_eq!(helper.0, "sudo");
     assert_eq!(&helper.1[..2], ["-n", "--"]);
     assert_eq!(&helper.1[3..6], ["term-exec", "--run-as", "alice"]);
-    let named = super::helper("sudo", Some(SAFE_EXEC), "alice", &spec).unwrap();
+    assert_eq!(
+        helper.1[6..],
+        ["--spec-file".to_string(), file.to_string_lossy().into_owned()]
+    );
+    let named = super::helper("sudo", Some(SAFE_EXEC), "alice", &file).unwrap();
     assert_eq!(
         &named.1[2..4],
         [SAFE_EXEC, "term-exec"],

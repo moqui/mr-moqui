@@ -25,15 +25,19 @@
 //! size and by day. Those files stay the plain line, with no color and no console header. Without
 //! it lines go to stderr only.
 //!
+//! With `logging@client-address` false, as a public demo has it, no line keeps an IP address, wherever it goes
+//! ([`without_addresses`]).
+//!
 //! Events enter the factory-scoped OpenTelemetry logger; a bounded early-boot queue is
 //! drained when search attaches. Exporter instrumentation is suppressed to prevent recursion.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::IsTerminal;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -108,6 +112,9 @@ fn export_telemetry_log(telemetry: &moqui_core::telemetry::Telemetry, entry: &Do
 }
 /// Lines logged before [`attach_files`] and the sinks after it.
 static FILES: Mutex<FileState> = Mutex::new(FileState::Pending(Vec::new()));
+/// `logging@client-address` is false: [`write_entry`] takes the addresses out of each line. Set as the conf is known, before
+/// a listener opens.
+static HIDE_ADDRESSES: AtomicBool = AtomicBool::new(false);
 /// Lines held for the files before they attach. A failed boot never attaches, so this is capped.
 const PENDING_LINE_LIMIT: usize = 20000;
 
@@ -539,6 +546,10 @@ pub fn attach_files(
     runtime_dir: &Path,
     factory: Option<&moqui_core::context::ExecutionContextFactory>,
 ) -> Option<PathBuf> {
+    if let Some(factory) = factory {
+        let hide = factory.conf_setting("logging", "client-address") == "false";
+        HIDE_ADDRESSES.store(hide, Ordering::Relaxed);
+    }
     let mut state = lock(&FILES);
     let FileState::Pending(pending) = &mut *state else {
         return None;
@@ -686,7 +697,10 @@ struct Origin {
 }
 
 /// Write one entry to stderr, the taps, the files and the telemetry.
-fn write_entry(level: Level, target: &str, fields: Fields, origin: Origin, color: bool) {
+fn write_entry(level: Level, target: &str, mut fields: Fields, origin: Origin, color: bool) {
+    if HIDE_ADDRESSES.load(Ordering::Relaxed) {
+        fields.hide_addresses();
+    }
     let Origin {
         thread_name,
         thread_id,
@@ -791,6 +805,75 @@ impl Fields {
         self.error = Some((name.to_string(), message));
         true
     }
+
+    fn hide_addresses(&mut self) {
+        let texts = self.extra.iter_mut().map(|(_, value)| value);
+        let error = self.error.as_mut().map(|(_, message)| message);
+        for text in std::iter::once(&mut self.message).chain(texts).chain(error) {
+            let hidden = match without_addresses(text) {
+                Cow::Owned(hidden) => Some(hidden),
+                Cow::Borrowed(_) => None,
+            };
+            if let Some(hidden) = hidden {
+                *text = hidden;
+            }
+        }
+    }
+}
+
+/// What stands in a line for an address that is not kept, as in a demo's visits.
+const HIDDEN: &str = "hidden";
+
+/// `text` with "hidden" for each IP address in it, with or without a port, but those of this machine (loopback) and of
+/// every interface (`0.0.0.0`, `::`), which are no client's. A line's writer need not know of the setting, and a line that
+/// names another machine's address, not a client's, loses it too.
+fn without_addresses(text: &str) -> Cow<'_, str> {
+    let part = |ch: char| ch.is_ascii_hexdigit() || matches!(ch, '.' | ':');
+    let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut out = String::new();
+    let mut kept = 0;
+    let mut from = 0;
+    while let Some(start) = text[from..].find(part).map(|at| from + at) {
+        let mut end = text[start..].find(|ch| !part(ch)).map_or(text.len(), |at| start + at);
+        from = end;
+        // part of a longer word (`moqui::ec`) is no address, but a word may be joined to one by a colon
+        // (`peer:203.0.113.77`, `203.0.113.77:name`)
+        if text[end..].chars().next().is_some_and(word) {
+            let Some(colon) = text[start..end].rfind(':') else {
+                continue;
+            };
+            end = start + colon;
+        }
+        let whole = (!text[..start].chars().next_back().is_some_and(word)).then_some(start);
+        let after_colon = text[start..end].find(':').map(|at| start + at + 1);
+        let found = [whole, after_colon].into_iter().flatten().find_map(|start| {
+            // the punctuation of the sentence around it; an address may end in `::`, not in one colon
+            let mut run = text[start..end].trim_end_matches('.');
+            if run.ends_with(':') && !run.ends_with("::") {
+                run = &run[..run.len() - 1];
+            }
+            let address = run.parse::<std::net::IpAddr>().ok().or_else(|| {
+                let (address, port) = run.rsplit_once(':')?;
+                port.parse::<u16>().ok()?;
+                Some(std::net::IpAddr::V4(address.parse().ok()?))
+            })?;
+            Some((start, run.len(), address.to_canonical()))
+        });
+        let Some((start, length, address)) = found else {
+            continue;
+        };
+        if address.is_loopback() || address.is_unspecified() {
+            continue;
+        }
+        out.push_str(&text[kept..start]);
+        out.push_str(HIDDEN);
+        kept = start + length;
+    }
+    if kept == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[kept..]);
+    Cow::Owned(out)
 }
 
 impl Visit for Fields {

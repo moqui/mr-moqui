@@ -421,6 +421,9 @@ fn first_time(key: &str) -> bool {
 /// fails or answers no `recordVisible` gives false and is logged once by name. It never adds an error, so it does not
 /// mark the caller's transaction for rollback.
 ///
+/// `recordFile`, a name in the record's folder of a records drive, is passed to the service, which then answers for that
+/// file or folder. `fileRule` is the service's own: it has a rule for the record's files and is to be asked for each.
+///
 /// `userId`, another user, is asked for only with authorization disabled (else false, logged): the hook of that user's
 /// theme runs as that user with authorization on ([`crate::user::as_user`]); a user who is not found sees nothing. An external user
 /// (`EXTERNAL_USER`), current or asked for, sees no record: false, with no hook asked.
@@ -431,6 +434,7 @@ fn check_record_visible(
     let answer = |visible: bool, service: Option<&str>| {
         BTreeMap::from([
             ("recordVisible".to_string(), Value::Bool(visible)),
+            ("fileRule".to_string(), Value::Bool(false)),
             ("hookService".to_string(), service.map_or(Value::Null, Value::string)),
         ])
     };
@@ -471,11 +475,14 @@ fn check_record_visible(
         }
         return Ok(answer(false, None));
     };
-    let call = BTreeMap::from([
+    let mut call = BTreeMap::from([
         ("recordEntityName".to_string(), Value::string(&entity_name)),
         ("recordId".to_string(), Value::string(&record_id)),
         ("checkOnly".to_string(), Value::Bool(true)),
     ]);
+    if let Some(file) = text(parameters, "recordFile") {
+        call.insert("recordFile".to_string(), Value::string(&file));
+    }
     let asked = match &other {
         Some(other) => match crate::user::as_user(other, || super::shell::call_tolerant(&service, &call)) {
             Some(asked) => asked,
@@ -483,17 +490,21 @@ fn check_record_visible(
         },
         None => super::shell::call_tolerant(&service, &call),
     };
+    let flag = |value: &Value| matches!(to_plain_string(value).as_str(), "true" | "Y");
+    let mut file_rule = false;
     let visible = match asked {
-        Ok(out) => match out.get("recordVisible") {
-            Some(Value::Bool(visible)) => *visible,
-            Some(other) if !is_empty(other) => matches!(to_plain_string(other).as_str(), "true" | "Y"),
-            _ => {
-                if first_time(&service) {
-                    tracing::error!("The record visibility service {service} answered no recordVisible");
+        Ok(out) => {
+            file_rule = out.get("fileRule").is_some_and(flag);
+            match out.get("recordVisible") {
+                Some(value) if !is_empty(value) => flag(value),
+                _ => {
+                    if first_time(&service) {
+                        tracing::error!("The record visibility service {service} answered no recordVisible");
+                    }
+                    false
                 }
-                false
             }
-        },
+        }
         Err(err) => {
             if first_time(&service) {
                 tracing::error!("The record visibility service {service} failed: {err}");
@@ -501,7 +512,9 @@ fn check_record_visible(
             false
         }
     };
-    Ok(answer(visible, Some(&service)))
+    let mut out = answer(visible, Some(&service));
+    out.insert("fileRule".to_string(), Value::Bool(file_rule));
+    Ok(out)
 }
 
 #[cfg(test)]

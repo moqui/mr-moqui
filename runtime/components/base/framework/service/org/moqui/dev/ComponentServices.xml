@@ -88,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="problems" type="List"/>
         </out-parameters>
     </service>
-    <service verb="scan" noun="Components" type="rust" location="moqui_devkit::deploy::services::scan_components"
+    <service verb="scan" noun="Components" authz-action="view" type="rust" location="moqui_devkit::deploy::services::scan_components"
             allow-remote="false">
         <description>The components found in the component directories, as boot finds them, that are not loaded: one
             placed by ./moq component-get or a git clone since the start.</description>

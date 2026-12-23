@@ -51,9 +51,7 @@ fn apply(doc: &Doc, update: &[u8]) {
 /// Check `update`, and when it passes apply it and keep its depths, as a room does.
 fn take(nesting: &mut Nesting, doc: &Doc, update: &[u8]) -> Result<(), (u16, String)> {
     let checked = nesting.check(doc, PAGE, update)?;
-    apply(doc, update);
-    nesting.keep(checked);
-    Ok(())
+    nesting.apply(doc, checked)
 }
 
 /// How deep the chain of first elements under the page's fragment is.

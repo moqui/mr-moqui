@@ -195,6 +195,10 @@ const MAX_FLUSH_ATTEMPTS: usize = 5;
 /// Live sessions a factory keeps when `session-config` `max` is unset.
 pub(crate) const DEFAULT_MAX_LIVE: usize = 10_000;
 const VISITOR_MAX_AGE: u64 = 31_536_000;
+/// How long after a sign-in moved a session to a new id a request that still brings the old one counts as sent before
+/// its browser had the new cookie ([`came_by_replaced_id`]): long for a slow network, short for a browser that never got
+/// the new cookie, which has no session until then unless it signs in.
+const REPLACED_MILLIS: i64 = 30_000;
 /// `sessionId` is dictionary type `id` (`VARCHAR(40)`). Hex encoding uses two characters per byte.
 const SESSION_ID_BYTES: usize = 20;
 /// `sessionToken` is `text-short` (`VARCHAR(63)`). Twenty bytes is forty hex characters.
@@ -327,6 +331,9 @@ struct LiveSession {
     invalidated: bool,
     /// Previous id after password rotation. Not flushed and not adopted.
     retired: bool,
+    /// Millis when a sign-in moved this session to a new id, whose cookie its browser gets with that response. `None` for
+    /// a session retired otherwise (a logout, an end elsewhere).
+    replaced_at: Option<i64>,
     /// Millis of the last request that bound this session.
     last_access: i64,
     /// Millis when `lastUpdatedStamp` was last written or queued for writing.
@@ -559,9 +566,11 @@ fn bind_presented(
         return Err(Error::new("a web session is already bound"));
     }
     let (id, created) = resolve_id(factory, presented)?;
+    let replaced = created && presented.is_some_and(|id| replaced_lately(factory, id));
     REQUEST_SESSION.with(|slot| {
         if let Some(request) = slot.borrow_mut().as_mut() {
             request.made = created;
+            request.replaced = replaced;
         }
     });
     touch_session(factory, &id);
@@ -801,16 +810,21 @@ fn flush_dirty_within(factory: &ExecutionContextFactory, bound: Option<FlushBoun
 }
 
 /// Move the bound session onto a new id after a successful password check.
+///
+/// When another sign-in moved it first (a second click of the sign-in button, both requests bound to the one session),
+/// this one starts a session of its own, with only what this request itself signed in and stored ([`stage_rotated`]): the
+/// browser may have dropped the other's response, and its new id is never given to this request.
 pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
-    let (factory, old_id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
-    let (Some(factory), Some(old_id)) = (factory, old_id) else {
+    let view = with_session(thread_view);
+    let (Some(factory), Some(old_id)) = (view.factory.clone(), view.bound_id.clone()) else {
         return Ok(());
     };
     sync_bound(&factory);
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let new_id = random_hex(SESSION_ID_BYTES)?;
     let new_token = random_hex(SESSION_TOKEN_BYTES)?;
-    stage_rotated(&factory, &old_id, &new_id, &new_token)?;
+    let brought_user = view.user_id.is_some() && !signed_in_here(&view);
+    let own = stage_rotated(&factory, &old_id, &new_id, &new_token, view)?;
     {
         // A flush of the old id that is under way would write the row back after the delete.
         let _claim = FlushClaim::wait(&factory, &old_id);
@@ -818,15 +832,32 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
             lock_sessions(&factory).sessions.remove(&new_id);
             return Err(err);
         }
-        retire_old(&factory, &old_id);
+        retire(&factory, &old_id, Some(now_millis()));
+    }
+    // another server may hold the old session live; none holds one made for this request
+    if !session_made_for_request() {
+        publish_session_end(&facade, &[&old_id], true);
     }
     invalidate(&old_id);
     invalidate(&new_id);
+    if own.is_some() && brought_user {
+        clear_login();
+    }
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
         session.csrf_token = Some(new_token);
+        if let Some(attributes) = own {
+            session.attributes = attributes;
+            project_known(session);
+        }
         session.dirty_columns.clear();
         session.dirty_json.clear();
+    });
+    // the response has a sign-in to give the browser, whatever id the request came by
+    REQUEST_SESSION.with(|slot| {
+        if let Some(request) = slot.borrow_mut().as_mut() {
+            request.replaced = false;
+        }
     });
     let guarantee = lock_sessions(&factory).mode == FlushMode::Guarantee;
     if guarantee {
@@ -886,7 +917,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         retire_old(&factory, &old_id);
     }
     // another server may hold the old session live, and would go on serving its attributes
-    publish_session_end(&facade, &[&old_id]);
+    publish_session_end(&facade, &[&old_id], false);
     invalidate(&old_id);
     invalidate(&new_id);
     with_session(|session| {
@@ -1156,18 +1187,23 @@ fn end_sessions_using(
     }
     if !ended_ids.is_empty() {
         // another server may hold one of them live, and would go on serving it (and write its row back)
-        publish_session_end(facade, &ended_ids);
+        publish_session_end(facade, &ended_ids, false);
     }
     Ok(ended_ids.len())
 }
 
 /// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again.
-fn publish_session_end(facade: &EntityFacade, ids: &[&String]) {
+/// `replaced`: a sign-in moved them to a new id, so a late request is known there too ([`came_by_replaced_id`]).
+fn publish_session_end(facade: &EntityFacade, ids: &[&String], replaced: bool) {
+    let mut body = serde_json::json!({ "sessionIds": ids });
+    if replaced {
+        body["replaced"] = true.into();
+    }
     let message = match crate::entity::uuid_v4() {
         Ok(message_id) => crate::notify::TopicMessage {
             origin_id: crate::notify::origin_id().to_string(),
             message_id,
-            body: serde_json::json!({ "sessionIds": ids }),
+            body,
         },
         Err(err) => {
             tracing::warn!("session end: not published to the cluster: {err}");
@@ -1184,8 +1220,8 @@ struct SessionEndListener {
     _subscription: crate::notify::Subscription,
 }
 
-/// Listen for sessions ended on any server ([`end_user_visit`]) and drop this factory's live copies of them. A message
-/// this server published finds its sessions already retired, which changes nothing.
+/// Listen for sessions ended or replaced on any server ([`publish_session_end`]) and drop this factory's live copies of
+/// them. A message this server published finds its sessions already retired, which changes nothing.
 pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
     let weak = Arc::downgrade(factory);
     let listener: crate::notify::Listener = Arc::new(move |message| {
@@ -1193,8 +1229,10 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
             return;
         };
         let ids = message.body.get("sessionIds").and_then(Json::as_array);
+        let replaced = message.body.get("replaced").and_then(Json::as_bool) == Some(true);
         for id in ids.into_iter().flatten().filter_map(Json::as_str) {
-            drop_live(&factory, id);
+            let _claim = FlushClaim::wait(&factory, id);
+            retire(&factory, id, replaced.then(now_millis));
         }
     });
     match crate::notify::subscribe(crate::notify::SESSION_END, listener) {
@@ -2338,6 +2376,7 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
         snapshot: None,
         invalidated: false,
         retired: false,
+        replaced_at: None,
         last_access: now_millis(),
         touch_mark: 0,
         touch: false,
@@ -2346,6 +2385,15 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
     };
     lock_sessions(factory).sessions.insert(id.clone(), live);
     Ok((id, true))
+}
+
+/// Whether a sign-in moved the session `id` to a new id within [`REPLACED_MILLIS`].
+fn replaced_lately(factory: &ExecutionContextFactory, id: &str) -> bool {
+    lock_sessions(factory)
+        .sessions
+        .get(id)
+        .and_then(|live| live.replaced_at)
+        .is_some_and(|at| now_millis().saturating_sub(at) <= REPLACED_MILLIS)
 }
 
 fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) -> Result<bool, Error> {
@@ -2564,6 +2612,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
         snapshot: Some(snapshot_from_base(&base)),
         invalidated: false,
         retired: false,
+        replaced_at: None,
         // The request adopting it is an access, and eviction must not take it before the bind ends.
         last_access: now_millis(),
         touch_mark: stamp.unwrap_or(0),
@@ -2763,6 +2812,8 @@ struct RequestSession {
     started: Option<StartedVisit>,
     /// The bind made the session for this request: the request brought no live session of its own.
     made: bool,
+    /// The request brought the id of a session a sign-in moved to a new id moments ago ([`came_by_replaced_id`]).
+    replaced: bool,
     /// A key made for one service alone signed this request in ([`note_scoped_login`]): its login is the request's
     /// alone, never the session's.
     scoped_login: bool,
@@ -2845,6 +2896,13 @@ pub fn session_declined() -> bool {
 /// cookie came, or the one that came named no live session). False outside a web request.
 pub fn session_made_for_request() -> bool {
     REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.made))
+}
+
+/// Whether this web request brought the id a sign-in replaced moments ago ([`REPLACED_MILLIS`]) and signed nobody in: it
+/// was sent before its browser had the new cookie. It never reaches the new session, and the empty one made for it is not
+/// to be sent, since its cookie would take the place of the signed-in one. False outside a web request.
+pub fn came_by_replaced_id() -> bool {
+    REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.replaced))
 }
 
 fn note_started_visit(visit_id: &str, new_visitor: Option<String>) {
@@ -3469,27 +3527,51 @@ fn opt_text(row: &DbRow, name: &str) -> Option<String> {
     }
 }
 
-fn stage_rotated(factory: &ExecutionContextFactory, old_id: &str, new_id: &str, new_token: &str) -> Result<(), Error> {
+/// Put the session under `new_id` for a sign-in: a copy of the one at `old_id`, or when another sign-in of the same
+/// session moved that first, one of what this request's `view` holds itself: its user when the request signed them in,
+/// and of the attributes only those it wrote, which are returned. A session retired otherwise (a logout, an end
+/// elsewhere) is an error.
+fn stage_rotated(
+    factory: &ExecutionContextFactory,
+    old_id: &str,
+    new_id: &str,
+    new_token: &str,
+    mut view: ThreadView,
+) -> Result<Option<BTreeMap<String, Json>>, Error> {
     let mut table = lock_sessions(factory);
-    let Some(old) = table.sessions.get(old_id) else {
-        return Err(Error::new("bound session is missing"));
+    let (mut born, own) = match table.sessions.get(old_id) {
+        Some(old) if !old.retired => (old.clone(), None),
+        Some(old) if old.replaced_at.is_some() => {
+            view.attributes.retain(|name, _| view.dirty_json.contains(name));
+            if !signed_in_here(&view) {
+                view.user_id = None;
+                view.username = None;
+            }
+            (live_from_thread(&view), Some(view.attributes))
+        }
+        _ => return Err(Error::new("bound session is missing")),
     };
-    if old.retired {
-        return Err(Error::new("bound session is missing"));
-    }
-    let mut born = old.clone();
     born.columns.session_token = Some(new_token.to_string());
     born.dirty_columns = all_columns();
     born.dirty_json = born.attributes.keys().cloned().collect();
     born.snapshot = None;
     born.invalidated = false;
-    born.retired = false;
     born.revision = next_revision();
     table.sessions.insert(new_id.to_string(), born);
-    Ok(())
+    Ok(own)
+}
+
+/// Whether the request of `view` itself signed its user in, or out: not one it has from the session it was bound to.
+fn signed_in_here(view: &ThreadView) -> bool {
+    view.dirty_columns.contains(&Column::UserId)
 }
 
 fn retire_old(factory: &ExecutionContextFactory, old_id: &str) {
+    retire(factory, old_id, None);
+}
+
+/// Retire the live session `old_id`, moved to a new id by a sign-in at `replaced_at` when it has one.
+fn retire(factory: &ExecutionContextFactory, old_id: &str, replaced_at: Option<i64>) {
     let mut table = lock_sessions(factory);
     let Some(old) = table.sessions.get_mut(old_id) else {
         return;
@@ -3497,6 +3579,7 @@ fn retire_old(factory: &ExecutionContextFactory, old_id: &str) {
     old.dirty_columns.clear();
     old.dirty_json.clear();
     old.retired = true;
+    old.replaced_at = replaced_at.or(old.replaced_at);
     old.revision = next_revision();
 }
 
@@ -3616,6 +3699,7 @@ fn live_from_thread(view: &ThreadView) -> LiveSession {
         snapshot: None,
         invalidated: false,
         retired: false,
+        replaced_at: None,
         last_access: now_millis(),
         touch_mark: 0,
         touch: false,

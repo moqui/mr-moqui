@@ -56,6 +56,58 @@ fn an_app_log_carries_the_user_the_visitor_and_the_thrown_message() {
     assert!(entry.get("mdc").is_none(), "{entry:?}");
 }
 
+#[test]
+fn a_line_without_addresses_keeps_the_rest_of_its_text() {
+    for (text, expected) in [
+        ("Rejecting /status from 203.0.113.77", "Rejecting /status from hidden"),
+        (
+            "Request refused (csrf) from 2001:db8::7: POST /rest/x",
+            "Request refused (csrf) from hidden: POST /rest/x",
+        ),
+        (
+            "SSH connection from [2001:db8::7]:50122 ended",
+            "SSH connection from [hidden]:50122 ended",
+        ),
+        ("closed 203.0.113.77:50122.", "closed hidden."),
+        (
+            "203.0.113.77, ::ffff:203.0.113.78 and 2001:db8:1:2::/64",
+            "hidden, hidden and hidden/64",
+        ),
+        ("name \"203.0.113.77\", é203.0.113.77", "name \"hidden\", é203.0.113.77"),
+        (
+            "peer:203.0.113.77 node:2001:db8::7, added:203.0.113.77:50122",
+            "peer:hidden node:hidden, added:hidden",
+        ),
+        ("203.0.113.77:name 2001:db8::7:edge", "hidden:name hidden:edge"),
+    ] {
+        assert_eq!(without_addresses(text), expected, "{text}");
+    }
+    for same in [
+        "",
+        "listening on 0.0.0.0:8443, [::]:8443, 127.0.0.1 and ::1",
+        "moqui::ec at 12:34:56.789 in a::b_c, version 5.8.0, id dead:beef, peer:127.0.0.1",
+        "2026-12-23 09:02:22.805 took 1.5 s: done...",
+    ] {
+        assert!(
+            matches!(without_addresses(same), Cow::Borrowed(text) if text == same),
+            "{same}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_without_addresses_has_none_in_its_fields() {
+    let mut fields = Fields {
+        message: "from 203.0.113.77".to_string(),
+        error: Some(("error".to_string(), "203.0.113.77 closed it".to_string())),
+        extra: vec![("peer".to_string(), "203.0.113.77:50122".to_string())],
+    };
+    fields.hide_addresses();
+    assert_eq!(fields.message, "from hidden");
+    assert_eq!(fields.error.unwrap().1, "hidden closed it");
+    assert_eq!(fields.extra, [("peer".to_string(), "hidden".to_string())]);
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-logging-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

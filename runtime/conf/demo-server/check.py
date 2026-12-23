@@ -113,6 +113,9 @@ for page in ("/Login", "/account/Login", "/rest/login", "/apps"):
     check(f"the Community's host has no {page}", status == 404, status)
 if args.local:
     check("another host name is refused", get("example.com", "/Login")[0] == 421)
+# the refusal is a log line that names who asked, where check-privacy.sh looks for the address
+status, _, text = get(APPS, "/status")
+check("the server's status is refused", status == 404, status)
 status, _, text = get(APPS, "/apps/system/Visit/VisitList")
 shown = {a for a in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", text) if not a.startswith(("172.", "127."))}
 check("no visitor's address in Visits", status == 200 and "hidden" in text and not shown, f"{status} {len(shown)} shown")

@@ -519,6 +519,88 @@ fn the_daily_digest_sends_each_user_one_email_of_their_digest_topics() {
     assert_eq!(sink.sent().len(), 2);
 }
 
+/// A digest the setup cannot send (its template has no From address) is no error of the job, so it waits for the next run:
+/// no message is stored for it and its notifications stay unmarked. The run after the address is set sends it.
+#[test]
+fn a_digest_with_no_from_address_waits_for_the_next_run() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    {
+        let _authz = ctx.disable_authz();
+        row(
+            &facade,
+            "moqui.basic.email.EmailServer",
+            &[("emailServerId", "DIGEST_SMTP"), ("smtpHost", "smtp.example.com")],
+        );
+        row(
+            &facade,
+            "moqui.basic.email.EmailTemplate",
+            &[
+                ("emailTemplateId", "TEST_DIGEST"),
+                ("emailServerId", "DIGEST_SMTP"),
+                (
+                    "bodyScreenLocation",
+                    "component://framework/screen/NotificationDigestEmail.xml",
+                ),
+                ("webappName", "webroot"),
+                ("subject", "Your notifications (${notificationCount})"),
+            ],
+        );
+        account(&facade, "carol", "carol@example.com");
+        account(&facade, "dave", "dave@example.com");
+        row(
+            &facade,
+            "moqui.security.user.NotificationTopic",
+            &[
+                ("topic", "Daily"),
+                ("description", "Daily feed"),
+                ("digestDefault", "Y"),
+            ],
+        );
+    }
+    notify("Daily", "carol", "Carol one", |_| {});
+    notify("Daily", "dave", "Dave one", |_| {});
+    let sink = crate::SinkGuard::install();
+    let digests = || {
+        call(
+            "send#NotificationDigests",
+            &[
+                ("emailTemplateId", Value::string("TEST_DIGEST")),
+                ("ignoreHour", Value::Bool(true)),
+            ],
+        )
+    };
+    let messages = || {
+        let _authz = ctx.disable_authz();
+        facade.find("moqui.basic.email.EmailMessage").unwrap().count().unwrap()
+    };
+    let out = digests();
+    assert_eq!(errors(), "");
+    assert_eq!(count(&out, "userCount"), 0, "{out:?}");
+    assert_eq!(messages(), 0, "{out:?}");
+    assert!(sink.sent().is_empty());
+
+    {
+        let _authz = ctx.disable_authz();
+        let mut template = facade
+            .find("moqui.basic.email.EmailTemplate")
+            .unwrap()
+            .eq("emailTemplateId", Value::string("TEST_DIGEST"))
+            .one()
+            .unwrap()
+            .unwrap();
+        template.set("fromAddress", Value::string("notify@example.com"));
+        template.update(&facade).unwrap();
+    }
+    let out = digests();
+    assert_eq!(errors(), "");
+    assert_eq!(count(&out, "userCount"), 2, "{out:?}");
+    assert_eq!(messages(), 2);
+    assert_eq!(sink.sent().len(), 2);
+}
+
 /// Each user is sent only in their hour (NOTIFICATION_DIGEST_HOUR) in their time zone. Carol's hour is now in
 /// America/Chicago; Dave's is three hours off, so only Carol is sent and Dave's row stays unmarked.
 #[test]

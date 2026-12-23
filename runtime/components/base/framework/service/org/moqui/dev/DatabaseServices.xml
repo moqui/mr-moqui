@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- crates/moqui-tools/src/{schema,jobs,tables,activity}.rs. A refusal (not authorized, no DATABASE_ADMIN, an
         unknown group or job, bad input) is a message-facade error and no out parameters; a part that could not be read
         (a catalog view, progress) is named in reasons with the database's error, and the rest is answered. -->
-    <service verb="compare" noun="Schema" type="rust" location="moqui_tools::schema::compare_schema" transaction="ignore">
+    <service verb="compare" noun="Schema" authz-action="view" type="rust" location="moqui_tools::schema::compare_schema" transaction="ignore">
         <description>Compare the entity model with the database (EntityDbMeta::compare): missing tables, missing, extra
             and differently typed columns, missing, extra and invalid indexes, missing and extra foreign keys, and on
             Postgres foreign keys no index leads with. entityNames empty compares every entity of the group. tables lists

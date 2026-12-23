@@ -1116,7 +1116,9 @@ fn is_public(response: &WebResponse) -> bool {
 /// not kept (impl-shop F42). A signed cookie naming a session that is gone counts as none, so a public response never
 /// carries a new session's cookie for a cache to hand to others. A screen that declined a session
 /// (`ec.web.declineSession()`, impl-commerce F86) gets the same whatever its caching, and a session the request brought
-/// is kept but sent nothing new; either way the Visit the request started is taken back.
+/// is kept but sent nothing new; either way the Visit the request started is taken back. A request that came by the id a
+/// sign-in replaced moments ago (sent before the browser had the new cookie) counts as declined while nobody is signed in,
+/// so its response does not put an empty session's cookie over the signed-in one.
 #[derive(Clone, Copy, Debug)]
 struct SessionChoice {
     declined: bool,
@@ -1125,13 +1127,13 @@ struct SessionChoice {
 
 /// The choice for a request whose response is `public` ([`is_public`]), as the request stands now.
 fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Error> {
-    let declined = user::session::session_declined();
     // a scoped key's request runs as its user, whom the session never holds: what the session itself has decides
     let anonymous = if user::session::scoped_login_noted() {
         user::session::stored_user_id().is_none()
     } else {
         user::session::current_user_id()?.is_none()
     };
+    let declined = user::session::session_declined() || (anonymous && user::session::came_by_replaced_id());
     Ok(SessionChoice {
         declined,
         discard: anonymous && new_session && (declined || public),

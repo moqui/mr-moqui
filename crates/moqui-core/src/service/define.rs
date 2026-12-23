@@ -294,7 +294,7 @@ impl ServiceDef {
             authenticate: Authenticate::Off,
             authz_action: None,
             // As Java's `runImplicitEntityAuto`, the parameters go to the entity-auto runner as they came: it reads the
-            // entity's fields and the records nested under a relationship name, and nothing else.
+            // entity's fields and the records nested under a relationship it may write, and nothing else.
             validate_input: false,
             transaction: TransactionAttribute::UseOrBegin,
             transaction_declared: false,
