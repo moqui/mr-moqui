@@ -25,7 +25,8 @@
 //!
 //! - `require#RecentAuth`: the same rule as a refusal, for the services that make or end a credential or a sign-in
 //!   factor of the caller's own account, and for an administrator's action on another account (its password, codes,
-//!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]).
+//!   factors, email or provider link, its credentials revoked, Login as) ([`require_recent_auth`]), and for the import
+//!   of a data snapshot, which is also asked of whoever starts its job ([`check_job_start`]).
 //!
 //! The ChatKeys services refuse a cross-signing reset, a new or deleted key backup and a device revoke without it
 //! (`reauthRequired`); the browser's piece is `js/WebrootReAuth.js` over the `/ReAuth` transitions, and a form refused for
@@ -66,20 +67,85 @@ pub(in crate::service) fn register(
 /// SEC-ADM-07): the session's user signed in, or confirmed who they are, in the last five minutes
 /// ([`crate::user::recent_auth`]: a password, a second factor's code, an SSO sign-in, `reauthenticate#User`; never a key, an
 /// app password or an internal login), so a stolen session or key cannot make itself lasting credentials or take the
-/// account's factors. A caller that disabled authorization (a job, a setup service) answers for the action and passes.
+/// account's factors. A caller that disabled authorization (the schedule, a setup service) answers for the action and passes,
+/// as does a job run whose starter was asked ([`check_job_start`]).
 /// False when refused: the error asking the user to confirm who they are is added and the response carries
 /// [`REAUTH_HEADER`].
 pub(crate) fn require_recent_auth() -> bool {
+    let confirmed = recently_confirmed();
+    if !confirmed {
+        add_error(localized(REAUTH_TEXT));
+    }
+    confirmed
+}
+
+/// The rule of [`require_recent_auth`], its header set when refused, with the error left to the caller.
+fn recently_confirmed() -> bool {
     // a command over a mesh (plans/archive/Chat-Mesh.md §4.6) answers for nothing by disabling authorization: its
     // script could
     let over_mesh = super::mesh_admin::mesh_origin().is_some();
     let authz_disabled = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
-    if (authz_disabled && !over_mesh) || crate::user::recent_auth(DEFAULT_MAX_AGE_SECONDS * 1000) {
+    // an upload is asked about as of when it was sent: one that takes longer than that to arrive would never pass
+    let max_age = DEFAULT_MAX_AGE_SECONDS * 1000 + crate::web::upload_millis();
+    let at_start = START_CONFIRMED.with(std::cell::Cell::get);
+    if (authz_disabled && !over_mesh) || at_start || crate::user::recent_auth(max_age) {
         return true;
     }
-    add_error(localized(REAUTH_TEXT));
     crate::web::set_header(REAUTH_HEADER, Some("required"));
     false
+}
+
+thread_local! {
+    /// The job run on this thread was started by a person who was asked and had a recent sign-in ([`check_job_start`]).
+    static START_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A job run's answer from its start, for the service it runs: a worker has no session to have signed in. Puts back the
+/// one before when dropped (an inline run is on its starter's thread).
+pub(super) struct StartConfirmed(bool);
+
+impl StartConfirmed {
+    pub(super) fn enter(confirmed: bool) -> Self {
+        Self(START_CONFIRMED.with(|slot| slot.replace(confirmed)))
+    }
+}
+
+impl Drop for StartConfirmed {
+    fn drop(&mut self) {
+        START_CONFIRMED.with(|slot| slot.set(self.0));
+    }
+}
+
+/// The services that ask a person who calls them for a recent sign-in and that also run as a job, whose worker has no
+/// session to ask of. With a parameter, only a call with that value of it. The import of a data snapshot, which writes any
+/// entity, by itself and between dropping the foreign keys and making them. Another job whose service calls one of these
+/// is refused there when a person started it.
+const ASKED_AT_JOB_START: &[(&str, Option<(&str, &str)>)] = &[
+    ("org.moqui.impl.EntityServices.import#EntityDataSnapshot", None),
+    (
+        "moqui.tools.DatabaseLoadServices.run#LoadWrap",
+        Some(("loadKind", "snapshot")),
+    ),
+];
+
+/// Ask the person who starts a job of `service` (however its row writes the name) with `parameters` for the recent sign-in
+/// the service asks its callers for ([`ASKED_AT_JOB_START`]), whatever the job's name and the page, script or service that
+/// starts it. True when it was asked for and is there, which the run then carries ([`StartConfirmed`]). The schedule starts
+/// its runs another way, with authorization off, and is not asked; a caller with authorization disabled passes as in
+/// [`require_recent_auth`].
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub(super) fn check_job_start(service: &str, parameters: &BTreeMap<String, Value>) -> Result<bool, LibError> {
+    let service = super::call::whole_name(service);
+    let asked = ASKED_AT_JOB_START.iter().any(|(name, only)| {
+        *name == service && only.is_none_or(|(parameter, value)| param_text(parameters, parameter) == value)
+    });
+    if asked && !recently_confirmed() {
+        return Err(LibError::new(localized(REAUTH_TEXT)));
+    }
+    Ok(asked)
 }
 
 /// `require#RecentAuth`: [`require_recent_auth`] for an XML service. Out: `recent`, and `reasonCode` `reauthRequired`
@@ -303,3 +369,7 @@ fn send_reauth_code(
     };
     Ok([("sent".to_string(), Value::Bool(sent))].into_iter().collect())
 }
+
+#[cfg(test)]
+#[path = "recent_auth_tests.rs"]
+mod tests;

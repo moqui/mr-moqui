@@ -379,6 +379,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="Importing a snapshot needs ADMIN_BACKUP_DOWNLOAD"/></if>
             <if condition="!WebUtilities.isSafeSinglePathSegment(zipFilename)">
                 <return error="true" message="Snapshot file not found"/></if>
+            <!-- whoever calls it confirms who they are; a run of its job carries the answer of the person who started it, and
+                the schedule's has nobody to ask (service/recent_auth.rs check_job_start) -->
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <script><![CDATA[
                 const edl = ec.entity.makeDataLoader().dummyFks(dummyFks).useTryInsert(useTryInsert)
                         .disableEntityEca(disableEntityEca).disableAuditLog(disableAuditLog)

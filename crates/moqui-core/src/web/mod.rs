@@ -788,6 +788,14 @@ pub fn current_request() -> Option<std::sync::Arc<WebRequest>> {
     WEB.with(|slot| slot.borrow().as_ref().and_then(|web| web.request.clone()))
 }
 
+/// How long ago, in millis, the head of the request came when its body is multipart: an upload may take minutes to arrive
+/// after the user sent it. 0 for any other request, and with none.
+pub(crate) fn upload_millis() -> i64 {
+    current_request()
+        .filter(|request| request.multipart.is_some())
+        .map_or(0, |request| (crate::user::now_millis() - request.arrived_at).max(0))
+}
+
 /// The raw body of the request, empty with none or for a multipart body (read as it arrived, files spooled).
 pub(crate) fn request_body() -> bytes::Bytes {
     WEB.with(|slot| {
@@ -2845,7 +2853,12 @@ pub fn missing_security_headers(
     }
     let framed = own_policy && status != 304 && frame_ancestors_of_own_policy(&mut headers);
     let policy = framed
-        .then(|| headers.iter().find(|(name, _)| is_policy(name)).map(|(_, value)| value.clone()))
+        .then(|| {
+            headers
+                .iter()
+                .find(|(name, _)| is_policy(name))
+                .map(|(_, value)| value.clone())
+        })
         .flatten();
     let mut added = headers.split_off(had);
     added.retain(|(name, _)| {

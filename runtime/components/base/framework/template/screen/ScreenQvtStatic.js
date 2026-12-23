@@ -1331,6 +1331,7 @@
                 "focus-field": at(n, "focus-field") || null, "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? at(n, "background-reload-id") || null : null, "submit-hide-id": isForm ? at(n, "background-hide-id") || null : null,
+                "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,
                 ":fields-initial": initial, "v-slot:default": "formProps"
             };
             if (at(n, "body-parameters")) attrs[":body-parameter-names"] = js_(at(n, "body-parameters").split(",").map((item) => item.trim()).filter((item) => item));

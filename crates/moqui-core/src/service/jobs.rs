@@ -146,6 +146,9 @@ pub(crate) struct JobRun {
     retries: bool,
     /// A queued run of tx rules: the rules of `service_name` run, with `parameters` and these results.
     rules: Option<QueuedRules>,
+    /// The person who started this run was asked for a recent sign-in and had one
+    /// ([`super::recent_auth::check_job_start`]), so its service does not ask again.
+    confirmed: bool,
     /// The lock this run claimed, which the worker checks it still holds before it runs. None for an explicit run.
     claim: Option<LocalClaim>,
     factory: Arc<ExecutionContextFactory>,
@@ -702,6 +705,7 @@ fn dispatch(
             error_history_only: history_on_error,
             retries: !queued && !field_text(job, "cronExpression").is_empty(),
             rules,
+            confirmed: false,
             claim: Some(claim),
             factory: Arc::clone(factory),
         };
@@ -1069,11 +1073,13 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         return Err(Error::new("A queued call can run only as its original caller"));
     }
     let service_name = field_text(&job, "serviceName");
+    let mut confirmed = false;
     let caller =
         if user_id.is_some() || !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
             let AsyncCall::Run(call) = super::call::prepare_async(&service_name, &parameters)? else {
                 return Err(Error::new(format!("The job {job_name} failed input validation")));
             };
+            confirmed = super::recent_auth::check_job_start(&call.name, &call.parameters)?;
             parameters = call.parameters;
             call.caller
         } else {
@@ -1116,6 +1122,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         error_history_only: history_on_error,
         retries: !field_text(&job, "cronExpression").is_empty(),
         rules: None,
+        confirmed,
         claim,
         factory: Arc::clone(&factory),
     };
@@ -1452,6 +1459,7 @@ pub(crate) fn run_job(job: JobRun) {
     // earlier of the two.
     let _deadline = crate::script::DeadlineGuard::new(job.script_limit);
     let _job_run = JobRunScope::enter(&job.job_run_id, &job.job_name);
+    let _confirmed = super::recent_auth::StartConfirmed::enter(job.confirmed);
     // the run's own heap peak, whatever the worker thread ran before
     let heap_peak = crate::script::HeapPeak::begin();
     let started = std::time::Instant::now();

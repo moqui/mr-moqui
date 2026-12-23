@@ -313,3 +313,92 @@ feature("a field's box shows and is required by the value of another field of it
         })
     },
 })
+
+// A form of a transition that needs a recent sign-in (form-single @recent-auth): the user confirms it is them before the form is
+// sent, so its file goes once and is still chosen after a cancel. The server's check is tools' SnapshotRecentAuth.
+const reauthStub = `
+    window.sent = []; window.passwords = []; window.age = 1000;
+    window.answer = (value) => Promise.resolve(new Response(JSON.stringify(value), {status: 200, headers: {"Content-Type": "application/json"}}));
+    window.take = (data) => { const file = data.get("snapshotFile"); window.sent.push((file && file.name) + ":" + (file && file.size)); };
+    window.fetch = (url, init) => {
+        if (url === "/ReAuth/check") return answer({recent: age <= 300, authAgeSeconds: age, method: "password"});
+        if (url === "/ReAuth/password") {
+            const password = JSON.parse(init.body).password; passwords.push(password);
+            if (password === "right") age = 0;
+            return answer(password === "right" ? {reauthenticated: true} : {errors: "The password is not valid"});
+        }
+        take(init.body);
+        return answer({});
+    };
+    window.choose = () => { const list = new DataTransfer(); list.items.add(new File(["a zip"], "whole.zip")); document.querySelector("#file").files = list.files; };`
+const htmlForm = `<!doctype html><html><head><meta name="moquiSessionToken" content="token"><script>${reauthStub}</script><script src="/js/moqui-html.js"></script></head>
+    <body><dialog id="upload"><form id="form" method="post" action="/upload" enctype="multipart/form-data" data-recent-auth>
+        <input type="file" name="snapshotFile" id="file"><button id="submit" type="submit">Upload</button></form></dialog>
+    <script>document.querySelector("#upload").showModal();
+        document.addEventListener("submit", (event) => { if (event.target.id === "form") { event.preventDefault(); take(new FormData(event.target)); } });</script></body></html>`
+const qvtForm = `<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app"></div>
+    <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+    <script src="/js/MoquiLib.js"></script><script src="/js/MoquiL10n.js"></script><script src="/js/WebrootVue.qvt.js"></script><script src="/js/WebrootReAuth.js"></script>
+    <script>${reauthStub}
+    const app = Vue.createApp({
+        data() { return {appRootPath: "", moquiSessionToken: "token", loading: 0}; },
+        methods: { getCsrfToken() {}, setUrl() {}, getLinkPath(path) { return path; } },
+        template: '<m-form action="/upload" recent-auth no-validate><input type="file" name="snapshotFile" id="file"><button id="submit" type="submit">Upload</button></m-form>'
+    });
+    app.use(Quasar);
+    Object.keys(moqui.qvt.components).forEach(name => app.component(name, moqui.qvt.components[name]));
+    app.mount("#app");</script></body></html>`
+
+/** What a page's form does with its file through a cancel, a wrong password and the right one, the dialogs being `dialog`. */
+const confirmThenSend = (content, dialog) => {
+    const page = browser.newPage()
+    page.setContent(content)
+    page.waitFor(() => document.querySelector("#file"))
+    const press = (label) => page.evaluate(([selector, text]) => {
+        Array.from(document.querySelectorAll(selector + " button")).find((button) => button.textContent.trim() === text).click()
+    }, [dialog, label])
+    const asked = () => page.waitFor((selector) => !!document.querySelector(selector + " input[type=password]"), { arg: dialog })
+    const answer = (password) => {
+        asked()
+        page.evaluate(([selector, text]) => {
+            const input = document.querySelector(selector + " input[type=password]")
+            input.value = text
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+        }, [dialog, password])
+        page.waitFor((selector) => !Array.from(document.querySelectorAll(selector + " button")).find((button) => button.textContent.trim() === "Confirm").disabled, { arg: dialog })
+        press("Confirm")
+    }
+    page.evaluate(() => { window.choose(); document.querySelector("#submit").click() })
+    asked()
+    press("Cancel")
+    page.waitFor((selector) => !document.querySelector(selector), { arg: dialog })
+    const cancelled = page.evaluate(() => [window.sent.length, document.querySelector("#file").files.length].join())
+    page.evaluate(() => document.querySelector("#submit").click())
+    answer("wrong")
+    page.waitFor(() => window.passwords.length === 1)
+    page.waitFor((selector) => (document.querySelector(selector) || { textContent: "" }).textContent.includes("The password is not valid"), { arg: dialog })
+    const refused = page.evaluate(() => window.sent.length)
+    answer("right")
+    page.waitFor(() => window.sent.length > 0)
+    const sent = page.evaluate(() => window.sent.join())
+    page.close()
+    return { cancelled, refused, sent }
+}
+
+feature("in the html mode a form that needs a recent sign-in asks before it sends its file, once", {
+    when() { return confirmThenSend(htmlForm, "dialog[aria-label]") },
+    then({ cancelled, refused, sent }) {
+        cancelled == "0,1"
+        refused == 0
+        sent == "whole.zip:5"
+    },
+})
+
+feature("in the qvt mode a form that needs a recent sign-in asks before it sends its file, once", {
+    when() { return confirmThenSend(qvtForm, ".q-dialog") },
+    then({ cancelled, refused, sent }) {
+        cancelled == "0,1"
+        refused == 0
+        sent == "whole.zip:5"
+    },
+})

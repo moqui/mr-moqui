@@ -391,7 +391,30 @@
             })).catch((err) => notify(String(err.message || err), "danger"));
     };
 
+    // The "Confirm it is you" step (moqui.reauth, /js/WebrootReAuth.js), loaded when a form needs it.
+    const withReAuth = () => (root.moqui.reauth ? Promise.resolve() : loadScript("/js/WebrootReAuth.js")).then(() => root.moqui.reauth);
+    // A form whose transition needs a recent sign-in asks before it is sent, so a file in it is sent once and stays chosen when
+    // the user cancels. The server checks too.
+    const initRecentAuth = (form) => {
+        let confirmed = false;
+        let asking = false;
+        form.addEventListener("submit", (event) => {
+            if (confirmed) { confirmed = false; return; }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (asking) return;
+            asking = true;
+            const submitter = event.submitter;
+            withReAuth().then((reauth) => reauth.ensure()).finally(() => { asking = false; }).then(() => {
+                confirmed = true;
+                form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+            }, (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
+        });
+    };
+
     const initForm = (form) => {
+        // first, so nothing else takes the submit it holds
+        if (form.hasAttribute("data-recent-auth")) initRecentAuth(form);
         // datetime-local values go to the server as "yyyy-MM-dd HH:mm" and not with a T
         form.addEventListener("formdata", (event) => {
             Array.from(form.elements).forEach((field) => {

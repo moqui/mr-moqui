@@ -53,6 +53,7 @@ fn claimed(ctx: &ExecutionContext, facade: &EntityFacade, job: &str, run_id: &st
         error_history_only: false,
         retries: false,
         rules: None,
+        confirmed: false,
         claim: None,
         factory: Arc::clone(ctx.factory()),
     }

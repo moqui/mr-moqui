@@ -1465,6 +1465,7 @@
                 "submit-reload-id": isForm ? xn(at(n, "background-reload-id")) || null : null,
                 "submit-hide-id": isForm ? xn(at(n, "background-hide-id")) || null : null,
                 "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,
                 ":parent-checkbox-set": st.selectedForm ? "formProps" : null,
                 "v-slot:default": "formProps", ":fields-initial": initial(singleValues(n, formAttrs)),
                 ":validation-errors-initial": isForm ? savedErrors(at(n, "name")) : null

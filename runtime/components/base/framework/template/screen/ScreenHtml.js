@@ -1104,7 +1104,7 @@
                     "data-bg": at(n, "background-submit") === "true" ? true : null, "data-reload": xn(at(n, "background-reload-id")) || null,
                     "data-msg": at(n, "background-message") || null, "data-hide": xn(at(n, "background-hide-id")) || null,
                     "data-exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? "true" : null,
-                    "data-focus": at(n, "focus-field") || null
+                    "data-focus": at(n, "focus-field") || null, "data-recent-auth": at(n, "recent-auth") === "true" ? true : null
                 }) + ">" + hiddenInput("moquiFormName", at(n, "name")) + hiddenInput("moquiSessionToken", token());
                 const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
                 if (stamp) out += hiddenInput("lastUpdatedStamp", stamp);

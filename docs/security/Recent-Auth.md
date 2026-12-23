@@ -5,9 +5,9 @@ identity, starting or deleting a key backup (or its keys, or giving it another p
 holds encryption keys, issuing single use codes, adding or ending a second factor, making an SSH key, an access token
 or an app password, and changing the account's own email address (where a password reset is mailed) or its provider
 link (`externalUserId`). An administrator's actions on another account need it too: setting its password, issuing its
-codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. A
-stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any
-sensitive action.
+codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. So do
+uploading and importing a data snapshot, which writes any record. A stolen session (a cookie taken from a browser left
+signed in) then cannot do them alone. The check is reusable for any sensitive action.
 
 ## What counts as a sign-in
 
@@ -52,7 +52,7 @@ The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_mil
 | `check#RecentAuth` | `recent` within `maxAgeSeconds` (300 by default), `authAgeSeconds`, and how the user confirms who they are: `method` `password` (with `secondFactor`) or `sso` (an account without a password: `authFlowId`, `authFlowList`). With `required`, not recent is an error |
 | `reauthenticate#User` | The signed-in user's password, then the code of their second factor. A wrong password or code counts as a failed login. A checked password waits five minutes for its code, which may then come alone. The user and the session stay; the session gets a new id and keeps its token, so open pages go on ([below](#the-sessions-id)) |
 | `send#ReauthCode` | A code to the user's own email or SMS factor, once the password was checked; one each half minute in a session |
-| `require#RecentAuth` | Refuses unless the user signed in within the last five minutes: the error "Confirm it is you: sign in again to do this", `reasonCode` `reauthRequired`, and the response header `X-Moqui-Reauth: required`. A caller with authorization disabled (a job, a setup service) passes. It guards the caller's own credentials and factors, and an administrator's actions on another account |
+| `require#RecentAuth` | Refuses unless the user signed in within the last five minutes: the error "Confirm it is you: sign in again to do this", `reasonCode` `reauthRequired`, and the response header `X-Moqui-Reauth: required`. A caller with authorization disabled (the schedule, a setup service) passes. It guards the caller's own credentials and factors, an administrator's actions on another account, and a snapshot's upload and import |
 
 A service that guards an action calls `check#RecentAuth` or `require#RecentAuth` and refuses when it is not recent.
 The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../interfaces/Chat-Keys.md)). The account
@@ -73,6 +73,20 @@ removal now that ends the account's memberships, and before a retry of a step th
 such an operation is refused whole (`REAUTH_REQUIRED`) rather than left half done; a People separation is never
 refused: without a recent sign-in its account steps wait for an identity operator.
 
+The import of a data snapshot (`EntityServices.import#EntityDataSnapshot`) asks in every place a person can start it, before
+a file is stored, a job run is made or a foreign key is dropped:
+
+- the service itself, so a call from REST, Service Run, an agent or a script; and `run#LoadWrap` when it loads a snapshot;
+- the start of a job of either service (`check_job_start`, in `service/jobs.rs` `start_now`), whatever the job's name and
+  the page or service that starts it. A worker has no session to ask of, so a run of these two carries the answer of the
+  person who started it. Any other job a person starts, and a call queued for a worker, is refused when it reaches the
+  import;
+- the transitions of Tools › Data › Snapshots, the upload included.
+
+A run of the schedule has no person to ask and goes on, as do the server's commands and a test or a setup script with
+nobody signed in. Giving the job a cron, in System › Operations as the instance administrator, does not ask either. The
+time an upload took to arrive does not count against its sign-in: it is measured from when the request came.
+
 ## In the browser
 
 `/ReAuth/check`, `/ReAuth/password`, `/ReAuth/sendCode` and `/ReAuth/sendEmailCode` (webroot `ReAuth.xml`) serve `js/WebrootReAuth.js`
@@ -80,10 +94,15 @@ refused: without a recent sign-in its account steps wait for an identity operato
 
 - `ensure()` checks first and asks only when needed;
 - `retry(fn)` runs `fn` and, on `reauthRequired`, asks and runs it once more;
-- `confirm()` asks: a password dialog, then the code (offering to send it to an email or phone factor), in Quasar dialogs.
+- `confirm()` asks: a password dialog, then the code (offering to send it to an email or phone factor), in Quasar dialogs,
+  or a plain `dialog` element in the html mode, which loads the script when a form needs it.
 
 A form (`m-form`, `WebrootVue.qvt.js` `submitGo`) whose answer carries `X-Moqui-Reauth` calls `moqui.reauth.confirm()`
 and sends the form once more; a cancel shows the refusal.
+
+A `form-single` with `recent-auth="true"` asks before it is sent, in the qvt and html modes (`ensure()`), so a large file is
+sent once and stays chosen when the user cancels. An account that confirms at its provider leaves the page for it, so it
+chooses the file again. The attribute is a convenience: the form's transition calls `require#RecentAuth` itself.
 
 An SSO-only account (no password) confirms one of two ways:
 
@@ -104,7 +123,9 @@ An SSO-only account (no password) confirms one of two ways:
   provider that asks the user to sign in on every authorization. `check#RecentAuth` lists only the flows that can answer it
   (OpenID Connect, and OAuth with `reauthPrompts` Y).
 
-In the terminal, BasicComms Settings, My devices has a "Confirm it is you" form (password and code).
+In the terminal, BasicComms Settings, My devices has a "Confirm it is you" form (password and code), and the Import form of
+Tools › Data › Snapshots has the same two fields when the sign-in is not recent. An account that signs in through a
+provider confirms in a browser.
 
 ## SSO sign-in hook
 
@@ -136,5 +157,8 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
   factor's code, a wrong one counted; a code sent only after the password, not twice in half a minute; the age.
 - `./moq test framework --spec CredentialGuards,AdminSessions`: a stale administrator refused another account's codes,
   password, email and credential revoke, each allowed after `reauthenticate#User`; the owner's own features unchanged.
+- `./moq test tools --spec SnapshotRecentAuth`: a snapshot's upload and import refused by each way to start them, with
+  nothing stored or started, then allowed; `cargo test -p moqui-core --lib recent_auth`: a scheduled import not asked, which
+  jobs ask, and a long upload. `moqui test-client webroot --spec moqui-html`: both browser modes ask before a file is sent.
 
 **Not checked live:** a real SSO provider's `prompt=login`, `max_age` and `auth_time`.

@@ -155,7 +155,8 @@ checks the signed-in user's password and code under the same lockout rules as th
 `check#RecentAuth` is `authenticate="anonymous-all"`, answers only about the session's own user and takes `maxAgeSeconds`
 from its caller (default 300); `/ReAuth/check`, the only outside path to it, passes no parameter. `require#RecentAuth`, the
 form that refuses, passes a caller with authorization disabled (`service/recent_auth.rs`), so a guarded service called
-inside a disabled-authorization scope does not ask. An SSO re-authentication is a POST of `/sso/reauth` with the session
+inside a disabled-authorization scope does not ask, unless it is called from a service or a screen with a user signed in,
+where a disabled authorization is not passed on (`service/call.rs` `sync_input`). An SSO re-authentication is a POST of `/sso/reauth` with the session
 token; `/sso/login` is always a plain sign-in (`webroot/sso.xml`), so a link or another site's navigation does not start
 one. A plain sign-in another site started (`/sso/login`, `/sso/appLogin`) signs nobody in either: it gets a page that names the
 provider and asks, whose button is the start (`asked_first`), since a provider the user is signed in at may answer with no

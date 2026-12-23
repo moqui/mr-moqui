@@ -67,6 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
             } else if (!ec.user.hasPermission('DATABASE_ADMIN')) {
                 // the ADMIN grant of this service is not enough to drop keys: the caller needs DATABASE_ADMIN, before anything runs
                 ec.message.addError('A load with the foreign keys dropped needs the DATABASE_ADMIN permission')
+            } else if (loadKind == 'snapshot' && !ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent) {
+                // whoever calls it to import a snapshot confirms who they are, before a key is dropped; a run of its job carries
+                // the answer of the person who started it (service/recent_auth.rs check_job_start)
             } else {
             // a ServiceJob runs with authorization off: a data load is the user's, authorized as from the Tools app for all
             // actions (the Data › Load transition), so entity authorization and the security checks of what it writes apply;

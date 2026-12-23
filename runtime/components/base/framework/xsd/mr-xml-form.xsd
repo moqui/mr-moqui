@@ -129,6 +129,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="background-message" type="xs:string">
             <xs:annotation><xs:documentation>After the form is submitted in the background show this message in a dialog.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean" default="false">
+            <xs:annotation><xs:documentation>The transition needs a sign-in of the last five minutes (it calls require#RecentAuth,
+                which is the check): a browser asks the user to confirm it is them before it sends the form, so a file is sent
+                once and stays chosen when they cancel. A terminal does not ask. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="server-static" type="xs:string">
             <xs:annotation><xs:documentation>See details for the screen.@server-static attribute. Defaults to the screen's value.</xs:documentation></xs:annotation>
         </xs:attribute>
