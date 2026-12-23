@@ -155,12 +155,23 @@ recipients:
    Each of these logs its own failure, and the message stays stored.
 
 The listener answers `250` when every account has it. When a store fails (the database is down, the account has no Inbox
-folder) or no request worker is free, it answers `451` and the gateway tries again later; an account that stored the
+folder), a malware scanner is set and does not answer, or no request worker is free, it answers `451` and the gateway tries again later; an account that stored the
 message the first time sees the same Message-ID and does not store it again. A message with no header fields is refused
 with `554`. In LMTP each recipient gets its own answer ([LMTP](#lmtp)).
 
 The `Received` field names the protocol (RFC 3848, RFC 6531): `ESMTP`, `ESMTPS` after STARTTLS, `LMTP`, `LMTPS`, and
 `UTF8SMTP`, `UTF8LMTPS` and so on for `SMTPUTF8` mail.
+
+### The malware scan
+
+A gateway that filters viruses refuses such mail before the server sees it. Where there is none, or for external accounts,
+set the server's own scanner ([Run-Deploy](../Run-Deploy.md#malware-scan)); it is off as shipped. Each file of a message, from the
+listener, a sync or an import, is then scanned before the message is stored, a rule reads it or it is filed. The message
+is never lost for it: a file the scan refuses is taken out, and a short text under its name with `.txt` after it says so
+in its place. The sender is told nothing.
+
+While the scanner does not answer, no message is taken: the listener answers `451` and the gateway tries again, and a sync
+or a poll stops at the message, leaves it on its server and starts with it the next time.
 
 ### Mailbox quota
 

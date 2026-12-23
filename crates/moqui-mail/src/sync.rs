@@ -1622,6 +1622,15 @@ fn imap_date(millis: i64) -> String {
 }
 
 impl<'a> Session<'a> {
+    /// A message without the files the malware scan refuses ([`super::scan::without_refused`]).
+    fn scanned<'r>(&self, raw: &'r [u8]) -> Result<std::borrow::Cow<'r, [u8]>, String> {
+        let mailbox = super::scan::Mailbox {
+            facade: self.facade,
+            account_id: &self.account.id,
+        };
+        super::scan::without_refused(raw, mailbox)
+    }
+
     fn new(facade: &'a EntityFacade, account: &'a AccountInfo, lease: &'a Lease) -> Self {
         let window = account.window_days.map(|days| {
             let start = now_millis() - days * 86_400_000;
@@ -2540,7 +2549,7 @@ fn sync_folder(
     // a message larger than this, by the size the server gives, is skipped: its answer would pass the connection's
     // limit (`inbound::Net`) and fail every session
     let max_message = super::inbound::max_message();
-    // the first UID not fetched because the account reached its quota (SEC-MAIL-93)
+    // the first UID not taken because the account reached its quota (SEC-MAIL-93) or the malware scanner does not answer
     let mut stopped: Option<u32> = None;
     for chunk in wanted.chunks(HEADER_CHUNK) {
         if stopped.is_some() {
@@ -2602,7 +2611,7 @@ fn sync_folder(
             }
         }
         let sizes: Vec<Option<i64>> = to_fetch.iter().map(|item| item.3).collect();
-        for range in fetch_batches(&sizes, FETCH_CHUNK, FETCH_BYTES) {
+        'batches: for range in fetch_batches(&sizes, FETCH_CHUNK, FETCH_BYTES) {
             let batch = &to_fetch[range];
             // the server stopping ends the session here, before it writes more (SEC-MAIL-93)
             stop_if_stopping(&session.account.id)?;
@@ -2631,7 +2640,16 @@ fn sync_folder(
                     report.skipped_messages += 1;
                     continue;
                 };
-                match store_new(session, folder, *uid, raw, flags, *internal, *size, keywords) {
+                let raw = match session.scanned(raw) {
+                    Ok(raw) => raw,
+                    // not a failure of this message, so not counted as one: the next session starts from it
+                    Err(text) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        stopped = Some(*uid);
+                        break 'batches;
+                    }
+                };
+                match store_new(session, folder, *uid, &raw, flags, *internal, *size, keywords) {
                     Ok(id) => {
                         report.new_count += 1;
                         progress.fetched_one();
@@ -2641,7 +2659,7 @@ fn sync_folder(
                                 run_stored_ecas(
                                     session.facade,
                                     &StoredMessage {
-                                        raw,
+                                        raw: &raw,
                                         server_id: session
                                             .account
                                             .server
@@ -3038,6 +3056,19 @@ fn store_new(
     .map_err(|err| StoreFailure::Write(err.to_string()))
 }
 
+/// Have the next session of a folder read its mail from `uid` on again, when this one went past it.
+fn start_again_at(facade: &EntityFacade, folder_id: &str, uid: u32) -> Result<(), LibError> {
+    force_new(facade, || {
+        let next = find_one(facade, FOLDER, "emailFolderId", folder_id)?
+            .map(|row| field_text(&row, "remoteUidNext"))
+            .and_then(|next| next.parse::<u32>().ok());
+        if next.is_some_and(|next| next > uid) {
+            update_folder(facade, folder_id, &[("remoteUidNext", Value::I64(i64::from(uid)))])?;
+        }
+        Ok(())
+    })
+}
+
 /// The new UIDs whose Message-ID was a row of another folder: that row, when it left its folder in this session (a
 /// move), else a copy of its own.
 fn resolve_pending(conn: &mut ImapConn, session: &mut Session<'_>, report: &mut SyncReport) -> Result<(), SyncFailure> {
@@ -3104,6 +3135,16 @@ fn resolve_pending(conn: &mut ImapConn, session: &mut Session<'_>, report: &mut 
                 let item = &copies[*position];
                 let Some(raw) = raw_by_uid.remove(&item.uid) else {
                     continue;
+                };
+                let raw = match session.scanned(&raw) {
+                    Ok(raw) => raw,
+                    // a copy of a message the account has: the folder's next session starts from it
+                    Err(text) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        start_again_at(session.facade, &folder.id, item.uid)
+                            .map_err(|err| SyncFailure::Connect(err.to_string()))?;
+                        break;
+                    }
                 };
                 match store_new(
                     session,
@@ -3459,6 +3500,20 @@ fn pop_sync(
                     server.host,
                     err.message()
                 )))
+            }
+        };
+        let raw = match super::scan::without_refused(
+            &raw,
+            super::scan::Mailbox {
+                facade,
+                account_id: &account.id,
+            },
+        ) {
+            Ok(raw) => raw,
+            // the scanner does not answer: this one and the older ones stay unknown, for the next session
+            Err(text) => {
+                report.folder_errors.push(format!("INBOX: {text}"));
+                break;
             }
         };
         lease.keep(facade)?;

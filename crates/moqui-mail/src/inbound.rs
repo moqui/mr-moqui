@@ -168,6 +168,14 @@ pub(super) fn poll_server(
         if settings.skip_seen && message.seen {
             continue;
         }
+        let message = match scanned(facade, message) {
+            Ok(message) => message,
+            // the scanner does not answer: the next poll reads this one and the others again
+            Err(text) => {
+                errors.push(text);
+                break;
+            }
+        };
         if let Err(text) = receive(facade, &message, &server_id) {
             tracing::error!("email ECA rules failed for message {id} of {server_id}, left on the server: {text}");
             errors.push(text.to_string());
@@ -191,6 +199,22 @@ pub(super) fn poll_server(
         note_fault(text);
     }
     Ok(BTreeMap::new())
+}
+
+/// The message without the files the malware scan refuses ([`super::scan::without_refused`]).
+fn scanned(facade: &EntityFacade, message: Inbound) -> Result<Inbound, String> {
+    let mailbox = super::scan::Mailbox { facade, account_id: "" };
+    let clean = match super::scan::without_refused(&message.raw, mailbox)? {
+        std::borrow::Cow::Borrowed(_) => return Ok(message),
+        std::borrow::Cow::Owned(raw) => parse_rfc822(&raw),
+    };
+    Ok(Inbound {
+        id: message.id,
+        seen: message.seen,
+        flags: message.flags,
+        received: message.received,
+        ..clean
+    })
 }
 
 /// Runs the email ECA rules for one message in a new transaction. A rule that fails, or an error a rule leaves in the

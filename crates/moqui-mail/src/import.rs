@@ -345,7 +345,12 @@ pub(super) fn import_messages(
                     break;
                 }
             };
-            match parse_message(&raw) {
+            let mailbox = super::scan::Mailbox {
+                facade,
+                account_id: &account_id,
+            };
+            let parsed = super::scan::without_refused(&raw, mailbox).and_then(|raw| parse_message(&raw));
+            match parsed {
                 Ok(parsed) => {
                     batch_bytes += parsed.size;
                     batch.push((label, parsed));

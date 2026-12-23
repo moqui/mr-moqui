@@ -1,0 +1,278 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The malware scan of the mail that comes in: a file it refuses is a note in the message, which is kept, on every way in;
+//! while the scanner does not answer no message is taken, and none is lost.
+
+use base64::Engine as _;
+use moqui_core::context::ExecutionContext;
+use moqui_core::entity::EntityFacade;
+use moqui_core::resource::malware::stand_in::{eicar, StandIn, FOUND};
+
+use super::super::delivery::{deliver, Envelope, Options, Outcome, Recipients};
+use super::super::fake_servers::{FakeImap, FakePop};
+use super::super::sync_tests::{
+    alice, by_message_id, field, imap_account, install, mail, ok, one, out_number, out_text, pop_log_has, rows,
+    setup_with, sync, text, update,
+};
+use super::*;
+
+const PDF: &[u8] = b"%PDF-1.4\n";
+
+fn conf(scanner: &StandIn) -> String {
+    format!(
+        r#"<moqui-conf><resource-facade><malware-scan address="{}"/></resource-facade></moqui-conf>"#,
+        scanner.address()
+    )
+}
+
+/// A message to alice with a text and, for each of `files`, an attachment.
+fn with_files(message_id: &str, files: &[(&str, &[u8])]) -> String {
+    let mut raw = format!(
+        "Message-ID: {message_id}\r\nFrom: Dan <dan@example.org>\r\nTo: alice@example.com\r\nSubject: Files\r\n\
+         Date: Mon, 19 Oct 2026 11:00:00 +0000\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n--mix\r\nContent-Type: text/plain\r\n\r\nSee the files.\r\n"
+    );
+    for (name, content) in files {
+        let content = base64::engine::general_purpose::STANDARD.encode(content);
+        raw.push_str(&format!(
+            "--mix\r\nContent-Type: application/octet-stream; name=\"{name}\"\r\n\
+             Content-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{content}\r\n"
+        ));
+    }
+    raw + "--mix--\r\n"
+}
+
+/// The files a stored message has, by name, each with its content.
+fn files_of(facade: &EntityFacade, account: &str, message_id: &str) -> Vec<(String, String)> {
+    let row = by_message_id(facade, account, message_id).unwrap_or_else(|| panic!("{message_id} is stored"));
+    let id = field(&row, "emailMessageId");
+    let mut files: Vec<(String, String)> = rows(
+        facade,
+        "moqui.basic.email.EmailMessageAttachment",
+        &[("emailMessageId", &id)],
+    )
+    .iter()
+    .map(|file| {
+        let location = field(file, "attachmentLocation");
+        let bytes = ExecutionContext::with_current(|ec| ec.factory().resource().location_bytes(&location))
+            .unwrap()
+            .unwrap()
+            .unwrap_or_default();
+        (field(file, "fileName"), String::from_utf8_lossy(&bytes).into_owned())
+    })
+    .collect();
+    files.sort();
+    files
+}
+
+/// The bad file of [`with_files`]'s message is a note, and the good one is as it was sent.
+fn assert_kept_with_a_note(facade: &EntityFacade, account: &str, message_id: &str) {
+    let files = files_of(facade, account, message_id);
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["good.pdf", "tool \u{e9}.exe.txt"]);
+    assert_eq!(files[0].1.as_bytes(), PDF);
+    assert!(files[1].1.contains("check for malware found something"), "{files:?}");
+    assert!(
+        !files[1].1.contains(FOUND),
+        "the sender's file is not described: {files:?}"
+    );
+    let row = by_message_id(facade, account, message_id).unwrap();
+    assert!(field(&row, "bodyText").contains("See the files."));
+}
+
+fn bad_and_good(message_id: &str) -> String {
+    with_files(
+        message_id,
+        &[("tool \u{e9}.exe", eicar().as_bytes()), ("good.pdf", PDF)],
+    )
+}
+
+/// SMTP: the message is stored with the note, and the finding names the account's owner; while the scanner does not
+/// answer the delivery fails, so the sending server keeps the message.
+#[test]
+fn a_delivered_message_keeps_a_note_in_place_of_a_refused_file() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let scanner = StandIn::start().unwrap();
+    let (ctx, facade) = setup_with(&conf(&scanner));
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let account = out_text(
+        &ok(
+            "create#EmailAccount",
+            &[
+                ("accountKindEnumId", text("EakHosted")),
+                ("emailAddress", text("alice@example.com")),
+            ],
+        ),
+        "emailAccountId",
+    );
+    let receive = |message_id: &str| {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let to = Recipients {
+            email_account_id: account.clone(),
+            addresses: vec!["alice@example.com".to_string()],
+            ..Recipients::default()
+        };
+        let envelope = Envelope {
+            mail_from: "dan@example.org".to_string(),
+            ..Envelope::default()
+        };
+        let raw = bad_and_good(message_id);
+        let mut report = deliver(&facade, raw.as_bytes(), &envelope, &[to], &Options::default()).unwrap();
+        report.deliveries.remove(0).result
+    };
+    scanner.stop(true);
+    let refused = receive("<one@example.org>");
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(by_message_id(&facade, &account, "<one@example.org>").is_none());
+
+    scanner.stop(false);
+    let stored = receive("<one@example.org>");
+    assert!(matches!(stored, Ok(Outcome::Stored { .. })), "{stored:?}");
+    assert_kept_with_a_note(&facade, &account, "<one@example.org>");
+    let findings = rows(&facade, "moqui.security.MalwareFinding", &[]);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(field(&findings[0], "foundName"), FOUND);
+    assert_eq!(field(&findings[0], "fileName"), "tool \u{e9}.exe");
+    assert_eq!(field(&findings[0], "userId"), "alice");
+    assert!(field(&findings[0], "place").contains("dan@example.org"));
+}
+
+/// IMAP: a session with no answer of the scanner stores nothing and counts no failure of the message; the next one reads
+/// it, with the note.
+#[test]
+fn an_imap_sync_waits_for_the_scanner_and_keeps_the_note() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let scanner = StandIn::start().unwrap();
+    let (ctx, facade) = setup_with(&conf(&scanner));
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let imap = FakeImap::start(&["UIDPLUS"]);
+    let plain = mail(
+        "<plain@example.com>",
+        "x@example.com",
+        "alice@example.com",
+        "Plain",
+        "",
+        "1",
+    );
+    imap.add("INBOX", &plain, &[]);
+    imap.add("INBOX", &bad_and_good("<files@example.org>"), &[]);
+    let account = imap_account(imap.port, "app-password");
+    scanner.stop(true);
+    for _ in 0..6 {
+        let _ = super::super::sync_tests::call("sync#EmailAccount", &[("emailAccountId", text(&account))]);
+        ExecutionContext::with_current(|ec| ec.message().clear());
+    }
+    assert!(by_message_id(&facade, &account, "<files@example.org>").is_none());
+    scanner.stop(false);
+    sync(&account);
+    assert!(by_message_id(&facade, &account, "<plain@example.com>").is_some());
+    assert_kept_with_a_note(&facade, &account, "<files@example.org>");
+}
+
+/// POP3, on a server set to delete: a message not scanned stays there, and is stored with the note once it is.
+#[test]
+fn a_pop3_message_stays_on_its_server_until_it_is_scanned() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let scanner = StandIn::start().unwrap();
+    let (ctx, facade) = setup_with(&conf(&scanner));
+    let _entered = ctx.enter();
+    install();
+    alice(&facade);
+    let pop = FakePop::start();
+    pop.add("u1", &bad_and_good("<files@example.org>"));
+    let account = out_text(
+        &ok(
+            "create#EmailAccount",
+            &[
+                ("emailAddress", text("alice@example.com")),
+                ("storeHost", text("127.0.0.1")),
+                ("storePort", text(&pop.port.to_string())),
+                ("storeProtocol", text("pop3")),
+                ("mailUsername", text("alice")),
+                ("mailPassword", text("pop-password")),
+            ],
+        ),
+        "emailAccountId",
+    );
+    let server = field(
+        &one(&facade, super::super::sync::ACCOUNT, "emailAccountId", &account),
+        "emailServerId",
+    );
+    update(
+        &facade,
+        "moqui.basic.email.EmailServer",
+        ("emailServerId", &server),
+        &[("storeDelete", text("Y"))],
+    );
+    scanner.stop(true);
+    let _ = super::super::sync_tests::call("sync#EmailAccount", &[("emailAccountId", text(&account))]);
+    ExecutionContext::with_current(|ec| ec.message().clear());
+    assert!(!pop_log_has(&pop, "DELE 1"));
+    assert_eq!(pop.uidls(), ["u1".to_string()]);
+    scanner.stop(false);
+    assert_eq!(out_number(&sync(&account), "newCount"), 1);
+    assert_kept_with_a_note(&facade, &account, "<files@example.org>");
+}
+
+/// A message that is one file and nothing else keeps its own fields, and one with nothing to refuse is the same text.
+#[test]
+fn a_message_that_is_a_file_keeps_its_header_fields() {
+    let scanner = StandIn::start().unwrap();
+    let (ctx, facade) = setup_with(&conf(&scanner));
+    let _entered = ctx.enter();
+    let mailbox = Mailbox {
+        facade: &facade,
+        account_id: "",
+    };
+    let alone = |content: &str| {
+        format!(
+            "From: x@example.org\r\nSubject: One file\r\nContent-Type: application/zip; name=\"a.zip\"\r\n\
+             Content-Disposition: attachment; filename=\"a.zip\"\r\n\r\n{content}\r\n"
+        )
+    };
+    let bad = alone(&eicar());
+    let clean = without_refused(bad.as_bytes(), mailbox).unwrap();
+    let clean = String::from_utf8(clean.into_owned()).unwrap();
+    assert!(
+        clean.starts_with("From: x@example.org\r\nSubject: One file\r\nContent-Type: text/plain"),
+        "{clean}"
+    );
+    assert!(clean.contains("filename*=utf-8''a.zip.txt"), "{clean}");
+    assert!(!clean.contains("EICAR"), "{clean}");
+    let good = alone("PK");
+    assert!(matches!(
+        without_refused(good.as_bytes(), mailbox),
+        Ok(Cow::Borrowed(raw)) if raw == good.as_bytes()
+    ));
+}
+
+/// With no scanner set nothing is contacted, and a message is as it came.
+#[test]
+fn mail_is_not_scanned_with_no_scanner_set() {
+    let scanner = StandIn::start().unwrap();
+    let (ctx, facade) = setup_with("");
+    let _entered = ctx.enter();
+    let raw = bad_and_good("<a@example.org>");
+    let mailbox = Mailbox {
+        facade: &facade,
+        account_id: "",
+    };
+    assert!(matches!(without_refused(raw.as_bytes(), mailbox), Ok(Cow::Borrowed(_))));
+    assert_eq!(scanner.connections(), 0);
+}

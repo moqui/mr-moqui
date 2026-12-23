@@ -137,6 +137,8 @@ The DKIM key is the property `mail-delivery/dkim@key` (an RSA key, PKCS#8 in bas
 
 ## Message parsing and storage
 
+With a malware scanner set, each file of a message that comes in is scanned before the message is stored or a rule reads it, and one it refuses is replaced by a text (`crates/moqui-mail/src/scan.rs`; [The malware scan](Attack-Surface-Files.md#the-malware-scan)).
+
 `crates/moqui-mail/src/store.rs` `parse_message` parses with `mail_parser::MessageParser::default()`; `store.rs` sets no limit of its own on parts or nesting. The defaults of `mail-parser` 1.0.1 are a nesting depth of 64, 10,000 parts and 3 levels of encoded nesting; `inbound.rs` `parse_rfc822` uses the same parser, and its walk for the ECA fields stops at depth 32. The size of a message is what is not limited on the sync path: each attachment's decoded bytes are held in memory beside the raw message, and `parse_rfc822` copies each part and the whole raw text again, so a message costs a few times its size in memory. An empty message and one with no header fields are refused. The stored header block is at most 65,536 bytes (`HEADERS_MAX`). An attachment is written to `dbresource://email/{account}/{message}/{n}-{name}`; in the name control characters and `/ \ ? # % :` become `_`, leading and trailing dots are cut, and at most 120 characters are kept (`safe_segment`). A hosted or shared account keeps at most its mailbox quota of mail (Listener limits above).
 
 ## Open questions
