@@ -601,6 +601,85 @@ fn a_browsers_pushes_end_with_its_session_and_an_apps_do_not() {
     drop(guard);
 }
 
+/// A browser's pushes and the session it has now: a new id after a re-authentication is the same session, whose pushes go
+/// on; one that sat idle keeps them; one that a limit ended (`absolute-hours`, `max-per-user`) does not, and the browser
+/// that signed in goes on with its own.
+#[test]
+fn a_browsers_pushes_go_on_under_a_new_id_and_end_with_a_session_a_limit_ended() {
+    let (_lock, ctx, facade, _key) = setup_with(r#"timeout="60" absolute-hours="8" max-per-user="2""#);
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    const DEVICE: &str = "moqui.security.user.WebPushSubscription";
+    // a sign-in in a browser that gets pushes: its session's id and cookie
+    let sign_in = |browser: &str, minutes_ago: i64| {
+        let _request = RequestSessionScope::begin();
+        note_page(true);
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        start_deferred_visit().unwrap();
+        let mut row = facade.make_value(DEVICE).unwrap();
+        row.set("webPushSubscriptionId", Value::string(browser));
+        row.set("userId", Value::string("ada"));
+        row.set("pushProviderEnumId", Value::string("PushWeb"));
+        row.set("endpointHash", Value::string(browser));
+        row.set("visitId", Value::string(visit_id().unwrap().unwrap()));
+        row.create(&facade).unwrap();
+        end_over_max_per_user();
+        let (id, cookie) = (guard.session_id(), guard.session_cookie_header().unwrap());
+        drop(guard);
+        flush_dirty(&factory).unwrap();
+        lock_sessions(&factory).sessions.get_mut(&id).unwrap().last_access = now_millis() - minutes_ago * 60_000;
+        (id, cookie)
+    };
+    let gets = |browser: &str| {
+        facade
+            .find(DEVICE)
+            .unwrap()
+            .eq("webPushSubscriptionId", Value::string(browser))
+            .one()
+            .unwrap()
+            .is_some()
+    };
+    // over the limit for an account, the one used longest ago ends
+    sign_in("LAPTOP", 30);
+    let (_, cookie) = sign_in("PHONE", 20);
+    assert!(gets("LAPTOP") && gets("PHONE"));
+    sign_in("DESK", 10);
+    assert!(!gets("LAPTOP") && gets("PHONE") && gets("DESK"));
+
+    // a re-authentication, and the first request with the new id, which ends the old one
+    let (id, cookie) = {
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        crate::user::factor::reauthenticate("Secret1!", "").unwrap();
+        (guard.session_id(), guard.session_cookie_header().unwrap())
+    };
+    let visit = {
+        let _guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        visit_id().unwrap().unwrap()
+    };
+    assert!(gets("PHONE"));
+    let row = facade.find(DEVICE).unwrap();
+    let row = row
+        .eq("webPushSubscriptionId", Value::string("PHONE"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(text(&row, "visitId"), visit);
+
+    // past the absolute limit
+    flush_dirty(&factory).unwrap();
+    age(&factory, &id, 8 * HOUR + 1_000);
+    expire_idle(&factory).unwrap();
+    assert!(!gets("PHONE") && gets("DESK"));
+    // only idle
+    for live in lock_sessions(&factory).sessions.values_mut() {
+        live.last_access = now_millis() - 2 * HOUR;
+    }
+    expire_idle(&factory).unwrap();
+    assert!(gets("DESK"));
+}
+
 /// Another server ended a session this one holds live (its `end#UserVisit` deleted the row and published
 /// `session-end`): the live copy is dropped, so its cookie starts over signed out and no flush writes the row back.
 #[test]

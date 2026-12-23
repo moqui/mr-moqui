@@ -514,7 +514,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="WebPushStatus" type="rust" location="moqui_core::service::web_push::get_status">
         <description>Whether this host can send Web Push (supported: built with the web-push feature), has its VAPID key
             (configured, with the publicKey a browser subscribes with, or unavailableReason), how many browsers the current
-            user has subscribed (subscriptionCount), and whether the browser with endpoint is one of them (subscribed).
+            user has subscribed (subscriptionCount), and whether the browser with endpoint is one of them, stored in the
+            session it has now (subscribed; not one it stored before it signed in again: it stores it again then).
             Adds no error: a host without push answers supported false.</description>
         <in-parameters><parameter name="endpoint"/></in-parameters>
         <out-parameters>
