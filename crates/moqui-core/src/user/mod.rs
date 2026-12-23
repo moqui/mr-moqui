@@ -53,7 +53,9 @@ pub use factor::{
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
-pub(crate) use filter::{apply_view_filters, outside_write, permitted_unfiltered, write_filter};
+pub(crate) use filter::{
+    apply_view_filters, document_unheld_entity, outside_write, permitted_unfiltered, write_filter,
+};
 pub(crate) use login::end_replaced_keys;
 pub(crate) use login::login_user_local;
 #[cfg(test)]
