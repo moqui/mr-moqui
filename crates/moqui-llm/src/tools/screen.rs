@@ -558,6 +558,7 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         preview: PreviewMode::OnDemand,
         handoff,
         always_asks: false,
+        outside_read: false,
         place: approval::ActPlace::Live,
         kept: Json::Null,
         plan_allows: None,

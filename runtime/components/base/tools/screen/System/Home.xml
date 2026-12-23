@@ -373,6 +373,7 @@ along with this software (see the LICENSE.md file). If not, see
                 entry(integration, 'Integrations/MessageTypes', '', 'sym_o_schema'),
                 entry(integration, 'Protocols/Home', L('Mail and protocols'), 'sym_o_lan'), entry(integration, 'Protocols/MailRelays', '', 'sym_o_outgoing_mail'),
                 entry(integration, 'Protocols/MailQueue', '', 'sym_o_outbox'), entry(integration, 'Protocols/ServerConfiguration', '', 'sym_o_dns'),
+                entry(integration, 'Protocols/XmppServers', '', 'sym_o_block'),
                 entry(integration, 'EntitySync'), entry(integration, 'EdgeNode'), entry(integration, 'EdgeClients'),
                 // Voice and Chat Bridges are basic-comms' screens: it adds their entries to this group (its screen-extend)
 
@@ -380,6 +381,7 @@ along with this software (see the LICENSE.md file). If not, see
                 entry(ai, 'Llm/Tools', '', 'sym_o_construction'), entry(ai, 'Llm/Runs', '', 'sym_o_play_circle'),
                 entry(ai, 'Llm/Approvals', '', 'sym_o_approval'), entry(ai, 'Llm/Usage', '', 'sym_o_payments'),
                 entry(ai, 'Llm/Traces', '', 'sym_o_timeline'), entry(ai, 'Llm/Evals', '', 'sym_o_grading'), entry(ai, 'Constitution'),
+                entry(ai, 'SelfAudit', '', 'sym_o_troubleshoot'),
 
                 entry(content, 'Resource')
             ]

@@ -492,6 +492,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         attachments: attachments.clone(),
         mode,
         shown_mode,
+        private: super::private::of_turn(params, conversation.as_ref()),
         said: said_of(params, &text),
         extra_caps: super::page::turn_caps(params, surface),
         ..StartRequest::default()

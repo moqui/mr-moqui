@@ -862,6 +862,34 @@ fn a_live_cluster_member_is_one_of_this_members_material() {
     assert!(super::is_live_member(ctx.factory(), &facade, "inst-other").unwrap());
 }
 
+/// How long a member is gone counts from its last heartbeat, and only once it is no longer live; one whose row was
+/// cleaned up is gone for as long as a dead row is kept.
+#[test]
+fn a_member_is_gone_since_its_last_heartbeat() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-asks");
+    let (ctx, facade) = open_facade();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let gone = |id: &str| super::member_gone_millis(&facade, id).unwrap();
+    assert_eq!((super::member_id(&facade), gone("inst-dead")), (None, None), "in no cluster");
+    super::start(ctx.factory()).unwrap();
+    assert_eq!(super::member_id(&facade).as_deref(), Some("inst-asks"));
+    let window = super::window_millis(ctx.factory());
+    let put = |id: &str, heartbeat: i64| {
+        let at = crate::user::stamp_value(heartbeat);
+        put_member(&facade, id, "https://m.example:8444", at, "a session key", "a certificate");
+    };
+    let now = crate::user::now_millis();
+    put("inst-live", now);
+    put("inst-dead", now - 2 * window);
+    assert_eq!((gone("inst-asks"), gone("inst-live")), (None, None));
+    let since = gone("inst-dead").unwrap();
+    assert!(since >= 2 * window - 5_000 && since < 3 * window, "{since}");
+    assert_eq!(gone("inst-never"), Some(window * super::DEAD_WINDOWS));
+}
+
 /// The heartbeat has a thread of its own: a scheduler hook that does not return (a long job pass, a slow session
 /// flush) does not stop it. The row is deleted while the hook is held, so only a heartbeat brings it back.
 #[test]

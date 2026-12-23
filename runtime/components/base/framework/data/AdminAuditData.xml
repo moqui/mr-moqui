@@ -128,6 +128,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.AuditProjection auditProjectionId="NetworkPrinterOther" changedEntityName="moqui.basic.print.NetworkPrinter"
             changedFieldName="*" category="connection" description="Network printer"
             primaryKeyTitle="Printer" sequenceNum="320"/>
+    <moqui.server.AuditProjection auditProjectionId="XmppRemoteDomainBlocked" changedEntityName="moqui.xmpp.XmppRemoteDomain"
+            changedFieldName="blockedDate" category="connection" description="XMPP server blocked" valueMode="show"
+            primaryKeyTitle="Server" sequenceNum="330"/>
 
     <!-- operations (OperationServices; impl-admin P12 to P14): a message's state and its settlement are states, shown,
         with the reason; a job's and a topic's changes are named, and a job's parameter values are never shown -->

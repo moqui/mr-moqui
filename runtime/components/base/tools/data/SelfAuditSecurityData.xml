@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- Self audits (docs/ai/Self-Audit.md, "Who may use it"): who has the System app does not have these by that. The Deny of
+    ALL_USERS wins over an Allow, and an Always over the Deny, so ADMIN has them, and a site gives another group an Always on
+    SELF_AUDIT. An Always inherited from System.xml is taken before a Deny is read, so the screens and services also ask for
+    the caller's own grant (isPermittedOwn). -->
+<entity-facade-xml type="seed">
+    <artifactGroups artifactGroupId="SELF_AUDIT" description="Self audits (screens and services)">
+        <artifacts artifactName="component://tools/screen/System/SelfAudit.xml" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+        <artifacts artifactName="org\.moqui\.agent\.SelfAuditServices\..*" artifactTypeEnumId="AT_SERVICE" nameIsPattern="Y" inheritAuthz="Y"/>
+        <authz artifactAuthzId="SELF_AUDIT_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
+        <authz artifactAuthzId="SELF_AUDIT_DENY" userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_DENY" authzActionEnumId="AUTHZA_ALL"/>
+    </artifactGroups>
+</entity-facade-xml>

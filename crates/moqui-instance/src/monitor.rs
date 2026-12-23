@@ -578,9 +578,9 @@ pub fn start(factory: &moqui_core::context::ExecutionContextFactory) {
     }
 }
 
-/// Once this member's cluster is up: a manager that is alone in its cluster holds no link after its restart, so each
-/// instance its rows say is linked is down until it links again, and the link-down rule sees one that does not. In a
-/// cluster with other live members the links they hold stay as they are.
+/// Once this member's cluster is up: a manager holds no link after its restart, so each instance whose row says this
+/// member holds its link is down until it links again, and the link-down rule sees one that does not. Alone in its
+/// cluster, every row that says linked is; with other live members the links they hold stay as they are.
 pub fn after_cluster_start(factory: &moqui_core::context::ExecutionContextFactory) {
     let Some(facade) = factory.entity() else {
         return;
@@ -589,9 +589,6 @@ pub fn after_cluster_start(factory: &moqui_core::context::ExecutionContextFactor
     let others = moqui_core::cluster::member_report(factory, &facade)
         .map(|members| members.iter().any(|member| member.live && member.instance_id != own))
         .unwrap_or(true);
-    if others {
-        return;
-    }
     let marked = (|| -> Result<usize, LibError> {
         let mut marked = 0;
         for mut row in find(&facade, crate::common::INSTANCE_OBSERVED)?
@@ -599,7 +596,11 @@ pub fn after_cluster_start(factory: &moqui_core::context::ExecutionContextFactor
             .list()?
             .into_values()
         {
+            if others && (own.is_empty() || field(&row, "linkMember") != own) {
+                continue;
+            }
             row.set("linkState", Value::string("unknown"));
+            row.set("linkMember", Value::Null);
             row.set("linkCheckedDate", moqui_core::user::now_value());
             row.update(&facade)?;
             marked += 1;

@@ -119,12 +119,14 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="false" transaction="ignore">
         <description>Delete the agent conversations whose last message is older than conversationDays and the runs with
             no conversation that ended more than runDays before (default the llm-facade retention element; 0 keeps),
-            with what they wrote and their files, each in its own transaction, until maxSeconds. A conversation with a
-            run that has not ended, or with a run an evaluation cites, is kept, as are the audit log, lessons, memories
+            with what they wrote and their files, each in its own transaction, until maxSeconds. A private conversation goes
+            privateDays after its last message, or after it was made private when that is later, whatever cites it. Any
+            other with a run that has not ended, or with a run an evaluation cites, is kept, as are the audit log, lessons, memories
             and usage. The job clean_AgentData_daily runs it.</description>
         <in-parameters>
             <parameter name="runDays" type="Integer"/>
             <parameter name="conversationDays" type="Integer"/>
+            <parameter name="privateDays" type="Integer"/>
             <parameter name="maxSeconds" type="Integer" default="600"/>
         </in-parameters>
         <out-parameters>
@@ -176,9 +178,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="ConversationClosed" type="rust" location="moqui_llm::services::check_conversation_closed"
             allow-remote="false">
         <description>Whether a conversation that keeps to local models is closed to the agent run this is called in, whose own
-            model is elsewhere (docs/ai/Assist.md, Workers). Never closed to a person's own session.</description>
+            model is elsewhere (docs/ai/Assist.md, Workers). Never closed to a person's own session. isPrivate: its user, or
+            its manager's, made it private, so nothing that analyzes conversations may read it.</description>
         <in-parameters><parameter name="conversationId" required="true"/></in-parameters>
-        <out-parameters><parameter name="closed" type="Boolean"/></out-parameters>
+        <out-parameters><parameter name="closed" type="Boolean"/><parameter name="isPrivate" type="Boolean"/></out-parameters>
     </service>
 
     <service verb="get" noun="DashboardTotals" type="rust" location="moqui_llm::services::get_dashboard_totals">
@@ -428,7 +431,9 @@ along with this software (see the LICENSE.md file). If not, see
             with payloads; approvalList) or an approval (with its arguments, snapshot, changes and edited arguments).
             Shown (shown true) for the content's own user, or for a user with AgentAudit, whose every read is logged in
             AgentAuditLog with the reason; for anyone else only the runs, steps, spend and the tool calls' names and statuses
-            come back, with the reason why. AgentAdmin alone does not show another user's content (D12).</description>
+            come back, with the reason why. AgentAdmin alone does not show another user's content (D12). Another user's
+            private conversation is shown only with a reason given (needsReason without one), and its user is told who read
+            it and why.</description>
         <in-parameters>
             <parameter name="conversationId"/>
             <parameter name="runId"/>
@@ -438,6 +443,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="shown" type="Boolean"/>
             <parameter name="audited" type="Boolean"/>
+            <parameter name="needsReason" type="Boolean"/>
             <parameter name="reason"/>
             <parameter name="conversation" type="Map"/>
             <parameter name="messageList" type="List"/>

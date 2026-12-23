@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Self audits (plans/archive/Self-Audit.md, docs/ai/Self-Audit.md): the owner's system reviewed by a model of their choice, from what
+    people ask Assist, refuse and take back. Services: org.moqui.agent.SelfAuditServices (SelfAudit.js); screens: System › Self
+    Audit. Statuses, enumerations and the jobs are in data/SelfAuditData.xml.
+
+    What is here speaks of people's conversations: the generic entity screens and REST show it to who may read any entity, as
+    they do the conversations themselves. A conversation deleted or made private takes its facet and items along
+    (crates/moqui-llm/src/retention.rs). -->
+<entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+
+    <entity entity-name="AgentSelfAudit" package="moqui.agent" use="transactional" cache="never">
+        <description>One self audit: the period and what is read, the model, how far it is, what it cost, and its three reports.
+            The job advance_SelfAudits_frequent works it on step by step (stepName gather, facets, groups, findings, report,
+            upstream), keeping what each call gave, so a restart goes on where it was.</description>
+        <field name="selfAuditId" type="id" is-pk="true"/>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="sources" type="text-medium"><description>A comma list of conversations, lessons and errors</description></field>
+        <field name="modelId" type="id"/>
+        <field name="isLocal" type="text-indicator"><description>Y: the model is on an endpoint marked local, and every call keeps to
+            local ones; only then are conversations read that keep to local models</description></field>
+        <field name="forUpstream" type="text-indicator"><description>Y: a report for the project is made too</description></field>
+        <field name="statusId" type="id"/>
+        <field name="stepName" type="text-short"/>
+        <field name="doneCount" type="number-integer"><description>How far the step is, of itemCount</description></field>
+        <field name="itemCount" type="number-integer"/>
+        <field name="cancelRequested" type="text-indicator"/>
+        <field name="startedByUserId" type="id"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="workedDate" type="date-time"><description>When it last got on</description></field>
+        <field name="endedDate" type="date-time"/>
+        <field name="estimatedTokens" type="number-integer"/>
+        <field name="estimatedCost" type="currency-precise"/>
+        <field name="maxCost" type="currency-precise"><description>It stops before a call that would go over this; empty for a
+            model with no prices</description></field>
+        <field name="inputTokens" type="number-integer"/>
+        <field name="outputTokens" type="number-integer"/>
+        <field name="cost" type="currency-precise"/>
+        <field name="conversationCount" type="number-integer"><description>The conversations read</description></field>
+        <field name="userCount" type="number-integer"/>
+        <field name="failedCount" type="number-integer"><description>The conversations a call failed on, left out</description></field>
+        <field name="leftOutJson" type="text-very-long"><description>How many conversations were left out, by reason (private, local,
+            encrypted, harness)</description></field>
+        <field name="summary" type="text-very-long"/>
+        <field name="internalReport" type="text-very-long"/>
+        <field name="upstreamReport" type="text-very-long"/>
+        <field name="securityReport" type="text-very-long"/>
+        <field name="moquiVersion" type="text-medium"/>
+        <field name="gitRevision" type="text-medium"/>
+        <field name="skillHash" type="text-medium"><description>Of the instructions it worked by</description></field>
+        <field name="skillText" type="text-very-long"><description>The instructions as they were when it started</description></field>
+        <field name="errorText" type="text-long"/>
+        <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedByUser">
+            <key-map field-name="startedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel"/>
+        <index name="SELF_AUDIT_STATUS"><index-field name="statusId"/></index>
+        <index name="SELF_AUDIT_DATE"><index-field name="startedDate"/></index>
+    </entity>
+
+    <entity entity-name="AgentSelfAuditFacet" package="moqui.agent" use="transactional" cache="never">
+        <description>What a conversation was about, in a few fields with no names and no values of records, as a model wrote it.
+            One for each conversation, read again by the next audit while the conversation has no newer message.</description>
+        <field name="conversationId" type="id" is-pk="true"/>
+        <field name="lastMessageSeq" type="number-integer"><description>The last message it was made from</description></field>
+        <field name="readWhole" type="text-indicator"><description>N: from its first lines alone, as it had no sign of trouble</description></field>
+        <field name="wanted" type="text-long"/>
+        <field name="screenPath" type="text-medium"/>
+        <field name="outcome" type="text-short"><description>worked, partly, failed or unclear</description></field>
+        <field name="problem" type="text-long"/>
+        <field name="isSecurity" type="text-indicator"/>
+        <field name="modelId" type="id"/>
+        <field name="skillHash" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel"/>
+    </entity>
+
+    <entity entity-name="AgentSelfAuditItem" package="moqui.agent" use="transactional" cache="never">
+        <description>A conversation in an audit: the signs that queries found, the group its facet went to, or why it was left
+            out.</description>
+        <field name="selfAuditId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="lastMessageDate" type="date-time"/>
+        <field name="lastMessageSeq" type="number-integer"/>
+        <field name="stateName" type="text-short"><description>pending, done, failed or out</description></field>
+        <field name="leftOut" type="text-short"><description>Why it is out: private, local, encrypted, harness or changed</description></field>
+        <field name="signs" type="text-medium"><description>A comma list of refused, takenBack, thumbsDown, toolFailed, stopped,
+            failed, repeated and lesson</description></field>
+        <field name="signScore" type="number-integer"/>
+        <field name="groupSeqId" type="id"/>
+        <field name="errorText" type="text-long"/>
+        <relationship type="one" related="moqui.agent.AgentSelfAudit" short-alias="selfAudit"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentSelfAuditFacet" short-alias="facet"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentSelfAuditGroup" short-alias="group"/>
+        <index name="SELF_AUDIT_ITEM_STATE"><index-field name="selfAuditId"/><index-field name="stateName"/></index>
+        <index name="SELF_AUDIT_ITEM_CONV"><index-field name="conversationId"/></index>
+    </entity>
+    <view-entity entity-name="AgentSelfAuditItemFacet" package="moqui.agent">
+        <member-entity entity-alias="ITEM" entity-name="moqui.agent.AgentSelfAuditItem"/>
+        <member-entity entity-alias="FACET" entity-name="moqui.agent.AgentSelfAuditFacet" join-from-alias="ITEM" join-optional="true">
+            <key-map field-name="conversationId"/></member-entity>
+        <alias-all entity-alias="ITEM"/>
+        <alias entity-alias="FACET" name="wanted"/><alias entity-alias="FACET" name="screenPath"/>
+        <alias entity-alias="FACET" name="outcome"/><alias entity-alias="FACET" name="problem"/>
+        <alias entity-alias="FACET" name="isSecurity"/><alias entity-alias="FACET" name="readWhole"/>
+    </view-entity>
+
+    <entity entity-name="AgentSelfAuditGroup" package="moqui.agent" use="transactional" cache="never">
+        <description>Conversations of an audit that are alike, with how many there are and of how many people.</description>
+        <field name="selfAuditId" type="id" is-pk="true"/>
+        <field name="groupSeqId" type="id" is-pk="true"/>
+        <field name="title" type="text-medium"/>
+        <field name="description" type="text-long"/>
+        <field name="screenPath" type="text-medium"/>
+        <field name="conversationCount" type="number-integer"/>
+        <field name="userCount" type="number-integer"/>
+        <field name="troubleCount" type="number-integer"><description>Of its conversations, those with a sign or that did not work</description></field>
+        <field name="monthEnd" type="text-indicator"><description>Y: it comes back around the end of the month</description></field>
+        <field name="findingsDone" type="text-indicator"><description>Y: the findings were made from it</description></field>
+        <relationship type="one" related="moqui.agent.AgentSelfAudit" short-alias="selfAudit"/>
+    </entity>
+
+    <entity entity-name="AgentSelfAuditFinding" package="moqui.agent" use="transactional" cache="never">
+        <description>What an audit found: its kind and weight, what to do, and what may be told to the project. A person marks it as
+            known, wrong or done, and the next audit is told.</description>
+        <field name="selfAuditId" type="id" is-pk="true"/>
+        <field name="findingSeqId" type="id" is-pk="true"/>
+        <field name="kindEnumId" type="id"/>
+        <field name="weightEnumId" type="id"/>
+        <field name="title" type="text-medium"/>
+        <field name="problem" type="text-very-long"/>
+        <field name="whatToDo" type="text-very-long"/>
+        <field name="screenPath" type="text-medium"/>
+        <field name="componentName" type="text-medium"><description>The component at fault, when it is known</description></field>
+        <field name="conversationCount" type="number-integer"/>
+        <field name="userCount" type="number-integer"/>
+        <field name="monthEnd" type="text-indicator"/>
+        <field name="statusId" type="id"/>
+        <field name="statusNote" type="text-long"/>
+        <field name="earlierAuditId" type="id"><description>The finding of an earlier audit that this one repeats</description></field>
+        <field name="earlierFindingSeqId" type="id"/>
+        <field name="toUpstream" type="text-indicator"><description>N: a person keeps it out of the report for the project</description></field>
+        <field name="internalReason" type="text-long"><description>Why the checks keep it out of that report</description></field>
+        <field name="upstreamTitle" type="text-medium"/>
+        <field name="upstreamText" type="text-very-long"><description>What people tried and what happened, for the project</description></field>
+        <field name="reproduceText" type="text-very-long"><description>Exact steps or a spec, entered by a person; with none it says
+            that it was not reproduced</description></field>
+        <field name="knownIssue" type="text-medium"><description>The number of the project's issue that it is like</description></field>
+        <relationship type="one" related="moqui.agent.AgentSelfAudit" short-alias="selfAudit"/>
+        <relationship type="one" title="SelfAuditFindingKind" related="moqui.basic.Enumeration" short-alias="kind">
+            <key-map field-name="kindEnumId"/></relationship>
+        <relationship type="one" title="SelfAuditFindingWeight" related="moqui.basic.Enumeration" short-alias="weight">
+            <key-map field-name="weightEnumId"/></relationship>
+        <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="many" related="moqui.agent.AgentSelfAuditFindingGroup" short-alias="groups">
+            <key-map field-name="selfAuditId"/><key-map field-name="findingSeqId"/></relationship>
+    </entity>
+    <entity entity-name="AgentSelfAuditFindingGroup" package="moqui.agent" use="transactional" cache="never">
+        <description>The groups a finding was made from, whose conversations are its examples.</description>
+        <field name="selfAuditId" type="id" is-pk="true"/>
+        <field name="findingSeqId" type="id" is-pk="true"/>
+        <field name="groupSeqId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentSelfAuditFinding" short-alias="finding"/>
+        <relationship type="one" related="moqui.agent.AgentSelfAuditGroup" short-alias="group"/>
+    </entity>
+</entities>
