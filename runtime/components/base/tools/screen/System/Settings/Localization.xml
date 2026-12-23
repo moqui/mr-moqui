@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Y: the stored rows in place of the translations, for the instance administrator -->
     <parameter name="rows"/>
 
-    <transition name="storeMessage">
+    <transition name="storeMessage" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#LocalizedMessage" out-map="stored"
                     in-map="{original:original, locale:translationLocale, localized:(localized || ''),
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="missing"/><parameter name="pageIndex"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="storeLabel">
+    <transition name="storeLabel" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#LocalizedEntityField" out-map="stored"
                     in-map="{entityName:entityName, fieldName:fieldName, pkValue:pkValue, locale:translationLocale,
@@ -65,37 +65,37 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="createLocalizedMessage">
+    <transition name="createLocalizedMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.basic.LocalizedMessage"/>
         <default-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="messages"/></default-response>
         <error-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="messages"/></error-response>
     </transition>
-    <transition name="updateLocalizedMessage">
+    <transition name="updateLocalizedMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.basic.LocalizedMessage"/>
         <default-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="messages"/></default-response>
         <error-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="messages"/></error-response>
     </transition>
-    <transition name="deleteLocalizedMessage">
+    <transition name="deleteLocalizedMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.basic.LocalizedMessage"/>
         <default-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="messages"/></default-response>
         <error-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="messages"/></error-response>
     </transition>
-    <transition name="createLocalizedEntityField">
+    <transition name="createLocalizedEntityField" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.basic.LocalizedEntityField"/>
         <default-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="labels"/></default-response>
         <error-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="labels"/></error-response>
     </transition>
-    <transition name="updateLocalizedEntityField">
+    <transition name="updateLocalizedEntityField" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.basic.LocalizedEntityField" multi="true"/>
         <default-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="labels"/></default-response>
         <error-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="labels"/></error-response>
     </transition>
-    <transition name="deleteLocalizedEntityField">
+    <transition name="deleteLocalizedEntityField" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.basic.LocalizedEntityField"/>
         <default-response url="."><parameter name="rows" value="Y"/><parameter name="kind" value="labels"/></default-response>
