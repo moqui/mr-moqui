@@ -387,6 +387,16 @@ pub(crate) fn conversation_keeps_local(
     Ok(agent.map_or(standing.held, |agent| standing.keeps_local(registry, &agent)))
 }
 
+/// [`conversation_keeps_local`]; one that cannot be read counts as keeping to them.
+pub(crate) fn conversation_held(registry: &Registry, facade: &EntityFacade, conversation_id: &str) -> bool {
+    quietly(|| conversation_keeps_local(registry, facade, conversation_id)).unwrap_or_else(|error| {
+        tracing::warn!(
+            "what conversation {conversation_id} keeps to could not be read, so its words keep to local models: {error}"
+        );
+        true
+    })
+}
+
 /// Whether the model calls made for run `run_id` outside its own steps (a service its tool calls, the words it searches
 /// by) keep to local endpoints, as its steps do. One that cannot be read counts as keeping to them.
 pub(crate) fn run_keeps_local(registry: &Registry, facade: &EntityFacade, run_id: &str) -> bool {

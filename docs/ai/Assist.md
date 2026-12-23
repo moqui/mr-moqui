@@ -3531,7 +3531,8 @@ when one is down, and a tier the user picks for an agent on that feature. It goe
 ([Workers](#workers)), and holds for the calls made beside a run's own: a service its tool calls (`ec.llm`, an AI
 task), the words it searches by (a remote embedder is not asked: a hybrid search goes by words alone, a semantic one
 says so), and a skill worded from it. A conversation such a run starts with another agent, or writes in, is held too
-from then on (`AgentConversation.localOnly`). What it leaves for all to see is not: the site's own index embeds a record
+from then on (`AgentConversation.localOnly`). An evaluation of its runs keeps to them too: its judge, a dataset item saved from
+one (`AgentDatasetItem.localOnly`) and the item's experiments; with no local model for the judge the score's row says so. What it leaves for all to see is not: the site's own index embeds a record
 it saved as it does any other, and a trigger on that record or an agent in a chat room it wrote to answers on its own
 model. Local models only is about models: the outside agents and MCP servers an agent may call are named for it on their
 own pages. Nor does it hold an Agent Code thread, whose harness calls its own models, or a tool's own HTTP call to the
