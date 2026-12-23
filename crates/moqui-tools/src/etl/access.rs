@@ -264,8 +264,14 @@ impl HiddenFields {
         self.names.iter().any(|hidden| hidden == name) || self.custom.hides(name)
     }
 
-    /// The condition on a source's find that leaves out what the user does not see: the audit log's changes of custom
-    /// fields limited to others.
+    /// Whether `name` holds all of a record's custom fields, a view's alias of them among them.
+    #[must_use]
+    pub fn is_custom_fields(&self, name: &str) -> bool {
+        self.custom.document(name).is_some()
+    }
+
+    /// The condition on a source's or a lookup's find that leaves out what the user does not see: the audit log's changes
+    /// of custom fields limited to others.
     #[must_use]
     pub fn condition(&self) -> Option<moqui_core::entity::Condition> {
         self.custom.audit_condition()

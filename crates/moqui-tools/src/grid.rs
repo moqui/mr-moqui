@@ -1071,7 +1071,8 @@ fn entity_find(
     let field_of = |name: &str| {
         entity
             .field(name)
-            .filter(|_| !hidden_value(entity, name) && !is_expression(entity, name))
+            // of the custom fields as a whole neither says anything but what some of them, seen or not, hold
+            .filter(|field| !hidden_value(entity, name) && !is_expression(entity, name) && !field.is_json())
             .ok_or_else(|| refusal(format!("{name} is not a field the grid sorts or filters on")))
     };
     for filter in filter {

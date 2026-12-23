@@ -354,7 +354,7 @@ fn the_run_audit_detail_is_json_with_each_value_under_its_key() {
 #[test]
 fn a_mapping_reads_and_writes_the_custom_fields_the_user_may() {
     use super::Mapping;
-    use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE};
+    use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
     let ctx = ExecutionContextFactory::test_context_in(
         "",
         moqui_core::service::ServicePools::idle(),
@@ -382,12 +382,16 @@ fn a_mapping_reads_and_writes_the_custom_fields_the_user_may() {
         ("fields", Value::List(vec![Value::Map(field)])),
     ]))
     .unwrap();
-    let source = source::open(&facade, &mapping, &SourceOptions::default()).unwrap();
-    let rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let mut etl = SimpleEtl::from_boxes(source.extractor, Box::new(super::Collect(std::rc::Rc::clone(&rows))));
-    etl.process();
+    let read = || {
+        let source = source::open(&facade, &mapping, &SourceOptions::default()).unwrap();
+        let rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut etl = SimpleEtl::from_boxes(source.extractor, Box::new(super::Collect(std::rc::Rc::clone(&rows))));
+        etl.process();
+        let row = rows.borrow()[0].get("customFields").cloned();
+        row
+    };
     let seen = Value::Map([("open".into(), text(OPEN_VALUE))].into_iter().collect());
-    assert_eq!(rows.borrow()[0].get("customFields"), Some(&seen));
+    assert_eq!(read(), Some(seen));
 
     let write = |key: &str| {
         let fields = Value::Map([(key.into(), text("written"))].into_iter().collect());
@@ -396,4 +400,71 @@ fn a_mapping_reads_and_writes_the_custom_fields_the_user_may() {
     };
     write("open").unwrap();
     assert!(write("shut").is_err());
+
+    // a lookup answers no custom field the user does not see nor them all, and of the audit log no change of another. (One
+    // they see is answered in crates/moqui-host/tests/it/json_fields.rs, as the database here reads no key.)
+    for (id, key, value) in [("A1", "shut", SHUT_VALUE), ("A2", "open", OPEN_VALUE)] {
+        let mut change = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
+        for (name, given) in [
+            ("auditHistorySeqId", id),
+            ("changedEntityName", "moqui.test.TestCustom"),
+            ("changedFieldName", &format!("customFields.{key}")),
+            ("pkPrimaryValue", id),
+            ("newValueText", value),
+        ] {
+            change.set(name, text(given));
+        }
+        change.create(&facade).unwrap();
+    }
+    let lookup = |entity: &str, by: &str, result: &str, value: &str| {
+        let field = map(&[
+            ("targetField", text("testMedium")),
+            ("sourceColumn", text("from")),
+            ("lookupEntityName", text(entity)),
+            ("lookupMatchField", text(by)),
+            ("lookupResultField", text(result)),
+        ]);
+        let mapping = Mapping::from_map(&map(&[
+            ("sourceTypeEnumId", text("EtlsFile")),
+            ("sourceLocation", text("runtime://import/x.csv")),
+            ("targetTypeEnumId", text("EtltEntity")),
+            ("targetName", text("moqui.test.TestCustom")),
+            ("fields", Value::List(vec![Value::Map(field)])),
+        ]))
+        .unwrap();
+        mapping.validate_with(&facade).map_err(|err| err.to_string())?;
+        let transformer =
+            crate::etl::MappingTransformer::new(&facade, &mapping, Default::default(), Default::default());
+        let row = transformer.transform_row(&BTreeMap::from([("from".to_string(), text(value))]));
+        row.map(|out| out.get("testMedium").map(moqui_lib::object::to_plain_string))
+            .map_err(|failed| format!("{failed:?}"))
+    };
+    const RECORD: &str = "moqui.test.TestCustom";
+    const AUDIT: &str = "moqui.entity.EntityAuditLog";
+    for refused in ["customFields.shut", "customFields.other", "customFields"] {
+        let error = lookup(RECORD, "testId", refused, "LIMITED").unwrap_err();
+        assert!(error.contains("not available in an ETL lookup"), "{refused}: {error}");
+        assert!(lookup(RECORD, refused, "testId", "x").is_err(), "{refused}");
+    }
+    let change = |id: &str| lookup(AUDIT, "pkPrimaryValue", "newValueText", id);
+    assert_eq!(change("A2").unwrap().as_deref(), Some(OPEN_VALUE));
+    assert!(change("A1")
+        .unwrap_err()
+        .contains("no moqui.entity.EntityAuditLog with"));
+
+    // a member of the field's group reads and writes it, and an administrator of the custom fields reads it
+    for (user, sees, changes) in VIEWERS {
+        moqui_core::user::session::set_user(user, user);
+        let row = format!("{:?}", read());
+        assert_eq!(row.contains(SHUT_VALUE), sees, "{user}: {row}");
+        assert_eq!(write("shut").is_ok(), changes, "{user}");
+        let of_key = lookup(RECORD, "testId", "customFields.shut", "LIMITED");
+        let refused = of_key.is_err_and(|error| error.contains("not available in an ETL lookup"));
+        assert_eq!(refused, !sees, "{user}");
+        assert_eq!(
+            change("A1").is_ok_and(|text| text.as_deref() == Some(SHUT_VALUE)),
+            sees,
+            "{user}"
+        );
+    }
 }

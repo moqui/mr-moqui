@@ -84,6 +84,7 @@ fn json_fields_on_postgres() {
     plans_use_the_indexes(&facade, &driver);
     checks::check_index_wait(&facade, Duration::from_millis(700));
     scripts_services_and_data_files(&facade, &driver, &dir);
+    an_etl_lookup_answers_one_key(&facade);
     drop(facade);
     drop(cluster);
 }
@@ -488,6 +489,40 @@ const SCRIPT: &str = r#"(() => {
     equal(ec.entity.addJsonKeyIndex(ENTITY, "customFields.note"), true, "index made");
     equal(ec.entity.dropJsonKeyIndex(ENTITY, "customFields.note"), true, "index dropped");
 })()"#;
+
+/// The lookup of an ETL mapping by a key of a json field, and one whose result is a key, with a type or none.
+#[cfg(all(unix, feature = "embedded-postgres"))]
+fn an_etl_lookup_answers_one_key(facade: &EntityFacade) {
+    use moqui_lib::object::{to_plain_string, Value};
+    use moqui_tools::etl::{Mapping, MappingTransformer};
+    let mut record = facade.make_value(checks::CUSTOM).unwrap();
+    record.set("testId", Value::string("LOOKED"));
+    let values = serde_json::json!({"note": "looked up", "weight": "2.5"});
+    record.set("customFields", moqui_lib::json::from_json(&values));
+    record.create(facade).unwrap();
+    for (by, value, result, found) in [
+        ("testId", "LOOKED", "customFields.note", "looked up"),
+        ("testId", "LOOKED", "customFields.weight:number-decimal", "2.5"),
+        ("customFields.note", "looked up", "testId", "LOOKED"),
+    ] {
+        let field = serde_json::json!({"targetField": "testMedium", "sourceColumn": "from",
+            "lookupEntityName": checks::CUSTOM, "lookupMatchField": by, "lookupResultField": result});
+        let mapping = serde_json::json!({"sourceTypeEnumId": "EtlsFile", "sourceLocation": "runtime://import/x.csv",
+            "targetTypeEnumId": "EtltEntity", "targetName": checks::CUSTOM, "fields": [field]});
+        let Value::Map(mapping) = moqui_lib::json::from_json(&mapping) else {
+            unreachable!()
+        };
+        let mapping = Mapping::from_map(&mapping).unwrap();
+        let transformer = MappingTransformer::new(facade, &mapping, Default::default(), Default::default());
+        let row = [("from".to_string(), Value::string(value))].into_iter().collect();
+        let row = transformer.transform_row(&row).unwrap();
+        assert_eq!(
+            row.get("testMedium").map(to_plain_string).as_deref(),
+            Some(found),
+            "{result} by {by}"
+        );
+    }
+}
 
 /// The index of a key that a failed build left invalid is made again by the next add.
 #[cfg(all(unix, feature = "embedded-postgres"))]

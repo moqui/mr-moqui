@@ -171,6 +171,11 @@ fn resolve(ec: &ExecutionContext, lookup: &Json, keys: &BTreeSet<String>) -> Res
     for (name, value) in lookup["conditions"].as_object().into_iter().flat_map(|map| map.iter()) {
         find = find.eq(name, moqui_lib::json::from_json(value));
     }
+    // of the audit log, no change of a custom field the user does not see
+    let access = sensitive::generic_access(&entity, text(lookup, "entityName", ""));
+    if let Some(condition) = access.custom.audit_condition() {
+        find = find.condition(condition);
+    }
     let rows = find.list()?;
     Ok(rows
         .iter()
