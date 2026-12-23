@@ -488,7 +488,8 @@
         // and keys answer at once from what is read, nothing until ready() resolves: callers wait for it. ready() resolves
         // once the store is read; in the desktop client the drafts this browser kept before (the prefixes of IMPORTED) are
         // dropped (dropLocal). put and remove resolve when kept. A sign-out, and a sign-in as another user, forgets the
-        // browser's (forgetUnsent, claimUnsent).
+        // browser's (forgetUnsent, claimUnsent), and a page of the user before keeps none from then on (keepsUnsent). Each
+        // draft names its user, in the seal or beside a text kept in the clear, and opens for no other.
         drafts: {
             IMPORTED: ["boss.chat.draft.", "ironstone.compose."],
             cache: null,
@@ -517,30 +518,48 @@
             readLocal() {
                 const storage = moqui.drafts.local();
                 const cache = moqui.drafts.cache = moqui.drafts.cache || new Map();
-                const keys = [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix)));
+                // what is there is another user's once this page's has signed out: neither read nor removed
+                const keeps = moqui.keepsUnsent();
+                const keys = keeps ? [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix))) : [];
                 if (!moqui.drafts.listening && root.addEventListener) {
                     moqui.drafts.listening = true;
                     root.addEventListener("storage", moqui.drafts.onStorage);
                 }
-                let asked = null, waiting = 0;
+                let asked = null, waiting = keeps ? 0 : 1;
                 const keyed = () => asked || (asked = moqui.draftSeal.keyTried());
                 return Promise.all(keys.map((key) => {
                     let text = null;
                     try { text = storage.getItem(moqui.scopedKey(key)); } catch (err) { return null; }
                     if (text === null || cache.has(key)) return null;
-                    if (!moqui.draftSeal.able() || !moqui.draftSeal.isSealed(text)) { cache.set(key, { value: text, files: [], updatedMs: 0 }); return moqui.drafts.put(key, text); }
+                    const drop = (why) => {
+                        console.info("draft " + key + " " + why + ": removed");
+                        try { if (storage.getItem(moqui.scopedKey(key)) === text) storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ }
+                    };
+                    if (!moqui.draftSeal.isSealed(text)) {
+                        const value = moqui.drafts.clearText(text);
+                        if (value === null) return drop("is not this user's");
+                        cache.set(key, { value, files: [], updatedMs: 0 });
+                        return moqui.draftSeal.able() ? moqui.drafts.put(key, value) : null;
+                    }
                     return keyed().then(() => moqui.draftSeal.open(text)).then((value) => { if (!cache.has(key)) cache.set(key, { value, files: [], updatedMs: 0 }); },
                         (err) => {
-                            if (!err || !err.notThisKey) { waiting++; console.info("draft " + key + " not opened now: kept", err); return; }
-                            console.info("draft " + key + " does not open with this browser's key: removed");
-                            try { if (storage.getItem(moqui.scopedKey(key)) === text) storage.removeItem(moqui.scopedKey(key)); } catch (_) { /* no storage */ }
+                            if (err && err.notThisKey) return drop("does not open with this browser's key for this user");
+                            waiting++;
+                            console.info("draft " + key + " not opened now: kept", err);
                         });
                 })).then(() => { if (waiting && moqui.drafts.cache === cache) moqui.drafts.loading = null; });
+            },
+            // A draft in the clear, as stored: its user and its text. clearText answers null for another user's or no one's.
+            clearRecord(userId, text) { return JSON.stringify({ v: 1, user: userId, text }); },
+            clearText(record) {
+                let kept = null;
+                try { kept = JSON.parse(record); } catch (err) { return null; }
+                return kept && kept.v === 1 && kept.user === moqui.unsentOwner && typeof kept.text === "string" ? kept.text : null;
             },
             // another tab kept or removed a draft
             onStorage(event) {
                 const scope = moqui.scopedKey(""), cache = moqui.drafts.cache;
-                if (!event.key || !cache || moqui.drafts.host() || event.key.indexOf(scope) !== 0) return;
+                if (!event.key || !cache || moqui.drafts.host() || event.key.indexOf(scope) !== 0 || !moqui.keepsUnsent()) return;
                 const key = event.key.slice(scope.length);
                 if (!moqui.drafts.IMPORTED.some((prefix) => key.indexOf(prefix) === 0)) return;
                 if (event.newValue === null) { cache.delete(key); return; }
@@ -616,14 +635,16 @@
                         (err) => { console.info("draft " + key + " not kept", err); return false; });
                 }
                 const storage = moqui.drafts.local();
-                if (!storage || moqui.unsentForgotten) return Promise.resolve(false);
+                if (!storage || !moqui.keepsUnsent()) return Promise.resolve(false);
                 if (!moqui.drafts.cache) moqui.drafts.ready();
                 const draft = { value: text, files: [], updatedMs: Date.now() };
                 const cache = moqui.drafts.cache;
                 cache.set(key, draft);
-                return (moqui.draftSeal.able() ? moqui.draftSeal.seal(text) : Promise.resolve(text)).then((kept) => {
-                    // removed, forgotten or written again while it was sealed: that one stands
-                    if (moqui.unsentForgotten || moqui.drafts.cache !== cache || cache.get(key) !== draft) return true;
+                return (moqui.draftSeal.able() ? moqui.draftSeal.seal(text) : Promise.resolve(moqui.drafts.clearRecord(moqui.unsentOwner, text))).then((kept) => {
+                    // the user signed out, here or in another tab, while it was sealed
+                    if (!moqui.keepsUnsent()) return false;
+                    // removed or written again while it was sealed: that one stands
+                    if (moqui.drafts.cache !== cache || cache.get(key) !== draft) return true;
                     storage.setItem(moqui.scopedKey(key), kept);
                     return true;
                 }).catch((err) => { console.info("draft " + key + " not kept", err); return false; });
@@ -638,6 +659,8 @@
                 if (moqui.drafts.cache) moqui.drafts.cache.delete(key);
                 const storage = moqui.drafts.local();
                 if (!storage) return Promise.resolve(false);
+                // none of this page's user is left; another's is not this page's to remove
+                if (!moqui.keepsUnsent()) return Promise.resolve(true);
                 try { storage.removeItem(moqui.scopedKey(key)); return Promise.resolve(true); }
                 catch (err) { return Promise.resolve(false); }
             },
@@ -648,8 +671,10 @@
             }
         },
         // The key this browser seals its drafts with: AES-GCM, made at the first draft and kept in IndexedDB, where a script can
-        // use it and never read it. forget() deletes it, so a sealed text left anywhere no longer opens, and marks the turn in
-        // localStorage, by which every other tab drops the key it still holds: a draft sealed with it would be lost.
+        // use it and never read it. Every user of the browser has the same key; the user is each seal's associated data, so what
+        // one wrote does not open for the next, whichever page wrote it and when. forget() deletes it, so a sealed text left
+        // anywhere no longer opens, and marks the turn in localStorage, by which every other tab drops the key it still holds: a
+        // draft sealed with it would be lost.
         draftSeal: {
             TURN: "moqui.drafts.turn",
             RETRIES_MS: [250, 1000],
@@ -699,19 +724,21 @@
                     if (turn === moqui.draftSeal.turnNow()) return sealed;
                 }
             },
+            owner() { return new root.TextEncoder().encode(moqui.unsentOwner || ""); },
             async sealWith(key, text) {
                 const iv = root.crypto.getRandomValues(new Uint8Array(12));
-                const data = new Uint8Array(await root.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new root.TextEncoder().encode(text)));
+                const data = new Uint8Array(await root.crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: moqui.draftSeal.owner() }, key, new root.TextEncoder().encode(text)));
                 const text64 = (bytes) => { let out = ""; for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]); return root.btoa(out); };
                 return JSON.stringify({ v: 1, iv: text64(iv), data: text64(data) });
             },
-            // Rejects with notThisKey when the key is at hand and does not open the text, and otherwise for want of the key.
+            // Rejects with notThisKey when the key is at hand and does not open the text (another key's, or another user's), and
+            // otherwise for want of the key.
             async open(text) {
                 const key = await moqui.draftSeal.keyNow();
                 try {
                     const sealed = JSON.parse(text);
                     const bytes = (text64) => Uint8Array.from(root.atob(text64), (ch) => ch.charCodeAt(0));
-                    return new root.TextDecoder().decode(await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(sealed.iv) }, key, bytes(sealed.data)));
+                    return new root.TextDecoder().decode(await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(sealed.iv), additionalData: moqui.draftSeal.owner() }, key, bytes(sealed.data)));
                 } catch (err) { throw Object.assign(new Error("not sealed with this key"), { notThisKey: true, cause: err }); }
             },
             async forget() {
@@ -727,9 +754,17 @@
         // user). In the desktop client the host keeps both with the account, and its own sign-out decides. A sign-out removes
         // them (forgetUnsent; the shell asks first when unsentCount is not 0), and a session that ended another way leaves
         // them for the same user's next sign-in: a sign-in as another user removes them (claimUnsent, as the shell starts).
+        // UNSENT_USER holds the user they are of: empty after a sign-out, absent in a browser that had no such marker yet.
         UNSENT_OUTBOX: "moqui.chat.outbox.",
         UNSENT_USER: "moqui.unsent.user",
-        unsentForgotten: false,
+        // this page's user, whoever signs in elsewhere later
+        unsentOwner: null,
+        // Whether this browser still keeps unsent text of this page's user: not once they signed out or another user signed in,
+        // in any tab. Asked before every write, read and removal: a page left open is not the browser's user any more.
+        keepsUnsent() {
+            try { return !!moqui.unsentOwner && root.localStorage.getItem(moqui.scopedKey(moqui.UNSENT_USER)) === moqui.unsentOwner; }
+            catch (err) { return false; }
+        },
         storageKeys(storage, prefix) {
             const out = [], scoped = moqui.scopedKey(prefix);
             for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key && key.indexOf(scoped) === 0) out.push(key); }
@@ -759,22 +794,32 @@
             moqui.drafts.cache = null;
             moqui.drafts.loading = null;
         },
-        // For a sign-out the server has answered: resolves once all is gone; nothing of this page is kept after it (the page is
-        // about to go).
+        // For a sign-out the server has answered: resolves once all is gone; no page of the user keeps anything after it.
         forgetUnsent() {
             if (moqui.drafts.host() || moqui.hostOutbox()) return Promise.resolve();
-            moqui.unsentForgotten = true;
+            try { root.localStorage.setItem(moqui.scopedKey(moqui.UNSENT_USER), ""); } catch (err) { /* no storage: nothing kept */ }
             moqui.removeUnsent();
             return moqui.draftSeal.forget();
         },
         claimUnsent(userId) {
             if (!userId || moqui.drafts.host() || moqui.hostOutbox()) return;
+            if (moqui.unsentOwner !== userId) { moqui.unsentOwner = userId; moqui.drafts.cache = null; moqui.drafts.loading = null; }
             try {
                 const key = moqui.scopedKey(moqui.UNSENT_USER), before = root.localStorage.getItem(key);
                 if (before === userId) return;
-                if (before) moqui.removeUnsent(userId);
+                // first, so a page of the user before keeps nothing while theirs goes
                 root.localStorage.setItem(key, userId);
+                if (before === null) moqui.adoptUnsent(userId);
+                else moqui.removeUnsent(userId);
             } catch (err) { /* no storage: nothing kept */ }
+        },
+        // The drafts an older version kept, which name no user: of the first to sign in after the upgrade, as before it.
+        adoptUnsent(userId) {
+            const storage = root.localStorage;
+            [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.storageKeys(storage, prefix))).forEach((key) => {
+                const text = storage.getItem(key);
+                if (!moqui.draftSeal.isSealed(text)) storage.setItem(key, moqui.drafts.clearRecord(userId, text));
+            });
         },
 
         // A WebSocket to url, or the host's in its place: a page of the desktop client cannot open one to its server, whose
