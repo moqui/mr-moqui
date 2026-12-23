@@ -1248,6 +1248,55 @@ fn the_drawer_calls_over_http_on_postgres() {
         0
     );
 
+    // hers made private: AgentAudit opens it only for a reason, which the log keeps and she is told
+    let (status, private) = ann.post("private", &json!({"conversationId": ann_conversation, "private": true}));
+    assert_eq!((status, &private["private"]["on"]), (200, &json!(true)), "{private}");
+    let page = screen(&format!(
+        "/System/Llm/Conversations/ConversationDetail?conversationId={ann_conversation}"
+    ));
+    assert!(
+        !page.contains("Two more") && page.contains("This conversation is private"),
+        "{page}"
+    );
+    assert_eq!(audit_rows(), 2, "nothing was read");
+    // the page's form keeps the reason in the session for one view
+    let opened = |method: &str, path: &str, body: &str| {
+        let headers = [
+            ("Cookie", john.cookie.as_str()),
+            ("Accept", "text/html"),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+            ("X-CSRF-Token", john.token.as_str()),
+        ];
+        let base = "/System/Llm/Conversations/ConversationDetail";
+        exchange(address, &http_request(method, &format!("{base}{path}"), &headers, body))
+    };
+    let form = format!("conversationId={ann_conversation}&reason=Ticket+4711");
+    let (status, headers, _) = opened("POST", "/openPrivate", &form);
+    let to = crate::common::header(&headers, "Location").unwrap_or_default();
+    assert!(status == 302 || status == 303, "{status}");
+    assert!(!to.contains("4711"), "not in an address: {to}");
+    let view = format!(".html?conversationId={ann_conversation}");
+    assert!(opened("GET", &view, "").2.contains("Two more"));
+    assert!(!opened("GET", &view, "").2.contains("Two more"), "asked again");
+    let logged = rows(
+        &factory,
+        "moqui.agent.AgentAuditLog",
+        "conversationId",
+        &ann_conversation,
+    );
+    assert!(logged.iter().any(|row| field(row, "reason") == "Ticket 4711"));
+    let told = rows(
+        &factory,
+        "moqui.security.user.NotificationMessage",
+        "topic",
+        "AgentInbox",
+    );
+    assert!(
+        told.iter().any(|row| field(row, "messageJson").contains("Ticket 4711")
+            && field(row, "messageJson").contains("privateRead")),
+        "she is told who read it and why"
+    );
+
     // a turn in an archived conversation brings it back first
     let (status, _) = john.post("archive", &json!({"conversationId": conversation_id}));
     assert_eq!(status, 200);
@@ -2818,6 +2867,41 @@ fn the_drawer_settings_over_http_on_postgres() {
         assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
     }
     assert_eq!(mode_of(&ann), "plan");
+
+    // private (docs/ai/Assist.md "Private conversations"): hers alone to choose, said in the conversation and the history
+    let private_of = |client: &Client| {
+        client.get("conversation", "conversationId=AST_SET_CONV").1["conversation"]["private"].clone()
+    };
+    assert_eq!(private_of(&ann)["on"], false);
+    assert_eq!(
+        find(&boot["agents"], "agentId", "assist")["private"]["days"],
+        7,
+        "{boot}"
+    );
+    let ask = |on: bool| json!({"conversationId": "AST_SET_CONV", "private": on});
+    assert_eq!(john.post("private", &ask(true)).0, 404, "another user's");
+    let (status, refused) = ann.post("private", &json!({"conversationId": "AST_SET_CONV"}));
+    assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
+    let (status, on) = ann.post("private", &ask(true));
+    assert_eq!((status, &on["private"]["on"]), (200, &json!(true)), "{on}");
+    assert_eq!(private_of(&ann), on["private"]);
+    assert!(
+        on["private"]["deleteAfter"].as_i64() > on["private"]["since"].as_i64(),
+        "{on}"
+    );
+    let (_, list) = ann.get("conversations", "");
+    assert_eq!(
+        find(&list["conversations"], "conversationId", "AST_SET_CONV")["private"],
+        true,
+        "{list}"
+    );
+    let (status, off) = ann.post("private", &ask(false));
+    assert_eq!(
+        (status, &off["private"]["on"], &off["private"]["deleteAfter"]),
+        (200, &json!(false), &Json::Null),
+        "{off}"
+    );
+
     // a page that shows another mode sends nothing, and nobody allows a call that was not denied
     let stale = json!({"conversationId": "AST_SET_CONV", "text": "Go on", "clientMessageId": "stale-1", "clientId": "t",
         "shownMode": "manual"});

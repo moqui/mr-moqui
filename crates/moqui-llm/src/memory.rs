@@ -90,7 +90,13 @@ pub fn preference(user_id: &str, default: bool) -> bool {
 ///
 /// Returns an error when the conversation cannot be read.
 pub fn gate(facade: &EntityFacade, user_id: &str, conversation_id: Option<&str>, default: bool) -> Result<Gate, Error> {
+    // a private conversation leaves nothing behind, whatever its own gate says ([`crate::private`])
+    let private = match conversation_id {
+        Some(id) => quietly(|| crate::private::of(facade, id))?.is_some(),
+        None => false,
+    };
     let conversation = match conversation_id {
+        _ if private => Some(false),
         Some(id) => quietly(|| {
             facade
                 .find(CONVERSATION)?

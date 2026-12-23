@@ -138,6 +138,8 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   the confirmation it needs. System Home's Services and ports dialog includes it.
 - **LLM and Agents** (`System/Llm/`): among its screens, Evals (agent evals) and Traces (`Traces.xml`, Monitor › AI
   mounted a second time).
+- **Self Audit** (`System/SelfAudit/`): the system reviewed by a model from what people ask Assist, for holders of `SELF_AUDIT`
+  ([docs/ai/Self-Audit.md](../../../../docs/ai/Self-Audit.md)).
 - **Constitution** (`System/Constitution/`) reads and edits the instance's Constitution, previews its agent prompt
   section and manages the trusted reference origins ([docs/ai/Constitution.md](../../../../docs/ai/Constitution.md)); its
   shared parts are `template/ConstitutionParts.xml`.

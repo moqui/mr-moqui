@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- One self audit: how far it is with Stop and Go on, what it found, and its reports. The reports for the project are edited
+    here, then copied or downloaded and filed by a person: the server sends nothing. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Audit" default-menu-include="false">
+    <parameter name="selfAuditId" required="true"/>
+    <transition name="audits"><default-response url="../Audits"/></transition>
+    <transition name="findingDetail"><default-response url="../FindingDetail"/></transition>
+    <transition name="cancelAudit" method="post"><service-call name="org.moqui.agent.SelfAuditServices.cancel#SelfAudit" in-map="{selfAuditId}"/>
+        <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
+    <transition name="resumeAudit" method="post"><service-call name="org.moqui.agent.SelfAuditServices.resume#SelfAudit" in-map="{selfAuditId, maxCost}"/>
+        <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
+    <transition name="makeUpstream" method="post"><service-call name="org.moqui.agent.SelfAuditServices.make#UpstreamReport" in-map="{selfAuditId}"/>
+        <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
+    <transition name="storeReport" method="post"><service-call name="org.moqui.agent.SelfAuditServices.store#Report" in-map="{selfAuditId, reportName, reportText}"/>
+        <default-response url="."><parameter name="selfAuditId"/></default-response></transition>
+    <transition name="reportFile" read-only="true">
+        <parameter name="reportName"/>
+        <actions><script><![CDATA[
+            const field = {internal: 'internalReport', upstream: 'upstreamReport', security: 'securityReport'}[reportName]
+            const audit = ec.entity.find('moqui.agent.AgentSelfAudit').condition({selfAuditId}).disableAuthz().one()
+            if (!field || !audit?.[field]) { ec.web.sendError(404, ec.l10n.localize('There is no such report'), null); return }
+            ec.web.sendTextResponse(audit[field], 'text/markdown', 'self-audit-' + selfAuditId + '-' + reportName + '.md')
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <actions><script><![CDATA[
+        audit = ec.entity.find('moqui.agent.AgentSelfAudit').condition({selfAuditId}).disableAuthz().one()
+        if (!audit) { ec.message.addError(ec.l10n.localize('There is no such self audit')); return }
+        const say = (text, values) => ec.l10n.localize(text).replace(/\{(\w+)\}/g, (all, key) => String(values[key] ?? ''))
+        const number = value => value == null ? 0 : Number(String(value))
+        const day = value => ec.l10n.format(value, 'yyyy-MM-dd')
+        const people = count => number(count) > 0 && number(count) < 3 ? ec.l10n.localize('a few') : String(number(count))
+        running = audit.statusId === 'SaRunning'
+        canResume = ['SaStopped', 'SaFailed'].includes(audit.statusId)
+        completed = audit.statusId === 'SaCompleted'
+        stepText = running ? say({gather: 'Finding the conversations', facets: 'Reading conversations: {done} of {all}', groups: 'Grouping: {done} of {all}', findings: 'Wording the findings: {done} of {all} groups', report: 'Writing the report'}[audit.stepName] || '', {done: number(audit.doneCount), all: number(audit.itemCount)})
+            + (audit.cancelRequested === 'Y' ? ' · ' + ec.l10n.localize('it stops after the call it is at') : '') : ''
+        const status = ec.entity.find('moqui.basic.StatusItem').condition({statusId: audit.statusId}).useCache(true).disableAuthz().one()
+        factLines = [ec.l10n.localize(status?.description || audit.statusId) + ' · ' + day(audit.fromDate) + ' – ' + day(audit.thruDate) + ' · ' + audit.modelId + (audit.isLocal === 'Y' ? ' (' + ec.l10n.localize('on this server') + ')' : ''),
+            say('{count} conversations of {people} people', {count: number(audit.conversationCount), people: people(audit.userCount)}) + (number(audit.failedCount) ? ' · ' + say('{count} could not be read', {count: number(audit.failedCount)}) : '')
+                + ' · ' + say('{tokens} tokens', {tokens: ec.l10n.format(number(audit.inputTokens) + number(audit.outputTokens), '#,##0')}) + (audit.maxCost == null ? '' : ' · ' + say('cost {cost} of at most {most}', {cost: ec.l10n.format(audit.cost, '#,##0.00##'), most: ec.l10n.format(audit.maxCost, '#,##0.00##')}))]
+        const why = {private: 'private', local: 'kept to local models', encrypted: 'in an encrypted room', harness: 'of an outside agent', changed: 'gone since'}
+        let out = {}; try { out = JSON.parse(audit.leftOutJson || '{}') } catch (error) { out = {} }
+        const left = Object.entries(out).map(([reason, count]) => count + ' ' + ec.l10n.localize(why[reason] || reason)).join(', ')
+        if (left) factLines.push(ec.l10n.localize('Left out') + ': ' + left)
+        if (completed && number(audit.conversationCount) < 30) factLines.push(ec.l10n.localize('These are few conversations: what it finds are hints and not a pattern.'))
+        const order = ['SafwHigh', 'SafwMedium', 'SafwLow']
+        findingList = Array.from(ec.entity.find('moqui.agent.AgentSelfAuditFinding').condition({selfAuditId}).disableAuthz().list())
+            .sort((a, b) => order.indexOf(a.weightEnumId) - order.indexOf(b.weightEnumId) || number(b.conversationCount) - number(a.conversationCount))
+            .map(row => Object.assign(row.getMap(), {countText: (number(row.conversationCount) ? say('{count} of {people} people', {count: number(row.conversationCount), people: people(row.userCount)}) : ec.l10n.localize('No conversation')) + (row.monthEnd === 'Y' ? ' · ' + ec.l10n.localize('month end') : ''),
+                projectText: row.toUpstream === 'N' ? ec.l10n.localize('Kept out') : row.internalReason ? ec.l10n.localize(row.internalReason) : ec.l10n.localize(row.kindEnumId === 'SafkSecurity' ? 'In the security report' : 'May go')}))
+        issueUrl = ec.factory.getConfValue('llm-facade/self-audit@issue-url')
+        securityAddress = ec.factory.getConfValue('llm-facade/self-audit@security-address')
+        reportName = null
+    ]]></script></actions>
+    <widgets>
+        <section name="Audit" condition="audit"><widgets>
+            <section-iterate name="Facts" list="factLines" entry="factLine"><widgets><label text="${factLine}" type="p" style="q-mb-xs"/></widgets></section-iterate>
+            <label condition="audit.errorText" text="${audit.errorText}" type="p" style="text-warning"/>
+            <section name="Running" condition="running"><widgets>
+                <label text="${stepText}" type="p"/>
+                <dynamic-container id="SelfAuditProgress" transition="../Progress"><parameter name="selfAuditId"/></dynamic-container>
+                <container style="q-gutter-sm">
+                    <link url="." text="Refresh" icon="sym_o_refresh"><parameter name="selfAuditId"/></link>
+                    <link condition="audit.cancelRequested !== 'Y'" url="cancelAudit" text="Stop" icon="sym_o_stop" link-type="hidden-form" confirmation="Stop this audit? What it has is kept, and it can go on later."><parameter name="selfAuditId"/></link>
+                </container>
+            </widgets></section>
+            <section name="Resume" condition="canResume"><widgets>
+                <!-- hemp: tools:outline/SelfAudits#ea3fd -->
+                <form-single name="ResumeForm" transition="resumeAudit">
+                    <field name="selfAuditId"><default-field><hidden/></default-field></field>
+                    <field name="maxCost" from="audit.maxCost"><default-field title="Stop at this cost"><text-line size="10"/></default-field></field>
+                    <field name="submitButton"><default-field title="Go on"><submit text="Go on"/></default-field></field>
+                </form-single>
+            </widgets></section>
+            <label condition="audit.summary" text="${audit.summary}" type="p"/>
+            <section name="Findings" condition="findingList.length || completed"><widgets>
+                <container-box><box-header title="Internal report"/><box-toolbar>
+                    <link condition="audit.internalReport" url="reportFile" text="Download" icon="sym_o_download" link-type="anchor-button" target-window="_blank"><parameter name="selfAuditId"/><parameter name="reportName" value="internal"/></link>
+                </box-toolbar><box-body>
+                    <!-- hemp: tools:outline/SelfAudits#ea3fd -->
+                    <form-list name="FindingList" list="findingList" skip-form="true">
+                        <field name="title"><default-field title="Finding"><link url="findingDetail" text="${title}" link-type="anchor"><parameter name="selfAuditId"/><parameter name="findingSeqId"/></link></default-field></field>
+                        <field name="weightEnumId"><default-field title="Weight"><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
+                        <field name="kindEnumId"><default-field title="Kind"><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
+                        <field name="countText"><default-field title="Conversations"><display/></default-field></field>
+                        <field name="screenPath"><default-field title="Screen"><display/></default-field></field>
+                        <field name="statusId"><default-field title="State"><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
+                        <field name="projectText"><default-field title="For the project"><display/></default-field></field>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+            <section name="AskUpstream" condition="completed &amp;&amp; audit.forUpstream !== 'Y'"><widgets>
+                <link url="makeUpstream" text="Make a report for the project" icon="sym_o_ios_share" link-type="hidden-form"><parameter name="selfAuditId"/></link>
+            </widgets></section>
+            <section name="Upstream" condition="completed &amp;&amp; audit.forUpstream === 'Y'"><widgets>
+                <container-box><box-header title="For the project"/><box-toolbar>
+                    <link condition="audit.upstreamReport" url="reportFile" text="Download" icon="sym_o_download" link-type="anchor-button" target-window="_blank"><parameter name="selfAuditId"/><parameter name="reportName" value="upstream"/></link>
+                    <link condition="audit.upstreamReport &amp;&amp; issueUrl" url="${issueUrl}" text="Open the new issue page" icon="sym_o_open_in_new" url-type="plain" link-type="anchor-button" target-window="_blank"/>
+                </box-toolbar><box-body>
+                    <section name="UpstreamText" condition="audit.upstreamReport"><widgets>
+                        <label text="Anyone can read an issue. Read this first, change what you like, save it, then copy it into a new issue yourself: nothing is sent from here. A finding that changes makes this text again." type="p"/>
+                        <dynamic-container id="CopyUpstream" transition="../CopyReport"><parameter name="selfAuditId"/><parameter name="reportName" value="upstream"/></dynamic-container>
+                        <!-- hemp: tools:outline/SelfAudits#ea4rp -->
+                        <form-single name="UpstreamForm" transition="storeReport">
+                            <field name="selfAuditId"><default-field><hidden/></default-field></field>
+                            <field name="reportName" from="'upstream'"><default-field><hidden/></default-field></field>
+                            <field name="reportText" from="audit.upstreamReport"><default-field title="Report"><text-area rows="24" cols="100" editor-type="md"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit text="Save"/></default-field></field>
+                        </form-single>
+                    </widgets><fail-widgets><label text="No finding may go to the project: the list above says why for each." type="p"/></fail-widgets></section>
+                </box-body></container-box>
+            </widgets></section>
+            <section name="Security" condition="completed &amp;&amp; audit.securityReport"><widgets>
+                <container-box><box-header title="Security"/><box-toolbar>
+                    <link url="reportFile" text="Download" icon="sym_o_download" link-type="anchor-button" target-window="_blank"><parameter name="selfAuditId"/><parameter name="reportName" value="security"/></link>
+                </box-toolbar><box-body>
+                    <label text="Send this to ${securityAddress} yourself, and file it nowhere in public." type="p" style="text-warning"/>
+                    <dynamic-container id="CopySecurity" transition="../CopyReport"><parameter name="selfAuditId"/><parameter name="reportName" value="security"/></dynamic-container>
+                    <!-- hemp: tools:outline/SelfAudits#ea4rp -->
+                    <form-single name="SecurityForm" transition="storeReport">
+                        <field name="selfAuditId"><default-field><hidden/></default-field></field>
+                        <field name="reportName" from="'security'"><default-field><hidden/></default-field></field>
+                        <field name="reportText" from="audit.securityReport"><default-field title="Report"><text-area rows="18" cols="100" editor-type="md"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit text="Save"/></default-field></field>
+                    </form-single>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

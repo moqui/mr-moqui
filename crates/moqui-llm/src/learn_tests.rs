@@ -470,6 +470,12 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
     let plain = learn::draft_from_run(&bed.factory, &bed.facade, ANN, &done.run_id).unwrap();
     assert!(!plain.markdown.contains("name: restock-shelf\n"), "{}", plain.markdown);
     assert_eq!(fake::requests(&bed.endpoint).len(), asked);
+    // and none is drafted from a private one, nor are its lessons and memories kept
+    crate::private::make(&bed.facade, &run.conversation_id, None).unwrap();
+    assert!(learn::draft_from_run(&bed.factory, &bed.facade, ANN, &done.run_id).is_err());
+    let gate = crate::memory::gate(&bed.facade, ANN, Some(&run.conversation_id), true).unwrap();
+    assert_eq!(gate.conversation, Some(false));
+    crate::private::take_back(&bed.facade, &run.conversation_id).unwrap();
     let (skill_id, name, _) = learn::save_personal(&bed.facade, ANN, &draft.markdown, None, true).unwrap();
     assert_eq!(name, "restock-shelf");
     // a learned skill does not take a site skill's name

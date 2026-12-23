@@ -535,6 +535,14 @@ impl Registry {
             .map(|model| model.conf.id.as_str())
     }
 
+    /// A usable model on an endpoint marked local, of `tier` first, for calls that prefer one to what they are bound to
+    /// (a private conversation's, [`crate::private`]).
+    pub fn any_local(&self, tier: Tier, reasoning: ReasoningLevel) -> Option<Target> {
+        self.tier_model(tier, true)
+            .or_else(|| Tier::ALL.into_iter().find_map(|tier| self.tier_model(tier, true)))
+            .and_then(|model_id| self.target(model_id, reasoning, true).ok())
+    }
+
     /// Whether a tier or a fallback for an unreachable endpoint may pick `model`: not one on the built-in engine
     /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/archive/Machine-Learning.md
     /// §2.2, M11); such a model is reached by a binding or its id.

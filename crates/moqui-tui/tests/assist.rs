@@ -1615,3 +1615,49 @@ fn typed_source_keys_are_consumed_once_without_pasting_the_command_into_the_turn
     );
     assert!(view.session().assist().documents.is_empty());
 }
+
+/// Private (docs/ai/Assist.md "Private conversations"): chosen before the first message it goes with that, with the model
+/// elsewhere its user was told of; in a conversation the server hears at once.
+#[test]
+fn a_private_conversation_is_chosen_from_the_menu_and_marked() {
+    let mut agent = dev_assist();
+    agent["private"] = json!({"days": 7, "goesTo": {"model": "Big", "endpoint": "far", "told": "far 0"}});
+    let (mut view, link, _) = asked_of(agent, "");
+    let choose = |view: &mut AppView| {
+        press(view, Key::F(10));
+        press(view, Key::Char('p'));
+        let menu = view.screen_text(100, 40);
+        press(view, Key::Enter);
+        menu
+    };
+    let menu = choose(&mut view);
+    assert!(menu.contains("Make private: kept 7 days, not analyzed"), "{menu}");
+    let said = view.session().message().to_string();
+    assert!(said.contains("goes to Big at far, not on this server"), "{said}");
+    assert!(view.screen_text(180, 40).contains("Private · New conversation"));
+    assert!(assist_calls(&link, "private").is_empty(), "no conversation to tell yet");
+    let read = |on: bool| {
+        json!({"conversation": {"conversationId": "c1", "agentId": "dev", "title": "July",
+                   "private": {"on": on, "offered": true, "days": 7, "since": 0, "deleteAfter": 1_790_000_000_000_i64, "goesTo": null}},
+               "items": [], "runs": [], "pending": {}})
+    };
+    link.answer_json("/assist/conversation", BTreeMap::new(), read(true));
+    events(&link, 0, Vec::new(), "TASK_STATE_WORKING");
+    typed(&mut view, "My salary");
+    press(&mut view, Key::Enter);
+    let turn = &assist_calls(&link, "turn")[0];
+    assert_eq!(
+        (turn["private"].as_str(), turn["privateTold"].as_str()),
+        ("true", "far 0")
+    );
+    assert!(view.screen_text(180, 40).contains("Private · July"));
+
+    let mut answer = read(false)["conversation"].clone();
+    answer["conversationId"] = json!("c1");
+    link.answer_json("/assist/private", BTreeMap::new(), answer);
+    let menu = choose(&mut view);
+    assert!(menu.contains("Take private back"), "{menu}");
+    assert_eq!(assist_calls(&link, "private")[0]["private"], "false");
+    assert!(view.session().message().contains("No longer private"));
+    assert!(!view.screen_text(180, 40).contains("Private ·"));
+}
