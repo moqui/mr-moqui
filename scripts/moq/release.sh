@@ -4,7 +4,7 @@
 # release-test runs the suites of scripts/moq/test.sh with their output kept for its report.
 
 # The steps release-test can leave out, by --skip.
-RELEASE_TEST_STEPS='lints regression compatibility old-writers acceptance clients android build source'
+RELEASE_TEST_STEPS='lints regression limits compatibility old-writers acceptance clients android build source'
 
 # The entity model of each release, frozen at its release (plans/archive/Data-Model-Review.md §7 F2; docs/Build-Test.md, Entity
 # compatibility): compatibility/<version>/framework.json (base and dev) and apps.json (with the add-ons addons.xml
@@ -160,6 +160,12 @@ $(ml_helper_glslc_hint)"
     if release_skipped regression; then suite_skip "regression suite" "--skip regression"; else
         framework_suites
         apps_suites
+    fi
+    # the limits on one client, against a server of their own that is not on loopback
+    if release_skipped limits; then suite_skip "moq test-limits" "--skip limits"; else
+        suite_report_args "moq test-limits" client
+        suite "moq test-limits" "$MOQ" test-limits ${package[@]+"${package[@]}"} --nobuild \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     # the model against each frozen release's (F2), and a prior release's binary writing beside this one
     if release_skipped compatibility; then suite_skip "entity compatibility" "--skip compatibility"; else
@@ -467,6 +473,8 @@ step's result, time and counts, each failure with its message and log, the budge
 not run and the archives' SHA-256. The steps, in order; one that fails does not stop the rest:
   lints        cargo lint, cargo lint-min, scripts/check-packages.sh
   regression   the suites of test-all
+  limits       test-limits: the limits on one client. Where it cannot have a network of its own (macOS)
+               its server, with known passwords, is reachable on the local network for the minute it runs
   compatibility  compat-check: the entity model against each frozen release's
   old-writers  old-writers: with --prior-binary FILE (the prior release's moqui; its source is
                --prior-ref, v<its version> by default); without one, not run, or failed once

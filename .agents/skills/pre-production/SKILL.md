@@ -17,7 +17,7 @@ acceptance suite: ask the user before each run. Steps 1, 7 and 10, and the soak 
 1. **The tree.** Clean working trees, every repository at the release's commits: `./moq git-status`, and
    `./moq component-get` for the components `addons.xml` names.
 2. **The lints**: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
-3. **The regression suite**: `./moq test-all`.
+3. **The regression suite**: `./moq test-all`, and `./moq test-limits`.
 4. **Mixed versions** ([Build-Test, Entity compatibility](../../../docs/Build-Test.md#entity-compatibility)):
    `./moq compat-check` (the model against each release frozen in `compatibility/<version>/`; "no snapshot yet" passes
    only until a release is tagged) and `./moq old-writers --prior <the prior release's moqui>` (release-test fails

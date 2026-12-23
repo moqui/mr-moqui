@@ -169,7 +169,7 @@ feature("v5.0.0-6.3.2: no initial administrator can be created over HTTP once ac
 // SEC-WEB-83 leave open.
 feature("v5.0.0-6.3.1: one client's sign-ins are limited after ten tries a minute", {
     given() {
-        if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof")
+        if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof (./moq test-limits)")
         if (params.bruteForce != "yes") skip("opt-in, as it limits this client's sign-ins: --param bruteForce=yes, alone (--spec V6Authentication --feature v5.0.0-6.3.1)")
     },
     when() {

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# moq's ./moq test, test-client, test-load, test-framework, test-apps, test-all, test-clients, accept, accept-all and autodoc. Sourced by moq, which holds the task table; bash 3.2, as moq is.
+# moq's ./moq test, test-client, test-load, test-framework, test-apps, test-all, test-limits, test-clients, accept, accept-all and autodoc. Sourced by moq, which holds the task table; bash 3.2, as moq is.
 
 # ========== test and accept tasks ==========
 
@@ -778,6 +778,74 @@ task_test_all() {
     suite_summary test-all
 }
 
+# This machine's own IPv4 address that is not loopback, for test-limits: the one of the default route's interface, else
+# the first there is. Fails when there is none.
+own_address() {
+    local found=
+    if [ "$(uname -s)" = Darwin ]; then
+        found=$(ipconfig getifaddr "$(route -n get default 2>/dev/null | sed -n 's/^ *interface: //p')" 2>/dev/null)
+        [ -n "$found" ] || found=$(ifconfig 2>/dev/null | awk '$1 == "inet" && $2 !~ /^127\./ { print $2; exit }')
+    else
+        # the source address of a route out, which sends nothing; a container's image may have hostname alone
+        found=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+        [ -n "$found" ] || found=$(hostname -I 2>/dev/null | tr ' ' '\n' | awk '/^[0-9.]+$/ && !/^127\./ { print; exit }')
+    fi
+    [ -n "$found" ] && printf '%s\n' "$found"
+}
+
+# The address test-limits serves on in a network namespace of its own, on that namespace's loopback interface but not a
+# loopback address, so web protection counts its clients and nothing outside the namespace reaches it.
+LIMITS_PRIVATE_ADDRESS=10.99.0.1
+LIMITS_PRIVATE_SETUP="ip link set lo up && ip addr add $LIMITS_PRIVATE_ADDRESS/32 dev lo"
+
+# The unshare command for that namespace into LIMITS_UNSHARE; fails where it is not permitted (or not Linux). The user
+# stays who they are in it, as Postgres refuses to run as root, and keeps the capability to set the address.
+limits_namespace() {
+    [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 || return 1
+    LIMITS_UNSHARE=(unshare --user --map-current-user --keep-caps --net)
+    "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP" >/dev/null 2>&1
+}
+
+# The limits on one client from outside (docs/Build-Test.md, The limits on one client): picks the address, and
+# scripts/test-limits.sh does the rest.
+task_test_limits() {
+    local bin address
+    local -a report opts
+    report=()
+    opts=()
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --lite | --debug | --release | --nobuild) opts+=("$1") ;;
+            --junit | --out)
+                [ $# -ge 2 ] || die "$1 needs a directory"
+                report+=("$1" "$(abs_path "$2")")
+                shift
+                ;;
+            *) die "unknown argument $1 (test-limits takes --junit, --out, --lite, --debug, --release and --nobuild)" ;;
+        esac
+        shift
+    done
+    ! moq_on_windows || die "test-limits runs on Linux and macOS"
+    parse_run_opts test ${opts[@]+"${opts[@]}"}
+    # found before a build, which takes minutes
+    if ! limits_namespace; then
+        LIMITS_UNSHARE=()
+        address=$(own_address) || die "test-limits needs an address of this machine that is not loopback, and there is none: connect it to a network"
+    fi
+    release_stale_shm
+    ensure_js
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    if [ ${#LIMITS_UNSHARE[@]} -gt 0 ]; then
+        info "The test server runs in a network namespace of its own: nothing else reaches it."
+        # shellcheck disable=SC2016 # the inner shell expands "$@"
+        run_cmd "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP && exec \"\$@\"" sh \
+            bash scripts/test-limits.sh "$bin" "$LIMITS_PRIVATE_ADDRESS" ${report[@]+"${report[@]}"}
+        return
+    fi
+    info "A test server with known passwords is reachable on the local network at $address during this run."
+    run_cmd bash scripts/test-limits.sh "$bin" "$address" ${report[@]+"${report[@]}"}
+}
+
 # The client crates test-clients runs, in its order: name|directory. moqui-client is a workspace member; the others are
 # workspaces of their own (Tauri and CEF stay out of the server builds), which cargo test --workspace does not reach.
 CLIENT_CRATES='client|crates/moqui-client
@@ -1156,6 +1224,30 @@ Options:
       --single-build   Require the default shared test build at opt-level 1. Use alone.
                        Extra Rust component crates select the release package by default.
       --nobuild        Skip the build before moqui test and test-client
+EOF
+}
+
+help_test_limits() {
+    cat <<EOF
+Runs the tests of web protection's limits on one client, about a minute: the security proofs of the
+request and sign-in limits, the methods refused, the client's address and the status pages (ASVS
+2.4.1, 6.3.1, 13.4.4, 13.4.5, 15.3.4), and the client specs of the connection, upload and anonymous
+git limits, the ban for failed sign-ins and the tarpits. Not part of test-framework: a client on
+loopback, as the suites' is, is exempt from the limits. The nightly pipeline and release-test run it.
+It starts a scratch server with the test users under conf/MoquiLimitTestConf.xml, at an address that
+is not loopback, and stops it however the run ends:
+  Linux    in a network namespace of its own (unshare), which nothing outside reaches; where that is
+           not permitted, as on macOS
+  macOS    at this machine's own network address, on a free port. The server has users with known
+           passwords and is reachable on the local network until the run ends, which it says
+The output goes to target/test-limits, replaced by each run (docs/Build-Test.md, The limits on one client).
+
+Options:
+      --junit dir      JUnit XML into <dir>/<run>/
+      --out dir        The runs' output and the server's log here instead
+      --lite, --debug, --release
+                       The package to build and run (./moq help build); release by default
+      --nobuild        Skip the build
 EOF
 }
 

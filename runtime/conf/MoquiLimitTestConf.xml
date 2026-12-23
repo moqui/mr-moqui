@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- No copyright or license for configuration file, details here are not considered a creative work. -->
+<!-- For ./moq test-limits only: a test server that limits each client as a deployment behind a proxy does. The limits, the
+    bans and the tarpits are the default conf's (MoquiDefaultConf.xml, web-protection), so the run shows what ships.
+    trusted-proxies names an address no test client has (192.0.2.1, reserved for documentation), so the server knows of
+    a proxy, which turns the per-client parts on, and every client it sees is not that proxy: the address one names for
+    itself in X-Forwarded-For is not believed. -->
+<moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
+    <webapp-list>
+        <webapp name="webroot" client-ip-header="X-Forwarded-For" trusted-proxies="192.0.2.1">
+            <web-protection enabled="true"/>
+        </webapp>
+    </webapp-list>
+
+    <!-- nothing but this server's own HTTP address is to be reached from the network -->
+    <ssh-server enabled="false"/>
+</moqui-conf>

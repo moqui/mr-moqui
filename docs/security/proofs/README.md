@@ -95,6 +95,11 @@ address as `--param httpUrl=http://<host>[:port]` when it is not port 80, and 12
 sign-in limit (6.3.1) is opt-in, since it gets the client's sign-ins limited for a minute: run it alone, once, with
 `--spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes`.
 
+`./moq test-limits` runs the proofs of the limits on one client (2.4.1, 6.3.1, 13.4.4, 15.3.4), and 13.4.5's refusal of
+the status pages, against a test server of its own: web protection on, and a client that is not on loopback. They run
+there as against any deployment, in the deployment profile. It runs nightly and in `./moq release-test`
+([Build-Test](../../Build-Test.md#the-limits-on-one-client)).
+
 PASS, the public application, and BOSS, the business applications, have their own matrices in their repositories:
 [mr-pass ASVS matrix](https://github.com/moqui/mr-pass/blob/master/docs/ASVS-Matrix.md) and
 [mr-boss ASVS matrix](https://github.com/moqui/mr-boss/blob/master/docs/ASVS-Matrix.md). A requirement the framework

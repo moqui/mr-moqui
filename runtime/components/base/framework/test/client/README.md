@@ -34,6 +34,9 @@ that `LoadBasic` is not answered 429. Against another server:
   wrong password, since an account locks on its fourth failed login, and none logs it out over REST, which
   would end its other sessions (`UserAccount.hasLoggedOut`).
 
+- **`ClientLimits`** skips, except in `./moq test-limits`, which runs it against a server of its own that is not on loopback
+  ([Build-Test](../../../../../../docs/Build-Test.md#the-limits-on-one-client)).
+
 Each feature's name starts with its OWASP id, and a comment above it names the Python tests it ports, so
 `grep -n test_<name> *.spec.js` finds the proof.
 
