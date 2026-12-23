@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="pageIndex"/>
     <parameter name="errorsOnly"/>
 
-    <transition name="retry">
+    <transition name="retry" method="post">
         <actions>
             <!-- this screen's own rule, besides the target's and its owner's: a retry here is made with ADMIN_TRANSFER_RUN -->
             <script>if (!ec.user.hasPermission('ADMIN_TRANSFER_RUN')) throw new Error('ADMIN_TRANSFER_RUN is required')</script>

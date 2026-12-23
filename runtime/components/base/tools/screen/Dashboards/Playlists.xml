@@ -20,9 +20,9 @@
         <default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('playlist')}" parameter-map="{definitionId:createdId}"/>
         <error-response url="."/>
     </transition>
-    <transition name="play"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('playlist')}"/></transition>
+    <transition name="play" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('playlist')}"/></transition>
     <!-- the editor the playlist is ordered in; where the mount gives none, this page -->
-    <transition name="edit"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').state().links.definition || '.'}"/></transition>
+    <transition name="edit" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').state().links.definition || '.'}"/></transition>
     <!-- the owner shares a playlist with a group offered here, or makes it private: refused without the mount's share
         feature, and the engine's save checks the owner and the group -->
     <transition name="sharePlaylist" method="post">

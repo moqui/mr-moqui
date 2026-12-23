@@ -22,7 +22,7 @@
     <!-- the other dataset whose fields are shown (not datasetId, which the screens beside this one carry) -->
     <parameter name="otherDatasetId"/>
 
-    <transition name="createDataset">
+    <transition name="createDataset" method="post">
         <actions>
             <set field="request" from="ec.resource.script('component://tools/template/ReportDatasets.js').createRequest(context)"/>
             <service-call name="org.moqui.report.ReportServices.create#BusinessDataset" in-map="request" out-map="created"/>
@@ -31,8 +31,8 @@
         <error-response url="."/>
     </transition>
     <!-- Tools' other datasets (no mount): a dataset in Explore, a saved one in the definition editor -->
-    <transition name="explore"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('explore')}"/></transition>
-    <transition name="definition"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
+    <transition name="explore" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('explore')}"/></transition>
+    <transition name="definition" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
 
     <actions>
         <set field="listed" from="ec.resource.script('component://tools/template/ReportDatasets.js').list({status:status, text:text, otherDatasetId:otherDatasetId})"/>

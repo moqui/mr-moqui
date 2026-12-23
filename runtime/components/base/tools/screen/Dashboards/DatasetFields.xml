@@ -15,7 +15,7 @@
         default-menu-title="Fields" default-menu-include="false">
     <parameter name="datasetId" required="true"/>
 
-    <transition name="storeFields">
+    <transition name="storeFields" method="post">
         <service-call name="org.moqui.report.ReportServices.store#BusinessDatasetFields"
                 in-map="{datasetId:datasetId, expectedVersion:expectedVersion, fields:[{fieldSeqId:(fieldSeqId || null), fieldPath:(fieldPath || null),
                     fieldNameAlias:(fieldNameAlias || ''), functionName:(functionName || ''), sequenceNum:(sequenceNum || null),
@@ -23,7 +23,7 @@
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="storeConditions">
+    <transition name="storeConditions" method="post">
         <service-call name="org.moqui.report.ReportServices.store#BusinessDatasetConditions"
                 in-map="{datasetId:datasetId, expectedVersion:expectedVersion, conditions:[{conditionSeqId:(conditionSeqId || null),
                     fieldNameAlias:(fieldNameAlias || ''), operator:(operator || 'equals'), fieldValue:(fieldValue || ''),
