@@ -134,7 +134,8 @@ does not find such a value on every database.
   `value.update()`, `updateAll`, `store` and `createOrUpdate`, entity-auto services and a data load.
 - There is no way to replace the whole map. The field set to null or to an empty map changes nothing, and the value goes on
   holding what it held.
-- A value whose primary key was changed since it was read writes all the keys it holds to the row it now names.
+- A value whose primary key was changed since it was read writes all the keys it holds to the row it now names. Its own
+  key set again, as the fields of a form or a service's parameters have it, is no change.
 - After `set` and after the update, the value holds the merged map: of a value that was read with the field, the record's.
   One that was made, or read without the field, does not know the record's other keys and holds only those given; a null
   given for a key it does not hold still removes it. Until the write, a removed key is in the map as null; a value in Rust

@@ -1003,6 +1003,8 @@ pub fn check_set_values(facade: &EntityFacade) {
         map(&[("a", text("1")), ("b", text("2"))])
     );
 
+    check_same_key_set(facade);
+
     // a map set after a document's text is merged with it
     let mut made = value_of(facade, CUSTOM, "SV3", None);
     made.set("customFields", text(r#"{"a": "1", "b": "2"}"#));
@@ -1029,6 +1031,56 @@ pub fn check_set_values(facade: &EntityFacade) {
             panic!("no document: {value:?}");
         };
         assert_eq!(held.get("d"), Some(&text("1.5")), "{held:?}");
+    }
+}
+
+/// A value given its own key again, as a map of a form's or a service's fields has it, gives its row only the keys it was
+/// set to: what another update changed or removed since the read stays so.
+fn check_same_key_set(facade: &EntityFacade) {
+    let first = map(&[("a", text("1")), ("b", text("2")), ("gone", text("x"))]);
+    type Set = fn(&mut EntityValue);
+    let forms: [(&str, Set); 4] = [
+        ("the same id", |value| value.set("testId", text("77"))),
+        ("the id as a number", |value| value.set("testId", Value::I64(77))),
+        ("changed and set back", |value| {
+            value.set("testId", text("78"));
+            value.set("testId", Value::I64(77));
+        }),
+        ("the id last", |value| {
+            value.set("customFields", map(&[("b", text("3"))]));
+            value.set("testId", text("77"));
+        }),
+    ];
+    for (form, set) in forms {
+        for create_or_update in [false, true] {
+            value_of(facade, CUSTOM, "77", Some(first.clone()))
+                .create(facade)
+                .unwrap();
+            let mut mine = read(facade, CUSTOM, "77");
+            let mut other = read(facade, CUSTOM, "77");
+            other.set(
+                "customFields",
+                map(&[("a", text("9")), ("gone", Value::Null), ("c", text("new"))]),
+            );
+            other.set("testMedium", text("theirs"));
+            other.update(facade).unwrap();
+            set(&mut mine);
+            mine.set("customFields", map(&[("b", text("3"))]));
+            if create_or_update {
+                mine.create_or_update(facade).unwrap();
+            } else {
+                mine.update(facade).unwrap();
+            }
+            let both = map(&[("a", text("9")), ("b", text("3")), ("c", text("new"))]);
+            assert_eq!(document(facade, CUSTOM, "77"), both, "{form}, {create_or_update}");
+            let stored = read(facade, CUSTOM, "77");
+            assert_eq!(
+                stored.get("testMedium"),
+                Some(&text("theirs")),
+                "{form}, {create_or_update}"
+            );
+            stored.delete(facade).unwrap();
+        }
     }
 }
 

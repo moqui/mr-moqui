@@ -380,6 +380,23 @@ const SCRIPT: &str = r#"(() => {
     });
     equal(feeds.slice(1).join(), "0,1", "fed by a key, not by a field that is not in the document");
 
+    // its own id set again with the fields to change, as a form's or a service's parameters have it, leaves another's
+    // change of the record as it is
+    const one = () => ec.entity.find(ENTITY).condition("testId", "TS3").one();
+    const again = {
+        setAll: (value, fields) => value.setAll(fields).update(),
+        setFields: (value, fields) => value.setFields(fields, true, null, null).update(),
+        createOrUpdate: (value, fields) => value.setAll(fields).createOrUpdate()
+    };
+    for (const [how, write] of Object.entries(again)) {
+        make(ENTITY, {testId: "TS3", customFields: {a: "1", b: "2", gone: "x"}});
+        const ours = one();
+        one().set("customFields", {a: "9", gone: null, c: "new"}).update();
+        write(ours, {testId: "TS3", customFields: {b: "3"}});
+        same(one().customFields, {a: "9", b: "3", c: "new"}, `${how} with its own id`);
+        one().delete();
+    }
+
     // each write merges
     const value = read();
     value.customFields = {severity: null, note: "said"};

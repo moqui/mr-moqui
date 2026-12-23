@@ -41,6 +41,7 @@ mod row_lock;
 use create_values::convert_fields;
 use documents::{
     given_patch, gives_json, gives_keys, has_null_key, json_patches, rule_documents, set_document, written_patches,
+    Before,
 };
 pub(crate) use documents::{json_fields, put_update, JsonFields};
 
@@ -1335,8 +1336,8 @@ impl EntityFacade {
     /// `before` is what each field a value read from the database set since held then
     /// ([`EntityValue::read_before`]). With it the update writes only the fields that changed from that (and those a
     /// field default or a run-before ECA rule fills), so a field another transaction changed since the read is left as
-    /// it wrote it; with no change it writes nothing and reads no row. With none (a value that was not read, or a
-    /// changed primary key) it writes every field `values` holds.
+    /// it wrote it; with no change it writes nothing and reads no row. With none (a value that was not read), and with a
+    /// changed primary key ([`Self::same_row`]), it writes every field `values` holds.
     fn write_update(
         &self,
         entity_name: &str,
@@ -1345,6 +1346,9 @@ impl EntityFacade {
         before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
     ) -> Result<Option<Value>, Error> {
         self.reject_view(entity_name, "update")?;
+        // as the caller set them, for the ECA rules
+        let set = before;
+        let before = self.same_row(entity_name, values, before)?;
         let (has_defaults, json, reads_row, guarded) = self.with_entity(entity_name, |entity, _, _| {
             let json = gives_json(entity, values, before);
             Ok((
@@ -1362,8 +1366,8 @@ impl EntityFacade {
         let reads_row = !untouched && (reads_row || load_feed::feed_wants_old(self, entity_name));
         // The fields the caller set, for the ECA rules ([`EntityValue::is_field_given`]): each one set since a
         // value was read, else each one it holds; not a default, nor a stored field the update fills in below.
-        let given: Option<BTreeSet<Arc<str>>> = (!rules.is_empty()).then(|| match before {
-            Some(before) => before.keys().cloned().collect(),
+        let given: Option<BTreeSet<Arc<str>>> = (!rules.is_empty()).then(|| match set {
+            Some(set) => set.keys().cloned().collect(),
             None => values.keys().cloned().collect(),
         });
         let mut values = if has_defaults {
@@ -1409,7 +1413,7 @@ impl EntityFacade {
             self.normalize_values(entity_name, owned, true)?
         };
         let (mut modified, patches) = self.with_entity(entity_name, |entity, _, _| {
-            let modified = before.and_then(|before| modified_fields(entity, before, &plain));
+            let modified = before.map(|before| modified_fields(entity, before, &plain));
             Ok((modified, json_patches(entity, before, &mut plain)))
         })?;
         // A field a default filled changed too, as Java's `checkSetFieldDefaults` puts it on the value.
@@ -1454,6 +1458,43 @@ impl EntityFacade {
             given.as_ref(),
         )
         .map(|written| written.stamp)
+    }
+
+    /// `before` of an update with these `values`, when they still name the row that was read. `None` when a primary key
+    /// field is another value now, or was not read: the values are for another row, which gets each field they hold. One
+    /// set to what it was, in whatever type, or changed and set back, is no change.
+    fn same_row<'b>(
+        &self,
+        entity_name: &str,
+        values: &FieldMap,
+        before: Option<&'b Before>,
+    ) -> Result<Option<&'b Before>, Error> {
+        let Some(before) = before.filter(|before| !before.is_empty()) else {
+            return Ok(before);
+        };
+        self.with_entity(entity_name, |entity, _, _| {
+            // both in the field's type, as a value may hold one as it was given
+            let typed = |name: &Arc<str>, value: &Value| {
+                let fields = FieldMap::from([(Arc::clone(name), value.clone())]);
+                Ok::<_, Error>(convert_fields(entity, fields, None::<fn() -> Value>)?.remove(name))
+            };
+            for name in entity.pk_field_names() {
+                let (Some((name, old)), Some(value)) = (before.get_key_value(name), values.get(name)) else {
+                    continue;
+                };
+                let same = match old {
+                    Some(old) => match (typed(name, old)?, typed(name, value)?) {
+                        (Some(old), Some(value)) => !is_changed(&old, &value),
+                        _ => false,
+                    },
+                    None => false,
+                };
+                if !same {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(before))
+        })
     }
 
     /// The columns an update writes, after its run-before ECA rules, as Java's `update`; `None` when it writes nothing.
@@ -1590,6 +1631,7 @@ impl EntityFacade {
         values: &FieldMap,
         before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
     ) -> Result<Probe, Error> {
+        let before = self.same_row(entity_name, values, before)?;
         let json = self.with_entity(entity_name, |entity, _, _| Ok(gives_json(entity, values, before)))?;
         if !self.writes_unread(
             entity_name,
@@ -1603,7 +1645,7 @@ impl EntityFacade {
         // The columns as `update_columns` finds them with no stored row: every non-PK field (of those that changed, for
         // a value read from the database) but the stamp it sets.
         let (has_columns, modified) = self.with_entity(entity_name, |entity, _, _| {
-            let modified = before.and_then(|before| modified_fields(entity, before, &plain));
+            let modified = before.map(|before| modified_fields(entity, before, &plain));
             let has_columns = present_columns(entity, &plain, true, true)
                 .into_iter()
                 .any(|column| column != STAMP && modified.as_ref().is_none_or(|modified| modified.contains(column)));
@@ -2775,30 +2817,23 @@ fn update_reads_row(entity: &EntityDefinition, json: bool) -> bool {
 
 /// The fields of `plain`, an update's values converted to their types, that changed from what a value read from the
 /// database held (`before`, see [`EntityValue::read_before`]): each one set to something else, or set when it held
-/// nothing. The stamp only when it read a non-null one, as Java counts `lastUpdatedStamp` against `dbValueMap`. `None`
-/// when a primary key field changed: the value names another row, so each field it holds is written.
-fn modified_fields(
-    entity: &EntityDefinition,
-    before: &BTreeMap<Arc<str>, Option<Value>>,
-    plain: &FieldMap,
-) -> Option<BTreeSet<Arc<str>>> {
+/// nothing. The stamp only when it read a non-null one, as Java counts `lastUpdatedStamp` against `dbValueMap`. The
+/// primary key is the one read ([`EntityFacade::same_row`]).
+fn modified_fields(entity: &EntityDefinition, before: &Before, plain: &FieldMap) -> BTreeSet<Arc<str>> {
     let mut names = BTreeSet::new();
     for (name, old) in before {
         let (Some(field), Some(value)) = (entity.field(name), plain.get(name)) else {
             continue;
         };
-        if old.as_ref().is_some_and(|old| !is_changed(old, value)) {
+        if field.is_pk || old.as_ref().is_some_and(|old| !is_changed(old, value)) {
             continue;
-        }
-        if field.is_pk {
-            return None;
         }
         if &**name == STAMP && old.as_ref().is_none_or(Value::is_null) {
             continue;
         }
         names.insert(name.clone());
     }
-    Some(names)
+    names
 }
 
 /// Each field of `row`, a stored row just read, that `modified` does not name into `values`, the fields of an update of a

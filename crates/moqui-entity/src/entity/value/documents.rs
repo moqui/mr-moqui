@@ -39,7 +39,7 @@ pub(crate) fn json_fields(entity: &EntityDefinition) -> JsonFields {
 }
 
 /// What each field set since a value was read held then ([`super::EntityValue::read_before`]).
-type Before = BTreeMap<Arc<str>, Option<Value>>;
+pub(super) type Before = BTreeMap<Arc<str>, Option<Value>>;
 
 /// An update's written values on `row`, the row it changes: each field replaced, a json field's keys merged into its
 /// document.
@@ -54,22 +54,18 @@ pub(crate) fn put_update(row: &mut FieldMap, written: &FieldMap) {
     }
 }
 
-/// Whether an update with these `values` gives a json field some keys: one set since the value was read, or on a value
-/// that was not read (or names another row since) one it holds.
+/// Whether an update with these `values` gives a json field some keys: one set since the value was read, or with no
+/// `before` one it holds.
 pub(super) fn gives_json(entity: &EntityDefinition, values: &FieldMap, before: Option<&Before>) -> bool {
     entity.fields.iter().filter(|field| field.is_json()).any(|field| {
         values.get(field.name.as_str()).is_some_and(gives_keys)
-            && before.is_none_or(|before| before.contains_key(field.name.as_str()) || key_was_set(entity, before))
+            && before.is_none_or(|before| before.contains_key(field.name.as_str()))
     })
 }
 
 /// Whether a value given for a json field may have a key.
 pub(super) fn gives_keys(value: &Value) -> bool {
     !moqui_lib::object::is_empty(value)
-}
-
-fn key_was_set(entity: &EntityDefinition, before: &Before) -> bool {
-    entity.pk_field_names().iter().any(|name| before.contains_key(*name))
 }
 
 pub(super) fn has_null_key(value: &Value) -> bool {
@@ -125,9 +121,9 @@ pub(super) fn set_document(name: &str, held: Option<&Value>, value: Value) -> Va
     }
 }
 
-/// The merge patch of each json field an update gives (see `write_update`): of one set since the value
-/// was read, what [`given_patch`] says; else, and when the value names another row since, every key given. A field with
-/// no key to change goes from `plain`, so the update leaves it as the row has it.
+/// The merge patch of each json field an update gives (see `write_update`): of one set since the value was read, what
+/// [`given_patch`] says; with no `before`, every key given. A field with no key to change goes from `plain`, so the
+/// update leaves it as the row has it.
 pub(super) fn json_patches(entity: &EntityDefinition, before: Option<&Before>, plain: &mut FieldMap) -> FieldMap {
     let mut patches = FieldMap::new();
     for field in entity.fields.iter().filter(|field| field.is_json()) {
@@ -135,7 +131,7 @@ pub(super) fn json_patches(entity: &EntityDefinition, before: Option<&Before>, p
         let Some(document) = plain.get(name) else {
             continue;
         };
-        let patch = match before.filter(|before| !key_was_set(entity, before)) {
+        let patch = match before {
             Some(before) => match before.get(name) {
                 Some(held) => given_patch(held.as_ref(), document),
                 // held as it was read
