@@ -1065,6 +1065,7 @@ help and their helpers, and `scripts/moq-test.sh` tests them all.
 ./moq test-apps                # the application specs under runtime/components/addon, no Rust tests
 ./moq test-framework           # the framework tests: cargo, moq, the specs of components/base and components/dev
 ./moq test-all                 # the whole regression suite: test-framework, then test-apps
+./moq test-limits              # the limits on one client, against a server that is not on loopback (a minute)
 ./moq accept mr-boss           # a component's acceptance suite (test/acceptance/), only with the user's permission
 ./moq accept-all               # every acceptance test, with the Rust opt-in and ignored tests
 sudo scripts/call-network.sh   # calls on shaped networks (tc netem in namespaces; root): docs/interfaces/WebRTC.md
@@ -1161,12 +1162,15 @@ its own version:
   `--prior-binary <file>` (the prior release's `moqui`, with `--prior-ref` for its source when it is not `v<its
   version>`) adds the old writers of step 3.
 
+  Its `limits` step is `./moq test-limits` ([The limits on one client](#the-limits-on-one-client)).
+
 Each fails (exit 1) on a failed check and writes its report either way. The steps, on a clean tree, every repository
 at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
 order:
 
 1. The lints of the whole tree: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
-2. The whole regression suite: `./moq test-all` (`./moq test-framework`, then `./moq test-apps`).
+2. The whole regression suite: `./moq test-all` (`./moq test-framework`, then `./moq test-apps`), and `./moq
+   test-limits`.
 3. Mixed versions ([Entity compatibility](#entity-compatibility)): `./moq compat-check`, the model against each frozen
    release's, and `./moq old-writers --prior <file>`, the prior release's binary writing beside this one.
 4. Every acceptance test: `./moq accept-all --junit <dir>`, the component suites and the Rust ignored and opt-in tests
@@ -1462,7 +1466,7 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `./moq accept-all`, only with the user's permission (AGENTS.md).
 - **In CI.** A server that hosts the repository runs the suites as pipelines ([Pipelines](interfaces/Pipelines.md)):
   the `ci.xml` at this repository's root runs the lints and `./moq test-framework` on every push and merge request,
-  `./moq test-all` on main, and `./moq accept-all --junit` nightly, in the `moqui-build` image. `#[cfg(windows)]` is
+  `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, each a job of its own, in the `moqui-build` image. `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
   push to master and on a pull request. A component's own
@@ -1480,6 +1484,43 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   ([Testing-Needed](../plans/Testing-Needed.md#vaults-and-managed-instances)).
   `InstanceDeploy`, the managed instances' acceptance walk, runs against a manager on this machine: its spec's header
   has the steps.
+
+### The limits on one client
+
+Web protection counts each client's requests, sign-ins, uploads and connections, and exempts loopback, which is where the
+test servers see their clients. So the tests of those limits have a command of their own, which starts a server that is
+not on loopback, with web protection on (`runtime/conf/MoquiLimitTestConf.xml`; every limit is the default conf's):
+
+```sh
+./moq test-limits                        # builds the release package first
+./moq test-limits --nobuild --junit build/limits
+```
+
+It runs, in this order, each a `moqui test-client` run against the one server:
+
+| Run | What it shows |
+|---|---|
+| `status` | the proof 13.4.5: `/status`, `/health` and `/metrics` tell this client nothing |
+| `tarpits` | `SecurityTarpit`, an acceptance spec that skips on the suites' own server, whose tarpits are off |
+| `requests`, `forwarded` | the proofs 2.4.1 and 15.3.4: a burst is answered 429, also when each request names another address. Ten seconds are left after each for the limit to recover |
+| `sign-ins` | the proof 6.3.1: ten sign-ins a minute |
+| `client` | `ClientLimits` of `test/client/`, which skips anywhere else: connections, the methods list, uploads and anonymous git, and last the ban for failed sign-ins, as the client stays banned |
+
+A skipped feature fails the run. The results and the server's log are in `target/test-limits/`, and the server is
+stopped however the run ends. A test of a new limit goes in `ClientLimits`, or in `test/proofs/` when an ASVS requirement
+names it, with its run in `scripts/test-limits.sh`.
+
+**Who can reach the server.** Its users have known passwords and one is an administrator, so it answers this machine
+alone. On Linux it runs in a network namespace of its own (`unshare`, with `ip` from iproute2). Where the kernel or a
+container does not permit that, and on macOS, it listens on this machine's own IPv4 address, on a free port, and a
+`client-rule` closes every connection that comes from another address before anything of it is read; the server's own
+address is let in, not exempt, so the limits count it. `MoquiLimitTestConf.xml` denies every address, and
+`scripts/test-limits.sh` narrows that to every address but the server's. Before it runs a test, the script connects from
+this machine's other addresses (loopback, another interface) and stops with an error unless each connection is closed
+and the server answers its own address. No UDP port, SSH or HTTPS listens.
+
+It is a step of the nightly pipeline and of `./moq release-test` (`--skip limits` leaves it out), not of `./moq
+test-framework`: the limits need about a minute.
 
 ### The regression budget
 

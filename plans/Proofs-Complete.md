@@ -100,9 +100,9 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
 
 - **C1, the items planned elsewhere.**
   - `./moq test-limits`: serves the fixtures under a conf with web protection on, on an address that is not loopback, and
-    runs the proofs that skip today: 2.4.1, 6.3.1, 13.4.4 and 15.3.4, plus tests of the other limits (uploads, bans, anonymous
-    git, tarpits). Linux uses a private network namespace. macOS uses this machine's own network address, so the test
-    server, with its known test passwords, is reachable on the local network for the run. It is a CI nightly and
+    runs the proofs that skip today: 2.4.1, 6.3.1 and 15.3.4, plus tests of the other limits (uploads, bans, anonymous
+    git, tarpits). Linux uses a private network namespace. macOS uses this machine's own network address, where the
+    test server, with its known test passwords, closes every connection from another address. It is a CI nightly and
     `release-test` step, not part of `test-framework`, since the limits need a minute to pass.
   - Agent Code: only phase P0 is built, so only its gates get tests now: scope, permission, the access ceiling, approval by
     someone other than the owner, the outside agent's environment, and the sandbox frame. Existing tests are cited, not

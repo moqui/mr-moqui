@@ -756,7 +756,9 @@ that a builder or a certifier runs against their own deployment. What a proof is
 - **Configuration rows.** A requirement the deployment meets by a setting is proved against the deployment: such a
   proof skips when the run cannot show it (`server.secure` false for a TLS proof, `server.insecure` for a certificate
   proof, the fixtures profile for a limit loopback is exempt from), and one that changes the client's standing (a rate
-  limit, a ban) is opt-in by a param (`--param bruteForce=yes`). Each says in its comment what it needs.
+  limit, a ban) is opt-in by a param (`--param bruteForce=yes`). Each says in its comment what it needs. The proofs of
+  the per-client limits run in the project too, by `./moq test-limits`, in the deployment profile against a server that
+  is not on loopback ([Build-Test](../Build-Test.md#the-limits-on-one-client)); a new one is added to its list.
 - **The summary.** After the run, `proofs.json` and `proofs.md` in the output directory list, for each component, the
   rows of its matrix (the requirement, its level, topic and status) with the run's proofs of each requirement and a
   result: `passed`, `partial` (some passed, the rest skipped), `failed`, `skipped` or `none`. A row marked `Inherited`
