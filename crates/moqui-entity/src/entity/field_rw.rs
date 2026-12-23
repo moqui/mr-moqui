@@ -19,7 +19,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use moqui_db::model::{blind_index_name, is_blind_index_of, EntityDefinition, EntityModel, PqAlias};
+use moqui_db::json_field::key_name;
+use moqui_db::model::{blind_index_name, is_blind_index_of, EntityDefinition, EntityModel, FieldDefinition, PqAlias};
 use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::{decimal_compare, to_plain_string, Value};
@@ -28,7 +29,9 @@ use super::crypto::{blind_index, blind_indexes, decrypt_with_alts, is_v2, open_v
 use super::facade::EntityFacade;
 use super::value::FieldMap;
 
-const AUDIT_ENTITY: &str = "moqui.entity.EntityAuditLog";
+pub(super) const AUDIT_ENTITY: &str = "moqui.entity.EntityAuditLog";
+/// The field of it that says which rows one transaction wrote ([`crate::transaction::TransactionManager::transaction_id`]).
+pub(super) const AUDIT_TRANSACTION: &str = "changedInTransactionId";
 const LOCALIZED_ENTITY: &str = "moqui.basic.LocalizedEntityField";
 const LOCALIZED_MESSAGE: &str = "moqui.basic.LocalizedMessage";
 const TEXT_LIMIT: usize = 4000;
@@ -893,7 +896,9 @@ fn is_hex_ciphertext(value: &str) -> bool {
 
 /// The audit log of a write (plans/archive/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
 /// writes them, and also for a delete (a row a field with a stored value, its value as the old one), which Java does
-/// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`.
+/// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`, and
+/// the rows of one transaction a `changedInTransactionId`. A json field has a row a key: `values` of an update has the
+/// keys it changes, a removed one with null.
 fn audit_log(
     facade: &EntityFacade,
     entity: &EntityDefinition,
@@ -907,11 +912,14 @@ fn audit_log(
     if entity.full_name == AUDIT_ENTITY {
         return Ok(());
     }
+    // only a field the write has is logged, but for a delete, which logs what it removes
+    let delete = operation == "delete";
     if !entity.fields.iter().any(|field| {
-        field
-            .enable_audit_log
-            .as_deref()
-            .is_some_and(|flag| field_selected(operation, flag))
+        (delete || values.contains_key(field.name.as_str()))
+            && field
+                .enable_audit_log
+                .as_deref()
+                .is_some_and(|flag| field_selected(operation, flag))
     }) {
         return Ok(());
     }
@@ -919,7 +927,6 @@ fn audit_log(
     if pk_names.is_empty() || pk_names.iter().any(|name| values.get(*name).is_none_or(Value::is_null)) {
         return Ok(());
     }
-    let delete = operation == "delete";
     let old = match stored {
         Some(row) if operation == "update" => row.clone(),
         _ if operation == "update" || delete => stored_row(facade, entity, values)?,
@@ -931,6 +938,7 @@ fn audit_log(
     }
     let mut change = AuditChange {
         id: None,
+        transaction_id: String::new(),
         operation,
         date: changed_now(),
         identity: super::audit_identity::capture(entity, values, &old, delete)?,
@@ -950,50 +958,111 @@ fn audit_log(
             }
             (values.get(field.name.as_str()), old.get(field.name.as_str()))
         };
-        if delete && old_value.is_none_or(Value::is_null) {
+        if !field.is_json() {
+            audit_change(
+                facade,
+                entity,
+                field,
+                None,
+                values,
+                &mut change,
+                flag,
+                new_value,
+                old_value,
+            )?;
             continue;
         }
-        if operation == "create" && new_value.is_none_or(Value::is_null) {
-            continue;
-        }
-        // "update" does not log the first non-null value. That is the initial set.
-        if operation == "update" && flag == "update" && old_value.is_none_or(Value::is_null) {
-            continue;
-        }
-        if operation == "update" && same_stored(old_value, new_value) {
-            continue;
-        }
-        // An encrypted field's copy is bound to the audit row it is written in, whose key is taken first
-        // (plans/archive/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
-        // The first row's key is taken first too: it is the change's id.
-        let audit_id = if field.encrypt || change.id.is_none() {
-            Some(super::sequence::assign_primary(facade, AUDIT_ENTITY, &FieldMap::new())?.1)
-        } else {
-            None
+        // one row a key: an update has the keys it changes, a delete removes each one there is
+        let keys = match if delete { old_value } else { new_value } {
+            Some(Value::Map(entries)) => entries.keys().cloned().collect::<Vec<_>>(),
+            _ => continue,
         };
-        if change.id.is_none() {
-            change.id.clone_from(&audit_id);
+        for key in &keys {
+            let of = |document: Option<&Value>| match document {
+                Some(Value::Map(entries)) => entries.get(key).cloned(),
+                _ => None,
+            };
+            let (new_value, old_value) = (of(new_value), of(old_value));
+            audit_change(
+                facade,
+                entity,
+                field,
+                Some(key),
+                values,
+                &mut change,
+                flag,
+                new_value.as_ref(),
+                old_value.as_ref(),
+            )?;
         }
-        let bound = audit_id
-            .as_deref()
-            .filter(|_| field.encrypt)
-            .map(|audit_id| AuditBound {
-                entity: &entity.full_name,
-                field: &field.name,
-                audit_id,
-            });
-        let new_text = audit_text(facade, bound.as_ref(), AuditSide::New, new_value)?;
-        let old_text = audit_text(facade, bound.as_ref(), AuditSide::Old, old_value)?;
-        insert_audit(
-            facade,
-            entity,
-            &field.name,
-            values,
-            &change,
+    }
+    Ok(())
+}
+
+/// The row of [`audit_log`] for one field, or for the key `key` of a json field, named `field.key`, when it is a change
+/// to log.
+#[allow(clippy::too_many_arguments)]
+fn audit_change(
+    facade: &EntityFacade,
+    entity: &EntityDefinition,
+    field: &FieldDefinition,
+    key: Option<&str>,
+    values: &FieldMap,
+    change: &mut AuditChange<'_>,
+    flag: &str,
+    new_value: Option<&Value>,
+    old_value: Option<&Value>,
+) -> Result<(), Error> {
+    let operation = change.operation;
+    if operation == "delete" && old_value.is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    if operation == "create" && new_value.is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    // "update" does not log the first non-null value. That is the initial set.
+    if operation == "update" && flag == "update" && old_value.is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    if operation == "update" && same_stored(old_value, new_value) {
+        return Ok(());
+    }
+    // An encrypted field's copy is bound to the audit row it is written in, whose key is taken first
+    // (plans/archive/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
+    // The first row's key is taken first too: it is the change's id.
+    let audit_id = if field.encrypt || change.id.is_none() {
+        Some(super::sequence::assign_primary(facade, AUDIT_ENTITY, &FieldMap::new())?.1)
+    } else {
+        None
+    };
+    if change.id.is_none() {
+        change.id.clone_from(&audit_id);
+        // the transaction the rows are written in, which is their own entity's: with none, one for this write
+        change.transaction_id = facade.transactions_for(AUDIT_ENTITY)?.transaction_id()?;
+    }
+    let bound = audit_id
+        .as_deref()
+        .filter(|_| field.encrypt)
+        .map(|audit_id| AuditBound {
+            entity: &entity.full_name,
+            field: &field.name,
             audit_id,
-            new_text,
-            old_text,
-        )?;
+        });
+    let new_text = audit_text(facade, bound.as_ref(), AuditSide::New, new_value)?;
+    let old_text = audit_text(facade, bound.as_ref(), AuditSide::Old, old_value)?;
+    let name = key.map_or_else(|| field.name.clone(), |key| key_name(&field.name, key));
+    insert_audit(facade, entity, &name, values, change, audit_id, new_text, old_text)
+}
+
+/// Give an audit row code writes itself, a change the entities' own log does not have, the id of the transaction it is
+/// written in when it names none. A null is one its source does not know, as a data load's, and stays.
+pub(super) fn name_transaction(facade: &EntityFacade, entity_name: &str, values: &mut FieldMap) -> Result<(), Error> {
+    if entity_name == AUDIT_ENTITY
+        && !values.contains_key(AUDIT_TRANSACTION)
+        && !crate::entity::WriteSwitches::current().preserve_source_stamps
+    {
+        let id = facade.transactions_for(AUDIT_ENTITY)?.transaction_id()?;
+        values.insert(AUDIT_TRANSACTION.into(), Value::string(id));
     }
     Ok(())
 }
@@ -1002,6 +1071,8 @@ fn audit_log(
 struct AuditChange<'a> {
     /// The first row's `auditHistorySeqId`, once it is taken.
     id: Option<String>,
+    /// The transaction's id, taken with the first row.
+    transaction_id: String,
     operation: &'a str,
     date: Value,
     identity: super::audit_identity::Identity,
@@ -1168,12 +1239,14 @@ pub fn seal_audit_copy(
 
 /// A value as the audit log keeps it. Java writes `toString()`, so a date is text, not a number: a timestamp is ISO 8601
 /// in UTC with milliseconds (`2026-01-02T15:04:05.000Z`, which names its zone where Java's does not), a date
-/// `2026-01-02` and a time `15:04:05`. Anything else is its plain text.
+/// `2026-01-02` and a time `15:04:05`. A list, which only a key of a json field has, is its JSON text. Anything else is
+/// its plain text.
 pub(crate) fn audit_value_text(value: &Value) -> String {
     match value {
         Value::Timestamp(timestamp) => timestamp.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
         Value::Date(date) => date.strftime("%Y-%m-%d").to_string(),
         Value::Time(time) => time.strftime("%H:%M:%S").to_string(),
+        Value::List(_) => moqui_lib::json::to_json(value).to_string(),
         other => to_plain_string(other),
     }
 }
@@ -1216,6 +1289,7 @@ fn insert_audit(
     if let Some(change_id) = &change.id {
         row.insert("changeId".to_string(), Value::string(change_id));
     }
+    row.insert(AUDIT_TRANSACTION.to_string(), Value::string(&change.transaction_id));
     row.insert("artifactStack".to_string(), Value::string(audit_stack()));
     // Java stamps the acting user and visit on each audit row.
     if let Some(user_id) = (crate::hooks::get().user_id)().filter(|id| !id.is_empty()) {

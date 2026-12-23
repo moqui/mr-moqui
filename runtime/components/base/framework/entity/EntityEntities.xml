@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="EntityAuditLog" package="moqui.entity" use="logging" cache="never" create-only="true">
         <field name="auditHistorySeqId" type="id" is-pk="true"/>
         <field name="changedEntityName" type="text-medium"/>
-        <field name="changedFieldName" type="text-short"/>
+        <!-- of a json field, one of its keys: customFields.severity -->
+        <field name="changedFieldName" type="text-medium"/>
         <field name="pkPrimaryValue" type="text-medium"/>
         <field name="pkSecondaryValue" type="text-medium"/>
         <field name="pkRestCombinedValue" type="text-medium"/>
@@ -42,6 +43,12 @@ along with this software (see the LICENSE.md file). If not, see
             each audited field's value as oldValueText). Both are empty on rows from before them. -->
         <field name="changeId" type="id"/>
         <field name="changeOperation" type="text-short"/>
+        <!-- not in Java: the rows written in one database transaction share it, whatever records they are of, and no other
+            transaction's rows on any server have it: one save of several records. A write outside a transaction has one of
+            its own. It is empty when the source of a data load has none. Not a key of anything, and not in time order. It
+            counts the server's transactions: a service that shows history to a user gives a number for each group, not
+            the id. -->
+        <field name="changedInTransactionId" type="id"/>
         <!-- index for common query looking for changes to a certain field on a certain entity -->
         <index name="ENTAUDLOG_FLD1PK"><index-field name="changedEntityName"/><index-field name="changedFieldName"/>
             <index-field name="pkPrimaryValue"/></index>
@@ -150,7 +157,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fieldPath" type="text-intermediate"><description>
             String formatted like "RelationshipName:RelationshipName:fieldName" with zero or more relationship names.
             If there is no relationship name the field is on the primary entity. More than one relationship names means
-            follow that path of relationships to get to the field.
+            follow that path of relationships to get to the field. The field may be a key of a json field, with its type
+            or without: "customFields.weight:number-decimal".
 
             This may also contain a Groovy expression using other fields in the current Map/Object in the document by
             the path or any parent Map/Object above it in the document. When an expression is used a fieldNameAlias is required.

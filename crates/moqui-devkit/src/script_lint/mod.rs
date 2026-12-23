@@ -16,9 +16,10 @@
 //! attribute expressions of XML files), which `moqui lint --screens` does not read (docs/dev/JS-Types-Tooling.md):
 //!
 //! - `unmarked-refusal` ([`refusals`], Big-Reviews1 2.5): an error in every component; none are left.
-//! - `find-map-unknown-field` and `find-map-pk-drops` ([`find_maps`], Big-Reviews1 2.8): errors everywhere. A baseline
-//!   (`--baseline FILE`) holds the ones there are, by rule, file, entity and keys (no line, so an edit above one does not
-//!   make it new); a new one fails, and one fixed is counted as retired, for its entry to be removed.
+//! - `find-map-unknown-field`, `bulk-map-unknown-field` and `find-map-pk-drops` ([`find_maps`], Big-Reviews1 2.8):
+//!   errors everywhere. A baseline (`--baseline FILE`) holds the ones there are, by rule, file, entity and keys (no line,
+//!   so an edit above one does not make it new); a new one fails, and one fixed is counted as retired, for its entry to be
+//!   removed.
 //! - `script-lib-copy` ([`library_copies`], Big-Reviews1 5.2): a local copy of a function of the framework's script
 //!   library (`ScriptLib.js`) in a server script, an error everywhere; the copies there were are a baseline built in
 //!   (`crates/moqui-devkit/script-lint-baseline/library-copies.txt`) that only shrinks, and an entry whose copy is gone
@@ -265,7 +266,16 @@ fn lint_with<'e>(
         for site in sites {
             let keys = site.keys.join(",");
             let detail = if site.rule == find_maps::UNKNOWN_FIELD {
-                format!("{} has no field {keys}: condition(map) leaves the key out", site.entity)
+                format!(
+                    "{} has no field {keys} a condition compares: condition(map) leaves the key out, or refuses a json \
+                     field given whole",
+                    site.entity
+                )
+            } else if site.rule == find_maps::BULK_UNKNOWN_FIELD {
+                format!(
+                    "{} has no field {keys}: the bulk delete or update by this map is refused",
+                    site.entity
+                )
             } else {
                 format!(
                     "{}: one() with the whole primary key leaves out {keys} of the map; use condition(field, value)",
