@@ -744,3 +744,31 @@ feature("incident display dates preserve raw values and missing records retain t
         assert.ok(actualFailure.includes("fixture service unavailable"),"real service failures remain errors, not missing records")
     }
 })
+
+feature("the user account screen lists the open public file links of the account, each with End", {
+    when() {
+        const userId = "UI_FILE_LINKS"
+        sys(() => {
+            const make = (entity, fields) => {
+                const row = ec.entity.makeValue(entity).setFields(fields, true, null, null)
+                // setFields leaves who made it to the create
+                if (fields.createdByUserId) row.set("createdByUserId", fields.createdByUserId)
+                row.createOrUpdate()
+            }
+            make("moqui.security.UserAccount", {userId, username: "ui.file.links", userFullName: "File links", disabled: "Y"})
+            make("moqui.resource.ResourceDrive", {driveId: "UI_FILE_LINKS", driveName: "Shared papers", ownerUserId: userId})
+            make("moqui.resource.ResourceShare", {resourceShareId: "UI_FILE_LINKS", driveId: "UI_FILE_LINKS", path: "price-list.pdf", isDirectory: "N",
+                isLink: "Y", linkTokenHash: "ui-links-hash", linkLabel: "For customers", permissionEnumId: "RspView", createdByUserId: userId, createdDate: new Date(),
+                revokedDate: null})
+        })
+        const page = render("Security/UserAccount/UserAccountDetail", "System", {userId})
+        return {page}
+    },
+    then({page}) {
+        page.errors == ""
+        page.output.includes("Open Public File Links")
+        page.output.includes("Shared papers: price-list.pdf") && page.output.includes("For customers")
+        page.output.includes("UserAccountDetail/endFileLinks")
+        !page.output.includes("ui-links-hash")
+    }
+})

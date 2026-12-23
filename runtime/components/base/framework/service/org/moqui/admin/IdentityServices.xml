@@ -203,6 +203,39 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeOwnAccess', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
+    <service verb="find" noun="AccountFileLinks" allow-remote="false">
+        <description>The public file links an account made that are open (not revoked or past their end), newest first, at most
+            200, with fileLinkCount of them all: each shareId, driveId, driveName, path (empty for the whole drive),
+            isDirectory, linkLabel, permissionEnumId, hasPassword, createdDate, expireDate, openedCount and lastOpenedDate; never
+            the link's token. The caller's own (userId empty), or another account's with ADMIN_IDENTITY_VIEW. A disabled
+            account's file links go on working until ended here or by whoever manages the drive.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <out-parameters>
+            <parameter name="fileLinkList" type="List"/>
+            <parameter name="fileLinkCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccountFileLinks.js').execute('findLinks', context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/RevokeAccess -->
+    <service verb="end" noun="AccountFileLinks" allow-remote="false">
+        <description>End open public file links an account made: those of shareIdList, or every one with allLinks. The caller's own,
+            or another account's with ADMIN_IDENTITY_MANAGE and the caller's sign-in in the last five minutes
+            (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode reauthRequired and the X-Moqui-Reauth
+            header), refused for an account that holds access the caller lacks, as revoke#AccountAccess. A share of another
+            account, or one ended already, is not counted. Another account's is recorded in the audit log with the reason.</description>
+        <in-parameters>
+            <parameter name="userId"/>
+            <parameter name="shareIdList" type="List"/>
+            <parameter name="allLinks" type="Boolean" default="false"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="endedCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccountFileLinks.js').execute('endLinks', context))</script></actions>
+    </service>
     <!-- The owned-resource contract of an account's lifecycle (mr-boss plan/impl-admin.md P6, design-admin §14 Lifecycle participant):
         an owner of a kind of resource a user can own (a shared drive, a shared mail account, a calendar, a contact book, the
         assignments of a work app, a report schedule) answers what a user owns and moves one to a new owner through its own
