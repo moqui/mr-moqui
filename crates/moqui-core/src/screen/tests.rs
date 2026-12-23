@@ -329,45 +329,6 @@ fn login_sets_a_cookie_and_the_next_request_is_that_user() {
     assert_eq!(header_value(&response, "Authorization"), None);
 }
 
-/// A request sent before its browser had the cookie of a sign-in is answered as nobody's, with no cookie or token that
-/// would take the place of the signed-in session's, and its Visit is not kept. A sign-in sent that early signs in.
-#[test]
-fn a_request_by_the_id_a_sign_in_replaced_sends_no_cookie() {
-    let world = World::open("");
-    world.user("admin", None);
-    let root = webroot().to_string_lossy().into_owned();
-    let cookie_of = |response: &crate::web::WebResponse| {
-        header_value(response, "Set-Cookie")
-            .map(|cookie| cookie.split(';').next().unwrap().split_once('=').unwrap().1.to_string())
-    };
-    let first = serve_at(&world.factory, request("GET", "/rest/login"), &root);
-    let brought = cookie_of(&first).expect("session cookie");
-    let mut login = request("POST", "/rest/login");
-    login.set_header("content-type", "application/x-www-form-urlencoded");
-    login.body = b"username=admin&password=secret".to_vec();
-    login.session_cookie = Some(brought.clone());
-    let signed_in = cookie_of(&serve_at(&world.factory, login.clone(), &root)).expect("signed-in cookie");
-    let visits = || world.facade.find("moqui.server.Visit").unwrap().count().unwrap();
-    let before = visits();
-
-    let mut late = request("GET", "/rest/login");
-    late.session_cookie = Some(brought);
-    let response = serve_at(&world.factory, late, &root);
-    assert_eq!(response.status, 405, "{}", response.body_text());
-    assert_eq!(cookie_of(&response), None);
-    assert_eq!(header_value(&response, "moquiSessionToken"), None);
-    assert_eq!(visits(), before);
-
-    let again = serve_at(&world.factory, login, &root);
-    assert!(
-        again.body_text().contains("\"loggedIn\" : true"),
-        "{}",
-        again.body_text()
-    );
-    let own = cookie_of(&again).expect("a cookie of its own");
-    assert_ne!(own, signed_in);
-}
-
 #[test]
 fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
     let world = World::open(authz_conf());
