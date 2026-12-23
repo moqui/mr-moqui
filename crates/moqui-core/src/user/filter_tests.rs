@@ -684,6 +684,142 @@ fn a_withheld_filtered_grant_keeps_its_filters() {
     session::reset_session();
 }
 
+/// A write is held to the filters of the grant that authorizes it as a find is, as `write-filters` says: a user of two
+/// organizations writes the rows of either, and with `refuse` a row of another is refused as one the user is not
+/// authorized for. With `log` the write goes on, with `off` no filter is read, and with authorization off, as in a
+/// system job, no write is held.
+#[test]
+fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
+    session::reset_session();
+    clear_context_stack();
+    let runtime = temp_dir("filter-write-runtime");
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let factory = {
+        let _lock = crate::user::session::cookie_property_lock();
+        ExecutionContextFactory::boot_with_framework(runtime.path(), &framework).expect("boot")
+    };
+    let mode = |mode: &str| {
+        factory
+            .set_conf_value(super::WRITE_FILTERS, Some(mode), false)
+            .expect("write-filters");
+    };
+    let (facade, _model_dir) = product_facade();
+    factory.set_entity(facade.clone());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    session::set_user("write-user", "write-user");
+    let product = |id: &str, owner: &str| {
+        let mut value = facade.make_value("test.product.Product").unwrap();
+        value.set("productId", Value::string(id));
+        value.set("ownerPartyId", Value::string(owner));
+        value
+    };
+    {
+        let _guard = context.disable_authz();
+        for name in ["test.product.Product", "test.product.ProductBook"] {
+            create(
+                &facade,
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", "TEST_WRITE"),
+                    ("artifactName", name),
+                    ("artifactTypeEnumId", "AT_ENTITY"),
+                ],
+            );
+        }
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "TEST_WRITE_AUTHZ"),
+                ("userGroupId", "ALL_USERS"),
+                ("artifactGroupId", "TEST_WRITE"),
+                ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                ("authzActionEnumId", "AUTHZA_ALL"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilterSet",
+            &[("entityFilterSetId", "TEST_WRITE_ORG")],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_WRITE_ORG_A"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+                ("entityName", "test.product.Product"),
+                ("filterMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthzFilter",
+            &[
+                ("artifactAuthzId", "TEST_WRITE_AUTHZ"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+            ],
+        );
+        product("P9", "ORG9").create(&facade).unwrap();
+    }
+    context.user_context().insert(
+        "filterOrgIds".to_string(),
+        Value::List(vec![Value::string("ORG1"), Value::string("ORG2")]),
+    );
+    let refused = |result: Result<(), moqui_lib::error::Error>| {
+        let err = crate::context::Error::from(result.expect_err("outside the filters"));
+        assert_eq!(err.kind(), crate::context::ErrorKind::Unauthorized, "{err}");
+        let text = err.to_string();
+        assert!(
+            text.contains("write-user") && text.contains("test.product.Product"),
+            "{text}"
+        );
+        assert!(!text.contains("ORG9"), "nothing of the row: {text}");
+    };
+
+    // the user's own rows, created, changed and moved between their organizations, stored and deleted
+    mode("refuse");
+    let mut own = product("P1", "ORG1");
+    own.create(&facade).unwrap();
+    own.set("ownerPartyId", Value::string("ORG2"));
+    own.update(&facade).unwrap();
+    product("P1", "ORG1").create_or_update(&facade).unwrap();
+    product("P2", "ORG2").create_or_update(&facade).unwrap();
+    own.delete(&facade).unwrap();
+    assert_eq!(facade.find("test.product.Product").unwrap().delete_all().unwrap(), 1);
+    // an entity no filter names
+    create(
+        &facade,
+        "test.product.ProductBook",
+        &[("productId", "P1"), ("organizationPartyId", "ORG9")],
+    );
+
+    // a row of another organization, before or after the write
+    refused(product("P3", "ORG9").create(&facade));
+    refused(product("P9", "ORG9").update(&facade));
+    refused(product("P9", "ORG9").delete(&facade));
+    product("P4", "ORG1").create(&facade).unwrap();
+    refused(product("P4", "ORG9").update(&facade));
+
+    // authorization off, as in a system job
+    {
+        let _guard = context.disable_authz();
+        product("P3", "ORG9").create(&facade).unwrap();
+        product("P3", "ORG9").delete(&facade).unwrap();
+    }
+
+    mode("log");
+    product("P3", "ORG9").create(&facade).unwrap();
+    product("P3", "ORG9").delete(&facade).unwrap();
+    mode("off");
+    product("P3", "ORG9").create(&facade).unwrap();
+    product("P3", "ORG9").delete(&facade).unwrap();
+
+    clear_context_stack();
+    session::reset_session();
+}
+
 /// HL-024: a cluster peer's change to the filter tables reaches this process only as a remote invalidation, or as the
 /// whole-cache clear after a LISTEN reconnect. Each moves the authorization generation, so the filter sets are read
 /// again. The generation is a process static other tests move too, so what this thread moved is counted apart.

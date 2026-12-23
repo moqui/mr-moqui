@@ -36,6 +36,7 @@ use super::{cache, fk, load_feed, sequence};
 mod create_values;
 mod grant_period;
 mod row_lock;
+mod write_filter;
 use create_values::convert_fields;
 
 /// The fields of a record by name. A name is shared, not copied: the rows of one read share each column's name, and a
@@ -1327,7 +1328,11 @@ impl EntityFacade {
                     // milliseconds (`fromDate: 0`) is a timestamp to the database, not a number.
                     let keys = self.normalize_values(entity_name, self.pk_map(entity_name, &values)?, true)?;
                     let _raw = super::field_rw::RawReadGuard::enter();
-                    self.refresh_by_pk(entity_name, &keys)?.map(|row| row.into_fields())
+                    let found = self.refresh_by_pk(entity_name, &keys)?;
+                    if found.is_none() {
+                        self.check_unread_row(entity_name, &keys)?;
+                    }
+                    found.map(|row| row.into_fields())
                 }
             }
         } else {
@@ -1651,6 +1656,7 @@ impl EntityFacade {
                 tx.note_entity_lock(entity_name, &pk);
             }
         }
+        self.check_delete_filter(entity_name, &keys)?;
         self.check_table_runtime(entity_name);
         let mut sealed: Vec<FieldMap> = Vec::with_capacity(keys.len());
         for key in &keys {
@@ -1660,26 +1666,9 @@ impl EntityFacade {
             );
         }
         let statements = self.with_group(entity_name, |entity, dialect, _, _| {
-            let pk = entity.pk_field_names();
-            let per_statement = delete_rows_per_statement(pk.len());
-            sealed
-                .chunks(per_statement)
-                .map(|part| {
-                    let condition = if let [name] = pk.as_slice() {
-                        let values = part
-                            .iter()
-                            .map(|key| key.get(*name).cloned().unwrap_or(Value::Null))
-                            .collect();
-                        Condition::is_in(*name, values)
-                    } else {
-                        let each = part
-                            .iter()
-                            .map(|key| pk_condition(entity, key))
-                            .collect::<Result<_, _>>()?;
-                        Condition::or(each)
-                    };
-                    delete(entity, dialect, Some(&condition))
-                })
+            keys_conditions(entity, &sealed)?
+                .iter()
+                .map(|condition| delete(entity, dialect, Some(condition)))
                 .collect::<Result<Vec<_>, Error>>()
         })?;
         let mut affected = 0_u64;
@@ -1720,16 +1709,17 @@ impl EntityFacade {
             && !load_feed::feed_wants_old(self, entity_name))
     }
 
-    /// The authorization part of [`Self::writes_unread`]: no context is entered, authorization is disabled, or the
-    /// entity's `authorize-skip` is `true`; and for an [`UnreadWrite::Upsert`] also when the user may both create and
-    /// update the entity, so whichever the statement does was allowed (Parity-Diffs, atomic create-or-update). A check
-    /// that refuses or fails leaves the write to the find-then-write path, whose own check reports it.
+    /// The authorization part of [`Self::writes_unread`]: no context is entered or authorization is disabled; or the user
+    /// may both create and update the entity, so whichever the statement does was allowed (Parity-Diffs, atomic
+    /// create-or-update), with no entity filter that a write of it is held to, which needs the stored row. An
+    /// [`UnreadWrite::Update`] goes unread by that only where the entity's `authorize-skip` is `true`. A check that
+    /// refuses or fails leaves the write to the find-then-write path, whose own check reports it.
     fn authorized_unread(&self, entity_name: &str, skip: &str, write: UnreadWrite) -> bool {
         let hooks = crate::hooks::get();
-        if !crate::hooks::entered() || skip == "true" || (hooks.authz_disabled)() {
+        if !crate::hooks::entered() || (hooks.authz_disabled)() {
             return true;
         }
-        if matches!(write, UnreadWrite::Update) {
+        if skip != "true" && matches!(write, UnreadWrite::Update) {
             return false;
         }
         ["create", "update"].into_iter().all(|action| {
@@ -1917,6 +1907,13 @@ impl EntityFacade {
         if let Some(grant) = grant {
             grant.check(self, entity_name, &plain, stored.as_ref())?;
         }
+        self.check_write_filter(
+            entity_name,
+            operation,
+            &plain,
+            stored.as_ref(),
+            write_columns.as_deref(),
+        )?;
         // The cache, the transaction frame and the data feed share these, and a write with no column filter or
         // encrypted field binds from them too.
         let cache_values = Arc::new(plain);
@@ -2399,6 +2396,30 @@ fn pk_condition(entity: &EntityDefinition, values: &FieldMap) -> Result<Conditio
     Ok(Condition::and(parts))
 }
 
+/// A condition for each statement of [`EntityFacade::delete_keys`] that names the rows of `keys`.
+fn keys_conditions<K: std::borrow::Borrow<FieldMap>>(
+    entity: &EntityDefinition,
+    keys: &[K],
+) -> Result<Vec<Condition>, Error> {
+    let pk = entity.pk_field_names();
+    keys.chunks(delete_rows_per_statement(pk.len()))
+        .map(|part| {
+            if let [name] = pk.as_slice() {
+                let values = part
+                    .iter()
+                    .map(|key| key.borrow().get(*name).cloned().unwrap_or(Value::Null))
+                    .collect();
+                return Ok(Condition::is_in(*name, values));
+            }
+            let each = part
+                .iter()
+                .map(|key| pk_condition(entity, key.borrow()))
+                .collect::<Result<_, _>>()?;
+            Ok(Condition::or(each))
+        })
+        .collect()
+}
+
 fn present_columns<'a>(
     entity: &'a EntityDefinition,
     values: &FieldMap,
@@ -2460,6 +2481,8 @@ impl RustOnlyEntityHits {
     /// The read by key after a MySQL update counted no row, which finds the row there when the update left it as it
     /// was (Java's driver counts the rows matched).
     pub const UPDATE_UNCHANGED: &'static str = "update-unchanged";
+    /// The read by key of the row a write is held to the user's entity filters with, when the write read none.
+    pub const WRITE_FILTER: &'static str = "write-filter";
 
     pub fn enter(sub_type: &'static str) -> Self {
         Self(RUST_ONLY_SUB_TYPE.with(|current| current.replace(Some(sub_type))))

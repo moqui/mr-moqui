@@ -380,24 +380,24 @@ fn authorize_as(artifact_type: &str, name: &str, action: &str, is_access: bool) 
     }
 }
 
-/// Whether an `AT_ENTITY` frame for `action` on `name` would be allowed against the top of the stack, as a push
-/// decides it (`requires_authz` from the entity's `authorize-skip`), without pushing it, counting a hit or recording a
-/// failure: a check of whether the user may, not a use. For a write that needs two actions allowed before it runs,
-/// such as an upsert that creates or updates (Parity-Diffs, atomic create-or-update).
+/// Whether an `AT_ENTITY` frame for `action` on `name` would be allowed against the top of the stack, and the frame's
+/// auth info, as a push decides it (`requires_authz` from the entity's `authorize-skip`), without pushing it, counting a
+/// hit or recording a failure: a check of whether the user may, not a use. For a write that needs two actions allowed
+/// before it runs, such as an upsert that creates or updates (Parity-Diffs, atomic create-or-update).
 ///
 /// # Errors
 ///
 /// Returns an error when the user's authorization records cannot be read.
-pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -> Result<bool, Error> {
+pub(super) fn entity_decision(name: &str, action: &str, requires_authz: bool) -> Result<(bool, AuthInfo), Error> {
     if !context_entered() {
-        return Ok(true);
+        return Ok((true, AuthInfo::default()));
     }
     let StackAuthz {
         last,
         ancestor_deny,
         authz_disabled: disabled,
     } = ExecutionContext::with_current(|ec| ec.stack_authz_state()).unwrap_or(StackAuthz::NO_CONTEXT);
-    let (permitted, _) = is_permitted(
+    is_permitted(
         AT_ENTITY,
         name,
         action,
@@ -410,8 +410,7 @@ pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -
         },
         last.as_ref(),
         ancestor_deny,
-    )?;
-    Ok(permitted)
+    )
 }
 
 /// Authorize `action` on an artifact by its own authorization records only: an inheritable authorization of the frames
@@ -876,6 +875,14 @@ fn authz_service_type(
         .get("authzTypeEnumId")
         .map(moqui_lib::object::to_plain_string)
         .filter(|text| !text.is_empty()))
+}
+
+/// The failure row of a write the user's entity filters refuse ([`super::filter::outside_write`]).
+pub(super) fn record_entity_failure(name: &str, action: &str, user_id: &str) {
+    let guard = disable_authz_guard();
+    if let (Ok(_guard), Ok(facade)) = (guard, entity_facade()) {
+        record_failure(&facade, AT_ENTITY, name, action_enum(action), user_id, false);
+    }
 }
 
 /// Write the failure row. It is advisory, so a failure here is logged and the decision stands.
