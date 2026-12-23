@@ -60,7 +60,7 @@ A client changes state only through a command: `org.moqui.code.CommandServices.d
 The thread commands of P0: `thread.create`, `archive`, `unarchive`, `delete`, `settle`, `unsettle`, `snooze`,
 `unsnooze`, `auto-settle.set`, `pin`, `unpin`, `pin.reorder`, `active.reorder`, `tag.set`, `visit`, `mark-unread`,
 `notify.set`, `metadata.update`, `runtime-mode.set`, `interaction-mode.set` and `model-selection.set` (each is
-`thread.<name>`).
+`thread.<name>`). They act on Agent Code threads only: a conversation of Assist or of a room is `not_found`.
 
 Work that must not run in the transaction (a title from a model, later a git push) is an effect: a row the effect worker
 runs after the commit. The worker runs each minute (`run_AgentCodeEffects_frequent`) and when a command commits. A
