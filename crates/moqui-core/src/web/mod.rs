@@ -2611,17 +2611,7 @@ pub(crate) fn visitor_cookie_of(request: &WebRequest) -> Option<String> {
         return Some(value.clone());
     }
     let header = request.header("cookie")?;
-    cookie_value(header, crate::user::visitor_cookie_name(request.https))
-        .filter(|value| !value.is_empty())
-        .or_else(|| cookie_value(header, crate::user::VISITOR_COOKIE_NAME))
-}
-
-/// Whether [`visitor_cookie_of`] read the visitor under the name this request's scheme has.
-pub(crate) fn visitor_cookie_is_current(request: &WebRequest) -> bool {
-    request.visitor_cookie.as_ref().is_some_and(|text| !text.is_empty())
-        || request.header("cookie").is_some_and(|header| {
-            cookie_value(header, crate::user::visitor_cookie_name(request.https)).is_some_and(|value| !value.is_empty())
-        })
+    cookie_value(header, crate::user::visitor_cookie_name(request.https)).filter(|value| !value.is_empty())
 }
 
 /// The client's address: what the proxy in front names in `client-ip-header`, when that proxy is believed

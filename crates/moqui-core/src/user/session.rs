@@ -164,8 +164,7 @@ fn dev_cookie_port(https: bool) -> Option<u16> {
         .filter(|port| *port != 0)
 }
 pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
-/// The visitor cookie's name over https, as [`SECURE_SESSION_COOKIE_NAME`]. The plain name is still read there and set
-/// again under this one, since it names a visitor and signs nobody in.
+/// The visitor cookie's name over https, the only one read there, as [`SECURE_SESSION_COOKIE_NAME`].
 pub const SECURE_VISITOR_COOKIE_NAME: &str = "__Host-moqui.visitor";
 
 /// The visitor cookie's name for a request over https or plain http.
