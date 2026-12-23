@@ -50,6 +50,7 @@ use moqui_lib::sync::lock;
 use moqui_xmpp::backend::{services, Backend, Caller};
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::s2s::cert::Tls;
+use moqui_xmpp::s2s::limits::Blocks;
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connecting, Connector, S2s, S2sConfig};
 use moqui_xmpp::session::xml::{attr, stanza_error, E};
@@ -307,15 +308,7 @@ impl Federation {
         bind: &S2sBind,
         edge: Option<&Arc<moqui_core::context::ExecutionContextFactory>>,
     ) -> Result<Federation, String> {
-        let router = Arc::new(HostRouter::new(
-            primary_domain(&domains),
-            domains
-                .get(1)
-                .map(|rooms| rooms.trim().to_lowercase())
-                .unwrap_or_default(),
-            runtime.clone(),
-            work_at_once(),
-        ));
+        let router = Arc::new(HostRouter::new(&domains, runtime.clone(), work_at_once()));
         let s2s = streams(
             runtime,
             runtime_dir,
@@ -345,15 +338,7 @@ impl Federation {
         factory: &Arc<moqui_core::context::ExecutionContextFactory>,
         allow_internal: bool,
     ) -> Federation {
-        let router = Arc::new(HostRouter::new(
-            primary_domain(domains),
-            domains
-                .get(1)
-                .map(|rooms| rooms.trim().to_lowercase())
-                .unwrap_or_default(),
-            runtime.clone(),
-            1,
-        ));
+        let router = Arc::new(HostRouter::new(domains, runtime.clone(), 1));
         super::wire::set_local_router(&router);
         let wire = Wire::Edge(super::wire::EdgeOut::start(factory));
         Federation::with_wire(None, router, wire, allow_internal)
@@ -396,6 +381,15 @@ impl Federation {
                 tracing::warn!("XMPP s2s: the federation bridge was not made: {err}");
             }
         });
+    }
+
+    /// The blocked domains its wire keeps to.
+    pub(crate) fn blocks(&self) -> Arc<Blocks> {
+        match (&self.s2s, &self.wire) {
+            (Some(s2s), _) => Arc::clone(&s2s.limits.blocks),
+            (None, Wire::Edge(out)) => Arc::clone(&out.blocks),
+            (None, Wire::Streams(_)) => Arc::default(),
+        }
     }
 
     /// The adapter of the federation bridge, sending through its wire.
@@ -577,19 +571,14 @@ impl Resolver for HostResolver {
 /// An iq this node asked another server, by whom it was sent to and its id: where its answer goes.
 type Pending = HashMap<(String, String), mpsc::Sender<String>>;
 
-fn primary_domain(domains: &[String]) -> String {
-    domains
-        .first()
-        .map(|domain| domain.trim().to_lowercase())
-        .unwrap_or_default()
-}
-
 /// Where stanzas from other servers go (in the client namespace, from an authenticated domain to one of ours).
 pub(crate) struct HostRouter {
     /// The users' domain.
     domain: String,
     /// The rooms' domain.
     rooms_domain: String,
+    /// The node's own domains: the users', the rooms' and the uploads'.
+    own: Vec<String>,
     runtime: tokio::runtime::Handle,
     wire: OnceLock<Wire>,
     server: OnceLock<Weak<Server>>,
@@ -603,12 +592,14 @@ pub(crate) struct HostRouter {
 }
 
 impl HostRouter {
-    /// A router for the users of `domain`, its service calls spawned on `runtime`, those of other servers' stanzas at
-    /// most `at_once` at a time.
-    fn new(domain: String, rooms_domain: String, runtime: tokio::runtime::Handle, at_once: usize) -> HostRouter {
+    /// A router for the node's own `domains` (the users', the rooms' and the uploads', in that order), its service calls
+    /// spawned on `runtime`, those of other servers' stanzas at most `at_once` at a time.
+    fn new(domains: &[String], runtime: tokio::runtime::Handle, at_once: usize) -> HostRouter {
+        let own: Vec<String> = domains.iter().map(|domain| domain.trim().to_lowercase()).collect();
         HostRouter {
-            domain,
-            rooms_domain,
+            domain: own.first().cloned().unwrap_or_default(),
+            rooms_domain: own.get(1).cloned().unwrap_or_default(),
+            own,
             runtime,
             wire: OnceLock::new(),
             server: OnceLock::new(),
@@ -631,6 +622,25 @@ impl HostRouter {
         if let Err(err) = wire.send(stanza) {
             tracing::debug!("XMPP s2s: a reply did not go: {err}");
         }
+    }
+
+    /// Whether a stanza the edge node queued from `domain`'s stream may be routed here: one from that domain, which is
+    /// another server's and not blocked. The node's own domains never send to it through the edge node, whatever the
+    /// edge node's streams authenticated.
+    pub(super) fn takes_from(&self, domain: &str, stanza: &Element) -> Result<(), String> {
+        let from = jids::parse(&attr(stanza, "from"))
+            .map(|from| from.domain.to_lowercase())
+            .ok_or_else(|| "it names no sender".to_string())?;
+        if from != domain {
+            return Err(format!("it is from {from}, on {domain}'s stream"));
+        }
+        if self.own.iter().any(|own| own == domain) {
+            return Err(format!("{domain} is a domain of this server"));
+        }
+        if self.wire.get().is_some_and(|wire| wire.is_blocked(domain)) {
+            return Err(format!("{domain} is blocked"));
+        }
+        Ok(())
     }
 
     /// Run `task` on the router's runtime, `place` kept until it ends: spawned, or, inside [`HostRouter::route_now`],
@@ -1069,6 +1079,8 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json) -> Vec<Element> 
                 "badNick" => ("modify", "jid-malformed"),
                 // taken out by a moderator (XEP-0045 §7.2.7)
                 "removed" => ("auth", "forbidden"),
+                // as a room at its most occupants (XEP-0045 §7.2.9)
+                "roomFull" => ("wait", "service-unavailable"),
                 _ => ("auth", "registration-required"),
             };
             vec![stanza_error(stanza, kind, condition, None)]
@@ -1341,6 +1353,12 @@ impl ChatBridgeAdapter for XmppAdapter {
                 error: format!("{} is not local/remote", request.external_room_id),
             };
         };
+        if jids::parse(remote).is_some_and(|remote| self.wire.is_blocked(&remote.domain)) {
+            return DeliveryOutcome::Failed {
+                reason_code: "domainBlocked".to_string(),
+                error: "that server is blocked here".to_string(),
+            };
+        }
         let text = request.text.as_deref().unwrap_or("").trim();
         let links = match Self::file_links(request) {
             Ok(links) => links,

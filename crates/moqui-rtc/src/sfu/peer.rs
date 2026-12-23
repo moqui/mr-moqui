@@ -48,6 +48,12 @@ const ESTIMATE_REPORT_SHARE: f64 = 0.1;
 const LOUDNESS_WEIGHT: f32 = 0.3;
 /// A leg not heard for this long is silent.
 const LOUDNESS_STALE: Duration = Duration::from_secs(1);
+/// The publishers a leg's layer choices are kept for, and the mids its declared sources are: past it those of no track
+/// it has go. A call has far fewer.
+const MAX_CHOICES: usize = 512;
+/// The remote candidates taken of a leg, in its SDP and trickled: a browser names a few dozen, more as its network
+/// changes. Past it one is left out, which costs nothing: the SFU answers a browser's checks from any address.
+const MAX_REMOTE_CANDIDATES: usize = 256;
 
 /// A track a leg publishes. The publishing peer owns it; subscribers hold a [`Weak`], so it ends with its peer.
 #[derive(Debug)]
@@ -238,6 +244,8 @@ pub(super) struct Peer {
     pub(super) screen_of: Option<Arc<str>>,
     sources: HashMap<Mid, Source>,
     wanted: HashMap<Arc<str>, Option<Layer>>,
+    /// The remote candidates it was given ([`MAX_REMOTE_CANDIDATES`]).
+    remote_candidates: usize,
     estimate_kbps: Option<u64>,
     reported_kbps: Option<u64>,
     last_layers: Instant,
@@ -267,6 +275,7 @@ impl Peer {
             screen_of: None,
             sources: HashMap::new(),
             wanted: HashMap::new(),
+            remote_candidates: 0,
             estimate_kbps: None,
             reported_kbps: None,
             last_layers: now,
@@ -581,7 +590,23 @@ impl Peer {
     }
 
     pub fn set_wanted(&mut self, publisher: &str, layer: Option<Layer>) {
+        if self.wanted.len() >= MAX_CHOICES && !self.wanted.contains_key(publisher) {
+            let publishers: std::collections::HashSet<Arc<str>> = self
+                .tracks_out
+                .iter()
+                .filter_map(|o| o.track_in.upgrade())
+                .map(|track| Arc::clone(&track.leg))
+                .collect();
+            self.wanted.retain(|leg, _| publishers.contains(leg));
+        }
         self.wanted.insert(publisher.into(), layer);
+    }
+
+    /// Counts `count` more remote candidates of the leg: how many of them it may add.
+    pub fn take_candidates(&mut self, count: usize) -> usize {
+        let room = MAX_REMOTE_CANDIDATES.saturating_sub(self.remote_candidates).min(count);
+        self.remote_candidates += room;
+        room
     }
 
     pub fn wanted_layer(&self, publisher: &str) -> Option<Layer> {
@@ -601,6 +626,11 @@ impl Peer {
 
     pub fn set_source(&mut self, mid: &str, source: Source) {
         let mid = Mid::from(mid);
+        if self.sources.len() >= MAX_CHOICES && !self.sources.contains_key(&mid) {
+            let tracks_in = &self.tracks_in;
+            self.sources
+                .retain(|mid, _| tracks_in.iter().any(|t| t.track.mid == *mid));
+        }
         self.sources.insert(mid, source);
         if let Some(t) = self.tracks_in.iter().find(|t| t.track.mid == mid) {
             if t.track.source() != source {

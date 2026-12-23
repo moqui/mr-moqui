@@ -1741,15 +1741,13 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
     leg.update()
   }
   const now = ec.user.nowTimestamp
-  let generation = 0
+  const latest = find(CONNECTION).condition('callLegId', leg.callLegId).orderBy('-generation').limit(1).list()
+  let generation = Number(latest.length ? latest[0].generation || 0 : 0)
   let replaced = false
-  for (const conn of rows(CONNECTION, { callLegId: leg.callLegId })) {
-    generation = Math.max(generation, Number(conn.generation || 0))
-    if (conn.statusId === 'CcsActive') {
-      conn.setFields({ statusId: 'CcsReplaced', closedDate: now }, true, null, null)
-      conn.update()
-      replaced = true
-    }
+  for (const conn of rows(CONNECTION, { callLegId: leg.callLegId, statusId: 'CcsActive' })) {
+    conn.setFields({ statusId: 'CcsReplaced', closedDate: now }, true, null, null)
+    conn.update()
+    replaced = true
   }
   // the old page's screen share went with it (its release finds its connection replaced): the stage is free again
   if (replaced && stageRules.rebound(session, leg.callLegId)) {

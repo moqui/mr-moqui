@@ -341,6 +341,31 @@ feature("a withdrawal pauses the recording; acknowledging again resumes it in a 
     }
 })
 
+feature("a person consents again five times in ten minutes; their withdrawal is taken every time", {
+    when() {
+        const history = () => sys(() => ec.entity.find("moqui.call.CallNoticeConsentHistory").condition({callRecordingId: recId}))
+        sys(() => history().deleteAll())
+        const states = []
+        let last = null
+        for (let time = 0; time < 6; time++) {
+            states.push(as(B, "withdraw#RecordingConsent", {callSessionId: callId}).recording.state)
+            last = as(B, "ack#RecordingNotice", {callSessionId: callId})
+            states.push(last.reasonCode || last.recording.state)
+        }
+        const held = as(B, "get#RecordingState", {callSessionId: callId}).recording
+        sys(() => history().deleteAll())
+        const later = as(B, "ack#RecordingNotice", {callSessionId: callId})
+        return {states, held, later}
+    },
+    then({states, held, later}) {
+        states.filter((state) => state == "paused").length == 6
+        states.filter((state) => state == "recording").length == 5
+        states[11] == "tooManyChanges"
+        held.state == "paused" && held.pauseReason == "withdrawn"
+        later.recording.state == "recording"
+    }
+})
+
 feature("only the owner and the call's hosts read a recording: another user with the same segment gets not found", {
     when() {
         const segmentId = sys(() => Array.from(ec.entity.find(SEGMENT).condition("callRecordingId", recId).list())[0].callRecordingSegmentId)

@@ -97,12 +97,8 @@ fn a_setting_that_is_not_what_it_should_be_is_named() {
 #[test]
 fn an_answer_goes_to_the_request_that_asked() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let router = HostRouter::new(
-        "chat.example".to_string(),
-        "rooms.chat.example".to_string(),
-        runtime.handle().clone(),
-        2,
-    );
+    let domains = ["chat.example".to_string(), "rooms.chat.example".to_string()];
+    let router = HostRouter::new(&domains, runtime.handle().clone(), 2);
     let (answer, answered) = mpsc::channel();
     router
         .pending
@@ -146,4 +142,27 @@ fn a_room_tells_a_remote_member_of_their_removal_its_closing_and_an_invitation()
     let x = invite.get_child("x", moqui_xmpp::ns::MUC_USER).unwrap();
     let from = x.get_child("invite", moqui_xmpp::ns::MUC_USER).unwrap().attr("from");
     assert_eq!(from, Some("ann@a.example"));
+}
+
+/// Behind an edge node a stanza is taken from the domain its stream was for, unless an administrator blocked it, and
+/// nothing goes to a blocked domain.
+#[test]
+fn a_queued_stanza_is_taken_from_its_streams_domain_unless_that_is_blocked() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let out = crate::xmpp::wire::EdgeOut::start(context.factory());
+    let wire = crate::xmpp::wire::Wire::Edge(std::sync::Arc::clone(&out));
+    let router = HostRouter::new(&["chat.example".to_string()], runtime.handle().clone(), 1);
+    router.attach(wire.clone());
+    let message: moqui_xmpp::minidom::Element =
+        "<message xmlns='jabber:client' from='Ann@Other.example/phone' to='bob@chat.example'><body>hi</body></message>"
+            .parse()
+            .unwrap();
+    assert_eq!(router.takes_from("other.example", &message), Ok(()));
+    assert!(!wire.is_blocked("other.example"));
+    out.blocks.set(["other.example".to_string()]);
+    assert!(router.takes_from("other.example", &message).is_err());
+    assert!(wire.is_blocked("rooms.other.example"));
+    out.blocks.set([]);
+    assert_eq!(router.takes_from("other.example", &message), Ok(()));
 }
