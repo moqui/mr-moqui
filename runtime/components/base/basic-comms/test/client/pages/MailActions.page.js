@@ -215,6 +215,49 @@ test("mail actions follow mailbox rights, the message's folder, server refusals 
     }
 });
 
+test("Unsubscribe shows the message a list asks for before it is sent", async () => {
+    const mail = { to: "leave+u7@lists.example.org", subject: "leave now", body: "unsubscribe", isOwnDomain: false };
+    const asked = [];
+    let oneClick = false;
+    moqui.request = async (url, options) => {
+        if (!String(url).endsWith("/unsubscribe")) return { ok: true, status: 200, json: {} };
+        asked.push(String(options.params.sendMail));
+        return { ok: true, status: 200, json: oneClick ? { method: "oneClick", unsubscribed: true } : { method: "mailto", mail, unsubscribed: options.params.sendMail === true } };
+    };
+    const { app, el, screen: inbox } = mountMailScreen("Mail", {}, []);
+    const questions = [];
+    let answer = true;
+    inbox.$q.dialog = (options) => { questions.push(options.message.split("\n")); return { onOk(run) { if (answer) run(); } }; };
+    const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await Vue.nextTick(); };
+    try {
+        await settle();
+        answer = false;
+        inbox.unsubscribe({ emailMessageId: "m", unsubscribeMethod: "mailto" });
+        await settle();
+        assert.deepEqual(asked, ["false"], "nothing is sent until the reader says so");
+        assert.deepEqual(questions[0].slice(-3), ["To: leave+u7@lists.example.org", "Subject: leave now", "Text: unsubscribe"]);
+        answer = true;
+        mail.isOwnDomain = true;
+        inbox.unsubscribe({ emailMessageId: "m", unsubscribeMethod: "mailto" });
+        await settle();
+        assert.deepEqual(asked, ["false", "false", "true"]);
+        assert.equal(questions[1][questions[1].length - 1], "This address is in your own mail domain.");
+        // a one-click list has its one question; when the click fails the message is asked for next
+        inbox.unsubscribe({ emailMessageId: "m", unsubscribeMethod: "oneClick" });
+        await settle();
+        assert.deepEqual(asked.slice(3), ["false", "true"]);
+        assert.equal(questions.length, 4);
+        oneClick = true;
+        inbox.unsubscribe({ emailMessageId: "m", unsubscribeMethod: "oneClick" });
+        await settle();
+        assert.deepEqual(asked.slice(5), ["false"]);
+        assert.deepEqual(questions[4], ["Stop getting mail from this list?"]);
+    } finally {
+        app.unmount();
+        el.remove();
+    }
+});
+
 test("Compose inserts a whole block at the caret and reads the shared blocks again on every opening", async () => {
     const long = "The shared block includes more than eighty characters so its menu preview is shorter than the text inserted here.";
     const block = { emailTextBlockId: "shared", title: "Delivery", bodyHtml: "<p>" + long + "</p><p>Next line</p>" };
