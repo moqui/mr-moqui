@@ -325,15 +325,21 @@ fn a_calls_stanzas_from_the_gateway_go_to_the_sip_engine_and_anyone_elses_are_le
          <jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='c1'/></iq>",
     );
     // no SIP engine here: a message is dropped, an iq refused
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", propose)), Some(None));
-    let refused = jingle_of("JMPC1", &account, &initiate)
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("received", propose)),
+        Some(None)
+    );
+    let refused = jingle_of("JMPC1", "ann@example.org", &account, &initiate)
         .unwrap()
         .expect("an error for the iq");
     assert_eq!(refused.attr("type"), Some("error"));
     // with one: handed over for the bridge's number, from the gateway's domain
     moqui_core::comms::install_jingle_sink(sink);
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", propose)), Some(None));
-    assert_eq!(jingle_of("JMPC1", &account, &initiate), Some(None));
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("received", propose)),
+        Some(None)
+    );
+    assert_eq!(jingle_of("JMPC1", "ann@example.org", &account, &initiate), Some(None));
     let handed = lock(&HANDED).clone();
     assert_eq!(
         handed,
@@ -354,10 +360,16 @@ fn a_calls_stanzas_from_the_gateway_go_to_the_sip_engine_and_anyone_elses_are_le
     );
     // another's call is the person's other apps', a sent carbon of a call theirs too, and a text no call's
     let friend = propose.replace("+15557778888@cheogram.com/phone", "friend@example.net/app");
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", &friend)), Some(None));
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("sent", propose)), Some(None));
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("received", &friend)),
+        Some(None)
+    );
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("sent", propose)),
+        Some(None)
+    );
     assert_eq!(lock(&HANDED).len(), 2);
     let text =
         parse("<message xmlns='jabber:client' from='+15557778888@cheogram.com' type='chat'><body>hi</body></message>");
-    assert_eq!(jingle_of("JMPC1", &account, &text), None);
+    assert_eq!(jingle_of("JMPC1", "ann@example.org", &account, &text), None);
 }

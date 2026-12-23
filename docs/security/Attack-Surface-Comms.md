@@ -714,8 +714,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   addresses only unless `allowInternalAddresses`; TLS always, the certificate checked against the public roots and the
   config's `caPem` for the account's domain; SASL refuses anything weaker than PLAIN over that TLS, and a SCRAM
   server's signature is checked. The password is kept in the bridge's encrypted `configJson`. From the stream only the
-  gateway's messages (or carbons and archived copies of them) are taken, by the same checks as `receive#JmpStanza`; a
-  server's ping is answered, anything else is dropped.
+  gateway's messages (or carbons and archived copies of them, which count only from the account itself) are
+  taken, by the same checks as `receive#JmpStanza`; a server's ping is answered, anything else is dropped.
 - **JMP's account commands** (J7, moqui-channels `jmp_commands.rs`). `JmpServices.list#Commands` and `run#Command`
   (not remote) run only for the JMP bridge's owner or a ChatBridgeAdmin, and send only to that bridge's gateway, from
   its number's address; the answers are data forms shown as text and fields, never markup. A result's SIP account

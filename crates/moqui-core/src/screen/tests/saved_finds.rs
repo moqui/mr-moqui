@@ -249,25 +249,20 @@ fn a_fenced_render_takes_the_page_size_but_does_not_keep_it() {
         .is_empty());
 }
 
+/// The subject of a scheduled find is its description as the user wrote it, then the date expression that
+/// render#ScheduledScreen replaces (framework/test/ScheduledScreen.spec.js).
 #[test]
-fn a_template_expression_in_a_description_stays_text_in_the_scheduled_email_subject() {
+fn the_email_subject_of_a_scheduled_find_is_its_description_and_the_date() {
     let site = Site::new("schedule-subject");
-    let description = r"Report ${6 * 7} \${6 * 7} \x";
+    let description = r"Report ${6 * 7} \x";
     let id = site.save_find(description);
     site.post("/formSaveFind", &Site::schedule_body(&id));
     let scheduled = site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id);
     assert_eq!(scheduled.len(), 1);
-    let subject = moqui_lib::object::to_plain_string(scheduled[0].get("emailSubject").unwrap());
-    // render#ScheduledScreen expands the subject: the description is the text it was, and the timestamp is expanded.
-    let context = site.world.factory.new_context();
-    let _entered = context.enter();
-    crate::script::set_context_name("subject", Value::string(subject)).unwrap();
-    let expanded = crate::script::eval_value("ec.resource.expand(subject, null)").unwrap();
-    let expanded = moqui_lib::object::to_plain_string(&expanded);
-    let timestamp = expanded
-        .strip_prefix(&format!("{description} "))
-        .unwrap_or_else(|| panic!("{expanded}"));
-    assert!(!timestamp.is_empty() && !timestamp.contains('$'), "{expanded}");
+    assert_eq!(
+        moqui_lib::object::to_plain_string(scheduled[0].get("emailSubject").unwrap()),
+        format!("{description} ${{ec.l10n.format(ec.user.nowTimestamp, null)}}")
+    );
 }
 
 /// The qvt Saved Finds dialog shows the active find and a form that schedules it, as Java's macros do, and once it is

@@ -252,6 +252,7 @@ for rollback" beside the refusal ([JS-XML-Actions](JS-XML-Actions.md#rule-action
 | `.disableAuthz()` on a call, `disable-authz="true"` on an action | Authorization is off for that call or that entity operation |
 | `ec.artifactExecution.disableAuthz()` / `enableAuthz()` | Off until turned on again. `disableAuthz()` returns whether it was already off, so restore only when it was not |
 | `ec.artifactExecution.runAsSystem(() => ...)` | The function runs with no user and authorization off, in the same transaction |
+| `ec.artifactExecution.runAsLogin(username, () => ...)` | The function runs logged in as the user, with authorization on and nothing inherited from the caller, in the same transaction |
 
 A running service is on the artifact stack. An inheritable grant can authorize a nested operation when its action
 matches. Check the grant that wins for the caller, including any row filters. An inherited always-allow can precede
@@ -268,7 +269,7 @@ stored retries use the same checks. A per-call authorization bypass does not tra
 The framework signs stored calls with their row ID and service. Requeue through the original service if a call
 must change. Editing a queued payload in the database invalidates its signature.
 
-`runAsSystem` works only in a service's own code: the top artifact frame must be the service's. A screen's actions,
+`runAsSystem` and `runAsLogin` work only in a service's own code: the top artifact frame must be the service's. A screen's actions,
 widget expressions and transitions, a REST resource and a web script are refused ([The system
 scope](../security/Attack-Surface-Web.md#the-system-scope)).
 

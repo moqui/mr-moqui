@@ -1756,6 +1756,12 @@ interface MoquiServerEc {
          * user and authorization come back after. Only a service's own code may call it (docs/security/Attack-Surface.md).
          */
         runAsSystem<T>(body: () => T): T;
+        /**
+         * `body()` logged in as the user, in a fresh execution context sharing the transaction, with authorization on and
+         * nothing inherited from the caller's artifacts. Throws when the user cannot log in. Only a service's own code may
+         * call it.
+         */
+        runAsLogin<T>(username: string, body: () => T): T;
         /** No hit of this execution context is counted against a tarpit until `enableTarpit()`. Returns whether it was already disabled. */
         disableTarpit(): boolean;
         enableTarpit(): void;

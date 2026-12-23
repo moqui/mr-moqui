@@ -34,7 +34,7 @@ pub mod withhold;
 
 pub use setup::{initial_admin_allowed, initial_admin_local, log_initial_admin_setup};
 pub use system::as_system;
-pub(crate) use system::system_scope_allowed;
+pub(crate) use system::{in_own_scope, system_scope_allowed};
 
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond, membership_open, view_only_problem};

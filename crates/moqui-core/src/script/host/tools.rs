@@ -1014,6 +1014,12 @@ macro_rules! tools_js {
             host.runAsSystem(body, () => { result = body(); });
             return result;
         },
+        // body() logged in as the user with authorization on and nothing inherited; only from a service's own code
+        runAsLogin: (username, body) => {
+            let result;
+            host.runAsLogin(String(username), body, () => { result = body(); });
+            return result;
+        },
         // whether authorization is disabled now, changing nothing (disableAuthz to ask would hold a guard of its own)
         authzDisabled: host.authzDisabled,
         // whether disableAuthz() is refused here: a preview's proposed screen text runs (SEC-AI-102)
@@ -1291,6 +1297,14 @@ static METHODS: &[Method] = &[
         run_as_user
     ),
     method!("tools", "runAsSystem", [Callback, Callback], None, leaf, run_as_system),
+    method!(
+        "tools",
+        "runAsLogin",
+        [Text, Callback, Callback],
+        None,
+        leaf,
+        run_as_login
+    ),
     method!("tools", "getThreadList", [], get_thread_list),
     method!("tools", "waitWorkerPoolEmpty", [OptNumber], wait_worker_pool_empty),
     method!("tools", "getRequestDetails", [], get_request_details),
@@ -1333,7 +1347,12 @@ static METHODS: &[Method] = &[
     method!("tools", "transitionInfo", [Text, Text, Text, Text], transition_info),
     method!("tools", "valuesFromPlainMap", [Value, Text], values_from_plain_map),
     method!("tools", "isPermitted", [Text, OptText, OptText], is_permitted),
-    method!("tools", "isPermittedOwn", [Text, OptText, OptText, OptText], is_permitted_own),
+    method!(
+        "tools",
+        "isPermittedOwn",
+        [Text, OptText, OptText, OptText],
+        is_permitted_own
+    ),
     method!("tools", "disableEntityEca", [], disable_entity_eca),
     method!("tools", "enableEntityEca", [], enable_entity_eca),
     method!("tools", "artifactStack", [], None, leaf, artifact_stack),
@@ -3203,8 +3222,38 @@ impl Drop for RunAsUserRestore {
 /// a web script are refused (docs/security/Attack-Surface-Web.md, Commerce F72). The shim passes `body` (refused when
 /// it is not a function) and a function that calls it and keeps its result, so the result is the script's own value.
 fn run_as_system(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::user::system_scope_allowed().map_err(|err| HostError::message(err.message()))?;
+    crate::user::system_scope_allowed("runAsSystem").map_err(|err| HostError::message(err.message()))?;
     match crate::user::as_system(|| call.ops.call_back(1, Vec::new())) {
+        Ok(result) => result.map(|_| Ret::Undefined),
+        Err(err) => Err(HostError::message(err.message())),
+    }
+}
+
+/// `ec.artifactExecution.runAsLogin(username, body)`: `body()` logged in as the user, as `internalLoginUser` does, in a
+/// fresh execution context that shares the caller's transaction ([`crate::user::in_own_scope`]). Authorization is on
+/// there whatever the caller disabled, and nothing is inherited from the caller's artifact stack (an `anonymous-all`
+/// service's grant), so `body` may do what the user may. A user who cannot log in is an `AuthenticationRequired` error and
+/// `body` does not run.
+/// Only a service's own code may call it, as `runAsSystem`, and the shim passes `body` in the same way.
+fn run_as_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::system_scope_allowed("runAsLogin").map_err(|err| HostError::message(err.message()))?;
+    let username = call.text_or_empty(0);
+    let ran = crate::user::in_own_scope(|| {
+        // the login may run nested scripts (the entity ECA rules of the account), so the engine is lent for it
+        let mut login = Ok(());
+        call.ops
+            .lend(&mut || login = crate::user::internal_login_user(&username))?;
+        // a refused login carries no kind of its own; a script tells it from a failure of `body` by this one
+        login.map_err(|err| match err.kind() {
+            crate::context::ErrorKind::General => HostError::Context(crate::context::Error::of_kind(
+                crate::context::ErrorKind::AuthenticationRequired,
+                err.message(),
+            )),
+            _ => HostError::Context(err),
+        })?;
+        call.ops.call_back(1, Vec::new())
+    });
+    match ran {
         Ok(result) => result.map(|_| Ret::Undefined),
         Err(err) => Err(HostError::message(err.message())),
     }

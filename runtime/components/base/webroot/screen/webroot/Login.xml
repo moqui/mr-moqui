@@ -118,7 +118,10 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{username:username, oldPassword:oldPassword, newPassword:newPassword, newPasswordVerify:newPasswordVerify, code:code}"/>
             <if condition="passwordChange?.updateSuccessful === true &amp;&amp; passwordChange.username">
                 <set field="passwordChanged" from="true"/>
-                <set field="loginSuccess" from="ec.user.internalLoginUser(passwordChange.username)"/></if>
+                <!-- a password administrator who changed another account's password stays signed in as themselves -->
+                <if condition="!ec.user.userId || passwordChange.username == ec.user.username">
+                    <set field="loginSuccess" from="ec.user.internalLoginUser(passwordChange.username)"/></if>
+            </if>
         </actions>
         <conditional-response type="screen-last"><condition><expression>passwordChanged === true</expression></condition></conditional-response>
         <default-response url="." parameter-map="{initialTab:'#change'}"/>

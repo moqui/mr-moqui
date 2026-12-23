@@ -71,8 +71,7 @@ fn user_id() -> Option<String> {
 }
 
 /// Template source that expands to `text` itself: `script::expand` keeps `\${` as the literal `${`, and a `\` before
-/// anything else is already literal. User text that goes into a template, such as a saved find's description in a
-/// scheduled email subject, goes through this so it is never run.
+/// anything else is already literal. User text that goes into a template goes through this so it is never run.
 pub(crate) fn template_literal(text: &str) -> String {
     text.replace("${", "\\${")
 }
@@ -740,11 +739,12 @@ fn schedule_find(
         ("noResultsAbort", "Y".to_string()),
         ("cronExpression", cron),
         ("emailTemplateId", "SCREEN_RENDER".to_string()),
+        // the description is the user's text: render#ScheduledScreen replaces this date expression and expands nothing
         (
             "emailSubject",
             format!(
                 "{} ${{ec.l10n.format(ec.user.nowTimestamp, null)}}",
-                template_literal(&text(find, "description"))
+                text(find, "description")
             ),
         ),
         ("userId", user.to_string()),

@@ -89,16 +89,16 @@ fn an_archive_query_pages_after_an_id_and_its_results_and_carbons_unwrap() {
     )
     .parse()
     .unwrap();
-    let (message, id) = mam_result(&archived, &query_id).unwrap();
+    let (message, id) = mam_result(&archived, &query_id, "me@x").unwrap();
     assert_eq!(id, "arch-10");
     assert_eq!(message.attr("from"), Some("+15557778888@cheogram.com"));
-    assert!(mam_result(&archived, "another-query").is_none());
+    assert!(mam_result(&archived, "another-query", "me@x").is_none());
     let sent: Element = "<message xmlns='jabber:client' from='me@x' to='me@x/moqui'><sent xmlns='urn:xmpp:carbons:2'>\
         <forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' from='me@x/phone' to='+15557778888@cheogram.com'>\
         <body>from my phone</body></message></forwarded></sent></message>"
         .parse()
         .unwrap();
-    let (kind, inner) = carbon(&sent).unwrap();
+    let (kind, inner) = carbon(&sent, "me@x").unwrap();
     assert_eq!(kind, "sent");
     assert_eq!(inner.attr("to"), Some("+15557778888@cheogram.com"));
 }

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use moqui_lib::object::Value;
 
-use super::{header_value, request, webroot, Env};
+use super::{header_value, request, stamp, webroot, Env};
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
 use crate::screen::serve_at;
@@ -125,6 +125,22 @@ impl Flow {
         let response = serve_at(&self.factory, post, &webroot().to_string_lossy());
         session.follow(&response);
         response
+    }
+
+    /// The user the server holds for `session`: empty when nobody is signed in.
+    fn signed_in(&self, session: &Session) -> String {
+        crate::user::session::flush_dirty(&self.factory).unwrap();
+        let cookie = session.cookie.as_deref().expect("a session cookie");
+        let session_id = crate::user::verify_session_cookie(cookie)
+            .unwrap()
+            .expect("a session id");
+        self.row_text("moqui.server.HttpSession", "sessionId", &session_id, "userId")
+    }
+
+    /// Whether `username` signs in with `password`, in a session of its own.
+    fn takes_password(&self, username: &str, password: &str) -> bool {
+        let body = format!("username={username}&password={password}");
+        self.post("/rest/login", &body, &mut Session::default()).status == 200
     }
 
     fn row_text(&self, entity: &str, key: &str, id: &str, field: &str) -> String {
@@ -434,6 +450,116 @@ fn a_code_changes_only_the_password_of_the_pre_authenticated_user() {
         Some(&Value::Bool(true)),
         "{out:?} {messages:?}"
     );
+}
+
+/// The form of the Login screen's change tab. A test's passwords need no encoding.
+fn change_form(username: &str, old: &str, new: &str, verify: &str) -> String {
+    format!("username={username}&oldPassword={old}&newPassword={new}&newPasswordVerify={verify}")
+}
+
+/// `Login/changePassword` signs in the user whose password the service changed.
+#[test]
+fn a_password_change_on_the_login_screen_signs_that_user_in() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let mut session = Session::default();
+    let form = change_form("ada", "Secret1!", "Changed2!x", "Changed2!x");
+    let response = flow.post("/Login/changePassword", &form, &mut session);
+    assert_eq!(response.status, 302, "{}", response.body_text());
+    assert_eq!(flow.signed_in(&session), "ada");
+    assert!(flow.takes_password("ada", "Changed2!x"));
+    assert!(!flow.takes_password("ada", "Secret1!"));
+}
+
+/// A change the service refuses signs nobody in, goes back to the change tab and leaves the password as it was.
+#[test]
+fn a_refused_password_change_on_the_login_screen_signs_nobody_in() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    for form in [
+        change_form("ada", "Wrong9!x", "Changed2!x", "Changed2!x"),
+        change_form("ada", "Secret1!", "Changed2!x", "Other3!xy"),
+        "username=ada&newPassword=Changed2!x&newPasswordVerify=Changed2!x".to_string(),
+    ] {
+        let mut session = Session::default();
+        let response = flow.post("/Login/changePassword", &form, &mut session);
+        assert_eq!(flow.signed_in(&session), "", "{form}");
+        let location = header_value(&response, "Location").unwrap_or_default();
+        assert!(location.contains("/Login?"), "{form}: {location}");
+        assert!(flow.takes_password("ada", "Secret1!"), "{form}");
+    }
+}
+
+#[test]
+fn a_password_change_with_a_second_factor_signs_in_only_with_the_code() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let secret = totp_factor(&flow, "ada");
+    let mut session = Session::default();
+    let form = change_form("ada", "Secret1!", "Changed2!x", "Changed2!x");
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert_eq!(flow.signed_in(&session), "");
+    assert!(flow.takes_password("ada", "Secret1!"));
+
+    let form = format!("{form}&code={}", current_totp(&secret));
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert_eq!(flow.signed_in(&session), "ada");
+    assert!(flow.takes_password("ada", "Changed2!x"));
+}
+
+/// A password administrator's change of another account's password is no sign-in as that account, which is what Login As
+/// is for (its permission, its audit row).
+#[test]
+fn a_password_administrator_stays_signed_in_as_themselves() {
+    let flow = Flow::open();
+    flow.user("boss", "boss@example.com");
+    flow.user("ada", "ada@example.com");
+    let mut member = flow.facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userId", Value::string("boss"));
+    member.set("userGroupId", Value::string("ADMIN"));
+    member.set("fromDate", stamp());
+    member.create(&flow.facade).unwrap();
+    let mut grant = flow.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    grant.set("userGroupId", Value::string("ADMIN"));
+    grant.set("userPermissionId", Value::string("ADMIN_PASSWORD"));
+    grant.set("fromDate", stamp());
+    grant.create(&flow.facade).unwrap();
+
+    let mut session = Session::default();
+    let response = flow.post("/rest/login", "username=boss&password=Secret1!", &mut session);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert_eq!(flow.signed_in(&session), "boss");
+    let form = change_form("ada", "not-needed", "Changed2!x", "Changed2!x");
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert!(flow.takes_password("ada", "Changed2!x"));
+    assert_eq!(flow.signed_in(&session), "boss");
+
+    // their own is changed as anyone's, with the old password, and they stay signed in
+    let form = change_form("boss", "Secret1!", "Changed3!x", "Changed3!x");
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert!(flow.takes_password("boss", "Changed3!x"));
+    assert_eq!(flow.signed_in(&session), "boss");
+}
+
+/// The two screens that take a second factor's code sign in the user whose password the session checked, with the right
+/// code only.
+#[test]
+fn a_second_factor_code_on_the_screens_signs_in_the_pre_authenticated_user() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let secret = totp_factor(&flow, "ada");
+    for path in ["/Login/login", "/SecondFactor/verifyUserAuthcFactor"] {
+        forget_totp_step(&flow, "ada");
+        let mut session = Session::default();
+        flow.post("/Login/login", "username=ada&password=Secret1!", &mut session);
+        assert_eq!(flow.signed_in(&session), "", "{path}");
+        flow.post(path, "code=000000", &mut session);
+        assert_eq!(flow.signed_in(&session), "", "{path}");
+        let code = current_totp(&secret);
+        let response = flow.post(path, &format!("code={code}"), &mut session);
+        assert_eq!(response.status, 302, "{path}: {}", response.body_text());
+        assert_eq!(flow.signed_in(&session), "ada", "{path}");
+    }
 }
 
 #[test]

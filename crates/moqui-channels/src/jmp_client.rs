@@ -650,7 +650,7 @@ async fn run_once(
                     continue;
                 }
                 // a call's stanza: the SIP engine's
-                if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.account, &stanza) {
+                if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.jid, &login.account, &stanza) {
                     if let Some(answer) = answer {
                         trace("out", &answer);
                         writer.send(&answer).await?;
@@ -828,14 +828,19 @@ async fn connect(place: &Place, allow_internal: bool) -> Result<tokio::net::TcpS
 }
 
 /// A call's stanza on the session of bridge `bridge_id` (a Jingle iq, or a JMI message, direct or in a `received`
-/// carbon): from the account's gateway, handed to this process's SIP engine for the bridge's number. `None` when it is no
+/// carbon of the account `login_jid`): from the account's gateway, handed to this process's SIP engine for the bridge's number. `None` when it is no
 /// call's; `Some` with an error to send for an iq no engine took, or one not from the gateway.
-pub(crate) fn jingle_of(bridge_id: &str, account: &Account, stanza: &Element) -> Option<Option<Element>> {
+pub(crate) fn jingle_of(
+    bridge_id: &str,
+    login_jid: &str,
+    account: &Account,
+    stanza: &Element,
+) -> Option<Option<Element>> {
     use moqui_xmpp::jingle::is_jingle;
     let call = if is_jingle(stanza) {
         stanza.clone()
     } else if stanza.name() == "message" {
-        match client::carbon(stanza) {
+        match client::carbon(stanza, login_jid) {
             Some(("received", inner)) if is_jingle(&inner) => inner,
             // what the person's other apps sent of a call is theirs
             Some((_, inner)) if is_jingle(&inner) => return Some(None),
@@ -901,7 +906,7 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
     }
     let live_id = || client::stanza_id(stanza, login_jid);
     let archived = (!query_id.is_empty())
-        .then(|| client::mam_result(stanza, query_id))
+        .then(|| client::mam_result(stanza, query_id, login_jid))
         .flatten();
     let (message, archive_id, sent) = if let Some((archived, id)) = archived {
         let from = attr(&archived, "from");
@@ -914,7 +919,7 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
             return Read::Other;
         }
         (archived, Some(id).filter(|id| !id.is_empty()), mine)
-    } else if let Some((kind, inner)) = client::carbon(stanza) {
+    } else if let Some((kind, inner)) = client::carbon(stanza, login_jid) {
         let id = client::stanza_id(&inner, login_jid).or_else(live_id);
         (inner, id, kind == "sent")
     } else {
