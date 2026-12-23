@@ -959,6 +959,37 @@ fn a_second_sign_in_of_a_replaced_session_starts_its_own() {
     assert!(current_username().unwrap().is_none(), "the replaced id signs nobody in");
 }
 
+/// Two clicks of Login as on one session: the second starts a session of its own, with the time of the sign-in both are
+/// of, from which the absolute limit counts ([`absolute_millis`]).
+#[test]
+fn a_second_login_as_keeps_the_time_of_the_sign_in() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "cleo", "Secret1!");
+    create_user(&facade, "ada", "Secret1!");
+    let first = bind(&factory, None, None, false).unwrap();
+    login::login_user("cleo", "Secret1!").unwrap();
+    set_signed_in_at(now_millis() - 60_000);
+    let signed_in = signed_in_at();
+    let cookie = format_session_cookie(&first.session_id(), false).unwrap();
+    drop(first);
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let moved = {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::internal_login_user("ada").unwrap();
+        assert_eq!(signed_in_at(), signed_in);
+        first_click.session_id()
+    };
+    login::internal_login_user("ada").unwrap();
+    assert_ne!(second_click.session_id(), moved);
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    assert_eq!(signed_in_at(), signed_in);
+}
+
 /// A second click whose sign-in waits for its second factor: its own session has that sign-in's first step, and not the
 /// user the replaced session had.
 #[test]

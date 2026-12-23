@@ -330,7 +330,7 @@ impl SessionTable {
         known.ended_at.get_or_insert(ending.at);
     }
 
-    /// Whether the session `id` ended here because a sign-in moved it to another id, not by signing out.
+    /// Whether the session `id` ended here because it moved to another id (a sign-in, a re-authentication), not by signing out.
     fn has_moved(&self, id: &str) -> bool {
         self.renewed
             .get(&id_hash(id))
@@ -4496,8 +4496,11 @@ fn stage_rotated(
     let (mut born, own) = match table.sessions.get(old_id) {
         Some(old) if !old.retired => (old.clone(), None),
         Some(_) if table.has_moved(old_id) => {
-            view.attributes.retain(|name, _| view.dirty_json.contains(name));
-            if !signed_in_here(&view) {
+            // the sign-in's time beside what was written: Login as leaves the one there is ([`note_signed_in`])
+            let signed_in = signed_in_here(&view);
+            view.attributes
+                .retain(|name, _| view.dirty_json.contains(name) || (signed_in && name == SIGNED_IN));
+            if !signed_in {
                 view.user_id = None;
                 view.username = None;
             }
