@@ -126,6 +126,10 @@ fn a_bootstrap_secret_goes_to_seal_json_and_seal_drops_the_opened_values() {
     // the spelling of a selector does not matter
     assert!(is_bootstrap("entity-facade/datasource[transactional]@password"));
     assert!(is_bootstrap("entity-facade@crypt-pass") && is_bootstrap(EDGE_MEMBER_KEY));
+    // the embedded cluster's roles sign in before the database can be read; an operator may remove their passwords,
+    // which the next start makes again, and not the superuser's
+    assert!(is_bootstrap(EMBEDDED_APP_PASSWORD) && is_bootstrap(EMBEDDED_REPLICATION_PASSWORD));
+    assert!(!guarded(EMBEDDED_APP_PASSWORD) && guarded(DATASOURCE_PASSWORD));
     assert!(!is_bootstrap("webapp-list/webapp[webroot]/session-config@cookie-key"));
 
     write_to(&keeper, Some(&facade), "opened-token", "opened").unwrap();

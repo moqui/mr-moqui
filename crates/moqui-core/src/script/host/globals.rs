@@ -96,6 +96,7 @@ const GLOBALS_JS: &str = concat!(
         assertDocumentCondition: hidden.assertDocumentCondition,
         assertStoredTemplate: hidden.assertStoredTemplate,
         assertStoredExpression: hidden.assertStoredExpression,
+        assertFormAttribute: hidden.assertFormAttribute,
         assertTranslation: hidden.assertTranslation,
         assertSealedGroupMembership: hidden.assertSealedGroupMembership,
         privilegedGroups: hidden.privilegedGroups,
@@ -552,6 +553,13 @@ pub(crate) static SHIM: Shim = Shim {
         ),
         method!(
             "UserSecurityChecks",
+            "assertFormAttribute",
+            [OptValue, OptValue],
+            None,
+            assert_form_attribute
+        ),
+        method!(
+            "UserSecurityChecks",
             "assertTranslation",
             [OptValue, OptValue],
             None,
@@ -675,6 +683,13 @@ fn assert_stored_template(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn assert_stored_expression(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::service::assert_stored_expression(&super::entity_facade()?, &id_text(call, 0), &id_text(call, 1))
         .map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.assertFormAttribute(attributeName, value)`: a `DbFormFieldAttribute` that is not a text shown, a
+/// number, a flag, a date type or a format needs `DATABASE_ADMIN`.
+fn assert_form_attribute(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::service::assert_form_attribute(&super::entity_facade()?, &id_text(call, 0), &id_text(call, 1)).map_err(lib)?;
     Ok(Ret::Undefined)
 }
 

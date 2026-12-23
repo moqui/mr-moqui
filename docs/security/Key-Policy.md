@@ -88,7 +88,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `SecretValue` data key, keyring key | AES-256-GCM | Seal the `SecretValue` rows; wrap the keyring's keys | Not replaced: `rotate-root` wraps the same keys again | - |
 | Recovery shares | Shamir shares of a 256-bit key | Open the seal; authorize `rekey` and `rotate-root` | Not replaced by either command; made once at `init`, or at a `rekey` off the `dev` seal | - |
 | `entity-facade@crypt-pass`, `@crypt-pass-old` | A pass | Field encryption on a server with no seal; with one, the `field` purpose does it | By hand, with `--force`; the one replaced becomes `crypt-pass-old`, which only opens | Nothing, once the rewrap has run |
-| `entity-facade/datasource@password`, the embedded database's with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |
+| `entity-facade/datasource@password`, the embedded database's superuser with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |
 | `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring | By hand | Sessions, on that server |
 | `ssh-server@host-key`, `@host-key-next` | Ed25519 | The SSH server's identity, for git, SFTP and the terminal | In two steps: `moqui operator ssh-host-key next`, then `switch` | Clients that did not take the coming key warn |
 | `terminal@token-key` | HMAC-SHA256 | The token of a program inside a terminal session | By hand | Tokens of sessions that run |

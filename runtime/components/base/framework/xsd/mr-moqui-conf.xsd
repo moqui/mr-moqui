@@ -3741,6 +3741,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-size-mb" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>A file rolls over to moqui.yyyy-MM-dd.N.log (UTC) at this size or when the day changes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-files" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>Only this many of the newest rolled files of each kind are kept.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="request-log" type="boolean" default="false"><xs:annotation><xs:documentation>true logs one info line per HTTP request (target moqui_host::request_log): method, path redacted as the request span's, status, milliseconds, user, client address and route; no query and no headers. For tracing a client's failing calls. Read once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, for a server whose log is to have none of its clients', such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

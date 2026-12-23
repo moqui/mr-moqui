@@ -38,7 +38,7 @@ use moqui_lib::age::{Encryptor, Recipient};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::embedded::ToolTarget;
+use super::embedded::{ToolTarget, DUMP_ARGS};
 use super::entity_db::EntityDb;
 use super::postgres::{PostgresConn, PostgresDriver};
 
@@ -231,7 +231,7 @@ fn dump_one(
     let partial = dir.join(format!("{name}.partial"));
     let bin = tool_bin(&target.bin_dir, "pg_dump");
     let mut args = connect_args(target);
-    args.push("--format=custom".to_string());
+    args.extend(DUMP_ARGS.map(str::to_string));
     args.extend(exclude_data_args(exclude_table_data));
     // sealed, the archive comes on pg_dump's stdout and only its sealed bytes are written (SEC-CLI-114)
     if recipient.is_none() {
@@ -304,7 +304,7 @@ fn take_physical(
     if let Some(source) = &from {
         args.push(format!("--incremental={}", source.manifest.display()));
     }
-    if let Err(err) = run_bounded(&bin, &args, &target.password, timeout) {
+    if let Err(err) = run_bounded(&bin, &args, &target.replication_password, timeout) {
         remove_partial(&partial);
         if from.is_some() && fallback_full(&err) {
             tracing::error!("incremental backup of {} failed, taking a full: {err}", target.prefix);
@@ -315,7 +315,7 @@ fn take_physical(
     let kind = if from.is_some() { "incremental" } else { "full" };
     if from.is_none() {
         let verify = tool_bin(&target.bin_dir, "pg_verifybackup");
-        if let Err(err) = run_bounded(&verify, &[partial.display().to_string()], &target.password, timeout) {
+        if let Err(err) = run_bounded(&verify, &[partial.display().to_string()], "", timeout) {
             remove_partial(&partial);
             return Err(err);
         }
@@ -393,7 +393,7 @@ fn incremental_parent<'a>(
 }
 
 fn show_summarize_wal(target: &ToolTarget) -> Result<String, Error> {
-    let mut conn = connect_superuser(target)?;
+    let mut conn = connect(target)?;
     let rows = conn.query_once("SHOW summarize_wal", &[])?;
     let Some((_, value)) = rows.first().and_then(|row| row.columns.first()) else {
         return Err(Error::new(format!(
@@ -407,7 +407,7 @@ fn show_summarize_wal(target: &ToolTarget) -> Result<String, Error> {
     }
 }
 
-fn connect_superuser(target: &ToolTarget) -> Result<PostgresConn, Error> {
+fn connect(target: &ToolTarget) -> Result<PostgresConn, Error> {
     #[cfg(unix)]
     {
         PostgresDriver::unix_socket(&target.username, &target.database, &target.host)
@@ -665,7 +665,7 @@ fn require_incremental_tools(targets: &[ToolTarget]) -> Result<(), Error> {
 fn basebackup_args(target: &ToolTarget) -> Vec<String> {
     vec![
         "--username".to_string(),
-        target.username.clone(),
+        target.replication_username.clone(),
         "--port".to_string(),
         target.port.to_string(),
         "--no-password".to_string(),

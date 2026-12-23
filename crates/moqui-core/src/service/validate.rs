@@ -33,13 +33,45 @@ pub(crate) const CHANGE_REASON: &str = "_changeReason";
 pub fn validate(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, Error> {
     let def = super::define::find(name).ok_or_else(|| Error::new(format!("no service named {name}")))?;
     let facade = current_facade();
-    clean(&def, std::borrow::Cow::Borrowed(parameters), facade.as_ref())
+    clean(
+        &def,
+        std::borrow::Cow::Borrowed(parameters),
+        facade.as_ref(),
+        called_from_outside(),
+    )
 }
 
+/// Whether the call being made comes from no service: a screen's or its transition's, a REST or RPC request's. A queued
+/// call was judged when it was made.
+pub(crate) fn called_from_outside() -> bool {
+    use crate::context::ExecutionContext;
+    !ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false)
+}
+
+/// Whether `value` stands in for a record: a map given for a parameter declared `EntityValue`, or a list with a map in it
+/// for a list of them. Such a parameter saves a service the find its caller has made, and the service trusts its fields,
+/// so from outside a service only a record that was found (an entity value) is taken; a map is dropped as an undeclared
+/// parameter is, and the service finds the record itself.
+fn stands_in_for_record(param: &ParamDef, value: &Value) -> bool {
+    let is_record = |java_type: &str| java_type.ends_with("EntityValue");
+    match value {
+        Value::Map(_) => is_record(&param.java_type),
+        Value::List(items) => {
+            let of_records = param.java_type.ends_with("EntityList")
+                || param.children.iter().any(|child| is_record(&child.java_type));
+            (of_records || is_record(&param.java_type)) && items.iter().any(|item| matches!(item, Value::Map(_)))
+        }
+        _ => false,
+    }
+}
+
+/// The parameters as `def` takes them: defaulted, converted and checked. `outside`: the call comes from no service
+/// ([`called_from_outside`]), so a parameter for a record takes no map ([`stands_in_for_record`]).
 pub(crate) fn clean(
     def: &ServiceDef,
     input: std::borrow::Cow<'_, BTreeMap<String, Value>>,
     facade: Option<&EntityFacade>,
+    outside: bool,
 ) -> Result<BTreeMap<String, Value>, Error> {
     let declared = declared_in(def, facade)?;
     let mut params = input.into_owned();
@@ -55,6 +87,14 @@ pub(crate) fn clean(
             continue;
         }
         known.insert(param.name.clone());
+        if outside
+            && params
+                .get(&param.name)
+                .is_some_and(|value| stands_in_for_record(param, value))
+        {
+            tracing::warn!(service = %def.name, parameter = %param.name, "A record given from outside a service is not used");
+            params.remove(&param.name);
+        }
         // A value that is there is taken out to clean, not copied (a map or list may be large), and put back when the
         // parameter keeps it as it was; a blank one stays, for a default that reads it.
         let blank = is_blank(params.get(&param.name));

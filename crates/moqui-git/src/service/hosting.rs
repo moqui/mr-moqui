@@ -1832,7 +1832,7 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
 /// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
 /// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
-    crate::server::smart_http::check_url(url, crate::setting("webhook-private-network") == "true")
+    crate::server::smart_http::check_webhook_url(url, crate::setting("webhook-private-network") == "true")
 }
 
 /// The most webhooks a repository has, when `git-server` `max-webhooks` does not say.
@@ -2455,6 +2455,17 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// Many receivers take their token in the address's query: no message shows it (this one stops at the internal
+    /// address).
+    #[test]
+    fn a_refused_webhook_does_not_show_its_query() {
+        let refused = deliver("https://127.0.0.1:9/hook?token=t0ken", "push", "1", None, "{}").unwrap_err();
+        assert!(
+            refused.contains("internal address") && !refused.contains("t0ken"),
+            "{refused}"
+        );
     }
 
     /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.

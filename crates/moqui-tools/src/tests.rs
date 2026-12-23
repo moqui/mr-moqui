@@ -107,10 +107,10 @@ fn db_names_a_group_or_an_external_connection() {
 }
 
 /// On the embedded cluster with pg_stat_statements preloaded: before the extension is created statement stats are not
-/// available, and say why; after, every feature is there, as the bootstrap superuser. An unknown group answers with
-/// the reason.
+/// available, and say why; after, every feature is there, as the application's role. An unknown group answers with the
+/// reason.
 #[test]
-fn the_embedded_cluster_allows_everything_with_pg_stat_statements_loaded() {
+fn the_embedded_cluster_allows_everything_an_owner_may_with_pg_stat_statements_loaded() {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -157,15 +157,11 @@ fn the_embedded_cluster_allows_everything_with_pg_stat_statements_loaded() {
         "{statements:?}"
     );
 
-    driver
-        .connect()
-        .unwrap()
-        .execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements", &[])
-        .unwrap();
+    cluster.create_pg_stat_statements("moqui").unwrap();
     let caps = probe_group(&facade, "transactional", true);
     for name in crate::capabilities::FEATURES {
         let feature = caps.feature(name);
-        assert!(feature.available, "{name}: {feature:?}");
+        assert!(feature.available && feature.reason.is_none(), "{name}: {feature:?}");
     }
     assert_eq!(caps.feature("statementStats").reason, None);
     let out = caps.to_out();

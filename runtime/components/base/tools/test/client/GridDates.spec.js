@@ -17,7 +17,7 @@ feature("the Grid displays typed timestamps and preserves their raw values", {
             cell.getElement().querySelector("input").blur()
             const format = (name, value) => table.getColumn(name).getDefinition().formatter({
                 getValue: () => value, getElement: () => document.createElement("div")
-            })
+            }).textContent
             return {text, expected, unchanged: cell.getValue() === raw, undo: table.getHistoryUndoSize(),
                 empty: format("exampleDate", null), numericText: format("exampleName", "00123")}
         })
