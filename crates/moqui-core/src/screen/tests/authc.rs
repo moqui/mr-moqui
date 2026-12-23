@@ -411,7 +411,7 @@ fn a_code_changes_only_the_password_of_the_pre_authenticated_user() {
     let change = |pre_authc: &str| {
         flow.as_user(None, || {
             let _web = crate::web::install(BTreeMap::new());
-            crate::user::session::set_session_attribute(crate::user::PRE_AUTHC_USERNAME, Some(pre_authc));
+            crate::user::keep_password_proof(pre_authc, crate::user::Proof::Password).unwrap();
             let parameters = BTreeMap::from([
                 ("username".to_string(), Value::string("vic")),
                 // Required by the service, and not vic's password: the code is meant to stand in for it.

@@ -82,6 +82,8 @@ pub(super) static USER: HostClass = HostClass {
             None,
             check_old_password
         ),
+        method!("ec.user", "preAuthenticated", [Text], None, pre_authenticated),
+        method!("ec.user", "keepPasswordProof", [Text, Text], None, keep_password_proof),
         method!(
             "ec.user",
             "checkCountedCode",
@@ -677,13 +679,46 @@ fn hash_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `getCredentialsMatcher(hashType, base64).doCredentialsMatch`: `plain` against a stored hash, argon2 or a legacy
 /// digest. An empty stored hash never matches.
 /// `ec.user.checkOldPassword(userId, oldPassword)`: the old password of a password change, behind the login gate
-/// ([`crate::user::check_old_password`]). A null or unknown `userId` is refused after the same work as a wrong password.
+/// ([`crate::user::check_old_password`]): what it is, `password` or `resetPassword`, or null when refused. A null or
+/// unknown `userId` is refused after the same work as a wrong password.
 fn check_old_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = call.text_or_empty(0);
     let old_password = call.text_or_empty(1);
-    crate::user::check_old_password(&user_id, &old_password)
-        .map(Ret::from)
-        .map_err(|err| user_error(&err))
+    text_or_null(
+        crate::user::check_old_password(&user_id, &old_password)
+            .map(|proof| proof.map(|proof| proof.as_str().to_string())),
+    )
+}
+
+/// `ec.user.preAuthenticated(step)`: the user this session may take `step` for (`signIn`, the code that finishes a
+/// sign-in; `passwordChange`, the code that stands in for the old password), by what it proved before
+/// ([`crate::user::pre_authenticated`]): `{userId, username, proof}`, or null.
+fn pre_authenticated(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let name = call.text(0).unwrap_or_default();
+    let step = crate::user::Step::of(name)
+        .ok_or_else(|| HostError::message(format!("Unknown sign-in step {name}: signIn or passwordChange")))?;
+    let Some(waiting) = crate::user::pre_authenticated(step).map_err(|err| user_error(&err))? else {
+        return Ok(None::<String>.into());
+    };
+    let map: indexmap::IndexMap<_, _, _> = [
+        ("userId".to_string(), Value::string(waiting.user_id)),
+        ("username".to_string(), Value::string(waiting.username)),
+        ("proof".to_string(), Value::string(waiting.proof.as_str())),
+    ]
+    .into_iter()
+    .collect();
+    Ok(Ret::Value(Value::Map(map)))
+}
+
+/// `ec.user.keepPasswordProof(userId, proof)`: keep in the session what `checkOldPassword` answered, for the code the
+/// password change asks for next ([`crate::user::keep_password_proof`]).
+fn keep_password_proof(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text does not change who it runs as (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    let name = call.text(1).unwrap_or_default();
+    let proof = crate::user::Proof::of(name).ok_or_else(|| HostError::message(format!("Unknown proof {name}")))?;
+    crate::user::keep_password_proof(call.text(0).unwrap_or_default(), proof).map_err(|err| user_error(&err))?;
+    Ok(Ret::Undefined)
 }
 
 /// `ec.user.checkCountedCode(userId, code)`: a second factor's code that stands in for a login, behind the login gate

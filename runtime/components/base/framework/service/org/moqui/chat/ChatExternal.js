@@ -11,7 +11,10 @@ const MEMBER = 'moqui.chat.ChatRoomMember'
 
 const { find } = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
-/** The actor (chatActorId) of `externalUserId` on the bridge, made with its external user the first time; its name and avatar kept current. */
+/**
+ * The actor (chatActorId) of `externalUserId` on the bridge, made with its external user the first time; its
+ * name and avatar kept current. newName: the name of one made here only, left as it is for one known already.
+ */
 function externalActor(p) {
   const { chatBridgeId, externalUserId, displayName, avatarUrl } = p
   const now = ec.user.nowTimestamp
@@ -28,7 +31,7 @@ function externalActor(p) {
   if (!externalUser) {
     externalUser = ec.entity.makeValue(EXTERNAL_USER)
     externalUser.setSequencedIdPrimary()
-    externalUser.setFields({ chatBridgeId, externalUserId, displayName, avatarUrl, createdDate: now }, true, null, null)
+    externalUser.setFields({ chatBridgeId, externalUserId, displayName: displayName || p.newName, avatarUrl, createdDate: now }, true, null, null)
     externalUser.create()
   } else if ((displayName && displayName !== externalUser.displayName) || (avatarUrl && avatarUrl !== externalUser.avatarUrl)) {
     if (displayName) externalUser.set('displayName', displayName)

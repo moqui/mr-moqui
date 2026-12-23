@@ -304,6 +304,10 @@ feature("someone on another server is an outside member of a room from joining; 
         const occupants = () => as(null, "get#RemoteOccupants", {chatRoomId: id}).occupantList
         const hidden = () => as(null, "org.moqui.chat.ChatServices.find#AgentHiddenRooms", {chatRoomIdList: [id], forAgent: true, forRead: false}).reasonByRoom[id]
         const invite = () => as(A, "invite#RemoteMember", {chatRoomId: id, remoteJid: jid})
+        const removedList = () => {
+            ec.user.internalLoginUser("fed.spec.a")
+            return as(null, "org.moqui.chat.ChatServices.get#Room", {chatRoomId: id}).removedList
+        }
         const hiddenBefore = hidden()
         const inviteClosed = invite()
         owner({chatRoomId: id, federationEnabled: true})
@@ -317,17 +321,19 @@ feature("someone on another server is an outside member of a room from joining; 
         const removedOccupants = occupants()
         const hiddenRemoved = hidden()
         const back = join("phone")
+        const listed = removedList()
         const invited = invite()
+        const listedInvited = removedList()
         const again = join("phone")
         const membersAgain = outside()
         owner({chatRoomId: id, federationEnabled: false})
         const closedMembers = outside()
         owner({chatRoomId: id, federationEnabled: true})
         const reopened = join("phone")
-        return {hiddenBefore, inviteClosed, members, joinedOccupants, hiddenJoined, removed, removedOccupants, hiddenRemoved, back, invited, again,
+        return {listed, listedInvited, hiddenBefore, inviteClosed, members, joinedOccupants, hiddenJoined, removed, removedOccupants, hiddenRemoved, back, invited, again,
             membersAgain, closedMembers, reopened}
     },
-    then({hiddenBefore, inviteClosed, members, joinedOccupants, hiddenJoined, removed, removedOccupants, hiddenRemoved, back, invited, again,
+    then({listed, listedInvited, hiddenBefore, inviteClosed, members, joinedOccupants, hiddenJoined, removed, removedOccupants, hiddenRemoved, back, invited, again,
         membersAgain, closedMembers, reopened}) {
         hiddenBefore == null
         inviteClosed.reasonCode == "notFederated"
@@ -338,6 +344,9 @@ feature("someone on another server is an outside member of a room from joining; 
         removedOccupants.length == 0
         hiddenRemoved == null
         back.outcome == "refused" && back.reasonCode == "removed"
+        // the web chat's Invite back: who was taken out, until invited
+        listed.length == 1 && listed[0].remoteJid == "member@remote.test" && listed[0].chatActorId == members[0].chatActorId && !!listed[0].name
+        listedInvited.length == 0
         invited.errors == ""
         again.outcome == "joined"
         membersAgain.length == 1 && membersAgain[0].leftDate == null

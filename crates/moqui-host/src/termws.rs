@@ -138,17 +138,29 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     let lookup_id = session_id.clone();
     let client = site.client_text();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<Option<(String, String)>, CoreError> {
-        let user_id = match key {
-            Some(key) => crate::notws::key_user(Arc::clone(&factory), key, client)?.0,
-            None => session_user(Arc::clone(&factory), lookup_id)?,
+    // the user, and whether the attempt counts as an authentication failure (a bad key, as `/notws` counts it)
+    let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<(String, String)>, bool), CoreError> {
+        let (user_id, failed) = match key {
+            Some(key) => crate::notws::key_user(Arc::clone(&factory), key, client)?,
+            None => (session_user(Arc::clone(&factory), lookup_id)?, false),
         };
         let Some(user_id) = user_id else {
-            return Ok(None);
+            return Ok((None, failed));
         };
-        Ok(username_of(&factory, &user_id)?.map(|username| (user_id, username)))
+        Ok((
+            username_of(&factory, &user_id)?.map(|username| (user_id, username)),
+            failed,
+        ))
     })
     .await;
+    let loaded = loaded.map(|result| {
+        result.map(|(found, failed)| {
+            if failed {
+                site.record_auth_failure(&state);
+            }
+            found
+        })
+    });
     let (user_id, username) = match loaded {
         Ok(Ok(Some(found))) => found,
         Ok(Ok(None)) => return plain(401, "unauthorized"),

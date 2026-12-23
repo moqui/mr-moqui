@@ -46,6 +46,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::recent_auth::send_reauth_email_code",
         "moqui_core::service::chat::check_record_visible",
         "moqui_core::service::chat::get_external_users",
+        "moqui_core::service::chat::find_outside_rooms",
         "moqui_core::service::chat::get_refused_users_as",
         "moqui_core::service::chat::push_signal",
         "moqui_core::service::chat_bridge::check_bridge_token",

@@ -48,24 +48,13 @@ function clientRegistered(clientId, clientSecret, siteId, verified) {
     )
 }
 /* A registered PASS deployment forwards its browser's address; everyone else is limited by their own. Mantle's
-   PassAuthority sets the key for a call from a registered client (passRequester), which over gRPC has no request, only
-   for the length of that call. */
+   PassAuthority sets the key (passRequester) for a call of a client it has verified, over REST or gRPC, only for the
+   length of that call. The headers a request names a client by are not read here: PassApi counts wrong secrets. */
 function requesterKey() {
     const preset = ec.user.context.passRequester
     if (preset) return String(preset)
     const request = ec.web?.request
     if (!request) return 'service'
-    const clientId = request.getHeader('x-pass-client') || '',
-        forwarded = request.getHeader('x-pass-client-ip') || ''
-    if (
-        forwarded &&
-        clientRegistered(
-            clientId,
-            request.getHeader('x-pass-client-secret') || '',
-            null,
-        )
-    )
-        return 'client:' + clientId + ':' + forwarded.slice(0, 64)
     return request.remoteAddr || 'service'
 }
 /* Each action's limits: attempts per requester in ten minutes, and per address (an email or a user name) in its window.
@@ -620,6 +609,8 @@ function execute(op, p) {
                         newPassword: p.newPassword,
                         newPasswordVerify: p.newPasswordVerify,
                         code: p.code,
+                        // also end the account's login keys, MCP clients and app passwords
+                        endCredentials: p.endCredentials === true || p.endCredentials === 'true',
                     })
                     .call()
             if (p.action === 'endVisit')
