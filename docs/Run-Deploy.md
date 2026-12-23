@@ -1248,10 +1248,16 @@ CREATE DATABASE moqui OWNER moqui;
 CREATE DATABASE moqui_content OWNER moqui;
 -- optional: the Tools app's activity and settings screens show every session of the server
 GRANT pg_monitor TO moqui;
--- once in the database, where it is wanted: extensions that only a superuser makes
+-- then in each of the two databases, where they are wanted: extensions that only a superuser makes
+\connect moqui
 CREATE EXTENSION IF NOT EXISTS vector;
+-- counts once the server has it in shared_preload_libraries; the grant is for Reset on Database, Queries
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO moqui;
 ```
+
+The Postgres stacks of `podman/` make the role and its database this way (`podman/postgres-init.sh`), on the first start
+of an empty volume.
 
 - The owner makes the tables, the schema that `schema-name` names, and the trusted extensions `pg_trgm` and `unaccent`
   itself. In a database it does not own it needs `GRANT CONNECT, CREATE, TEMPORARY ON DATABASE` and `GRANT USAGE, CREATE
@@ -1259,9 +1265,21 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 - Never `SUPERUSER`, `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`: a hole in a query
   is then the database server's host. At start the server warns when the role of a datasource, or of the search
   store's `url`, is a superuser, and goes on.
-- `moqui_sql_reader` is optional: `CREATE ROLE moqui_sql_reader NOLOGIN; GRANT moqui_sql_reader TO moqui;` with `SELECT`
-  on the tables. A read-only run of the SQL runner takes it when it is there. On a superuser's connection such a run is
-  refused without it.
+- `moqui_sql_reader` is optional: a read-only run of the SQL runner takes it when it is there. On a superuser's
+  connection such a run is refused without it. Make it before the server's first start, as the tables are made later
+  and only the default privileges reach those:
+
+  ```sql
+  CREATE ROLE moqui_sql_reader NOLOGIN;
+  GRANT moqui_sql_reader TO moqui WITH INHERIT FALSE, SET TRUE;  -- without the options before Postgres 16
+  -- in each of the two databases, for what the role makes there from now on
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT SELECT ON TABLES TO moqui_sql_reader;
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT SELECT ON SEQUENCES TO moqui_sql_reader;
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT USAGE ON SCHEMAS TO moqui_sql_reader;
+  ```
+
+  In a database that has tables, also `GRANT USAGE ON SCHEMA` and `GRANT SELECT ON ALL TABLES IN SCHEMA` for each of its
+  schemas (`public`, `search`).
 - Backups and replication of an external server, and the roles they need, are the deployer's.
 
 On MySQL and MariaDB the account is the deployer's too, and the server does not check it: `GRANT ALL PRIVILEGES ON

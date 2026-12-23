@@ -2553,6 +2553,15 @@ check "unit keeps the binary, its helpers and the conf read-only" 0 '' -- \
 # SEC-OUT-203: the browser worker's socket is plain ws, so its unit does not publish it on every address
 check "the browser worker is published on this machine alone" 0 '^PublishPort=127\.0\.0\.1:9480:9480$' -- \
     grep '^PublishPort=' "$SRC/podman/quadlet/moqui-browser-worker.container"
+# ASVS 13.2.2: the postgres image makes POSTGRES_USER its superuser, so no stack gives it the server's role, and each
+# makes that role with the init script
+for stack in "$SRC"/podman/*postgres*-compose.yml; do
+    lacks "the server is no superuser in $(basename "$stack")" 'POSTGRES_USER:' -- cat "$stack"
+    check "$(basename "$stack") makes the server's role" 0 '^1$' -- \
+        grep -c 'postgres-init\.sh:/docker-entrypoint-initdb\.d/' "$stack"
+done
+check "the init script's role is no superuser" 0 '^1$' -- \
+    grep -c '^CREATE ROLE :"owner" .*NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;$' "$SRC/podman/postgres-init.sh"
 # SEC-SUP-202: a pipeline names the components it gets (with no names a clean checkout has no list to take), and the
 # release's are at its tag
 lacks "ci.xml names the components it gets" 'component-get"' -- cat "$SRC/ci.xml"
