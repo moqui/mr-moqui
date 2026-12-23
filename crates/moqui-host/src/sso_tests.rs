@@ -1004,3 +1004,12 @@ fn a_user_info_answer_is_taken_only_for_the_id_tokens_subject() {
         Some("Europe/Oslo")
     );
 }
+
+/// ASVS 10.2.3: by default a provider is asked only for what a sign-in reads, the profile at its one user info address: not
+/// for the list of the user's addresses that GitHub and Bitbucket keep at another.
+#[test]
+fn a_provider_is_asked_for_no_address_list_that_is_not_read() {
+    for (client_type, scope) in [("OctGitHub", "read:user"), ("OctBitBucket", "account")] {
+        assert_eq!(provider(client_type).unwrap().scope, scope, "{client_type}");
+    }
+}

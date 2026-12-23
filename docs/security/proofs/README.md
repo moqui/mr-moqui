@@ -64,7 +64,7 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V7 Session Management](V7-Session-Management.md) | 19 | 13 | 2 | 3 | 1 | 0 |
 | [V8 Authorization](V8-Authorization.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 6 | 0 | 0 | 1 | 0 |
-| [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 26 | 0 | 0 | 5 | 5 |
+| [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 0 | 0 | 4 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 9 | 1 | 0 | 14 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 3 | 5 | 0 | 4 | 0 |
 | [V13 Configuration](V13-Configuration.md) | 21 | 9 | 3 | 0 | 9 | 0 |
@@ -72,7 +72,7 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 7 | 2 | 4 | 8 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 12 | 3 | 0 | 2 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 7 | 0 | 0 | 5 | 0 |
-| **All** | 345 | 176 | 28 | 31 | 95 | 15 |
+| **All** | 345 | 177 | 28 | 31 | 94 | 15 |
 
 ## Running the proofs
 
