@@ -374,7 +374,7 @@ in the spec `CustomFields` of tools lists each that does, with its check: a new 
 The transition passes on all that the form posted, as a service gets only the parameters it declares:
 
 ```xml
-<transition name="updateTask">
+<transition name="updateTask" method="post">
     <service-call name="shop.TaskServices.update#Task" in-map="{workEffortId, values: ec.web.parameters}"/>
     <default-response url="."/>
 </transition>

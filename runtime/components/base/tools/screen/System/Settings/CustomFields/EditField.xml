@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Custom field" default-menu-include="false" standalone="true">
     <parameter name="customFieldId"/>
 
-    <transition name="storeField">
+    <transition name="storeField" method="post">
         <actions>
             <service-call name="org.moqui.impl.CustomFieldServices.store#CustomField" out-map="stored"
                     in-map="ec.resource.script('component://tools/template/CustomFieldForm.js').parameters(context)"/>
@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the screens that show the custom fields of a record, the fields that say its type, and their values -->
-    <transition name="choices" read-only="true">
+    <transition name="choices" method="get" read-only="true">
         <parameter name="choice"/>
         <actions>
             <service-call name="org.moqui.impl.CustomFieldServices.find#CustomField" out-map="found"
