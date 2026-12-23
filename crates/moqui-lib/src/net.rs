@@ -13,7 +13,48 @@
  */
 
 //! Which network addresses are internal, for the outbound guards (the HTTP client's in `http`, and the clients
-//! that connect by themselves: SMTP, IPP). std only, so a crate without the `http` feature has it.
+//! that connect by themselves: SMTP, IPP), and the parts of a URL as those guards read it. Not behind the `http`
+//! feature, so a crate without it has them.
+
+/// The parts of a URL as the parser of every fetch in `http` reads it ([`url_parts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlParts {
+    /// In lower case, without the colon.
+    pub scheme: String,
+    /// In lower case, with no brackets on an IPv6 address, and a number written as an address the address it is
+    /// (`http://2852039166/`). None for a URL with no host (`mailto:`).
+    pub host: Option<String>,
+    /// The one written, else the scheme's default, if it has one.
+    pub port: Option<u16>,
+    /// Percent encoded, its `.` and `..` segments resolved.
+    pub path: String,
+    /// After the `?`, percent encoded.
+    pub query: Option<String>,
+    /// `user` or `user:password`, percent encoded.
+    pub user_info: Option<String>,
+}
+
+/// The parts of `url`, or `None` for text that is not an absolute URL. `url::Url` is the parser the HTTP client uses
+/// (reqwest re-exports it), so a check of these parts and the call that follows read one host. No lookup.
+pub fn url_parts(url: &str) -> Option<UrlParts> {
+    let parsed = url::Url::parse(url).ok()?;
+    let user_info = match (parsed.username(), parsed.password()) {
+        ("", None) => None,
+        (user, None) => Some(user.to_string()),
+        (user, Some(password)) => Some(format!("{user}:{password}")),
+    };
+    Some(UrlParts {
+        scheme: parsed.scheme().to_string(),
+        host: parsed
+            .host_str()
+            .filter(|host| !host.is_empty())
+            .map(|host| host.trim_start_matches('[').trim_end_matches(']').to_string()),
+        port: parsed.port_or_known_default(),
+        path: parsed.path().to_string(),
+        query: parsed.query().map(str::to_string),
+        user_info,
+    })
+}
 
 /// The addresses of `host`, or an error when any is internal: one internal address among public ones could still be
 /// the one connected to. A caller that must not look the name up again (the lookup could answer differently) connects

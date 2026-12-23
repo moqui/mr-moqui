@@ -142,6 +142,17 @@ fn encode_html_is_null_safe() {
     holds(r#"UserSecurityChecks.sealedPermissions().includes("ADMIN_ACCESS_MANAGE")"#);
     holds(r#"WebUtilities.isSafeSinglePathSegment("a.zip") && !WebUtilities.isSafeSinglePathSegment("../x")"#);
     holds(r#"!WebUtilities.isSafeSinglePathSegment("a/b") && !WebUtilities.isSafeSinglePathSegment("")"#);
+    // the parser of the outbound calls (moqui-lib's the_host_read_from_a_url_is_the_host_the_call_goes_to)
+    holds(
+        r#"JSON.stringify(WebUtilities.urlParts("https://Ann:x@Maps.Example.COM\\@evil.example/a?q=1#t")) === JSON.stringify(
+            {scheme: "https", host: "maps.example.com", port: 443, path: "/@evil.example/a", query: "q=1", userInfo: "Ann:x"})"#,
+    );
+    holds(
+        r#"WebUtilities.urlParts("http://[::1]:8080").host === "::1" && WebUtilities.urlParts("http://[::1]:8080").port === 8080"#,
+    );
+    holds(
+        r#"WebUtilities.urlParts("/a") === null && WebUtilities.urlParts(null) === null && WebUtilities.urlParts() === null"#,
+    );
     holds(r#"WebUtilities.isSameOriginRedirect("/x") && !WebUtilities.isSameOriginRedirect("//evil/x")"#);
     holds(
         r#"!WebUtilities.isSameOriginRedirect("javascript:alert(1)") && !WebUtilities.isSameOriginRedirect("http://other/x")"#,

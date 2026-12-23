@@ -2184,6 +2184,16 @@ interface MoquiWebUtilities {
     lastPathSegment(path: string): string;
     /** Why a scheduled report may not be saved at the location (outside the report save-roots, a .., a component, the conf or a .env file), or null. */
     reportSaveLocationProblem(location: string): string | null;
+    /** The parts of a URL as an outbound call reads it, or null for text that is not an absolute URL. The host is in
+     * lower case, with no brackets; the port is the scheme's default when none is written. */
+    urlParts(text: string | null | undefined): {
+        scheme: string;
+        host: string | null;
+        port: number | null;
+        path: string;
+        query: string | null;
+        userInfo: string | null;
+    } | null;
     isRestrictedGenericEntity(entityName: string): boolean;
     /** isRestrictedGenericEntity, or an entity only its own services write: a generic tool's write refuses it. With a
      * field name, also a field no generic write takes: a password field, or an identity field of UserAccount. */
