@@ -14,7 +14,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::{LineLimiter, LIMITER_KEYS};
+use super::{
+    log_left_out, note_sign_in, LineLimiter, SignIn, SignInResult, LIMITER_KEYS, OVERFLOW, REFUSED_SIGN_INS_LOGGED,
+};
 
 /// A client's flood is a few lines a minute, and the next minute's first line says how many more there were.
 #[test]
@@ -41,7 +43,72 @@ fn more_keys_than_it_holds_share_one() {
         .filter(|key| limiter.take(&key.to_string(), 1, now).is_some())
         .count();
     assert_eq!(written, LIMITER_KEYS + 1);
-    // the minute over, the held keys go
-    assert_eq!(limiter.take("new", 1, now + Duration::from_secs(61)), Some(0));
-    assert_eq!(moqui_lib::sync::lock(&limiter.keys).len(), 1);
+    // the minute over, the held keys go, and the 49 lines the shared one left out are still told
+    let later = now + Duration::from_secs(61);
+    assert_eq!(limiter.take("new", 1, later), Some(0));
+    assert_eq!(moqui_lib::sync::lock(&limiter.keys).len(), 2);
+    assert_eq!(limiter.overdue(later), (Vec::new(), true));
+    let over = later + Duration::from_secs(60);
+    assert_eq!(limiter.overdue(over), (vec![(OVERFLOW.to_string(), 49)], false));
+    assert_eq!(limiter.overdue(over), (Vec::new(), false), "told once");
+}
+
+/// ASVS 16.3.1: a flood of refused sign-ins from one client is a bounded number of lines and one with the count of the
+/// others, also when it stops and no attempt comes after it. A sign-in in the middle of it has its line.
+#[test]
+fn a_flood_of_refused_sign_ins_is_counted_and_the_count_is_logged() {
+    const EXTRA: u32 = 7;
+    let client = "198.51.100.216";
+    let attempt = |result: SignInResult, username: &str| {
+        note_sign_in(&SignIn {
+            result,
+            method: "password",
+            factor: "none",
+            username,
+            user_id: "",
+            address: client,
+            each_request: false,
+        });
+    };
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+        for name in 0..REFUSED_SIGN_INS_LOGGED + EXTRA {
+            attempt(SignInResult::Refused, &format!("name{name}"));
+        }
+        attempt(SignInResult::SignedIn, "lola");
+        log_left_out(Instant::now() + Duration::from_secs(61));
+    });
+    let lines = lines.lock().unwrap();
+    let count = |part: &str| {
+        lines
+            .iter()
+            .filter(|line| line.contains(client) && line.contains(part))
+            .count()
+    };
+    assert_eq!(count("Sign-in refused: "), REFUSED_SIGN_INS_LOGGED as usize);
+    assert_eq!(count("Sign-in signed in: "), 1);
+    assert_eq!(count(&format!("Sign-ins refused: {EXTRA} more from ")), 1, "{lines:?}");
+}
+
+#[test]
+fn an_ipv6_client_is_its_64_bits() {
+    let client = super::client_of("2001:db8:1:2:aaaa::5");
+    assert_eq!(client, "2001:db8:1:2::/64");
+    assert_eq!(client, super::client_of("2001:db8:1:2::1"));
+    assert_eq!(super::client_of("::ffff:192.0.2.9"), super::client_of("192.0.2.9"));
+}
+
+/// Only the refusal is left to the attempt's line: a sign-in that failed for another reason is still an error of the log.
+#[test]
+fn a_sign_in_that_failed_is_still_an_error_line() {
+    let context = crate::context::ExecutionContextFactory::test_context();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+        context.message().add_login_error(crate::user::signin_core::REFUSAL);
+        context.message().add_login_error("the database is gone");
+    });
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("the database is gone"));
+    assert_eq!(context.message().errors().len(), 2);
 }

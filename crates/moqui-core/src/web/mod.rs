@@ -3156,7 +3156,7 @@ pub(crate) fn log_error_id(detail: &dyn std::fmt::Display) -> String {
 }
 
 pub(crate) fn record_login_error(message: &str) {
-    ExecutionContext::with_current(|ec| ec.message().add_error(message.to_string()));
+    ExecutionContext::with_current(|ec| ec.message().add_login_error(message.to_string()));
 }
 
 #[cfg(test)]

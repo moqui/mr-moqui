@@ -475,6 +475,41 @@ fn anonymous_entity_rest_is_401_and_a_user_without_an_allow_is_403() {
     assert_eq!(response.status, 403, "{}", response.body_text());
 }
 
+/// ASVS 16.3.1: a refused sign-in is one line of the log, by the REST login, Basic and a script's `ec.user.loginUser` alike,
+/// and the client still gets the refusal.
+#[test]
+fn a_refused_sign_in_is_one_line_of_the_log() {
+    let world = World::open(authz_conf());
+    world.user("admin", Some("ADMIN"));
+    let root = webroot().to_string_lossy().into_owned();
+    let form = |path: &str| {
+        let mut form = request("POST", path);
+        form.set_header("content-type", "application/x-www-form-urlencoded");
+        form.body = b"username=admin&password=wrong".to_vec();
+        form
+    };
+    let mut basic = request("GET", "/rest/e1/moqui.basic.Enumeration");
+    basic.set_header("authorization", "Basic YWRtaW46d3Jvbmc=");
+    for (asked, wanted) in [(form("/rest/login"), 401), (basic, 401), (form("/Login/login"), 302)] {
+        let what = format!("{} {}", asked.method, asked.path);
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let response = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+            serve_at(&world.factory, asked, &root)
+        });
+        assert_eq!(response.status, wanted, "{what}: {}", response.body_text());
+        let lines = lines.lock().unwrap();
+        let of_it: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("Sign-in ") || line.contains(crate::user::signin_core::REFUSAL))
+            .collect();
+        assert_eq!(of_it.len(), 1, "{what}: {of_it:?}");
+        assert!(
+            of_it[0].contains("Sign-in refused: method password"),
+            "{what}: {of_it:?}"
+        );
+    }
+}
+
 /// `authUsername` and `authPassword` sign in the request whose body carries them, a form's or a JSON one.
 #[test]
 fn a_request_signs_in_by_the_credentials_of_its_body() {
