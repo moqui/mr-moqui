@@ -446,7 +446,7 @@ feature("v5.0.0-3.5.3: a GET an image tag or another site's page loads changes n
     given() { if (!params.user) needsFixtures("an account to sign out (or --param user=NAME and MOQUI_TEST_PASSWORD)") },
     when({ headers }) {
         // a sign-out ends the account's sessions, so in the fixtures profile not john.doe's, whom other proofs use
-        const { username, password } = params.user ? account() : { username: "sec.view.only", password: "SecView1!!" }
+        const { username, password } = params.user ? account() : { username: "sec.view.only", password: "Heath-ridge-83!" }
         const s = session({ user: username, password })
         const loaded = s.get("/Login/logout", { headers })
         const after = s.get("/qapps").status
