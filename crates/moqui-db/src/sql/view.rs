@@ -229,7 +229,7 @@ impl<'a> Renderer<'a> {
             // A distinct select can only be ordered by what it selects, so the order-by fields are selected too, as
             // Java's EntityFindBase adds them.
             for order in order_by {
-                if self.view.can_read(&order.field.name)? && !names.contains(&order.field.name.as_str()) {
+                if self.view.can_read(&order.field.name) && !names.contains(&order.field.name.as_str()) {
                     names.push(order.field.name.as_str());
                 }
             }

@@ -143,6 +143,8 @@ fn audits(facade: &EntityFacade, id: &str) -> Vec<String> {
 pub fn check_finds(facade: &EntityFacade) {
     let stamp = |value: &str| as_type(value, "Timestamp");
     let long = "long ".repeat(80);
+    // the same first 255 characters
+    let ends = |end: &str| text(&format!("{}{end}", "n".repeat(255)));
     let odd = "a'b\"c\\d%_[é";
     let rows = [
         (
@@ -155,6 +157,7 @@ pub fn check_finds(facade: &EntityFacade) {
                 ("due", as_type("2026-12-20", "Date")),
                 ("at", stamp("2026-12-20T10:00:00.5Z")),
                 ("done", Value::Bool(true)),
+                ("ends", ends("b")),
             ])),
         ),
         (
@@ -167,6 +170,7 @@ pub fn check_finds(facade: &EntityFacade) {
                 ("due", text("2026-12-05")),
                 ("none", Value::Null),
                 ("empty", text("")),
+                ("ends", ends("a")),
             ])),
         ),
         (
@@ -175,6 +179,8 @@ pub fn check_finds(facade: &EntityFacade) {
                 ("severity", text("High")),
                 ("weight", text("abc")),
                 ("count", Value::I64(-2)),
+                ("ends", ends("")),
+                ("odd", text("2026-12-31")),
             ])),
         ),
         ("D", None),
@@ -185,6 +191,7 @@ pub fn check_finds(facade: &EntityFacade) {
                 ("weight", decimal("0.1")),
                 ("tags", list(&["blue", odd])),
                 ("note", text(&long)),
+                ("odd", text("1.2.3")),
             ])),
         ),
         (
@@ -194,6 +201,7 @@ pub fn check_finds(facade: &EntityFacade) {
                 ("weight", decimal("-7.25")),
                 ("at", stamp("2026-12-20T09:59:59.999Z")),
                 ("done", Value::Bool(false)),
+                ("odd", text("-7\n")),
             ])),
         ),
     ];
@@ -211,6 +219,7 @@ pub fn check_finds(facade: &EntityFacade) {
             ("due", text("2026-12-20")),
             ("at", text("2026-12-20T10:00:00.500Z")),
             ("done", text("Y")),
+            ("ends", ends("b")),
         ])
     );
     let Value::Map(second) = document(facade, CUSTOM, "B") else {
@@ -226,6 +235,7 @@ pub fn check_finds(facade: &EntityFacade) {
     let weight = "customFields.weight:number-decimal";
     let count = "customFields.count:number-integer";
     let tags = "customFields.tags";
+    let end = "customFields.ends";
     let checks = [
         (Condition::equals(severity, text("high")), "AF"),
         (Condition::equals(severity, text(odd)), "E"),
@@ -268,6 +278,21 @@ pub fn check_finds(facade: &EntityFacade) {
         (Condition::is_in(tags, vec![text("green"), text("blue")]), "AE"),
         (Condition::not_in(tags, vec![text("green"), text("blue")]), "B"),
         (Condition::equals(tags, text("[")), ""),
+        (Condition::ignore_case(Condition::equals(tags, text("RED"))), "AB"),
+        (
+            Condition::ignore_case(Condition::is_in(tags, vec![text("Green"), text(&odd.to_uppercase())])),
+            "AE",
+        ),
+        (Condition::ignore_case(Condition::not_equals(tags, text("Red"))), "E"),
+        // texts that are the same up to the characters an index has
+        (Condition::less(end, ends("b")), "BC"),
+        (Condition::less_equal(end, ends("a")), "BC"),
+        (Condition::greater(end, ends("")), "AB"),
+        (Condition::greater_equal(end, ends("b")), "A"),
+        (Condition::between(end, ends("a"), ends("ab")), "B"),
+        (Condition::not_between(end, text("a"), ends("a")), "A"),
+        (Condition::ignore_case(Condition::greater(end, ends("A"))), "A"),
+        (Condition::less(end, text("n")), ""),
         // numbers by amount, and text that is not one as no value
         (Condition::equals(weight, decimal("5.500")), "A"),
         (Condition::equals(weight, text("10.0")), "B"),
@@ -277,6 +302,7 @@ pub fn check_finds(facade: &EntityFacade) {
         (Condition::not_between(weight, decimal("0.1"), decimal("9.99")), "BF"),
         (Condition::not_equals(weight, decimal("10")), "AEF"),
         (Condition::is_null(weight), "CD"),
+        (Condition::is_null("customFields.odd:number-decimal"), "ABCDEF"),
         (Condition::equals(count, Value::I64(12)), "B"),
         (Condition::equals("customFields.count", text("12")), "B"),
         (Condition::greater(count, Value::I64(3)), "B"),
@@ -354,6 +380,13 @@ pub fn check_finds(facade: &EntityFacade) {
         assert_eq!(ordered(VIEW, order), expected, "in a view {order}");
     }
     assert_eq!(ordered(VIEW, "-weight,testId"), "BAEFCD");
+    // MySQL and MariaDB order by the characters an index has
+    if nulls_last {
+        assert_eq!(ordered(CUSTOM, "-customFields.ends,testId"), "ABCDEF");
+        assert_eq!(ordered(CUSTOM, "customFields.ends,testId"), "CBADEF");
+    }
+    // a name of the field that is no key is as any unknown name
+    assert_eq!(ordered(CUSTOM, "customFields.a b,-testId"), "FEDCBA");
 
     // the keys a find selects, in their types
     let selected = facade
@@ -403,9 +436,10 @@ pub fn check_finds(facade: &EntityFacade) {
     );
 }
 
-/// A name that is not a key is refused before any SQL, wherever a caller gives one.
+/// A name that is not a key is refused before any SQL, or left out of it where any unknown name is.
 pub fn check_hostile_names(facade: &EntityFacade) {
     let before = facade.find(CUSTOM).unwrap().count().unwrap();
+    let rows = usize::try_from(before).unwrap();
     for name in HOSTILE {
         let find = || facade.find(CUSTOM).unwrap();
         find().condition(Condition::equals(name, text("x"))).list().unwrap_err();
@@ -413,8 +447,9 @@ pub fn check_hostile_names(facade: &EntityFacade) {
             .condition(Condition::equals(name, text("x")))
             .count()
             .unwrap_err();
-        find().order_by(name, false).list().unwrap_err();
-        find().select_field(name).list().unwrap_err();
+        assert_eq!(ids(&find().order_by(name, false).list().unwrap()).len(), rows);
+        let named = find().select_field("testId").select_field(name).list().unwrap();
+        assert!(named.iter().all(|row| row.fields().len() == 1), "{name}");
         facade.add_json_key_index(CUSTOM, name).unwrap_err();
         facade.drop_json_key_index(CUSTOM, name).unwrap_err();
         let key = name.trim_start_matches("customFields.");
@@ -434,6 +469,11 @@ pub fn check_hostile_names(facade: &EntityFacade) {
             .unwrap_err();
     }
     assert_eq!(facade.find(CUSTOM).unwrap().count().unwrap(), before);
+    // the field as a whole has a value or none, and no other condition
+    let whole = |condition: Condition| facade.find(CUSTOM).unwrap().condition(condition).list();
+    whole(Condition::equals("customFields", text("x"))).unwrap_err();
+    whole(Condition::contains("customFields", text("high"))).unwrap_err();
+    whole(Condition::is_not_null("customFields")).unwrap();
 }
 
 /// An update changes the keys of its map and no other, in and out of a transaction's held writes, and each changed key
@@ -647,6 +687,183 @@ pub fn check_writes(facade: &EntityFacade) {
     assert_eq!(last, ["customFields.b: 2 > ", "customFields.n: 3.5 > "]);
 }
 
+/// A key given as null is removed whatever the value given it knows of the row, and a value holds what it can know.
+pub fn check_removals(facade: &EntityFacade) {
+    let made = |id: &str| {
+        let fields = map(&[("a", text("1")), ("b", text("2")), ("c", text("3"))]);
+        value_of(facade, CUSTOM, id, Some(fields)).create(facade).unwrap();
+    };
+    let left = |id: &str, expected: &[(&str, &str)], what: &str| {
+        let expected: Vec<(&str, Value)> = expected.iter().map(|(key, value)| (*key, text(value))).collect();
+        assert_eq!(document(facade, CUSTOM, id), map(&expected), "{what}");
+    };
+    let removal = |key: &str| map(&[(key, Value::Null)]);
+    // each way to write, in and out of a transaction's held writes
+    type Write = fn(EntityValue, &EntityFacade) -> Result<(), moqui_lib::error::Error>;
+    let writes: [(&str, Write); 2] = [
+        ("update", |value, facade| value.update(facade)),
+        ("create-or-update", |value, facade| value.create_or_update(facade)),
+    ];
+    for (at, (what, write)) in writes.into_iter().enumerate() {
+        for held in [false, true] {
+            let id = format!("N{at}{held}");
+            made(&id);
+            if held {
+                facade.begin(CUSTOM, None).unwrap();
+            }
+            // a value that was made with some keys, written, and given others
+            let mut value = value_of(facade, CUSTOM, &id, Some(map(&[("a", text("9"))])));
+            value.update(facade).unwrap();
+            value.set("customFields", removal("b"));
+            assert!(value.is_modified() && value.is_field_modified("customFields"));
+            write(value, facade).unwrap();
+            left(&id, &[("a", "9"), ("c", "3")], what);
+            // one read without the field
+            let find = facade.find(CUSTOM).unwrap().eq("testId", text(&id));
+            let mut value = find.select_field("testId").one().unwrap().unwrap();
+            value.set("customFields", removal("c"));
+            write(value, facade).unwrap();
+            left(&id, &[("a", "9")], what);
+            if held {
+                facade.commit(CUSTOM).unwrap();
+                left(&id, &[("a", "9")], what);
+            }
+        }
+    }
+
+    // a key removed once is not removed again by a later write of the same value
+    made("N9");
+    let mut value = read(facade, CUSTOM, "N9");
+    value.set("customFields", removal("a"));
+    value.update(facade).unwrap();
+    let mut other = read(facade, CUSTOM, "N9");
+    other.set("customFields", map(&[("a", text("again"))]));
+    other.update(facade).unwrap();
+    value.set("customFields", map(&[("b", text("5"))]));
+    value.update(facade).unwrap();
+    left("N9", &[("a", "again"), ("b", "5"), ("c", "3")], "written twice");
+    // the field given as null changes no key, and the value goes on holding them
+    let mut value = read(facade, CUSTOM, "N9");
+    for nothing in [Value::Null, text(""), map(&[])] {
+        value.set("customFields", nothing);
+        assert_eq!(value.get("customFields"), Some(&document(facade, CUSTOM, "N9")));
+        assert!(!value.is_modified());
+    }
+    value.update(facade).unwrap();
+    left("N9", &[("a", "again"), ("b", "5"), ("c", "3")], "given null");
+}
+
+/// A key written with its type is stored under the plain key in the type's one form, and found again by it.
+pub fn check_typed_writes(facade: &EntityFacade) {
+    let at = as_type("2026-12-20T10:00:00.5Z", "Timestamp");
+    // as a script gives a date-time
+    let millis = text(&to_plain_string(&at));
+    let given = map(&[
+        ("weight:number-decimal", text("2.50")),
+        ("count:number-integer", text("4")),
+        ("seen:date-time", millis),
+        ("due:date", text("2026-12-20")),
+        ("done:text-indicator", Value::Bool(true)),
+        ("tags:id", list(&["x", "y"])),
+        ("plain", text("2.50")),
+    ]);
+    let mut value = value_of(facade, CUSTOM, "T1", Some(given));
+    let stored = map(&[
+        ("weight", text("2.5")),
+        ("count", Value::I64(4)),
+        ("seen", text("2026-12-20T10:00:00.500Z")),
+        ("due", text("2026-12-20")),
+        ("done", text("Y")),
+        ("tags", list(&["x", "y"])),
+        ("plain", text("2.50")),
+    ]);
+    assert_eq!(value.get("customFields"), Some(&stored));
+    value.create(facade).unwrap();
+    assert_eq!(document(facade, CUSTOM, "T1"), stored);
+    for condition in [
+        Condition::equals("customFields.weight:number-decimal", text("2.500")),
+        Condition::equals("customFields.count:number-integer", Value::I64(4)),
+        Condition::equals("customFields.seen:date-time", at),
+        Condition::equals("customFields.due:date", as_type("2026-12-20", "Date")),
+    ] {
+        let condition = Condition::and(vec![condition, Condition::equals("testId", text("T1"))]);
+        assert_eq!(found(facade, CUSTOM, condition.clone()), "T1", "{condition:?}");
+    }
+    // another spelling of the same is no change; the audit names the plain key
+    let logged = audits(facade, "T1").len();
+    value.set("customFields", map(&[("weight:number-decimal", decimal("2.500"))]));
+    assert!(!value.is_modified());
+    value.set("customFields", map(&[("weight:number-decimal", text("3.0"))]));
+    value.update(facade).unwrap();
+    assert_eq!(audits(facade, "T1")[logged..], ["customFields.weight: 2.5 > 3"]);
+    value.set("customFields", map(&[("weight:number-decimal", Value::Null)]));
+    value.update(facade).unwrap();
+    assert_eq!(audits(facade, "T1")[logged + 1..], ["customFields.weight: 3 > "]);
+    // what is not of the type changes nothing, and the error names the key and the type
+    let kept = document(facade, CUSTOM, "T1");
+    for (key, bad) in [
+        ("weight:number-decimal", text("abc")),
+        ("count:number-integer", text("2.5")),
+        ("count:number-integer", Value::I64((1 << 53) + 1)),
+        ("seen:date-time", text("soon")),
+        ("due:date", list(&["2026-12-20"])),
+    ] {
+        let mut value = read(facade, CUSTOM, "T1");
+        value.set("customFields", map(&[(key, bad.clone()), ("plain", text("lost"))]));
+        let err = value.update(facade).unwrap_err();
+        let (name, type_name) = key.split_once(':').unwrap();
+        let named = err.message().contains(&format!("customFields.{name}")) && err.message().contains(type_name);
+        assert!(named, "{key} {bad:?}: {err}");
+        assert_eq!(document(facade, CUSTOM, "T1"), kept);
+    }
+    let twice = map(&[("weight", text("1")), ("weight:number-decimal", text("1"))]);
+    value_of(facade, CUSTOM, "T1", Some(twice)).update(facade).unwrap_err();
+}
+
+/// A cached list a write may change is read again, whatever kind of condition of a key it was found by.
+pub fn check_cached_lists(facade: &EntityFacade) {
+    let weight = "customFields.weight:number-decimal";
+    let id = || Condition::begins("testId", text("K"));
+    let cached = |condition: &Condition| {
+        let find = facade
+            .find(CUSTOM)
+            .unwrap()
+            .condition(id())
+            .condition(condition.clone());
+        ids(&find.order_by("testId", false).use_cache(true).list().unwrap()).concat()
+    };
+    for (row, fields) in [
+        ("K1", map(&[("mark", text("low")), ("weight", decimal("1"))])),
+        ("K2", map(&[("mark", text("High")), ("weight", decimal("5"))])),
+    ] {
+        value_of(facade, CUSTOM, row, Some(fields)).create(facade).unwrap();
+    }
+    let steps = [
+        (Condition::equals("customFields.mark", text("high")), "", "K1", "K1K2"),
+        (
+            Condition::not_equals("customFields.mark", text("high")),
+            "K1K2",
+            "K2",
+            "",
+        ),
+        (Condition::greater("customFields.mark", text("i")), "K1", "", ""),
+        (Condition::begins("customFields.mark", text("hi")), "", "K1", "K1K2"),
+        (Condition::equals(weight, text("9.0")), "", "K1", "K1K2"),
+        (Condition::greater(weight, decimal("4")), "K2", "K1K2", "K1K2"),
+    ];
+    for (condition, first, _, _) in &steps {
+        assert_eq!(cached(condition), *first, "{condition:?}");
+    }
+    for (at, row) in ["K1", "K2"].into_iter().enumerate() {
+        let fields = map(&[("mark", text("high")), ("weight", decimal("9"))]);
+        value_of(facade, CUSTOM, row, Some(fields)).update(facade).unwrap();
+        for (condition, _, second, third) in &steps {
+            let expected = if at == 0 { second } else { third };
+            assert_eq!(cached(condition), *expected, "after {row} {condition:?}");
+        }
+    }
+}
+
 /// Transactions that change different keys of one row at once all keep their change, and each logs the old value of its
 /// own key.
 pub fn check_concurrent_writes(facade: &EntityFacade) {
@@ -697,6 +914,63 @@ pub fn check_concurrent_writes(facade: &EntityFacade) {
         let mut own: Vec<&str> = log.iter().filter_map(|row| row.strip_prefix(&name)).collect();
         own.sort_unstable();
         assert_eq!(own, [" > 0", "0 > 1", "1 > 2", "2 > 3", "3 > 4"], "{log:?}");
+    }
+}
+
+/// Two transactions that write the same key of a row one after the other: the last is kept, and neither undoes the
+/// other's other keys.
+pub fn check_same_key(facade: &EntityFacade) {
+    value_of(facade, CUSTOM, "S1", Some(map(&[("k", text("0"))])))
+        .create(facade)
+        .unwrap();
+    let (read_both, first_done) = (Barrier::new(2), Barrier::new(2));
+    let write = |name: &str, last: bool| {
+        facade.begin(CUSTOM, None).unwrap();
+        let mut value = read(facade, CUSTOM, "S1");
+        read_both.wait();
+        if last {
+            first_done.wait();
+        }
+        value.set("customFields", map(&[("k", text(name)), (name, text("own"))]));
+        value.update(facade).unwrap();
+        facade.commit(CUSTOM).unwrap();
+        if !last {
+            first_done.wait();
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| write("first", false));
+        scope.spawn(|| write("second", true));
+    });
+    assert_eq!(
+        document(facade, CUSTOM, "S1"),
+        map(&[("k", text("second")), ("first", text("own")), ("second", text("own"))])
+    );
+    assert!(audits(facade, "S1").contains(&"customFields.k: first > second".to_string()));
+}
+
+/// The index of a key made by several callers at once: each is told it is there, it is, and no one undoes another's
+/// work. `ready` tells how many usable indexes of the table have a name that starts with what it is given.
+pub fn check_index_races(facade: &EntityFacade, ready: &dyn Fn(&str) -> i64) {
+    const CALLERS: usize = 3;
+    for round in 0..4 {
+        let key = format!("customFields.race{round}");
+        let start = Barrier::new(CALLERS);
+        let made: Vec<bool> = std::thread::scope(|scope| {
+            let calls: Vec<_> = (0..CALLERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        facade.add_json_key_index(CUSTOM, &key).unwrap()
+                    })
+                })
+                .collect();
+            calls.into_iter().map(|call| call.join().unwrap()).collect()
+        });
+        assert_eq!(made, [true; CALLERS], "round {round}");
+        assert_eq!(ready(&format!("jk_race{round}")), 1, "round {round}");
+        assert!(facade.drop_json_key_index(CUSTOM, &key).unwrap());
+        assert_eq!(ready(&format!("jk_race{round}")), 0, "round {round}");
     }
 }
 

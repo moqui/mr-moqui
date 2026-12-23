@@ -20,7 +20,8 @@
 //! A key has two expressions. The *value* is its whole text, or its number under a number type. The *ordered* one is
 //! what a range, an order and the key's own index ([`key_index`]) use, letter for letter the same, as the planner only
 //! uses an index whose expression is the query's: for text its first [`ORDERED_CHARS`] characters, since an index entry
-//! has a size limit and a value past it would make the write fail.
+//! has a size limit and a value past it would make the write fail. A comparison with a text as long goes on to the whole
+//! text where the first characters are the same.
 //!
 //! An equality on Postgres is a containment (`@>`), which the field's GIN index answers. An equality as text also finds
 //! a list that has the value, and `in` a list that has any of them.
@@ -37,7 +38,7 @@ use crate::dialect::Dialect;
 use crate::json_field::{JsonKey, KeyKind};
 use crate::model::EntityDefinition;
 
-/// The characters of a text value a range, an order and a key's index read.
+/// The characters of a text value a key's index has, and a range and an order read first.
 pub const ORDERED_CHARS: usize = 255;
 
 /// What every name of a key's index (and on MariaDB and MySQL 5.7 of its column) starts with.
@@ -77,6 +78,22 @@ pub(crate) struct JsonColumn {
     pub(crate) ordered: String,
 }
 
+impl JsonColumn {
+    /// Whether `value` is a text the ordered expression has only the first characters of, or all but none to spare: a
+    /// stored text that begins with it may go on.
+    fn is_long(&self, value: &Value) -> Result<bool, Error> {
+        Ok(self.key.kind() == KeyKind::Text
+            && !value.is_null()
+            && self.key.text_of(value)?.chars().count() >= ORDERED_CHARS)
+    }
+
+    /// The expression an order goes on to where the ordered one is the same: the whole text. On MySQL and MariaDB there is
+    /// none, as they read no index for an order it is only the first part of.
+    pub(crate) fn tie_break(&self, dialect: &Dialect) -> Option<&str> {
+        (self.key.kind() == KeyKind::Text && !is_mysql(dialect)).then_some(self.text.as_str())
+    }
+}
+
 /// The column of `key` in the json document `document`, the field's column as the query names it.
 pub(crate) fn json_column(dialect: &Dialect, document: &str, key: &JsonKey) -> Result<Column, Error> {
     let (text, ordered) = expressions(dialect, document, key)?;
@@ -114,9 +131,10 @@ fn expressions(dialect: &Dialect, document: &str, key: &JsonKey) -> Result<(Stri
         Family::MySql => {
             let text = format!("JSON_UNQUOTE(JSON_EXTRACT({document}, '$.{name}'))");
             let ordered = if number {
+                // `$` is also before a line feed at the end
                 format!(
-                    "CAST(CASE WHEN {text} REGEXP '^-{{0,1}}[0-9]{{1,35}}([.][0-9]{{1,30}}){{0,1}}$' THEN {text} END \
-                     AS DECIMAL(65,30))"
+                    "CAST(CASE WHEN {text} REGEXP '^-{{0,1}}[0-9]{{1,35}}([.][0-9]{{1,30}}){{0,1}}$' \
+                     AND {text} NOT REGEXP '[^-.0-9]' THEN {text} END AS DECIMAL(65,30))"
                 )
             } else {
                 // the character set is named: without it the cast is to the connection's, and the index's expression not
@@ -131,8 +149,11 @@ fn expressions(dialect: &Dialect, document: &str, key: &JsonKey) -> Result<(Stri
         Family::Sqlite => {
             let text = format!("CAST(json_extract({document}, '$.{name}') AS TEXT)");
             let ordered = if number {
+                // digits, a minus only before them and one point only between them
                 format!(
-                    "(CASE WHEN {text} GLOB '*[0-9]*' AND {text} NOT GLOB '*[^-.0-9]*' THEN CAST({text} AS NUMERIC) END)"
+                    "(CASE WHEN ({text} GLOB '[0-9]*' OR {text} GLOB '-[0-9]*') AND {text} GLOB '*[0-9]' \
+                     AND {text} NOT GLOB '*[^-.0-9]*' AND {text} NOT GLOB '?*-*' AND {text} NOT GLOB '*.*.*' \
+                     THEN CAST({text} AS NUMERIC) END)"
                 )
             } else {
                 format!("substr({text}, 1, {ORDERED_CHARS})")
@@ -241,6 +262,19 @@ impl Writer<'_> {
             Condition::Greater(_, value) => self.json_range(json, ">", value, ignore_case)?,
             Condition::LessEqual(_, value) => self.json_range(json, "<=", value, ignore_case)?,
             Condition::GreaterEqual(_, value) => self.json_range(json, ">=", value, ignore_case)?,
+            Condition::Between(_, low, high) | Condition::NotBetween(_, low, high)
+                if json.is_long(low)? || json.is_long(high)? =>
+            {
+                let (from, and, to) = match condition {
+                    Condition::Between(..) => (">=", " AND ", "<="),
+                    _ => ("<", " OR ", ">"),
+                };
+                self.push("(");
+                self.json_range(json, from, low, ignore_case)?;
+                self.push(and);
+                self.json_range(json, to, high, ignore_case)?;
+                self.push(")");
+            }
             Condition::Between(_, low, high) | Condition::NotBetween(_, low, high) => {
                 let not = matches!(condition, Condition::NotBetween(..));
                 self.json_range(json, if not { "NOT BETWEEN" } else { "BETWEEN" }, low, ignore_case)?;
@@ -301,6 +335,26 @@ impl Writer<'_> {
     }
 
     fn json_range(&mut self, json: &JsonColumn, operator: &str, value: &Value, ignore_case: bool) -> Result<(), Error> {
+        if json.is_long(value)? {
+            // the first characters as a range of the index, and where they are the same the whole text
+            self.push("(");
+            self.folded(&json.ordered, ignore_case);
+            self.push(if operator.starts_with('<') { " <= " } else { " >= " });
+            self.json_operand(json, value, ignore_case)?;
+            self.push(" AND (");
+            self.folded(&json.ordered, ignore_case);
+            self.push(" <> ");
+            self.json_operand(json, value, ignore_case)?;
+            self.push(" OR ");
+            self.folded(&json.text, ignore_case);
+            self.push(" ");
+            self.push(operator);
+            self.push(" ");
+            let text = json.key.text_of(value)?;
+            self.bind(Value::String(if ignore_case { text.to_uppercase() } else { text }));
+            self.push("))");
+            return Ok(());
+        }
         self.folded(&json.ordered, ignore_case && json.key.kind() == KeyKind::Text);
         self.push(" ");
         self.push(operator);
@@ -367,6 +421,7 @@ impl Writer<'_> {
                 self.push(" = ");
                 self.bind(Value::String(text.to_uppercase()));
             }
+            self.json_list_has(json, &texts, family(self.dialect)?, true);
             self.push(")");
             return Ok(());
         }
@@ -410,7 +465,7 @@ impl Writer<'_> {
                     }
                 }
                 if kind == KeyKind::Text {
-                    self.json_list_has(json, &texts, family);
+                    self.json_list_has(json, &texts, family, false);
                 }
             }
         }
@@ -426,20 +481,43 @@ impl Writer<'_> {
 
     /// `OR` the value is a list that has any of `texts`. A list's text starts with `[`: a range, not a `LIKE`, so that
     /// the key's index leaves out the rows with one value (`]` is the second character after `[`; the one between only
-    /// adds rows to look at).
-    fn json_list_has(&mut self, json: &JsonColumn, texts: &[String], family: Family) {
+    /// adds rows to look at). To ignore case the list is read from its JSON text in lower case, which is still JSON: its
+    /// escapes are.
+    fn json_list_has(&mut self, json: &JsonColumn, texts: &[String], family: Family, ignore_case: bool) {
         let name = json.key.key();
+        let document = &json.document;
+        if family == Family::Postgres {
+            self.push(&format!(
+                " OR (CASE WHEN jsonb_typeof({document} -> '{name}') = 'array' THEN "
+            ));
+            for (at, text) in texts.iter().enumerate() {
+                self.or(at);
+                self.push(&format!("CAST(LOWER({}) AS jsonb) @> CAST(", json.text));
+                self.bind(Value::String(to_json(&Value::String(text.to_lowercase())).to_string()));
+                self.push(" AS jsonb)");
+            }
+            self.push(" ELSE FALSE END)");
+            return;
+        }
         self.push(&format!(" OR ({0} >= '[' AND {0} < ']' AND ", json.ordered));
         if family == Family::Sqlite {
+            let listed = if ignore_case {
+                "LOWER(listed.value)"
+            } else {
+                "listed.value"
+            };
             self.push(&format!(
-                "EXISTS (SELECT 1 FROM json_each({}, '$.{name}') AS listed WHERE listed.value IN (",
-                json.document
+                "EXISTS (SELECT 1 FROM json_each({document}, '$.{name}') AS listed WHERE {listed} IN ("
             ));
             for (at, text) in texts.iter().enumerate() {
                 if at > 0 {
                     self.push(", ");
                 }
-                self.bind(Value::string(text));
+                self.bind(Value::String(if ignore_case {
+                    text.to_lowercase()
+                } else {
+                    text.clone()
+                }));
             }
             self.push(")))");
             return;
@@ -447,9 +525,15 @@ impl Writer<'_> {
         self.push("(");
         for (at, text) in texts.iter().enumerate() {
             self.or(at);
-            self.push(&format!("JSON_CONTAINS({}, ", json.document));
-            self.bind(Value::String(to_json(&Value::string(text)).to_string()));
-            self.push(&format!(", '$.{name}')"));
+            if ignore_case {
+                self.push(&format!("JSON_CONTAINS(LOWER(JSON_EXTRACT({document}, '$.{name}')), "));
+                self.bind(Value::String(to_json(&Value::String(text.to_lowercase())).to_string()));
+                self.push(")");
+            } else {
+                self.push(&format!("JSON_CONTAINS({document}, "));
+                self.bind(Value::String(to_json(&Value::string(text)).to_string()));
+                self.push(&format!(", '$.{name}')"));
+            }
         }
         self.push("))");
     }

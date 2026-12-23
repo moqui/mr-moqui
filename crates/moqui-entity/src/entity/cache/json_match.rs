@@ -19,7 +19,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use moqui_db::json_field::{JsonKey, KeyKind};
-use moqui_db::sql::{Condition, ORDERED_CHARS};
+use moqui_db::sql::Condition;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::{cmp_present, compare_like, FieldMap};
@@ -37,18 +37,6 @@ fn key_of<'a>(fields: &'a FieldMap, name: &str) -> Option<(JsonKey, &'a Value)> 
 /// The value of the key `name`, as its text or its number.
 pub(super) fn read(fields: &FieldMap, name: &str) -> Option<Value> {
     key_of(fields, name).map(|(key, document)| key.read(Some(document)))
-}
-
-/// `value`, read for the order entry `name`: of a key's text, the part the database orders by.
-pub(super) fn ordered(value: Value, name: &str) -> Value {
-    match value {
-        Value::String(text) if JsonKey::split(name).is_some() => Value::String(cut(&text)),
-        value => value,
-    }
-}
-
-fn cut(text: &str) -> String {
-    text.chars().take(ORDERED_CHARS).collect()
 }
 
 /// The keys among `names`, the fields a find selects, each under its name without the type.
@@ -74,17 +62,28 @@ pub(super) fn matches(condition: &Condition, fields: &FieldMap, ignore_case: boo
     let got = key.read(Some(document));
     let ignore_case = ignore_case && key.kind() == KeyKind::Text;
     let fold = |text: String| if ignore_case { text.to_uppercase() } else { text };
+    // several values, each of which an equality compares
+    let listed = match document {
+        Value::Map(entries) => entries.get(key.key()),
+        _ => None,
+    };
     let has = |value: &Value| {
-        if ignore_case {
-            !value.is_null() && !got.is_null() && fold(to_plain_string(&got)) == fold(to_plain_string(value))
-        } else {
-            !value.is_null() && key.has(Some(document), value)
+        if value.is_null() {
+            return false;
+        }
+        if !ignore_case {
+            return key.has(Some(document), value);
+        }
+        let same = |stored: &Value| fold(to_plain_string(stored)) == fold(to_plain_string(value));
+        match listed {
+            Some(Value::List(items)) => items.iter().any(same),
+            _ => !got.is_null() && same(&got),
         }
     };
     let order = |value: &Value| -> Option<Ordering> {
         let text = key.text_of(value).ok().filter(|_| !value.is_null())?;
         match &got {
-            Value::String(got) => Some(fold(cut(got)).cmp(&fold(cut(&text)))),
+            Value::String(got) => Some(fold(got.clone()).cmp(&fold(text))),
             Value::Null => None,
             number => cmp_present(
                 number,
@@ -143,6 +142,24 @@ pub(super) fn matches(condition: &Condition, fields: &FieldMap, ignore_case: boo
         Condition::Begins(_, value) => text.is_some_and(|text| text.starts_with(&given(value))),
         _ => return None,
     })
+}
+
+/// Whether the row, as a write leaves it, meets `condition`, one comparison of a json key, for a cached list the write may
+/// change; `None` for any other condition. The inner `None` is for one only the database can tell: a range is in its
+/// collation, and text that spells a number (`2.50`) equals it on some databases and not on others.
+pub(super) fn judge(condition: &Condition, fields: &FieldMap) -> Option<Option<bool>> {
+    let matched = matches(condition, fields, false)?;
+    let told = match condition {
+        Condition::IsNull(_) | Condition::IsNotNull(_) => true,
+        Condition::Equals(field, _)
+        | Condition::NotEquals(field, _)
+        | Condition::In(field, _)
+        | Condition::NotIn(field, _) => {
+            key_of(fields, &field.name).is_some_and(|(key, _)| key.kind() != KeyKind::Number)
+        }
+        _ => false,
+    };
+    Some(told.then_some(matched))
 }
 
 /// Whether `condition` compares a json key that has no value in the row: neither it nor its `NOT` finds the row.

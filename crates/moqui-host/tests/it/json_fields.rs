@@ -40,13 +40,25 @@ fn pool() -> PoolConfig {
     }
 }
 
-fn check_all(facade: &EntityFacade) {
+/// `ready` is the query for how many usable indexes `TEST_CUSTOM` has with a name like the text it binds.
+fn check_all(facade: &EntityFacade, driver: &Arc<dyn DbDriver>, ready: &str) {
     facade.check_tables(&checks::ENTITIES).unwrap();
     checks::check_finds(facade);
     checks::check_hostile_names(facade);
     checks::check_key_indexes(facade);
+    checks::check_index_races(facade, &|name| {
+        let name = moqui_lib::object::Value::string(format!("{name}%"));
+        let rows = driver.connect().unwrap().query(ready, &[name]).unwrap();
+        moqui_lib::object::to_plain_string(&rows[0].columns[0].1)
+            .parse()
+            .unwrap()
+    });
     checks::check_writes(facade);
+    checks::check_removals(facade);
+    checks::check_typed_writes(facade);
+    checks::check_cached_lists(facade);
     checks::check_concurrent_writes(facade);
+    checks::check_same_key(facade);
 }
 
 #[cfg(all(unix, feature = "embedded-postgres"))]
@@ -62,7 +74,10 @@ fn json_fields_on_postgres() {
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     let driver: Arc<dyn DbDriver> = Arc::new(driver);
     let facade = open_entity_facade(&framework(), Arc::clone(&driver), pool()).unwrap();
-    check_all(&facade);
+    let ready = "SELECT COUNT(*) AS indexes FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid \
+                 WHERE i.indrelid = 'test_custom'::regclass AND i.indisvalid AND c.relname LIKE ?";
+    check_all(&facade, &driver, ready);
+    an_invalid_index_is_made_again(&facade, &driver);
     plans_use_the_indexes(&facade, &driver);
     scripts_services_and_data_files(&facade, &dir);
     drop(facade);
@@ -72,12 +87,19 @@ fn json_fields_on_postgres() {
 /// What scripts, entity-auto services, the entity REST calls and data files do with a json field.
 #[cfg(all(unix, feature = "embedded-postgres"))]
 fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path) {
-    let security = [
+    let others = [
         "moqui.security.ArtifactTarpit",
         "moqui.security.ArtifactAuthz",
         "moqui.security.ArtifactGroupMember",
+        "moqui.entity.document.DataDocument",
+        "moqui.entity.document.DataDocumentField",
+        "moqui.entity.document.DataDocumentRelAlias",
+        "moqui.entity.document.DataDocumentCondition",
+        "moqui.entity.feed.DataFeed",
+        "moqui.entity.feed.DataFeedDocument",
+        "moqui.entity.feed.DataFeedPending",
     ];
-    facade.check_tables(&security).unwrap();
+    facade.check_tables(&others).unwrap();
     let runtime = dir.join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let factory = moqui_core::context::ExecutionContextFactory::boot_with_framework(&runtime, framework()).unwrap();
@@ -85,6 +107,16 @@ fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path)
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
+    moqui_core::entity::load_feed::add_eca_rules(
+        facade,
+        r#"<eecas><eeca id="TestCustomRule" entity="moqui.test.TestCustom" on-create="true" on-update="true" run-before="true">
+            <condition><expression>entityValue.testMedium === "ruled"</expression></condition>
+            <actions><script>
+                entityValue.customFields = {"weight:number-decimal": "7.50", severity: null, ruled: "Y"};
+            </script></actions>
+        </eeca></eecas>"#,
+    )
+    .unwrap();
     moqui_core::script::run_script(SCRIPT).unwrap_or_else(|err| panic!("{err}"));
 
     let text = |value: &str| moqui_lib::object::Value::string(value);
@@ -108,7 +140,7 @@ fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path)
         .unwrap();
     let stored = moqui_lib::json::to_json(stored.get("customFields").unwrap());
     assert_eq!(stored["severity"], "low");
-    assert_eq!(stored["weight"], "2.5");
+    assert_eq!(stored["weight"], "7.1");
     assert!(stored.get("note").is_none(), "{stored}");
 }
 
@@ -140,9 +172,57 @@ const SCRIPT: &str = r#"(() => {
     const selected = js().selectFields("testId,customFields.weight:number-decimal").orderBy("testId").list();
     equal(selected[0].get("customFields.weight"), "2.5", "selected key");
     equal(ids(js().searchFormMap({"customFields.weight:number-decimal_from": "3"})), "JS2", "search form");
+    // a name that is no key is left out as any unknown name of a map is, and refused as a condition of its own
+    equal(ids(js().condition({"customFields.a' OR 1=1 --": "x", "customFields.severity": "low"})), "JS2", "no key in a map");
     let refused = false;
-    try { js().condition({"customFields.a' OR 1=1 --": "x"}).list(); } catch (e) { refused = true; }
-    equal(refused, true, "a hostile key in a map");
+    try { js().condition("customFields.a' OR 1=1 --", "x").list(); } catch (e) { refused = true; }
+    equal(refused, true, "a hostile key");
+    // the names a map or the context has include the field itself, which no condition compares
+    equal(ids(js().condition({customFields: {severity: "low"}, testId: "JS2"})), "JS2", "the field in a map");
+
+    // a key named with its type is stored in the type's one form, a script's date-time among them
+    const now = ec.user.nowTimestamp;
+    ec.entity.makeValue(ENTITY).setAll({testId: "TS1", customFields: {"seen:date-time": now, "weight:number-decimal": "2.50"}}).create();
+    const seen = (value) => ec.entity.find(ENTITY).condition("customFields.seen:date-time", value).list().length;
+    equal(seen(now), 1, "found by its date-time");
+    equal(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(ec.entity.find(ENTITY).condition("testId", "TS1").one().customFields.seen), true, "stored date-time");
+    equal(ec.entity.find(ENTITY).condition("customFields.weight:number-decimal", "2.5").condition("testId", "TS1").list().length, 1, "typed decimal");
+    refused = false;
+    try { ec.entity.makeValue(ENTITY).setAll({testId: "TS1", customFields: {"weight:number-decimal": "much"}}).update(); } catch (e) { refused = String(e).includes("weight"); }
+    equal(refused, true, "a value not of its type");
+
+    // the record of the context's names, one of them the field as a service's parameters have it
+    ec.context.testMedium = "found";
+    ec.context.customFields = {severity: "not compared"};
+    ec.entity.makeValue(ENTITY).setAll({testId: "TS2", testMedium: "found", customFields: {severity: "high", note: "kept"}}).create();
+    for (const names of [ec.context, {testMedium: "found", customFields: {severity: "not compared"}}]) {
+        equal(ec.entity.findOneXml(ENTITY, 0, names, null, null).testId, "TS2", "found by its names");
+    }
+    // a rule run before the write sets keys of the value: the others stay, on a value read and on one made
+    const ruled = () => ec.entity.find(ENTITY).condition("testId", "TS2").one();
+    ruled().set("testMedium", "ruled").update();
+    same(ruled().customFields, {weight: "7.5", note: "kept", ruled: "Y"}, "ruled");
+    ec.entity.makeValue(ENTITY).setAll({testId: "TS2", testMedium: "ruled", customFields: {severity: "low", note: null, weight: "1"}}).update();
+    same(ruled().customFields, {weight: "7.5", ruled: "Y"}, "ruled over what is written");
+
+    // a data document names a key as a field path's last part, with its type or not, and is fed when the field changes
+    const make = (name, values) => ec.entity.makeValue(name).setAll(values).create();
+    make("moqui.entity.document.DataDocument", {dataDocumentId: "TestCustomDoc", primaryEntityName: ENTITY});
+    [["testId", null], ["customFields.weight:number-decimal", "weightKg"], ["customFields.ruled", null]].forEach(([fieldPath, fieldNameAlias], at) =>
+        make("moqui.entity.document.DataDocumentField", {dataDocumentId: "TestCustomDoc", fieldSeqId: `0${at}`, fieldPath, fieldNameAlias}));
+    make("moqui.entity.document.DataDocumentCondition", {dataDocumentId: "TestCustomDoc", conditionSeqId: "01", fieldNameAlias: "ruled", fieldValue: "Y"});
+    const documents = ec.entity.getDataDocuments("TestCustomDoc", null, null, null);
+    equal(documents.map((doc) => `${doc.testId} ${doc.weightKg} ${doc.ruled}`).join(), "TS2 7.5 Y", "document");
+    make("moqui.entity.feed.DataFeed", {dataFeedId: "TestCustomFeed", dataFeedTypeEnumId: "DTFDTP_RT_PUSH"});
+    make("moqui.entity.feed.DataFeedDocument", {dataFeedId: "TestCustomFeed", dataDocumentId: "TestCustomDoc"});
+    const fed = () => ec.entity.find("moqui.entity.feed.DataFeedPending").condition("primaryKey", "TS2").count();
+    // the first write reads the feeds, and is fed whatever it changes
+    const feeds = [{testMedium: "first"}, {testMedium: "other"}, {customFields: {weight: "8"}}].map((fields) => {
+        const before = fed();
+        ruled().setAll(fields).update();
+        return fed() - before;
+    });
+    equal(feeds.slice(1).join(), "0,1", "fed by a key, not by a field that is not in the document");
 
     // each write merges
     const value = read();
@@ -153,12 +233,14 @@ const SCRIPT: &str = r#"(() => {
     ec.service.sync().name(`update#${ENTITY}`).parameters({testId: "JS1", customFields: {done: "Y"}}).call();
     ec.service.sync().name(`store#${ENTITY}`).parameters({testId: "JS1", customFields: {tags: null}}).call();
     same(read().customFields, {weight: "2.5", note: "said", done: "Y"}, "entity-auto services");
-    ec.entity.find(ENTITY).condition("testId", "JS1").updateAll({customFields: {done: null}});
-    same(read().customFields, {weight: "2.5", note: "said"}, "updateAll");
+    ec.entity.find(ENTITY).condition("testId", "JS1").updateAll({customFields: {done: null, "size:number-integer": "4"}});
+    same(read().customFields, {weight: "2.5", note: "said", size: 4}, "updateAll");
+    ec.service.sync().name(`update#${ENTITY}`).parameters({testId: "JS1", customFields: {"size:number-integer": null, "weight:number-decimal": "2.500"}}).call();
+    same(read().customFields, {weight: "2.5", note: "said"}, "typed keys through a service");
     const changes = ec.entity.find("moqui.entity.EntityAuditLog").condition("pkPrimaryValue", "JS1")
         .condition("changedFieldName", "like", "customFields.%").orderBy("auditHistorySeqId").list()
         .map((row) => `${row.changedFieldName.substring(13)}=${row.oldValueText || ""}>${row.newValueText || ""}`);
-    equal(changes.filter((change) => !/^(severity|weight|tags)=>/.test(change)).sort().join(" "),
+    equal(changes.filter((change) => !/^((severity|weight|tags)=>|size=)/.test(change)).sort().join(" "),
         'done=>Y done=Y> note=>said severity=high> tags=["a","b"]>', "audit log");
 
     // data written out and loaded again, in each form
@@ -172,10 +254,38 @@ const SCRIPT: &str = r#"(() => {
     // a load changes the keys it has
     ec.entity.makeDataLoader().jsonText(JSON.stringify([{_entity: ENTITY, testId: "JS1", customFields: {note: "loaded"}}])).load();
     same(read().customFields, {weight: "2.5", note: "loaded"}, "loaded");
+    const load = (fields) => ec.entity.makeDataLoader().jsonText(`[{"_entity": "${ENTITY}", "testId": "JS1", "customFields": ${fields}}]`).load();
+    load('{"note": null, "weight:number-decimal": "7.10", "size": 0.1234567890123456789012345678}');
+    same(read().customFields, {weight: "7.1", size: "0.1234567890123456789012345678"}, "loaded with a type and a removal");
+    // a number is not rounded by a load: one with more digits than are kept is refused
+    try { load('{"size": 1e-40}'); } catch (e) { /* a load logs the record or fails */ }
+    ec.message.clearErrors();
+    same(read().customFields, {weight: "7.1", size: "0.1234567890123456789012345678"}, "a load of too many digits");
+    load('{"size": null, "note": "loaded"}');
 
     equal(ec.entity.addJsonKeyIndex(ENTITY, "customFields.note"), true, "index made");
     equal(ec.entity.dropJsonKeyIndex(ENTITY, "customFields.note"), true, "index dropped");
 })()"#;
+
+/// The index of a key that a failed build left invalid is made again by the next add.
+#[cfg(all(unix, feature = "embedded-postgres"))]
+fn an_invalid_index_is_made_again(facade: &EntityFacade, driver: &Arc<dyn DbDriver>) {
+    let mut conn = driver.connect().unwrap();
+    let mut valid = |sql: &str| {
+        let rows = conn.query(sql, &[]).unwrap();
+        moqui_lib::object::to_plain_string(&rows[0].columns[0].1)
+    };
+    let key = "customFields.broken";
+    assert!(facade.add_json_key_index(checks::CUSTOM, key).unwrap());
+    let index = "WHERE indexrelid = (SELECT oid FROM pg_class WHERE relname LIKE 'jk_broken%')";
+    let broken = format!("UPDATE pg_index SET indisvalid = false {index} RETURNING indisvalid::text AS valid");
+    assert_eq!(valid(&broken), "false");
+    assert!(facade.add_json_key_index(checks::CUSTOM, key).unwrap());
+    assert_eq!(
+        valid(&format!("SELECT indisvalid::text AS valid FROM pg_index {index}")),
+        "true"
+    );
+}
 
 /// With a table of some size, an equality is read from the field's GIN index, and a range and an order from the key's.
 #[cfg(all(unix, feature = "embedded-postgres"))]
@@ -192,8 +302,10 @@ fn plans_use_the_indexes(facade: &EntityFacade, driver: &Arc<dyn DbDriver>) {
         &[],
     )
     .unwrap();
-    let weight = "customFields.weight:number-decimal";
-    assert!(facade.add_json_key_index(checks::CUSTOM, weight).unwrap());
+    let (weight, severity) = ("customFields.weight:number-decimal", "customFields.severity");
+    for key in [weight, severity] {
+        assert!(facade.add_json_key_index(checks::CUSTOM, key).unwrap());
+    }
     // the vacuum also moves the rows of the GIN index out of its list of pending ones
     conn.execute("VACUUM ANALYZE test_custom", &[]).unwrap();
     let mut plan = |condition: Option<Condition>, order: &[OrderBy], limit: Option<i64>| {
@@ -234,6 +346,12 @@ fn plans_use_the_indexes(facade: &EntityFacade, driver: &Arc<dyn DbDriver>) {
     assert!(range.contains("jk_weight"), "{range}");
     let ordered = plan(None, &[OrderBy::asc(weight)], Some(20));
     assert!(ordered.contains("jk_weight"), "{ordered}");
+    // a text's order goes on to the whole text, and a range of one past the index's characters too
+    let ordered = plan(None, &[OrderBy::asc(severity)], Some(20));
+    assert!(ordered.contains("jk_severity"), "{ordered}");
+    let long = Value::string("s499".repeat(80));
+    let range = plan(Some(Condition::greater(severity, long)), &[], None);
+    assert!(range.contains("jk_severity"), "{range}");
 }
 
 /// On the server `MOQUI_TEST_MYSQL` names, as the dialect `MOQUI_TEST_MYSQL_DIALECT` (`mysql8`; `mysql` for MariaDB and
@@ -271,6 +389,8 @@ fn json_fields_on_mysql() {
         moqui_core::driver::DbConnection::execute(&mut conn, &format!("DROP TABLE IF EXISTS `{table}`"), &[]).unwrap();
     }
     let driver: Arc<dyn DbDriver> = Arc::new(driver);
-    let facade = open_entity_facade_dialect(&framework(), driver, pool(), &dialect).unwrap();
-    check_all(&facade);
+    let facade = open_entity_facade_dialect(&framework(), Arc::clone(&driver), pool(), &dialect).unwrap();
+    let ready = "SELECT COUNT(*) AS indexes FROM information_schema.statistics WHERE table_schema = DATABASE() AND \
+                 table_name = 'TEST_CUSTOM' AND index_name LIKE ?";
+    check_all(&facade, &driver, ready);
 }

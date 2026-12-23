@@ -465,11 +465,7 @@ fn check_references(
                         // `order-by` and `select-field` take a comma list, each name with an optional `-`, `+` or `^`.
                         let missing: Vec<&str> = refs::field_names(value)
                             .filter(|field| {
-                                facade.with_model(|model| {
-                                    model
-                                        .entity(&entity)
-                                        .is_ok_and(|def| !def.can_read(field).unwrap_or(false))
-                                })
+                                facade.with_model(|model| model.entity(&entity).is_ok_and(|def| !def.can_read(field)))
                             })
                             .collect();
                         if missing.is_empty() {

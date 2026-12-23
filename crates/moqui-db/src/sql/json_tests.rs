@@ -84,7 +84,7 @@ fn condition(dialect: &Dialect, model: &EntityModel, condition: &Condition) -> (
 struct Expressions {
     text: &'static str,
     ordered: &'static str,
-    number: &'static str,
+    number: String,
 }
 
 fn expected(database: &str) -> Expressions {
@@ -92,17 +92,21 @@ fn expected(database: &str) -> Expressions {
         "postgres" => Expressions {
             text: r#"("custom_fields" ->> 'severity')"#,
             ordered: r#"left(("custom_fields" ->> 'severity'), 255)"#,
-            number: r#"(CASE WHEN ("custom_fields" ->> 'weight') ~ '^-{0,1}[0-9]{1,40}([.][0-9]{1,40}){0,1}$' THEN ("custom_fields" ->> 'weight')::numeric END)"#,
+            number: r#"(CASE WHEN ("custom_fields" ->> 'weight') ~ '^-{0,1}[0-9]{1,40}([.][0-9]{1,40}){0,1}$' THEN ("custom_fields" ->> 'weight')::numeric END)"#.into(),
         },
         "sqlite" => Expressions {
             text: r#"CAST(json_extract("CUSTOM_FIELDS", '$.severity') AS TEXT)"#,
             ordered: r#"substr(CAST(json_extract("CUSTOM_FIELDS", '$.severity') AS TEXT), 1, 255)"#,
-            number: r#"(CASE WHEN CAST(json_extract("CUSTOM_FIELDS", '$.weight') AS TEXT) GLOB '*[0-9]*' AND CAST(json_extract("CUSTOM_FIELDS", '$.weight') AS TEXT) NOT GLOB '*[^-.0-9]*' THEN CAST(CAST(json_extract("CUSTOM_FIELDS", '$.weight') AS TEXT) AS NUMERIC) END)"#,
+            number: "(CASE WHEN (W GLOB '[0-9]*' OR W GLOB '-[0-9]*') AND W GLOB '*[0-9]' AND W NOT GLOB \
+                     '*[^-.0-9]*' AND W NOT GLOB '?*-*' AND W NOT GLOB '*.*.*' THEN CAST(W AS NUMERIC) END)"
+                .replace("W ", r#"CAST(json_extract("CUSTOM_FIELDS", '$.weight') AS TEXT) "#),
         },
         _ => Expressions {
             text: "JSON_UNQUOTE(JSON_EXTRACT(`CUSTOM_FIELDS`, '$.severity'))",
             ordered: "(CAST(LEFT(JSON_UNQUOTE(JSON_EXTRACT(`CUSTOM_FIELDS`, '$.severity')), 255) AS CHAR(255) CHARACTER SET utf8mb4) COLLATE utf8mb4_bin)",
-            number: "CAST(CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(`CUSTOM_FIELDS`, '$.weight')) REGEXP '^-{0,1}[0-9]{1,35}([.][0-9]{1,30}){0,1}$' THEN JSON_UNQUOTE(JSON_EXTRACT(`CUSTOM_FIELDS`, '$.weight')) END AS DECIMAL(65,30))",
+            number: "CAST(CASE WHEN W REGEXP '^-{0,1}[0-9]{1,35}([.][0-9]{1,30}){0,1}$' AND W NOT REGEXP '[^-.0-9]' \
+                     THEN W END AS DECIMAL(65,30))"
+                .replace("W ", "JSON_UNQUOTE(JSON_EXTRACT(`CUSTOM_FIELDS`, '$.weight')) "),
         },
     }
 }
@@ -112,7 +116,7 @@ fn written(database: &str, sql: &str) -> String {
     let expressions = expected(database);
     sql.replace("SEVERITY", expressions.text)
         .replace("ORDERED", expressions.ordered)
-        .replace("WEIGHT", expressions.number)
+        .replace("WEIGHT", &expressions.number)
 }
 
 #[test]
@@ -183,7 +187,20 @@ fn each_comparison_of_a_key_has_one_form_on_a_database() {
         ),
         (
             Condition::IgnoreCase(Box::new(Condition::Equals(severity(), text("High")))),
-            ["(UPPER(SEVERITY) = ?)"; 3].map(String::from),
+            [
+                r#"(UPPER(SEVERITY) = ? OR (CASE WHEN jsonb_typeof("custom_fields" -> 'severity') = 'array' THEN CAST(LOWER(SEVERITY) AS jsonb) @> CAST(? AS jsonb) ELSE FALSE END))"#.into(),
+                "(UPPER(SEVERITY) = ? OR (ORDERED >= '[' AND ORDERED < ']' AND (JSON_CONTAINS(LOWER(JSON_EXTRACT(`CUSTOM_FIELDS`, '$.severity')), ?))))".into(),
+                r#"(UPPER(SEVERITY) = ? OR (ORDERED >= '[' AND ORDERED < ']' AND EXISTS (SELECT 1 FROM json_each("CUSTOM_FIELDS", '$.severity') AS listed WHERE LOWER(listed.value) IN (?))))"#.into(),
+            ],
+        ),
+        // past the characters the ordered expression has, the whole text decides
+        (
+            Condition::Less(severity(), text(&"x".repeat(255))),
+            ["(ORDERED <= ? AND (ORDERED <> ? OR SEVERITY < ?))"; 3].map(String::from),
+        ),
+        (
+            Condition::NotBetween(severity(), text("a"), text(&"x".repeat(300))),
+            ["(ORDERED < ? OR (ORDERED >= ? AND (ORDERED <> ? OR SEVERITY > ?)))"; 3].map(String::from),
         ),
     ];
     for database in DATABASES {
@@ -197,6 +214,30 @@ fn each_comparison_of_a_key_has_one_form_on_a_database() {
             let (sql, _) = condition(dialect, &model, given);
             assert_eq!(sql, written(database, form), "{database} {given:?}");
         }
+    }
+}
+
+/// A json field as a whole is a map: only whether it has a value is a condition of it.
+#[test]
+fn a_whole_json_field_is_not_compared() {
+    let (model, dialects) = model();
+    let task = model.entity("test.Task").unwrap();
+    let whole = || field("customFields");
+    for database in DATABASES {
+        let dialect = dialects.get(database).unwrap();
+        for given in [
+            Condition::Equals(whole(), text("{}")),
+            Condition::In(whole(), vec![text("x")]),
+            Condition::Like(whole(), text("%high%")),
+            Condition::IgnoreCase(Box::new(Condition::Contains(whole(), text("high")))),
+            Condition::compare_fields(whole(), CompareOp::Equals, field("name")),
+        ] {
+            let err = select(task, dialect, &[], Some(&given), &[], LimitOffset::default()).unwrap_err();
+            assert!(err.message().contains("one key of it"), "{database} {given:?}: {err}");
+        }
+        assert!(condition(dialect, &model, &Condition::IsNull(whole()))
+            .0
+            .ends_with(" IS NULL"));
     }
 }
 
@@ -215,6 +256,10 @@ fn what_an_equality_binds_finds_each_stored_form() {
     );
     assert_eq!(bound("mysql8", severity.clone()), [text("2"), text(r#""2""#)]);
     assert_eq!(bound("sqlite", severity), [text("2"), text("2")]);
+    let long = "é".repeat(260);
+    let range = Condition::GreaterEqual(field("customFields.severity"), text(&long));
+    let cut = text(&"é".repeat(255));
+    assert_eq!(bound("mysql8", range), [cut.clone(), cut, text(&long)]);
     let weight = Condition::Equals(field("customFields.weight:number-decimal"), text("5.50"));
     assert_eq!(bound("postgres", weight.clone()), [text(r#"{"weight":"5.5"}"#)]);
     assert_eq!(bound("mysql", weight), [text("5.5")]);
@@ -246,11 +291,14 @@ fn a_range_and_an_order_are_of_the_expression_the_index_has() {
             assert!(sql.starts_with(&expression), "{sql}");
             let order = [OrderBy::parse(&format!("-{name}")).unwrap()];
             let ordered = select(task, dialect, &[], None, &order, LimitOffset::default()).unwrap();
-            assert!(
-                ordered.sql.contains(&format!("ORDER BY {expression} DESC")),
-                "{}",
-                ordered.sql
-            );
+            // the whole text after its first characters, where the database still reads the order from the index
+            let mysql = database.starts_with("mysql");
+            let direction = if mysql { "DESC" } else { "DESC NULLS LAST" };
+            let mut by = format!("ORDER BY {expression} {direction}");
+            if form == "ORDERED" && !mysql {
+                by.push_str(&format!(", {} {direction}", expected(database).text));
+            }
+            assert!(ordered.sql.ends_with(&by), "{} not {by}", ordered.sql);
         }
     }
     let statements = |database: &str| {
@@ -422,7 +470,7 @@ fn a_view_reads_a_key_by_an_alias_and_by_name() {
     assert_eq!(
         sql,
         format!(
-            r#"SELECT "t"."task_id" AS "taskId", ("t"."custom_fields" ->> 'severity') AS "customFields.severity", {weight} AS "weight" FROM ("task" "t" LEFT OUTER JOIN "party" "p" ON "t"."task_id" = "p"."task_id") WHERE (("t"."custom_fields" @> CAST(? AS jsonb) OR "t"."custom_fields" @> CAST(? AS jsonb)) AND {weight} > CAST(? AS NUMERIC)) ORDER BY left(("p"."extra" ->> 'a'), 255) ASC NULLS LAST"#
+            r#"SELECT "t"."task_id" AS "taskId", ("t"."custom_fields" ->> 'severity') AS "customFields.severity", {weight} AS "weight" FROM ("task" "t" LEFT OUTER JOIN "party" "p" ON "t"."task_id" = "p"."task_id") WHERE (("t"."custom_fields" @> CAST(? AS jsonb) OR "t"."custom_fields" @> CAST(? AS jsonb)) AND {weight} > CAST(? AS NUMERIC)) ORDER BY left(("p"."extra" ->> 'a'), 255) ASC NULLS LAST, ("p"."extra" ->> 'a') ASC NULLS LAST"#
         )
     );
 

@@ -1195,8 +1195,8 @@ fn may_match(condition: Option<&Condition>, values: &FieldMap) -> bool {
 
 /// A three-valued match: `None` when it cannot be told from `values`.
 fn judge(condition: &Condition, values: &FieldMap) -> Option<bool> {
-    if let Some(matched) = json_match::matches(condition, values, false) {
-        return Some(matched);
+    if let Some(judged) = json_match::judge(condition, values) {
+        return judged;
     }
     let field = |field: &FieldRef| -> Option<&Value> {
         if field.entity_alias.is_some() {
@@ -2934,7 +2934,7 @@ fn sort_rows(rows: &mut [MemRow], order: &[OrderBy]) {
     rows.sort_by(|left, right| {
         for entry in order {
             let read = |row: &MemRow| {
-                let value = json_match::ordered(field_value(&row.fields, &entry.field.name), &entry.field.name);
+                let value = field_value(&row.fields, &entry.field.name);
                 match (entry.case, value) {
                     (Some(true), Value::String(text)) => Value::String(text.to_uppercase()),
                     (Some(false), Value::String(text)) => Value::String(text.to_lowercase()),

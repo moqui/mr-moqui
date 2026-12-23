@@ -62,17 +62,13 @@ pub(crate) fn view_columns(view: &EntityDefinition) -> Vec<(Arc<str>, String)> {
 
 /// The names a find selects: Java's `selectField` skips a name that is not a field of the entity. A key of a json field
 /// (`customFields.severity`) is one, once, whatever the type it is selected with.
-///
-/// # Errors
-///
-/// Returns an error for a name of a json field whose key is not one.
-pub(crate) fn known_names(entity: &EntityDefinition, names: &[String]) -> Result<Vec<String>, Error> {
+pub(crate) fn known_names(entity: &EntityDefinition, names: &[String]) -> Vec<String> {
     let mut known: Vec<String> = Vec::with_capacity(names.len());
     let mut keys: Vec<String> = Vec::new();
     for name in names {
         if entity.has_field(name) {
             known.push(name.clone());
-        } else if let Some(key) = entity.json_key(name)? {
+        } else if let Ok(Some(key)) = entity.json_key(name) {
             if !keys.contains(&key.name()) {
                 keys.push(key.name());
                 known.push(name.clone());
@@ -81,7 +77,7 @@ pub(crate) fn known_names(entity: &EntityDefinition, names: &[String]) -> Result
             tracing::warn!("{} has no field {name}, not selecting it", entity.full_name);
         }
     }
-    Ok(known)
+    known
 }
 
 /// Whether a find that selects `names` ([`known_names`]) selects `name`, a key of a json field with the same type.

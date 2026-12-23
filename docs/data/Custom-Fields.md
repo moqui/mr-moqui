@@ -61,13 +61,19 @@ name is the same in a condition (JavaScript, a map of conditions, `econdition`),
 | `number-integer`, `number-decimal`, `number-rate`, `number-float`, `currency-amount`, `currency-precise` | As a number. A stored value that is not one is null |
 | `date`, `date-time` | As a date or a moment |
 
-A given value that is not of the type is an error. The rules of the comparisons:
+A given value that is not of the type is an error. A name of the field that is not a key (`customFields.a-b`) is an error
+as a condition of its own; in a map of conditions, an order and a selection it is left out, as any name that is not a field
+is. The field itself is a map, which no condition compares: a condition on it is an error, other than whether it is null,
+and a map of conditions or a find by the context's names leaves it out. The rules of the comparisons:
 
 - **Null.** A row without the key is in no comparison and in no negation of one, as a null column is: `not-equals` finds
-  only rows that have another value. `is-null` finds the row.
+  only rows that have another value, and so does a search form's `_not`. `is-null` finds the row.
 - **Several values.** `equals` finds a list that has the value, and `in` a list that has any of them; `not-equals` and
   `not-in` leave those out. A `like`, a range and an order read the list's JSON text.
-- **Long texts.** A range and an order read the first 255 characters. Equality reads the whole text.
+- **Long texts.** Every comparison is of the whole text. An order is too, but on MySQL and MariaDB: there texts with the
+  same first 255 characters come in any order.
+- **Text on MySQL and MariaDB.** A text that ends with spaces equals the one without them.
+- **Numbers on SQLite** are compared as doubles, about 15 digits.
 - **Order.** Text sorts by the database's collation, and rows without a value come where the database puts nulls, as for
   any field.
 
@@ -157,8 +163,9 @@ Finds need none of these; they make them fast on a large table.
 | MySQL, MariaDB | A generated column that is not stored and its index, made without locking the table |
 | SQLite | An index on the expression |
 
-The schema check knows these indexes and columns and does not report them. MySQL and MariaDB 11.8 use the index for a find
-of the key; MariaDB 11.4 does not, so there it only costs.
+A text's index has its first 255 characters; where those are the same, the find reads the rows for the rest. The schema
+check knows these indexes and columns and does not report them. MySQL and MariaDB 11.8 use the index for a find of the
+key; MariaDB 11.4 does not, so there it only costs.
 
 ## The `customFields` field
 

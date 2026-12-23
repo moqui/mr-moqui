@@ -417,7 +417,7 @@ impl EntityFind {
                 Ok(fields
                     .split(',')
                     .map(str::trim)
-                    .filter(|name| !name.is_empty() && entity.can_read(name).unwrap_or(false))
+                    .filter(|name| !name.is_empty() && entity.can_read(name))
                     .map(str::to_string)
                     .collect())
             })
@@ -1052,7 +1052,7 @@ impl EntityFind {
             .facade
             .with_read_group(&self.entity_name, false, |entity, dialect, model, tx| {
                 let (condition, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.clone())?;
-                let select_fields = known_names(entity, &self.select_fields)?;
+                let select_fields = known_names(entity, &self.select_fields);
                 // as a list find: a field a blind check compares, and the key an encrypted field is bound to
                 let mut hidden: Vec<String> = Vec::new();
                 if !select_fields.is_empty() {
@@ -1152,7 +1152,7 @@ impl EntityFind {
                         entry.field.name, entity.full_name
                     )));
                 }
-                let select_fields = known_names(entity, &self.select_fields)?;
+                let select_fields = known_names(entity, &self.select_fields);
                 // An encrypted field selected is read with the primary key its v2 value is bound to, which the find
                 // drops again after the decrypt (plans/archive/Sealed-Secrets.md §3.2). A distinct or aggregate find would
                 // count rows apart by that key, so it cannot read an encrypted field.
@@ -1197,7 +1197,7 @@ impl EntityFind {
                 // order a screen names for a column its entity does not have.
                 let mut order: Vec<OrderBy> = Vec::with_capacity(self.order.len());
                 for entry in &self.order {
-                    if (entry.field.entity_alias.is_some() || entity.can_read(&entry.field.name)?)
+                    if (entry.field.entity_alias.is_some() || entity.can_read(&entry.field.name))
                         && (!self.form_order_only || is_selected(entity, &select_fields, &entry.field.name)?)
                     {
                         order.push(entry.clone());

@@ -39,14 +39,14 @@ use super::lex;
 pub struct EntityShape {
     pub full_name: String,
     pub fields: BTreeSet<String>,
-    /// The json ones, whose keys are names of their own (`customFields.severity`).
+    /// The json ones: a map leaves them out, as no condition compares one, and takes their keys (`customFields.severity`).
     pub json: BTreeSet<String>,
     pub pk: Vec<String>,
 }
 
 impl EntityShape {
     fn has(&self, name: &str) -> bool {
-        self.fields.contains(name)
+        (self.fields.contains(name) && !self.json.contains(name))
             || JsonKey::split(name)
                 .is_some_and(|(field, rest)| self.json.contains(field) && JsonKey::of(field, rest).is_ok())
     }
@@ -60,17 +60,15 @@ pub trait Entities {
 impl Entities for moqui_db::model::EntityModel {
     fn shape(&self, name: &str) -> Option<EntityShape> {
         let entity = self.entity(name).ok()?;
-        let json = if entity.is_view {
-            let aliases = entity.aliases.iter().filter(|alias| alias.is_json());
-            aliases.map(|alias| alias.name.clone()).collect()
-        } else {
-            let fields = entity.fields.iter().filter(|field| field.is_json());
-            fields.map(|field| field.name.clone()).collect()
-        };
+        let fields: BTreeSet<String> = entity.field_names().into_iter().map(str::to_string).collect();
         Some(EntityShape {
             full_name: entity.full_name.clone(),
-            json,
-            fields: entity.field_names().into_iter().map(str::to_string).collect(),
+            json: fields
+                .iter()
+                .filter(|name| entity.is_json_field(name))
+                .cloned()
+                .collect(),
+            fields,
             pk: entity.pk_field_names().into_iter().map(str::to_string).collect(),
         })
     }

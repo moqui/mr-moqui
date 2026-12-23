@@ -149,12 +149,14 @@ const found = list.find(row => row.draftId === id)
     assert_eq!(unresolved, 1, "app.Nothing");
 }
 
-/// A key of a json field is a name of its own in a map; a name that is not a key, or of another field, is not.
+/// A key of a json field is a name of its own in a map; a name that is not a key, or of another field, is not, nor is
+/// the json field itself.
 #[test]
 fn a_key_of_a_json_field_is_a_field_of_a_find_map() {
     let text = r#"ec.entity.find("app.Draft").condition({"customFields.severity": s, "customFields.no-key": n}).list()
 ec.entity.find("app.Draft").condition({"body.severity": s}).list()
 ec.entity.find("app.Draft").condition({draftId: id, "customFields.weight:number-decimal": w}).one()
+ec.entity.find("app.Draft").condition({siteId: id, customFields: {severity: s}}).list()
 "#;
     let (lines, _) = found(text, Source::Js);
     assert_eq!(
@@ -163,6 +165,7 @@ ec.entity.find("app.Draft").condition({draftId: id, "customFields.weight:number-
             "find-map-pk-drops 3 customFields.weight:number-decimal",
             "find-map-unknown-field 1 customFields.no-key",
             "find-map-unknown-field 2 body.severity",
+            "find-map-unknown-field 4 customFields",
         ]
     );
 }

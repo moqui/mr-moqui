@@ -375,20 +375,25 @@ impl EntityDefinition {
         let Some((field, rest)) = JsonKey::split(name) else {
             return Ok(None);
         };
-        let json = if self.is_view {
-            self.alias(field).is_some_and(FieldAlias::is_json)
-        } else {
-            self.field(field).is_some_and(FieldDefinition::is_json)
-        };
-        if !json {
+        if !self.is_json_field(field) {
             return Ok(None);
         }
         JsonKey::of(field, rest).map(Some)
     }
 
-    /// A field, an alias of a view, or a key of a json one: a name a find can compare, order by and select.
-    pub fn can_read(&self, name: &str) -> Result<bool, Error> {
-        Ok(self.has_field(name) || self.json_key(name)?.is_some())
+    /// Whether `name` is a json field, or a view's alias of one: a map, which no condition compares as a whole.
+    pub fn is_json_field(&self, name: &str) -> bool {
+        if self.is_view {
+            self.alias(name).is_some_and(FieldAlias::is_json)
+        } else {
+            self.field(name).is_some_and(FieldDefinition::is_json)
+        }
+    }
+
+    /// Whether `name` is one a find can compare, order by and select: a field, an alias of a view, or a key of a json
+    /// one. A name of a json field that is not a key of it is no more one than any unknown name.
+    pub fn can_read(&self, name: &str) -> bool {
+        self.has_field(name) || matches!(self.json_key(name), Ok(Some(_)))
     }
 
     /// The Java type a find reads `name` as: [`Self::java_type_of`], or a json key's.

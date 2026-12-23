@@ -744,6 +744,12 @@ fn string_arg(value: &Value) -> Result<String, HostError> {
     }
 }
 
+/// Whether a map of names and values, such as the context, compares its entry `name` in a find: a field or a key of a
+/// json one, not the json field itself, which is a map no condition compares.
+fn can_compare(entity: &moqui_db::model::EntityDefinition, name: &str) -> bool {
+    entity.can_read(name) && !entity.is_json_field(name)
+}
+
 fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let first = call.value_or_null(0);
     // `condition(field, operator, value)`: the operator is a name Java's factory knows, an empty one is equals.
@@ -776,8 +782,9 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         other => crate::script::value_map(other)
             .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?,
     };
-    // A map such as `context` carries names that are not fields. Only fields (a view's aliases) apply. The definition
-    // of an entity defined at run time may be read from rows, so it is read with the engine lent (`find`).
+    // A map such as `context` carries names that are not fields. Only fields (a view's aliases) and keys of a json field
+    // apply; the json field itself, a map no condition compares, does not. The definition of an entity defined at run
+    // time may be read from rows, so it is read with the engine lent (`find`).
     let facade = entity_facade()?;
     let (state, mut find) = take_find(call)?;
     // which of the entries are fields, in their order: no set of every field name made per call
@@ -785,7 +792,7 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let mut fields = None;
     let lent = call.ops.lend(&mut || {
         fields = Some(facade.with_entity(find.entity_name(), |entity, _, _| {
-            entries.keys().map(|key| entity.can_read(key)).collect()
+            Ok(entries.keys().map(|key| can_compare(entity, key)).collect())
         }));
     });
     let known: Result<Vec<bool>, HostError> = lent.and_then(|()| {
@@ -1148,7 +1155,11 @@ fn find_one_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
             call.ops.flush(super::FlushBefore::Keep)?;
             let fields: Vec<String> = facade
                 .with_entity(find.entity_name(), |entity, _, _| {
-                    Ok(entity.field_names().into_iter().map(str::to_string).collect())
+                    let fields = entity.field_names().into_iter();
+                    Ok(fields
+                        .filter(|name| can_compare(entity, name))
+                        .map(str::to_string)
+                        .collect())
                 })
                 .map_err(lib)?;
             let mut entries = moqui_lib::object::ValueMap::default();
@@ -1169,7 +1180,7 @@ fn find_one_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 // a map such as `context` carries names that are not fields: only fields apply
                 let known: Vec<bool> = facade
                     .with_entity(find.entity_name(), |entity, _, _| {
-                        entries.keys().map(|key| entity.can_read(key)).collect()
+                        Ok(entries.keys().map(|key| can_compare(entity, key)).collect())
                     })
                     .map_err(lib)?;
                 Some(

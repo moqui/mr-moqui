@@ -256,7 +256,7 @@ impl Scope<'_> {
             return Ok(None);
         };
         let entity = self.model.entity(&member.entity_name)?;
-        if entity.can_read(field_name)? {
+        if entity.can_read(field_name) {
             return Ok(Some(member.entity_alias.clone()));
         }
         Ok(None)

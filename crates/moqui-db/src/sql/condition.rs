@@ -24,6 +24,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
+use crate::json_field::JSON_JAVA_TYPE;
 
 use super::ident::quote_ident;
 use super::json::{json_negation, JsonColumn};
@@ -613,6 +614,17 @@ impl Column {
         }
     }
 
+    /// An error for a json field as a whole, a map: a condition compares one key of it.
+    fn comparable(&self) -> Result<(), Error> {
+        if self.json.is_none() && self.java_type.as_deref() == Some(JSON_JAVA_TYPE) {
+            return Err(Error::new(format!(
+                "{} is a json field: a condition compares one key of it, as customFields.severity",
+                self.sql
+            )));
+        }
+        Ok(())
+    }
+
     fn upper_applies(&self) -> bool {
         self.text != Some(false)
     }
@@ -723,6 +735,8 @@ impl<'a> Writer<'a> {
                 Condition::CompareFields(left, op, right) => {
                     let left = columns(left)?;
                     let right = columns(right)?;
+                    left.comparable()?;
+                    right.comparable()?;
                     self.upper_if(&left, left.upper_applies());
                     self.push(" ");
                     self.push(op.sql());
@@ -740,6 +754,8 @@ impl<'a> Writer<'a> {
             Condition::CompareFields(left, op, right) => {
                 let left = columns(left)?;
                 let right = columns(right)?;
+                left.comparable()?;
+                right.comparable()?;
                 self.push(&left.sql);
                 self.push(" ");
                 self.push(op.sql());
@@ -757,6 +773,7 @@ impl<'a> Writer<'a> {
             }
             Condition::FullText(field, value) => {
                 let column = columns(field)?;
+                column.comparable()?;
                 self.full_text(&column, value.clone())
             }
             other => self.compare(other, columns, false),
@@ -846,6 +863,7 @@ impl<'a> Writer<'a> {
                 return Ok(());
             }
         }
+        column.comparable()?;
         self.upper_if(&column, upper);
         self.push(" ");
         self.push(operator);
@@ -1018,24 +1036,30 @@ impl<'a> Writer<'a> {
             if index > 0 {
                 self.push(", ");
             }
-            let mut column = columns(&entry.field)?;
-            if let Some(json) = column.json.take() {
-                column.sql = json.ordered;
-            }
-            match entry.case {
-                Some(upper) if column.text != Some(false) => {
-                    self.push(if upper { "UPPER(" } else { "LOWER(" });
-                    self.push(&column.sql);
-                    self.push(")");
+            let column = columns(&entry.field)?;
+            let (first, then) = match &column.json {
+                Some(json) => (json.ordered.as_str(), json.tie_break(self.dialect)),
+                None => (column.sql.as_str(), None),
+            };
+            for (at, sql) in std::iter::once(first).chain(then).enumerate() {
+                if at > 0 {
+                    self.push(", ");
                 }
-                _ => self.push(&column.sql),
-            }
-            self.push(if entry.descending { " DESC" } else { " ASC" });
-            if write_nulls {
-                self.push(match entry.nulls {
-                    Some(Nulls::First) => " NULLS FIRST",
-                    Some(Nulls::Last) | None => " NULLS LAST",
-                });
+                match entry.case {
+                    Some(upper) if column.text != Some(false) => {
+                        self.push(if upper { "UPPER(" } else { "LOWER(" });
+                        self.push(sql);
+                        self.push(")");
+                    }
+                    _ => self.push(sql),
+                }
+                self.push(if entry.descending { " DESC" } else { " ASC" });
+                if write_nulls {
+                    self.push(match entry.nulls {
+                        Some(Nulls::First) => " NULLS FIRST",
+                        Some(Nulls::Last) | None => " NULLS LAST",
+                    });
+                }
             }
         }
         Ok(())

@@ -580,7 +580,9 @@ full key as `condition(field, value)`, never in the key's map.
 
 A key of a `type="json"` field is a name wherever a field is one here: `customFields.severity`, or with the type it
 compares as `customFields.weight:number-decimal` ([Custom-Fields.md](../data/Custom-Fields.md#reading-one-key)). A value
-that selected it holds it as `customFields.weight`.
+that selected it holds it as `customFields.weight`. In a map of conditions a name of the field that is not a key is left
+out as any unknown name is, and so is the field itself, a map no condition compares; alone (`condition("customFields", ...)`)
+either is an error.
 
 | Member | |
 |---|---|
