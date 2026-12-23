@@ -113,7 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="componentName" required="true"/>
             <parameter name="mode" default-value="now"><description>now, restart (at the next start), or restart-now (at the next start, and the server restarted right after: a dev instance whose user has DEV_AIDE or is in ADMIN)</description></parameter>
             <parameter name="dataTypes" type="List"><description>The data types to load: seed, seed-initial and install
-                when empty.</description></parameter>
+                when empty. Another type (demo) needs the COMPONENT_DEPLOY permission.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="report" type="Map"/><parameter name="restarting" type="Boolean"/></out-parameters>
     </service>
@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="componentName" required="true"/>
             <parameter name="dataTypes" type="List"><description>The data types to load: seed, seed-initial and install
-                when empty.</description></parameter>
+                when empty. Another type (demo) needs the COMPONENT_DEPLOY permission.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="report" type="Map"/></out-parameters>
     </service>
