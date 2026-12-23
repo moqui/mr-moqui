@@ -30,19 +30,19 @@ A report helps most when it says how to make the problem happen: exact steps on 
 
 ## Vulnerable dependencies
 
-A dependency with a published vulnerability is fixed, or upgraded to a version that has the fix, within:
+MR Moqui is a volunteer-driven open source project, not a commercial product. The times here are goals the contributors
+aim for, not commitments, and there is no service level agreement (SLA).
 
-| Severity | Time |
+The goal for a dependency with a published vulnerability is to fix it, or upgrade to a version that has the fix, within:
+
+| Severity | Goal |
 | --- | --- |
 | Critical | 14 days |
 | High | 30 days |
 | Everything else, an unmaintained or yanked package included | The next release |
 
-The time runs from the day the advisory is published. From 0.1.0 these times are a commitment; until then, while there are
-no production systems (the note at the top of the [README](README.md)), they are the goal.
-
-A library with no known vulnerability is updated at each release
-([Before a release](docs/Build-Test.md#before-a-release)).
+The time is counted from the day the advisory is published. For a library with no known vulnerability the goal is an update
+at each release ([Before a release](docs/Build-Test.md#before-a-release)).
 
 **How it is watched.** `cargo deny check advisories` compares `Cargo.lock` with the RustSec database: a vulnerability or
 a yanked version fails it, and [deny.toml](deny.toml) ignores none. `./moq deny-apps` does the same for the desktop and
@@ -52,8 +52,9 @@ versions of the JavaScript libraries; `./moq update-js` takes one that is at lea
 newer one that fixes a vulnerability.
 
 **What they do not see.** A dependency taken from a git fork ([Forks](docs/Build-Test.md#forks)), and the programs that
-the packages carry or run (Postgres and its extensions, OpenSearch, the browser engine), are in no advisory check. A
-vulnerability in one is known only from that project's own announcements; the times above are the same for it.
+the packages carry or run (Postgres and its extensions, OpenSearch, the browser engine), are in no advisory check. The
+project may not hear of a vulnerability in one, or may hear late, so for these the goal is counted from when a contributor
+learns of it. A report of one is welcome.
 
 **When no version has the fix.** The ways there are: patch it in a fork, replace the dependency, or leave the feature
 that uses it out of the build. An advisory that is let through instead is named under `ignore` in `deny.toml` with its

@@ -22,7 +22,7 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
 | On by default | Password screening (and no digit or symbol rule), stricter CSP, HSTS `includeSubDomains` |
 | Off by default | Absolute session limit: a setting, so its rows become Configuration |
 | Proof budgets | Raise at the end to the measured time, rounded up, with a dated note |
-| Patching | Critical 14 days, high 30 days, the rest by the next release |
+| Patching | Critical 14 days, high 30 days, the rest and other library updates at the next release: goals, no SLA |
 | Java encryption formats | Refused by default; a setting turns them on for a migration; an error at start names old values |
 | Large items in scope | Malware scan hook, least-privilege database role, BOSS method declarations, lost-factor recovery |
 | Sign-out | Clear drafts and outbox, ask first when text is unsent, keep chat keys except on a shared device |

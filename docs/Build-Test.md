@@ -1166,8 +1166,8 @@ its own version:
 
 Each fails (exit 1) on a failed check and writes its report either way.
 
-The libraries are updated first, in commits of their own, as [SECURITY.md](../SECURITY.md#vulnerable-dependencies)
-says of every release: `cargo update` for the crates, `./moq outdated-js` and `./moq update-js --all` for the JavaScript
+The libraries are updated first, in commits of their own, which is the goal
+[SECURITY.md](../SECURITY.md#vulnerable-dependencies) sets for each release: `cargo update` for the crates, `./moq outdated-js` and `./moq update-js --all` for the JavaScript
 libraries.
 
 The steps, on a clean tree, every repository at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
