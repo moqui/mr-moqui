@@ -2036,6 +2036,10 @@ first. On a shared dev server it is used once an administrator sets `dev-aide@ag
 
 ### Upgrading
 
+SSH refuses a peer that knows only old algorithms: key exchange by `diffie-hellman-group14` or group exchange, or AES-CTR
+with a MAC that is not encrypt-then-MAC. It applies to clients of the SSH server and to the SFTP servers MR Moqui calls.
+OpenSSH since 6.5 (2014) and PuTTY since 0.68 (2017) connect; update an older client or server.
+
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
 organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels
 ([Constitution](ai/Constitution.md#which-document-applies)).

@@ -198,6 +198,7 @@ pub(crate) async fn login(config: &SftpConfig, trust: Trust) -> Result<client::H
         // each exchange is a request and its answer (an SFTP call, an exec): Nagle held each small write about 40 ms
         // for the server's delayed acknowledgement (plans/archive/LoadRunner.md L7)
         nodelay: true,
+        preferred: super::algorithms::preferred(),
         ..client::Config::default()
     });
     // the addresses checked are the ones connected to: a name is not looked up again (SEC-TLS-96)

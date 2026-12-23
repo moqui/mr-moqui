@@ -299,7 +299,7 @@ pub fn sender(factory: &Arc<ExecutionContextFactory>) -> Result<Arc<dyn Sender>,
 }
 
 /// One peer: the session, the fingerprint of the host key it showed, and a channel for each topic, each proven.
-struct Peer {
+pub(super) struct Peer {
     handle: client::Handle<PinnedKey>,
     host: String,
     channels: HashMap<String, BufReader<ChannelStream<client::Msg>>>,
@@ -484,10 +484,11 @@ async fn send_frame(
         .map_err(|_| Error::new(format!("cluster peer {address} answered {line}")))
 }
 
-async fn connect(address: &str, fingerprint: &str, key: &Arc<PrivateKey>) -> Result<Peer, Error> {
+pub(super) async fn connect(address: &str, fingerprint: &str, key: &Arc<PrivateKey>) -> Result<Peer, Error> {
     let config = Arc::new(client::Config {
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(60)),
+        preferred: super::algorithms::preferred(),
         ..client::Config::default()
     });
     let seen = Arc::new(OnceLock::new());
