@@ -864,6 +864,20 @@ check "reload-save missing" 1 'no save named nope' -- "$M" reload-save nope
 # unreadable fingerprint, an incremental crate with no deps file, and build-script runs whose
 # fingerprints carry no profile. Stamps are the mtimes tidy compares.
 
+# Hold a lock file of cargo's as a running build does, in the background: LOCK_PID.
+hold_lock() {
+    touch "$1"
+    perl -MFcntl=:flock -e 'open(my $f, "<", $ARGV[0]) or die; flock($f, LOCK_EX) or die; sleep 60' "$1" &
+    LOCK_PID=$!
+    sleep 1
+}
+
+release_lock() {
+    kill "$LOCK_PID" 2>/dev/null
+    wait "$LOCK_PID" 2>/dev/null
+    rm -f "$1"
+}
+
 tidy_json() {
     # $1 file, $2 profile number. features and path match; only the profile distinguishes the unit.
     printf '%s\n' '{"rustc":1,"features":"[\"http\"]","declared_features":"[\"http\"]","target":2,"profile":'"$2"',"path":3,"deps":[[1,"libc",false,4]],"local":[],"rustflags":[],"config":5,"compile_kind":0}' >"$1"
@@ -958,6 +972,8 @@ SH
 printf '#!/bin/sh\n' >"$FIX/engines/bin/docker"
 chmod +x "$FIX/engines/bin/podman" "$FIX/engines/bin/docker"
 mv "$R/target" "$R/target-kept"
+ENGINE_LOG=$FIX/engines/dry PATH="$FIX/engines/bin:$PATH" dry "$M" tidy-cargo >/dev/null 2>&1
+check "tidy-cargo dry run empties no build slot" 1 '' -- grep 'volume rm' "$FIX/engines/dry"
 ENGINE_LOG=$FIX/engines/log PATH="$FIX/engines/bin:$PATH" "$M" tidy-cargo >"$FIX/engines/out" 2>&1
 mv "$R/target-kept" "$R/target"
 slots_key=$(cd "$R/runtime" && printf '%s' "$(pwd -P)" | sha256sum | cut -c1-16)
@@ -966,17 +982,13 @@ check "tidy-cargo lists the build slots of its own runtime" 0 "--filter label=mo
 check "tidy-cargo empties the build slots" 0 "emptied the agents' build slots on podman .1." -- cat "$FIX/engines/out"
 check "tidy-cargo keeps a build slot in use" 0 'kept moqui-agent-build-2 on podman' -- cat "$FIX/engines/out"
 
-if have flock; then
-    touch "$R/target/debug/.cargo-lock"
-    flock "$R/target/debug/.cargo-lock" sleep 60 &
-    lockpid=$!
-    sleep 1
-    check "tidy-cargo refuses a running build" 1 'a cargo build is using' -- "$M" tidy-cargo
-    kill "$lockpid" 2>/dev/null
-    wait "$lockpid" 2>/dev/null
-    rm -f "$R/target/debug/.cargo-lock"
-    check "tidy-cargo deleted nothing while locked" 0 '' -- test -f "$R/target/debug/deps/libdemo-$OLD.rlib"
-fi
+hold_lock "$R/target/debug/.cargo-lock"
+: >"$FIX/engines/locked"
+ENGINE_LOG=$FIX/engines/locked PATH="$FIX/engines/bin:$PATH" \
+    check "tidy-cargo refuses a running build" 1 'a cargo build is using target/debug .*nothing was removed' -- "$M" tidy-cargo
+release_lock "$R/target/debug/.cargo-lock"
+check "tidy-cargo deleted nothing while locked" 0 '' -- test -f "$R/target/debug/deps/libdemo-$OLD.rlib"
+check "tidy-cargo emptied no build slot while locked" 1 '' -- grep 'volume rm' "$FIX/engines/locked"
 
 check "tidy-cargo dry run" 0 'would remove .* of old artifacts under target/' -- dry "$M" tidy-cargo
 check "tidy-cargo dry run kept the old rlib" 0 '' -- test -f "$R/target/debug/deps/libdemo-$OLD.rlib"
@@ -1054,16 +1066,34 @@ tidy_new_bs_lib "$NBS" '2021-06-01 00:00:00' 5
 tidy_new_bs_run "$NRUN" '2021-01-01 00:00:00' 0500000000000000
 tidy_new_bs_run "$NRUNX" '2021-09-01 00:00:00' 0600000000000000
 
-if have flock; then
-    touch "$R/target/debug/.cargo-build-lock"
-    flock "$R/target/debug/.cargo-build-lock" sleep 60 &
-    lockpid=$!
-    sleep 1
-    check "tidy-cargo refuses a build holding the build directory" 1 'a cargo build is using' -- "$M" tidy-cargo
-    kill "$lockpid" 2>/dev/null
-    wait "$lockpid" 2>/dev/null
-    rm -f "$R/target/debug/.cargo-build-lock"
-fi
+# Two hashes of one library that compare equal, as when its own dependencies were built with other features: the older
+# one stays while a kept unit was compiled against it (through another), and goes when none was.
+# $1 crate, $2 hash, $3 stamp, $4 its own fingerprint (16 hex digits), $5 a dependency, $6 that one's fingerprint (decimal)
+tidy_new_dep() {
+    local unit=$R/target/debug/build/$1/$2
+    mkdir -p "$unit/fingerprint" "$unit/out"
+    printf '%s\n' '{"rustc":1,"features":"[]","declared_features":"[]","target":2,"profile":9,"path":3,"deps":[[1,"'"$5"'",false,'"$6"']],"local":[],"rustflags":[],"config":5,"compile_kind":0}' >"$unit/fingerprint/lib-$1.json"
+    printf '%s' "$4" >"$unit/fingerprint/lib-$1"
+    echo stamp >"$unit/fingerprint/invoked.timestamp"
+    echo rlib >"$unit/out/lib$1-$2.rlib"
+    touch -d "$3" "$unit/fingerprint/invoked.timestamp" "$unit/fingerprint/lib-$1.json" "$unit/out/lib$1-$2.rlib"
+}
+tidy_new_dep ndtop aaaaaaaaaaaaaa01 '2021-06-01 00:00:00' 0a00000000000000 ndmid 11
+tidy_new_dep ndmid aaaaaaaaaaaaaa02 '2021-01-01 00:00:00' 0b00000000000000 ndlow 12
+tidy_new_dep ndmid aaaaaaaaaaaaaa03 '2021-05-01 00:00:00' 0d00000000000000 ndlow 14
+tidy_new_dep ndlow aaaaaaaaaaaaaa04 '2021-01-01 00:00:00' 0c00000000000000 libc 4
+tidy_new_dep ndlow aaaaaaaaaaaaaa05 '2021-05-01 00:00:00' 0e00000000000000 libc 4
+tidy_new_dep ndlow aaaaaaaaaaaaaa06 '2021-02-01 00:00:00' 0f00000000000000 libc 4
+# An incremental directory is written last when its unit's compile ends, long after a large crate's first artifact.
+tidy_new_unit aaaaaaaaaaaaaa07 9 '2021-06-01 00:00:00' slowdemo
+touch -d '2021-06-01 00:01:00' "$R/target/debug/build/slowdemo/aaaaaaaaaaaaaa07/fingerprint/lib-slowdemo.json"
+touch -d '2021-06-01 00:00:40' "$R/target/debug/incremental/slowdemo-idnaaaaaaaaaaaaaa07"
+mkdir -p "$R/target/debug/incremental/slowdemo-stale"
+touch -d '2021-06-01 00:02:00' "$R/target/debug/incremental/slowdemo-stale"
+
+hold_lock "$R/target/debug/.cargo-build-lock"
+check "tidy-cargo refuses a build holding the build directory" 1 'a cargo build is using' -- "$M" tidy-cargo
+release_lock "$R/target/debug/.cargo-build-lock"
 
 check "tidy-cargo with the build directory layout" 0 'removed .* of old artifacts under target/' -- "$M" tidy-cargo
 check "tidy-cargo removed the older unit directory" 1 '' -- test -e "$R/target/debug/build/newdemo/$NOLD"
@@ -1072,6 +1102,11 @@ check "tidy-cargo removed the older unit's incremental dir" 1 '' -- test -e "$R/
 check "tidy-cargo kept the newer unit's incremental dir" 0 '' -- test -d "$R/target/debug/incremental/newdemo-idn$NNEW"
 check "tidy-cargo kept the build-script run a unit names" 0 '' -- test -f "$R/target/debug/build/nbs/$NRUN/run/output"
 check "tidy-cargo removed the unreferenced unit run" 1 '' -- test -e "$R/target/debug/build/nbs/$NRUNX"
+check "tidy-cargo kept the older library a kept unit was compiled against" 0 '' -- test -d "$R/target/debug/build/ndmid/aaaaaaaaaaaaaa02"
+check "tidy-cargo kept what that library was compiled against" 0 '' -- test -d "$R/target/debug/build/ndlow/aaaaaaaaaaaaaa04"
+check "tidy-cargo removed the older library no unit names" 1 '' -- test -e "$R/target/debug/build/ndlow/aaaaaaaaaaaaaa06"
+check "tidy-cargo kept the incremental dir of a slow compile" 0 '' -- test -d "$R/target/debug/incremental/slowdemo-idnaaaaaaaaaaaaaa07"
+check "tidy-cargo removed an incremental dir written outside it" 1 '' -- test -e "$R/target/debug/incremental/slowdemo-stale"
 check "tidy-cargo removed the earlier layout's rlib" 1 '' -- test -e "$R/target/debug/deps/libdemo-$NEW.rlib"
 check "tidy-cargo removed the earlier layout's fingerprint" 1 '' -- test -e "$R/target/debug/.fingerprint/demo-$NEW"
 check "tidy-cargo removed the earlier layout's build-script run" 1 '' -- test -e "$R/target/debug/build/bs-$RUN2"
