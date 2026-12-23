@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Notification topic" default-menu-include="false">
     <parameter name="topic" required="true"/>
 
-    <transition name="saveDefaults">
+    <transition name="saveDefaults" method="post">
         <actions>
             <service-call name="org.moqui.admin.OperationServices.store#TopicDefaults" out-map="done"
                     in-map="{topic:topic, expectedRevision:expectedRevision, description:description, showAlert:showAlert, alertNoAutoHide:alertNoAutoHide,
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="topic"/></default-response>
         <error-response url="."><parameter name="topic"/></error-response>
     </transition>
-    <transition name="saveSubscription">
+    <transition name="saveSubscription" method="post">
         <actions>
             <service-call name="org.moqui.admin.OperationServices.store#TopicSubscription" out-map="done"
                     in-map="{topic:topic, username:username, expectedRevision:(expectedRevision || ''), receiveNotifications:receiveNotifications,

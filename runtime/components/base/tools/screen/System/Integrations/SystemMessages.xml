@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="bulkAction"/>
     <parameter name="bulkReason"/>
 
-    <transition name="recoverMessages">
+    <transition name="recoverMessages" method="post">
         <actions>
             <!-- the list's filters come back as one value, so the page returns to the list as it was; the reviewed messages
                 with the revision each was read at come as one value too -->
@@ -79,17 +79,17 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="sendAllMessages">
+    <transition name="sendAllMessages" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.send#AllProducedSystemMessages"/>
         <default-response url="."/>
     </transition>
-    <transition name="consumeAllMessages">
+    <transition name="consumeAllMessages" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.consume#AllReceivedSystemMessages"/>
         <default-response url="."/>
     </transition>
-    <transition name="newIncomingMessage">
+    <transition name="newIncomingMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage"/>
         <default-response url="."/>
