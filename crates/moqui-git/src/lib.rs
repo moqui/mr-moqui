@@ -1752,13 +1752,30 @@ impl GitProvider {
         } else {
             ErrorKind::General
         };
-        let outcome = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing);
+        let scanned = if scratch.is_some() {
+            self.scan_import(repository_id, from.as_ref(), &branch, &source)
+        } else {
+            Ok(())
+        };
+        let outcome =
+            scanned.and_then(|()| self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing));
         if let Some(path) = scratch {
             if let Err(err) = std::fs::remove_dir_all(&path) {
                 tracing::warn!("cannot remove {}: {err}", path.display());
             }
         }
         outcome
+    }
+
+    /// The malware scan of what an import fetched, before the repository has it.
+    fn scan_import(&self, repository_id: &str, from: &dyn GitStore, branch: &str, source: &str) -> Result<(), Error> {
+        let Some(head) = from.read_ref(&ops::branch_ref(branch))? else {
+            return Ok(());
+        };
+        let haves = self.repo(repository_id)?.store.list_refs("refs/")?;
+        let haves: Vec<ObjectId> = haves.into_iter().map(|(_, id)| id).collect();
+        let place = format!("git import from {}", moqui_core::outbound::redacted(source));
+        server::scan::scan_new(from, &[head], &haves, &place)
     }
 
     fn copy_branch(

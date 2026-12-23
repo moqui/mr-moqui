@@ -769,7 +769,16 @@ pub(crate) fn fetch(
                 });
             }
         }
-        let declined = gate.map_or_else(Vec::new, |gate| gate(&store, &before, &changes));
+        let tips: Vec<ObjectId> = changes.iter().filter_map(|change| change.new).collect();
+        let haves: Vec<ObjectId> = before.iter().map(|(_, id)| *id).collect();
+        let place = format!("git fetch from {}", moqui_core::outbound::redacted(url));
+        // a file the malware scan refuses keeps every ref where it is; the next fetch scans again
+        let declined = match crate::server::scan::scan_new(&store, &tips, &haves, &place) {
+            Ok(()) => gate.map_or_else(Vec::new, |gate| gate(&store, &before, &changes)),
+            Err(err) => (0..changes.len())
+                .map(|index| (index, err.message().to_string()))
+                .collect(),
+        };
         let mut edits = Vec::new();
         for (index, change) in changes.iter().enumerate() {
             match declined.iter().find(|(refused, _)| *refused == index) {

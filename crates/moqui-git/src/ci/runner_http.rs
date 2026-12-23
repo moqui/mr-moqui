@@ -363,7 +363,11 @@ fn put_artifact(
     };
     match artifact::store(entity, run, job, &upload, body) {
         Ok(id) => Ok(json!({ "artifactId": id, "stored": id.is_some() })),
-        Err(err) => Err(Refused::new(422, err.message())),
+        // one that may pass later (the malware scanner did not answer) says so
+        Err(err) => Err(Refused::new(
+            if err.retry_after().is_some() { 503 } else { 422 },
+            err.message(),
+        )),
     }
 }
 
