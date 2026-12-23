@@ -1587,6 +1587,8 @@ pub(super) struct FakeProviderState {
     pub(super) id_token: Option<String>,
     /// `GET /keys` answers 503.
     pub(super) keys_down: bool,
+    /// `GET /keys` answers with an empty list.
+    pub(super) keys_withdrawn: bool,
     next: u32,
 }
 
@@ -1846,6 +1848,7 @@ fn serve_provider(stream: TcpStream, shared: &Mutex<FakeProviderState>) -> std::
             json_response(&mut writer, 200, &json!({}))
         }
         "/keys" if state.keys_down => json_response(&mut writer, 503, &json!({})),
+        "/keys" if state.keys_withdrawn => json_response(&mut writer, 200, &json!({"keys": []})),
         "/keys" => json_response(&mut writer, 200, &ProviderKeys::of_the_provider().published()),
         "/userinfo" => match (&state.user_info, state.access_tokens.contains(&bearer)) {
             (Some(info), true) => {

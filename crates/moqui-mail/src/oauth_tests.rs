@@ -1806,6 +1806,22 @@ fn a_mail_id_token_is_taken_only_with_a_signature_of_the_providers_key() {
         assert_eq!(out_text(&taken, "status"), status, "{hours} hours on: {taken:?}");
     }
     lock(&fake.state).keys_down = false;
+    // an answer with none is an answer: the keys read last are withdrawn with it, at once and while they cannot be read
+    let by_the_providers = |what: &str, status: &str| {
+        let taken = exchange(&|claims| own.sign(&es, claims));
+        assert_eq!(out_text(&taken, "status"), status, "{what}: {taken:?}");
+    };
+    super::oauth::age_provider_keys(&keys_url, hour);
+    by_the_providers("read again", "success");
+    lock(&fake.state).keys_withdrawn = true;
+    super::oauth::age_provider_keys(&keys_url, 2 * hour);
+    by_the_providers("withdrawn", "error");
+    lock(&fake.state).keys_down = true;
+    super::oauth::age_provider_keys(&keys_url, 2 * hour);
+    by_the_providers("withdrawn, then not read", "error");
+    lock(&fake.state).keys_down = false;
+    lock(&fake.state).keys_withdrawn = false;
+    super::oauth::age_provider_keys(&keys_url, hour);
     // no keys, nobody
     update(
         &facade,

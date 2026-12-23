@@ -1706,10 +1706,11 @@ fn read_provider_keys(url: &str) -> Result<Vec<Json>, String> {
         return Err(format!("its keys could not be read: HTTP {}", response.status()));
     }
     let read: Json = serde_json::from_slice(response.bytes()).unwrap_or(Json::Null);
-    match read.get("keys").and_then(Json::as_array) {
-        Some(keys) if !keys.is_empty() => Ok(keys.clone()),
-        _ => Err("its keys could not be read: the answer has none".to_string()),
-    }
+    // an empty list is an answer: the provider withdrew its keys
+    read.get("keys")
+        .and_then(Json::as_array)
+        .cloned()
+        .ok_or_else(|| "its keys could not be read: the answer has no list of them".to_string())
 }
 
 /// `millis` pass for the keys kept of the provider at `url`.
