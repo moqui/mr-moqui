@@ -1981,7 +1981,10 @@ fn an_image_preview_is_a_thumbnail_made_once() {
         ],
     );
     for _ in 0..2 {
-        let none = ok("get#Preview", &[("driveId", text(&personal)), ("path", text("scan.png"))]);
+        let none = ok(
+            "get#Preview",
+            &[("driveId", text(&personal)), ("path", text("scan.png"))],
+        );
         assert_eq!(out_text(&none, "kind"), "none");
     }
     ok(

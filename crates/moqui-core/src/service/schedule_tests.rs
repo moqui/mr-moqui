@@ -1502,7 +1502,11 @@ fn the_runs_of_one_job_leave_a_worker_for_the_others() {
         pools.tick();
         count("DUE") > 0
     });
-    assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1, "the second run waits");
+    assert_eq!(
+        started.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the second run waits"
+    );
     hold.open();
     wait_for("both runs asked for to end", || count("ASKED") == 2);
 }
