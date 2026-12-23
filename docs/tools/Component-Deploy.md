@@ -113,7 +113,7 @@ an `http-port` waits whole.
 | `webapp`: `root-screen`, `token-route`, servlets, filters, listeners, the request and login actions, `before-shutdown` | apply |
 | `webapp`: `web-protection` rules (rate limits, bans, rules); the guard keeps its clients and their connections | apply |
 | `webapp`: `web-protection` `connections` and `requests` (listener limits) | restart |
-| `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, host and CORS attributes | live |
+| `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, absolute-hours and max-per-user, host and CORS attributes | live |
 | `webapp`: the listeners' switches, ports and addresses (`http-listen-enabled`, `http-listen-port`, `https-listen-enabled`, `https-listen-port`, `http-bind`, `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind`); the listener registry starts, stops or binds each again | apply |
 | `webapp`: the ports of generated URLs (`http-port`, `https-port`), `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `after-startup`, session `flush` and `max` | restart |
 | the switches of the services carried on the web listeners: `webapp`'s `endpoint` `enabled` (`/notws`, `/termws`, `/agentws`, an endpoint added whole), `dav-server@enabled`, `git-server@http-enabled`, `llm-facade/mcp@server-enabled`, `llm-facade/a2a@enabled`, `llm-facade/gateway@enabled`, `channels@webhooks-enabled`, `xmpp-server@websocket-enabled`; each route reads its switch on each request, and the `routes` hook ends the open sockets and streams of one turned off | apply |
