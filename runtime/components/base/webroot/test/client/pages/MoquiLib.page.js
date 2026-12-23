@@ -724,13 +724,13 @@ test("drafts: this browser's storage under the scope on the web, sealed", async 
     const reread = async () => { moqui.drafts.cache = null; moqui.drafts.loading = null; await moqui.drafts.ready(); };
     try {
         moqui.storageScope = "s1";
-        // one kept in the clear, as before drafts were sealed
+        // one that names no user is nobody's: never shown, and removed
         localStorage.setItem("s1:boss.chat.draft.R0", "<p>older</p>");
         assert.equal(await moqui.drafts.put("boss.chat.draft.R9", "x"), false, "a page with no user keeps none");
         moqui.claimUnsent("ANN");
         await reread();
-        assert.equal(moqui.drafts.get("boss.chat.draft.R0"), "<p>older</p>");
-        assert.ok(moqui.draftSeal.isSealed(localStorage.getItem("s1:boss.chat.draft.R0")), "sealed once read");
+        assert.equal(moqui.drafts.get("boss.chat.draft.R0"), null);
+        assert.equal(localStorage.getItem("s1:boss.chat.draft.R0"), null);
         assert.equal(await moqui.drafts.put("ironstone.compose.t1", "{\"a\":1}"), true);
         const stored = localStorage.getItem("s1:ironstone.compose.t1");
         assert.ok(moqui.draftSeal.isSealed(stored) && !stored.includes("a\\\":1"), stored);

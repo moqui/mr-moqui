@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://webroot/screen/webroot/assist.xml"/>
     <link type="code" file="screen/webroot/js/WebrootAssist.js"/>
     <link type="code" file="screen/webroot/js/WebrootAssistModes.js"/>
+    <link type="code" file="screen/webroot/js/WebrootAssistPrivate.js"/>
     <section id="shkfd" title="Header">
         <element id="e000a" kind="button" label="History">
             <shows>the user's conversations, found by words, by record or by what still runs or waits</shows>

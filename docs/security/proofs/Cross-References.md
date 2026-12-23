@@ -114,8 +114,8 @@ listed under both.
 |  | [v5.0.0-13.2.3](V13-Configuration.md) | Framework | `generated_secrets_are_32_random_bytes_and_secret_names_are_known` (`context/tests.rs`) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-1.5.1](V1-Encoding-and-Sanitization.md) | Framework | `doctype_and_unknown_entity_report_line_and_column` (`moqui-lib` `node/tests.rs`) |  |
-|  | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) |  |
-|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) |  |
+|  | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Framework | `an_https_device_has_the_host_prefixed_cookie_only` (`device_tests.rs`) |  |
+|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_has_the_host_prefixed_cookie_only` (`device_tests.rs`) |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
@@ -389,9 +389,9 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-7.4.4](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-12.2.1](V12-Secure-Communication.md) | Configuration | `V12SecureCommunication` (deployment) |  |
-| [5.1.1](https://pages.nist.gov/800-63-4/sp800-63b.html#sesscookies) Browser Cookies | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) | The cookies are `Secure` and `__Host-` only over https; plain http is the default. |
+| [5.1.1](https://pages.nist.gov/800-63-4/sp800-63b.html#sesscookies) Browser Cookies | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Framework | `an_https_device_has_the_host_prefixed_cookie_only` (`device_tests.rs`) | The cookies are `Secure` and `__Host-` only over https; plain http is the default. |
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) |  |
+|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_has_the_host_prefixed_cookie_only` (`device_tests.rs`) |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | [5.2](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionreauthn) Reauthentication | [v5.0.0-7.1.1](V7-Session-Management.md) | Gap | none | The limits are not documented with a rationale (7.1.1), and there is no overall timeout (7.3.2). |
 |  | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) |  |

@@ -343,7 +343,7 @@ model as it was (E20).
 - **The manager is told how to work so**: to ask for a small answer in a fixed form, a number, a yes or a list of three, which a
   person can judge at a glance, and that a result can go to the user without passing by it.
 - When it applies: the worker keeps to local endpoints by its own agent, feature or conversation (a private one too, once
-  [Self-Audit](../Self-Audit.md#private-conversations) has them), and its manager's model is at one that is
+  [Self-Audit](Self-Audit.md#private-conversations) has them), and its manager's model is at one that is
   not local at the time of sending. Both local, or neither, go as before.
 
 ## G. Read-only workers

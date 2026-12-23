@@ -316,8 +316,6 @@ fn handle(
 ) -> Result<WebResponse, Error> {
     let session_cookie = web::session_cookie_of(request);
     let visitor_cookie = web::visitor_cookie_of(request);
-    // one under the plain name over https is read and set again under its own
-    let held_visitor = visitor_cookie.clone().filter(|_| web::visitor_cookie_is_current(request));
     let presented = session_cookie
         .as_deref()
         .map(user::verify_session_cookie)
@@ -369,9 +367,9 @@ fn handle(
                     .push(("Retry-After".to_string(), user::device::RETRY_AFTER_SECONDS.to_string()));
             }
             if refusal.ends_cookie() {
-                for cookie in user::device::expired_cookies(request) {
-                    response.headers.push(("Set-Cookie".to_string(), cookie));
-                }
+                response
+                    .headers
+                    .push(("Set-Cookie".to_string(), user::device::expired_cookie(request.https)));
             }
             stamp_http_log(&mut response);
             // a refused request carries no session cookie: one made for it now is never seen again
@@ -473,7 +471,7 @@ fn handle(
         request: Arc::clone(request),
         cookies: guard.cookies(),
         presented: presented.clone(),
-        visitor_cookie: held_visitor.clone(),
+        visitor_cookie: visitor_cookie.clone(),
         token_before: token_before.clone(),
         new_session,
         decided: Rc::clone(&decided),
@@ -541,7 +539,7 @@ fn handle(
             &mut response,
             guard.cookies(),
             presented.as_deref(),
-            held_visitor.as_deref(),
+            visitor_cookie.as_deref(),
             token_before.as_deref(),
         )?;
         response
@@ -550,9 +548,8 @@ fn handle(
     // not one a shared cache may keep), else it is not made: a browser that misses it is stopped as a copy (user/device.rs)
     if let Some(device) = device.as_mut().filter(|_| !is_public(&response)) {
         match device.rotate() {
-            Ok(cookies) => response
-                .headers
-                .extend(cookies.into_iter().map(|cookie| ("Set-Cookie".to_string(), cookie))),
+            Ok(Some(cookie)) => response.headers.push(("Set-Cookie".to_string(), cookie)),
+            Ok(None) => {}
             Err(err) => tracing::error!(
                 "Shared device {}: its secret was not replaced: {err}",
                 device.scope().device_id

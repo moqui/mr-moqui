@@ -49,8 +49,8 @@ use crate::web::WebRequest;
 
 /// The cookie of a registered device.
 pub const DEVICE_COOKIE_NAME: &str = "moqui.device";
-/// The device cookie's name over https, for the reason of [`session::SECURE_SESSION_COOKIE_NAME`]. The plain name is still
-/// read there, so a device registered before stays one; its next answer replaces the secret under this name.
+/// The device cookie's name over https, the only one read there, for the reason of
+/// [`session::SECURE_SESSION_COOKIE_NAME`].
 pub const SECURE_DEVICE_COOKIE_NAME: &str = "__Host-moqui.device";
 /// The public page a device's browser enters its registration code on, the one screen outside its route group a
 /// device's request may open (it says what the browser is registered as).
@@ -183,8 +183,6 @@ struct Rotation {
     current: String,
     max_age_seconds: i64,
     https: bool,
-    /// The secret came under the plain name over https, whose cookie the new one replaces.
-    plain_name: bool,
 }
 
 impl DeviceGuard {
@@ -192,17 +190,17 @@ impl DeviceGuard {
         &self.scope
     }
 
-    /// Replace the device's secret when its day is up, and the `Set-Cookie` headers of the new one: called only for a
+    /// Replace the device's secret when its day is up, and the `Set-Cookie` header of the new one: called only for a
     /// response that will reach the browser with the header (not one already streaming, not one a shared cache may
-    /// keep), since a browser that never gets the new secret is stopped as a copy once the grace ends. None when no
+    /// keep), since a browser that never gets the new secret is stopped as a copy once the grace ends. `None` when no
     /// replacement is due, or another request of the device made it first (that one's response carries the cookie).
     ///
     /// # Errors
     ///
     /// Returns an error when the random source fails or the device cannot be written.
-    pub fn rotate(&mut self) -> Result<Vec<String>, Error> {
+    pub fn rotate(&mut self) -> Result<Option<String>, Error> {
         let Some(rotation) = self.rotation.take() else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let _authz = without_authz();
         let facade = entity_facade()?;
@@ -214,18 +212,14 @@ impl DeviceGuard {
         ];
         let guard = Condition::equals("credentialHash", Value::string(&rotation.current));
         if write_device(&facade, &rotation.device_id, Some(guard), fields)? == 0 {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let mut cookies = vec![format_cookie(
+        Ok(Some(format_cookie(
             &rotation.device_id,
             &secret,
             rotation.max_age_seconds,
             rotation.https,
-        )];
-        if rotation.plain_name {
-            cookies.push(expired_plain_cookie());
-        }
-        Ok(cookies)
+        )))
     }
 }
 
@@ -240,16 +234,10 @@ pub fn current_scope() -> Option<Arc<DeviceScope>> {
     session::device_scope()
 }
 
-/// The device cookie of a request, when it sends one, and whether it came over https under the plain name.
-fn cookie_of(request: &WebRequest) -> Option<(String, bool)> {
+/// The device cookie of a request, when it sends one under the name of its scheme.
+fn cookie_of(request: &WebRequest) -> Option<String> {
     let header = request.header("cookie")?;
-    let named = |name| crate::web::cookie_value(header, name).filter(|value| !value.is_empty());
-    if request.https {
-        if let Some(value) = named(SECURE_DEVICE_COOKIE_NAME) {
-            return Some((value, false));
-        }
-    }
-    named(DEVICE_COOKIE_NAME).map(|value| (value, request.https))
+    crate::web::cookie_value(header, cookie_name(request.https)).filter(|value| !value.is_empty())
 }
 
 fn cookie_name(https: bool) -> &'static str {
@@ -274,18 +262,9 @@ pub fn format_cookie(device_id: &str, secret: &str, max_age_seconds: i64, https:
     out
 }
 
-/// The headers that remove the device cookie of `request` from a browser whose device is no more.
-pub fn expired_cookies(request: &WebRequest) -> Vec<String> {
-    let mut out = vec![format_cookie("", "", 0, request.https)];
-    if cookie_of(request).is_some_and(|(_, plain_name)| plain_name) {
-        out.push(expired_plain_cookie());
-    }
-    out
-}
-
-/// The header that removes a device cookie set over https under the plain name.
-fn expired_plain_cookie() -> String {
-    format!("{}; Secure", format_cookie("", "", 0, false))
+/// The header that removes the device cookie from a browser whose device is no more.
+pub fn expired_cookie(https: bool) -> String {
+    format_cookie("", "", 0, https)
 }
 
 /// A new registration code and its hash: 20 letters and digits not easily mistaken for each other (about 99 bits) in
@@ -539,15 +518,14 @@ fn note_refusal(facade: &EntityFacade, device: &EntityValue, summary: &str) {
 ///
 /// Returns an error when the records cannot be read or written; a refusal is not an error.
 pub fn begin_request(request: &WebRequest) -> Result<DeviceRequest, Error> {
-    let Some((cookie, plain_name)) = cookie_of(request) else {
+    let Some(cookie) = cookie_of(request) else {
         return Ok(DeviceRequest::None);
     };
-    begin(
+    begin_with_cookie(
         &cookie,
         &crate::web::client_ip(request),
         request.header("user-agent").unwrap_or(""),
         request.https,
-        plain_name,
     )
 }
 
@@ -557,16 +535,6 @@ pub fn begin_request(request: &WebRequest) -> Result<DeviceRequest, Error> {
 ///
 /// Returns an error when the records cannot be read or written.
 pub fn begin_with_cookie(cookie: &str, client_ip: &str, agent: &str, https: bool) -> Result<DeviceRequest, Error> {
-    begin(cookie, client_ip, agent, https, false)
-}
-
-fn begin(
-    cookie: &str,
-    client_ip: &str,
-    agent: &str,
-    https: bool,
-    plain_name: bool,
-) -> Result<DeviceRequest, Error> {
     let Some((device_id, secret)) = cookie
         .split_once('.')
         .filter(|(id, secret)| is_device_id(id) && is_secret(secret))
@@ -674,14 +642,13 @@ fn begin(
             tracing::warn!(device_id = %device_id, "shared device: last seen not written: {err}");
         }
     }
-    // a new secret each day, and at once for one under the plain name over https, for the browser that holds the current
-    // one, made when the response is known (DeviceGuard::rotate)
-    let rotation = (is_current && (plain_name || now - rotated > ROTATE_MILLIS)).then(|| Rotation {
+    // a new secret each day, for the browser that holds the current one, made when the response is known
+    // (DeviceGuard::rotate)
+    let rotation = (is_current && now - rotated > ROTATE_MILLIS).then(|| Rotation {
         device_id: device_id.to_string(),
         current: current.clone(),
         max_age_seconds: millis(&device, "expireDate").map_or(ROTATE_MILLIS * 400, |expire| expire - now) / 1000,
         https,
-        plain_name,
     });
     let scope = Arc::new(scope);
     session::enter_device(&user_id, &username, Arc::clone(&scope));

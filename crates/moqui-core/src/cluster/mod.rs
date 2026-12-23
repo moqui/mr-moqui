@@ -772,6 +772,37 @@ pub fn is_live_member(
         .any(|member| member.instance_id == instance_id && is_live(member.heartbeat, now, window)))
 }
 
+/// This member's id in the cluster `facade`'s factory started, none when it started none.
+pub fn member_id(facade: &EntityFacade) -> Option<String> {
+    linked_state(facade)
+        .map(|state| state.instance_id())
+        .filter(|id| !id.is_empty())
+}
+
+/// Milliseconds since the last heartbeat of member `instance_id` by the database's clock, once it is no longer live;
+/// none while it is, or when `facade` is in no cluster. A dead member's row is deleted after [`DEAD_WINDOWS`] windows,
+/// so one with no row has been gone for at least that long.
+///
+/// # Errors
+///
+/// When the member rows cannot be read.
+pub fn member_gone_millis(facade: &EntityFacade, instance_id: &str) -> Result<Option<i64>, Error> {
+    let Some(factory) = linked_state(facade).and_then(|state| lock(&state.factory).upgrade()) else {
+        return Ok(None);
+    };
+    let (now, window) = (db_now(facade), window_millis(&factory));
+    let row = load_members(facade)?
+        .into_iter()
+        .find(|member| member.instance_id == instance_id);
+    Ok(match row {
+        Some(member) if is_live(member.heartbeat, now, window) => None,
+        Some(LoadedMember {
+            heartbeat: Some(stamp), ..
+        }) => Some(now.saturating_sub(stamp).max(0)),
+        _ => Some(window.saturating_mul(DEAD_WINDOWS)),
+    })
+}
+
 /// One member of this factory's cluster as an edge node is told it (plans/archive/Edge-Node2.md §4.4): its id, how long ago
 /// its heartbeat was written by the database's clock, whether that is within the liveness window, and its version.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

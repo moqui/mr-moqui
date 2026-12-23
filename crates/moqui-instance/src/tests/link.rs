@@ -438,6 +438,32 @@ fn the_row_says_where_an_instance_last_linked() {
     assert!(last().move_allowed);
 }
 
+/// A confirmation of a move that no link used holds for the hours of `manage@address-confirm-hours`, or without an end
+/// at 0.
+#[test]
+fn a_confirmed_move_ends_when_no_link_uses_it() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let hour = 3_600_000;
+    let now = moqui_core::user::now_millis();
+    assert!(link::move_open(now - 23 * hour, now, 24));
+    assert!(!link::move_open(now - 24 * hour, now, 24));
+    assert!(link::move_open(now - 1000 * hour, now, 0));
+    // on the row, by the setting's default
+    let (environment, _) = rows(&facade, "ends");
+    instance(&facade, "ends-a", &environment, "token-ends", 60_000);
+    let allowed_at = |given: i64| {
+        sys(|| {
+            let mut parts = crate::common::Parts::new("ends-a");
+            parts.set("linkMoveDate", moqui_core::user::stamp_value(given));
+            parts.store(&facade).unwrap();
+            link::last_link(&facade, "ends-a").unwrap().move_allowed
+        })
+    };
+    assert!(allowed_at(now - 23 * hour));
+    assert!(!allowed_at(now - 25 * hour));
+}
+
 /// A field set on an instance's extensions that no extension holds is refused by the store, which writes nothing,
 /// rather than dropped (a renamed field left behind in a caller).
 #[test]

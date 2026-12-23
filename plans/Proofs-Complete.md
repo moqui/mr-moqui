@@ -1,6 +1,6 @@
 # Security proofs: completing the set
 
-Status 2026-12-23: approved; Batch 0 and C1 are merged, B1 is in review, A1 and C2 are under way. It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
+Status 2026-12-23: approved; Batch 0, C1, B1 and C2 are merged; A1, B2 and the documents of C3 are under way. It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
 the clients, and the items other plans left to the proofs. The lost-factor design is [Factor-Recovery](Factor-Recovery.md).
 
 ## Context
@@ -26,6 +26,7 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
 | Java encryption formats | Refused by default; a setting turns them on for a migration; an error at start names old values |
 | Large items in scope | Malware scan hook, least-privilege database role, BOSS method declarations, lost-factor recovery |
 | Sign-out | Clear drafts and outbox, ask first when text is unsent, keep chat keys except on a shared device |
+| Migration | None between builds: no live systems, every database starts fresh ([README](../README.md)). The Java import stays |
 
 ## How the work runs
 
@@ -74,8 +75,8 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
     another site starts asks first. The mail client checks its ID token's signature.
   - Per-provider `acr`/`amr` and second-factor rules are settings, off by default.
 - **A3, least-privilege database role.** 13.2.2. Application pools of the embedded cluster stop using the superuser
-  (`crates/moqui-drivers/src/embedded.rs` `driver_for`). Existing clusters migrate at start, with a tested way back and
-  a clear error if it fails. Tested on a copy of a cluster, never on a live one.
+  (`crates/moqui-drivers/src/embedded.rs` `driver_for`). A cluster made before it is
+  refused with an error that says to make a new one. Tested on a new cluster, never on a live one.
 
 ### Lane B (Rust: web edge, data, configuration)
 
@@ -86,7 +87,7 @@ builder's, N/A, or a Gap with a stated reason and size. The proofs also run from
     `script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'`. The two `unsafe` words stay: html mode has
     inline scripts and the qvt client compiles templates. BOSS's request form adds Google's host when reCAPTCHA is on. A
     Chromium check looks for policy violations on one page per app, and on the desktop client, which starts to receive the policy.
-  - `__Host-` cookies over https, reading the old device cookie for a time so paired devices stay signed in.
+  - `__Host-` cookies over https, the only names read there.
   - Passwords in a query string stop signing in. Log lines escape control characters; every sign-in attempt is logged.
 - **B2, cryptography, data and supply chain.** 1.2.3, 1.3.6, 5.2.3, 5.3.2, 11.2.2, 11.2.3, 11.3.1 to 11.3.3, 11.4.1, 12.3.4,
   13.2.1, 13.3.2, 14.2.2, 14.2.4, 15.1.2, 15.2.1, 15.2.2, 17.3.1, 17.3.2.
@@ -155,7 +156,7 @@ A reviewer takes the slot of the lane whose batch it reviews.
 - **Each merge that changes Rust:** `cargo lint` and `cargo lint-min`; `scripts/check-packages.sh` when features or
   dependencies change; the typegen golden when a host member is added.
 - **At the end:** `./moq test-framework`, `./moq test-apps`, `./moq test-clients`, `./moq test-limits`, `moqui lint --screens`
-  and `--scripts`, and `./moq compat-check` for the entity changes. JavaScript tests need Zed's Node 24 on the PATH.
+  and `--scripts`. JavaScript tests need Zed's Node 24 on the PATH.
 - **By hand, in the browser:** sign in, change a password, sign out with a draft, and open one page of each app under the
   new policy.
 - **Evidence:** `proofs.md` from the fixtures run and from the non-loopback run.
@@ -165,7 +166,6 @@ A reviewer takes the slot of the lane whose batch it reviews.
 ## Risks
 
 - **CSP and HSTS** can break a deployment's own scripts or its plain-http subdomains. Both are one conf line to undo.
-- **Java formats and the database role** affect existing data. Each gets an upgrade test from today's state.
 - **Level 3 is not sized yet.** After Batch 0 I report the counts and the large items, then continue.
 
 Not included: porting the Java Spock security suite, and the rest of the Security-Review2 list (fuzzing, the entry point

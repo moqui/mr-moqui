@@ -24,6 +24,10 @@ repository until it is fixed.
 
 To report security issues that should not be disclosed publicly before they are fixed, please use the private **[moqui-board@googlegroups.com](mailto:moqui-board@googlegroups.com)** mailing list. Anyone can send messages to it. Only members of the group can read them.
 
+The report "Security" of a self audit ([Self-Audit.md](docs/ai/Self-Audit.md)) goes the same way: a person sends it to that list. Its other report is for a public issue, and is read once more for security problems before it is filed.
+
+A report helps most when it says how to make the problem happen: exact steps on the demo data, or a spec that fails. One that was not reproduced is welcome when it says so.
+
 ## Vulnerable dependencies
 
 A dependency with a published vulnerability is fixed, or upgraded to a version that has the fix, within:
