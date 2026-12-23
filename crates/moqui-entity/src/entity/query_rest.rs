@@ -428,7 +428,9 @@ impl RecordGuard {
 /// `value`'s fields as a bulk path carries them (an export, a snapshot, a backup, a sync partner's replica;
 /// plans/archive/Sealed-Secrets.md §3.10): each encrypted field as the `v2` text it is stored as, which only this keyring opens
 /// and only for this row, or left out when the value holds it opened (a value in a format of Moqui Java, which a
-/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it.
+/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it. `value` is of a find that read the
+/// rows as stored ([`EntityFind::stored`](crate::entity::EntityFind::stored)): in a transaction-cache frame any other
+/// gives them opened, and every encrypted field would be left out.
 #[must_use]
 pub fn ciphertext_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
     unopened_fields(facade, value, false, &mut |name| {
@@ -1127,7 +1129,8 @@ fn push_related(
     {
         return Ok(());
     }
-    let rows = related_rows(facade, relationship, fields, one)?;
+    let stored = ctx.guard.is_some_and(|guard| guard.kind.carries_ciphertext());
+    let rows = related_rows(facade, relationship, fields, one, stored)?;
     if rows.is_empty() {
         return Ok(());
     }
@@ -1192,10 +1195,14 @@ fn related_rows(
     relationship: &Relationship,
     source_fields: &crate::entity::FieldMap,
     one: bool,
+    stored: bool,
 ) -> Result<Vec<EntityValue>, Error> {
     let target = load_snap(facade, &relationship.related)?;
     let pairs = relationship.key_pairs.clone();
     let mut find = facade.find(&target.full_name)?;
+    if stored {
+        find = find.stored();
+    }
     let mut bound = false;
     for (source_name, target_name) in pairs {
         let Some(value) = source_fields.get(source_name.as_str()) else {

@@ -425,7 +425,8 @@ fn write_records(
     xml: &mut String,
 ) -> Result<(), LibError> {
     let beside = levels == 0 || facade.streams_beside_queries(entity_name);
-    let mut cursor = find.iterator()?;
+    // as stored, or a service's transaction cache would give the rows opened and every encrypted field be left out
+    let mut cursor = find.stored().iterator()?;
     let mut held = Vec::new();
     while let Some(value) = cursor.next_value()? {
         if beside {

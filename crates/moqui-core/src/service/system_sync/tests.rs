@@ -27,6 +27,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::service::ServicePools;
+use crate::transaction::TransactionAttribute;
 
 const MESSAGE: &str = "moqui.service.message.SystemMessage";
 
@@ -181,6 +182,62 @@ fn entity_sync_data_keeps_login_keys_and_password_hashes_from_a_partner() {
     )]);
     let err = super::entity_sync::put_data(&job, facade).unwrap_err();
     assert!(err.to_string().contains("moqui.service.job.ServiceJob"), "{err}");
+}
+
+/// A partner's replica holds an encrypted field as the text it is stored as, also when the read joins a transaction whose
+/// cache is on (a sync that a service of XML actions runs), where a find answers with rows already opened: those were
+/// left out, so the partner's copy lost the value.
+#[test]
+fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() {
+    let setup = setup("entity-sync-sealed");
+    setup.facade.set_crypt(
+        crate::entity::crypto::CryptConfig {
+            pass: "entity-sync-pass".to_string(),
+            salt: "20201202".to_string(),
+            iterations: 10,
+            algorithm: "PBEWithHmacSHA256AndAES_128".to_string(),
+        },
+        Vec::new(),
+    );
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    let facade = &setup.facade;
+    seed(facade, "moqui.basic.email.EmailServer", &[("emailServerId", "SY1")]);
+    seed(
+        facade,
+        "moqui.basic.email.EmailServerAccessToken",
+        &[("emailServerId", "SY1"), ("accessToken", "the plain token")],
+    );
+    let include: BTreeMap<String, Value> = [
+        (
+            "entityName".to_string(),
+            Value::string("moqui.basic.email.EmailServerAccessToken"),
+        ),
+        ("dependents".to_string(), Value::string("Y")),
+    ]
+    .into();
+    let mut parameters = params(&[("delayBufferMillis", "-60000")]);
+    parameters.insert(
+        "entityIncludeList".to_string(),
+        Value::List(vec![Value::Map(include.into_iter().collect())]),
+    );
+    let read = |attribute| {
+        facade
+            .transactions_for("moqui.basic.email.EmailServerAccessToken")
+            .unwrap()
+            .run(attribute, None, || super::entity_sync::get_data(&parameters, facade))
+            .unwrap()
+            .get("entityData")
+            .map(to_plain_string)
+            .unwrap_or_default()
+    };
+    for attribute in [TransactionAttribute::UseOrBegin, TransactionAttribute::Cache] {
+        let data = read(attribute);
+        assert!(
+            data.contains("accessToken=\"v2:") && !data.contains("the plain token"),
+            "{data}"
+        );
+    }
 }
 
 const SPLIT: i64 = 60_000;

@@ -109,8 +109,10 @@ pub struct EntityDataWriter {
     table_column_names: bool,
     /// Every entity and field, for a full backup; else the restricted entities and the secret fields are left out.
     full: bool,
-    /// The values the file being written is without ([`Self::say_left_out`]).
+    /// The values the file being written is without ([`Self::note_left_out`]).
     left_out: std::cell::RefCell<LeftOut>,
+    /// See [`Self::left_out`].
+    said: Option<String>,
 }
 
 impl EntityDataWriter {
@@ -131,6 +133,7 @@ impl EntityDataWriter {
             table_column_names: false,
             full: false,
             left_out: std::cell::RefCell::default(),
+            said: None,
         }
     }
 
@@ -222,10 +225,17 @@ impl EntityDataWriter {
         self
     }
 
-    /// Say what a full backup is without, as an error: a value of an encrypted field that is not in the current format
-    /// (one of Moqui Java, or plain text) is carried neither in clear nor as a text that a load would take for the
-    /// value itself, so a restore of this file would lose it. A file of the other kind leaves every such field out.
-    fn say_left_out(&self) {
+    /// What the full backup written last is without, for the caller to say; `None` when it has every value, and for a
+    /// file of the other kind, which leaves each such field out by rule. A value of an encrypted field that is not in the
+    /// current format (one of Moqui Java, or plain text) is carried neither in clear nor as a text that a load would take
+    /// for the value itself, so a restore of the file would lose it. The file is written all the same.
+    pub fn left_out(&self) -> Option<&str> {
+        self.said.as_deref()
+    }
+
+    /// Take what the file just written is without as [`Self::left_out`], and log it.
+    fn note_left_out(&mut self) {
+        self.said = None;
         let left_out = self.left_out.take();
         if !self.full || left_out.is_empty() {
             return;
@@ -242,7 +252,7 @@ impl EntityDataWriter {
             names.join(", ")
         );
         tracing::error!("{text}");
-        add_error(text);
+        self.said = Some(text);
     }
 
     fn guard(&self) -> RecordGuard {
@@ -297,7 +307,7 @@ impl EntityDataWriter {
     /// # Errors
     ///
     /// None at present; the `Result` is kept for callers.
-    pub fn text(&self) -> Result<(String, u64), Error> {
+    pub fn text(&mut self) -> Result<(String, u64), Error> {
         let names = self.active_names();
         if self.file_type == DataFileType::Csv && names.len() != 1 {
             add_error("Cannot write to single CSV file with multiple entity names");
@@ -310,7 +320,7 @@ impl EntityDataWriter {
             Ok(written) => written,
             Err(err) => write_failed("text", &err),
         };
-        self.say_left_out();
+        self.note_left_out();
         Ok((String::from_utf8_lossy(&out).into_owned(), written))
     }
 
@@ -338,7 +348,7 @@ impl EntityDataWriter {
             Err(err) => return Ok(write_failed(filename, &err)),
         };
         add_message(format!("Wrote {written} records to file {filename}"));
-        self.say_left_out();
+        self.note_left_out();
         Ok(written)
     }
 
@@ -373,7 +383,7 @@ impl EntityDataWriter {
             Err(err) => return Ok(write_failed(zip_filename, &err)),
         };
         add_message(format!("Wrote {written} records to file {zip_filename}"));
-        self.say_left_out();
+        self.note_left_out();
         Ok(written)
     }
 
@@ -386,7 +396,7 @@ impl EntityDataWriter {
     /// # Errors
     ///
     /// None: as in Java, each failure is a message error and the count is of what was written.
-    pub fn directory(&self, path: &str) -> Result<u64, Error> {
+    pub fn directory(&mut self, path: &str) -> Result<u64, Error> {
         super::fence::check_effect(super::fence::Effect::Resource, path)?;
         let dir = Path::new(path);
         if !dir.exists() {
@@ -424,7 +434,7 @@ impl EntityDataWriter {
                 }
             }
         }
-        self.say_left_out();
+        self.note_left_out();
         Ok(written)
     }
 
@@ -433,7 +443,7 @@ impl EntityDataWriter {
     ///
     /// A zip that cannot be written, or records that cannot be read, are logged and a message error, and 0 is
     /// returned, as in Java.
-    pub fn zip_directory(&self, path_within_zip: &str, zip_filename: &str) -> Result<u64, Error> {
+    pub fn zip_directory(&mut self, path_within_zip: &str, zip_filename: &str) -> Result<u64, Error> {
         super::fence::check_effect(super::fence::Effect::Resource, zip_filename)?;
         if Path::new(zip_filename).exists() {
             add_error(format!("File {zip_filename} already exists."));
@@ -466,7 +476,7 @@ impl EntityDataWriter {
             zip.finish().map_err(|err| zip_error(zip_filename, err))?;
             Ok(written)
         });
-        self.say_left_out();
+        self.note_left_out();
         Ok(written.unwrap_or_else(|err| write_failed(zip_filename, &err)))
     }
 
@@ -509,7 +519,8 @@ impl EntityDataWriter {
                     .collect::<Vec<_>>(),
             ))
         })?;
-        let mut find = self.facade.find(&full_name)?;
+        // as stored: a service's transaction cache would give the rows opened, and every encrypted field be left out
+        let mut find = self.facade.find(&full_name)?.stored();
         for (field, value) in &self.filter_map {
             find = find.condition(Condition::equals(field.as_str(), value.clone()));
         }

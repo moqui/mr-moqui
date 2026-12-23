@@ -886,6 +886,7 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `directory(path)` | Writes a file for each entity into a directory; the number of records |
 | `zipFile(filenameWithinZip, zipFilename)`, `zipDirectory(pathWithinZip, zipFilename)` | The same into a zip file |
 | `text()` | The data as text |
+| `getLeftOut()` | What the file or text written last is without, as a sentence to show, or null: values of encrypted fields that are not in this server's format, which a full backup (its user holds `ADMIN_BACKUP_DOWNLOAD`) cannot carry. The file is written all the same, so say it |
 
 ```js
 const messages = [], failures = []

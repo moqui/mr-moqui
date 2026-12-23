@@ -401,6 +401,62 @@ fn a_partial_sim_update_leaves_the_other_columns() {
     assert_eq!(stored.1, "long-keep");
 }
 
+/// A find of stored rows (`EntityFind::stored`, a backup's and an entity sync's) in a sim gives the sim's row with its
+/// encrypted value sealed, where any other gives it opened.
+#[test]
+fn a_find_of_stored_rows_is_sealed_in_a_sim() {
+    use moqui_core::seal::{file, keyring, Keeper, Mode, SealConf};
+    const SECRET: &str = "moqui.test.TestSecret";
+    let _lock = crate::common::shared();
+    // the keyring is audit-logged
+    let tables = [
+        "moqui.test.Foo",
+        SECRET,
+        keyring::ENTITY,
+        "moqui.entity.EntityAuditLog",
+        "moqui.entity.SequenceValueItem",
+    ];
+    let started = start_facade("stored", &tables, true);
+    let facade = &started.facade;
+    let seal_dir = temp_cluster_dir("stored-seal");
+    std::fs::create_dir_all(&seal_dir).unwrap();
+    let _seal_guard = DirGuard(seal_dir.clone());
+    let keeper = Keeper::open(&file::path_in(&seal_dir), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    keyring::install(facade, Arc::new(keeper));
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("ST1"));
+    foo.create(facade).unwrap();
+    let write = |text: &str| {
+        let mut secret = facade.make_value(SECRET)?;
+        secret.set("fooId", Value::string("ST1"));
+        secret.set("secretText", Value::string(text));
+        secret.create_or_update(facade).map(|_| ())
+    };
+    let read = |stored: bool| {
+        let find = facade.find(SECRET).unwrap();
+        let row = if stored { find.stored() } else { find }
+            .list()
+            .unwrap()
+            .into_values()
+            .pop()
+            .unwrap();
+        let sealed = row.sealed_field("secretText").map(|sealed| sealed.stored.to_string());
+        (sealed, text(&row, "secretText"))
+    };
+    write("on the main database").unwrap();
+    let main = read(true).0.expect("sealed");
+    assert!(main.starts_with("v2:"), "{main}");
+
+    enter_sim(facade).unwrap();
+    let _leave = ExitSim(facade);
+    write("only in the sim").unwrap();
+    assert_eq!(read(false), (None, "only in the sim".to_string()), "opened");
+    let (sealed, value) = read(true);
+    assert!(sealed.is_some_and(|sealed| sealed.starts_with("v2:") && sealed != main));
+    assert_eq!(value, "only in the sim");
+}
+
 /// Java's non-key find in a sim: the updated and created values match, the stale production value does not, and a
 /// primary key plus the old value still returns the overlay row.
 #[test]
