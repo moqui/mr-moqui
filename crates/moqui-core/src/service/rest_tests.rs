@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use moqui_lib::object::Value;
 
@@ -523,37 +524,82 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
         "{err}"
     );
 
-    // of a record's custom fields, the ones the user sees, and a write of no other
-    use crate::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE};
+    // of a record's custom fields, the ones the user sees, and a write of no other; entity REST the same
+    use crate::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
     limited_record(&facade);
     let path = ["enc", "custom", "LIMITED"];
     let read = || format!("{:?}", run(&path, "get", &BTreeMap::new()).unwrap());
-    assert!(
-        read().contains(OPEN_VALUE) && !read().contains(SHUT_VALUE),
-        "{}",
-        read()
-    );
-    let write = |key: &str| {
-        let fields = Value::Map([(key.into(), Value::string("written"))].into_iter().collect());
-        run(&path, "patch", &BTreeMap::from([("customFields".to_string(), fields)]))
+    let record = |fields: Vec<(&str, Value)>| {
+        let id = [("testId", Value::string("LIMITED"))];
+        let all = id.into_iter().chain(fields);
+        all.map(|(name, value)| (name.to_string(), value)).collect()
     };
-    let err = write("shut").unwrap_err();
+    let entity = |verb: &str, fields| facade.rest(verb, "moqui.test.TestCustom", &record(fields));
+    let guess = vec![("customFields.shut", Value::string("no value of it"))];
+    for shown in [
+        read(),
+        format!("{:?}", entity("get", vec![]).unwrap()),
+        format!("{:?}", entity("get", guess).unwrap()),
+    ] {
+        assert!(shown.contains(OPEN_VALUE) && !shown.contains(SHUT_VALUE), "{shown}");
+    }
+    let written = |key: &str| Value::Map([(key.into(), Value::string("written"))].into_iter().collect());
+    let write = |key: &str| {
+        let fields = BTreeMap::from([("customFields".to_string(), written(key))]);
+        run(&path, "patch", &fields).unwrap_err().message().to_string()
+    };
     assert_eq!(
-        err.message().replace("shut", "none"),
-        write("none").unwrap_err().message(),
+        write("shut").replace("shut", "none"),
+        write("none"),
         "a limited field is one that is not there"
     );
-    write("open").unwrap();
-    assert!(read().contains("written"), "{}", read());
+    let refused = entity("patch", vec![("customFields", written("shut"))]).unwrap_err();
+    assert!(refused.to_string().contains("no custom field shut"), "{refused}");
+    // one they may change is written (in a new record, as the database here has no merge)
+    let made = |id: &str, key: &str| {
+        let fields = [("testId", Value::string(id)), ("customFields", written(key))];
+        let fields = fields.map(|(name, value)| (name.to_string(), value)).into();
+        facade.rest("post", "moqui.test.TestCustom", &fields)
+    };
+    assert!(made("MADE", "shut").is_err());
+    made("MADE", "open").unwrap();
+    let stored = facade
+        .find("moqui.test.TestCustom")
+        .unwrap()
+        .eq("testId", Value::string("MADE"));
+    assert_eq!(
+        stored.one().unwrap().unwrap().get("customFields"),
+        Some(&written("open"))
+    );
     // and as the Tools app shows a record
     crate::script::run_script(
         "const plain = ec.entity.find('moqui.test.TestCustom').condition('testId', 'LIMITED').one().getPlainValueMap(0);
          const shown = WebUtilities.genericRecord(plain);
-         if (shown.customFields.open !== 'written' || shown.customFields.shut !== undefined || shown.testId !== 'LIMITED') {
+         if (shown.customFields.open !== 'value-for-all' || shown.customFields.shut !== undefined || shown.testId !== 'LIMITED') {
              throw new Error(JSON.stringify(shown));
          }",
     )
     .unwrap();
+
+    // a member of the field's group sees and changes it, and an administrator of the custom fields sees it
+    let shows = |user: &str, sees: bool| {
+        for shown in [read(), format!("{:?}", entity("get", vec![]).unwrap())] {
+            assert_eq!(shown.contains(SHUT_VALUE), sees, "{user}: {shown}");
+        }
+    };
+    for (user, sees, changes) in VIEWERS {
+        crate::user::session::set_user(user, user);
+        shows(user, sees);
+        assert_eq!(made(&format!("BY_{user}"), "shut").is_ok(), changes, "{user}");
+    }
+    // but not in a run or by a credential that the permission is withheld from
+    assert_eq!(crate::user::current_user_id().unwrap().as_deref(), Some("admin"));
+    let withheld = crate::user::withhold::Withheld {
+        permissions: ["CUSTOM_FIELD_ADMIN".to_string()].into(),
+        ..Default::default()
+    };
+    let _narrowed = crate::user::withhold::scoped_withheld(Some(Arc::new(withheld)));
+    shows("a narrowed administrator", false);
 }
 
 #[test]
@@ -944,11 +990,17 @@ fn service_results_lose_user_account_secrets_and_nulls() {
                         <parameter name="accounts" type="List"/>
                         <parameter name="nested" type="Map"/>
                         <parameter name="nothing"/>
+                        <parameter name="record" type="Map"/>
+                        <parameter name="records" type="List"/>
+                        <parameter name="user" type="Map"/>
                     </out-parameters>
                     <actions><script>
                         account = {userId: "U1", currentPassword: "hash", passwordSalt: "salt", note: null};
+                        record = ec.entity.find("moqui.test.TestCustom").condition("testId", "LIMITED").one();
+                        records = ec.entity.find("moqui.test.TestCustom").list();
+                        user = ec.entity.find("moqui.security.UserAccount").condition("userId", "U4").one();
                         accounts = [{userId: "U2", resetPassword: "reset", passwordHashType: "SHA", note: null}];
-                        nested = {party: {users: [{userId: "U3", passwordBase64: "b64", customFields: {grade: "A"}}], kept: null}, gone: null};
+                        nested = {party: {users: [{userId: "U3", passwordBase64: "b64", customFields: {shut: "value-for-few"}}], kept: null}, gone: null};
                         nothing = null;
                     </script></actions>
                 </service>
@@ -957,12 +1009,29 @@ fn service_results_lose_user_account_secrets_and_nulls() {
     .unwrap();
     let ctx = ExecutionContextFactory::test_context();
     install(ctx.factory(), &[dir.join("service/acct.rest.xml")]);
-    ctx.factory().set_entity(crate::testing::open());
+    let facade = crate::testing::open();
+    facade.assume_db_tables();
+    ctx.factory().set_entity(facade.clone());
     let _entered = ctx.enter();
+    crate::testing::json_fields::limited_record(&facade);
+    let user = [("userId", "U4"), ("username", "u4"), ("currentPassword", "kept-hash")];
+    create(&facade, "moqui.security.UserAccount", &user);
     let failures = crate::service::lint(std::slice::from_ref(&service_path)).unwrap();
     assert!(failures.is_empty(), "{failures:?}");
 
+    // an entity value is answered as its fields: no password hash, and none of the custom fields, as some may be limited to
+    // groups, for an administrator of them too
+    crate::user::session::set_user("admin", "admin");
     let result = run(&["acct", "accounts"], "get", &BTreeMap::new()).unwrap();
+    crate::user::session::reset_session();
+    let answered = moqui_lib::json::to_json(&result);
+    assert_eq!(answered["user"]["username"], "u4", "{answered}");
+    assert!(!answered.to_string().contains("kept-hash"), "{answered}");
+    for record in [&answered["record"], &answered["records"][0]] {
+        assert_eq!(record["testId"], "LIMITED", "{answered}");
+    }
+    let limited = crate::testing::json_fields::SHUT_VALUE;
+    assert!(!answered.to_string().contains(limited), "{answered}");
     let Value::Map(result) = &result else {
         panic!("service result {result:?}")
     };

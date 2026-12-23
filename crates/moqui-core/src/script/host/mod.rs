@@ -33,6 +33,7 @@ pub(crate) mod conditions;
 mod context;
 mod custom_fields;
 mod ec_web;
+pub(crate) use ec_web::json_plain;
 mod edi;
 pub(crate) mod entities;
 pub(crate) mod error_info;

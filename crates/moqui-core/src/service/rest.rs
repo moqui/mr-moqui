@@ -906,7 +906,11 @@ fn run_service(name: &str, auth: &str, params: &BTreeMap<String, Value>) -> Resu
     // The method's own `anonymous-*` marks the last path frame, as Java `MethodService.run`.
     let mut anonymous = PathFrame::default();
     anonymous.apply_anonymous(auth)?;
-    let mut result = call::sync(name, params)?;
+    // an entity value in it is its fields, as in the maps, before any is left out
+    let mut result: BTreeMap<String, Value> = call::sync(name, params)?
+        .into_iter()
+        .map(|(name, value)| (name, crate::script::host::json_plain(value)))
+        .collect();
     remove_result_nulls(&mut result);
     // As Java's `RestResult`, the password fields of a `UserAccount` are left out wherever they are in the result, and so
     // are the `customFields` of the records in it

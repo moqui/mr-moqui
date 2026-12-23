@@ -993,13 +993,22 @@ fn a_disallowed_origin_is_refused_before_the_request_runs() {
 #[test]
 fn script_send_json_response_writes_the_web_slot() {
     let context = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    context.factory().set_entity(facade.clone());
     let _entered = context.enter();
+    {
+        let _authz = context.disable_authz();
+        crate::testing::json_fields::limited_record(&facade);
+    }
+    // whoever asks: an administrator of the custom fields sees every one on a screen
+    crate::user::session::set_user("admin", "admin");
     let _web = crate::web::install(BTreeMap::new());
     // a record's custom fields may be limited to groups and are left out; a list of that name is no record's
-    crate::script::run_script(
-        "ec.web.sendJsonResponse({loggedIn: true, tasks: [{id: 1, customFields: {grade: 'A'}}], customFields: ['other']})",
-    )
-    .unwrap();
+    let answer = format!(
+        "ec.web.sendJsonResponse({{loggedIn: true, tasks: [{{id: 1, customFields: {{shut: '{}'}}}}], customFields: ['other']}})",
+        crate::testing::json_fields::SHUT_VALUE
+    );
+    crate::script::run_script(&answer).unwrap();
     let (status, _headers, body, sent) = crate::web::take_output();
     assert!(sent);
     assert_eq!(status, 200);

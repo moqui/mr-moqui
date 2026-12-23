@@ -1044,11 +1044,15 @@ fn an_internal_service_runs_for_another_service_alone() {
     let refused = [
         sync("read#Unchecked", &BTreeMap::new()).unwrap_err(),
         super::ToolService::of("read#Unchecked").err().unwrap(),
-        crate::script::run_script("ec.service.sync().name('read#Unchecked').call()").unwrap_err(),
     ];
     for err in refused {
         assert!(err.message().contains("is internal"), "{err}");
     }
+    // a script's call says so in the messages
+    let out = crate::script::eval_value("ec.service.sync().name('read#Unchecked').call()").unwrap();
+    assert!(out.is_null(), "{out:?}");
+    assert!(ctx.message().errors().concat().contains("is internal"));
+    ctx.message().clear_errors();
     for name in ["read#Checked", "read#Scripted"] {
         let out = sync(name, &BTreeMap::new()).unwrap();
         assert_eq!(out.get("found").and_then(Value::as_str), Some("yes"), "{name}");
@@ -1543,6 +1547,118 @@ fn auto_parameters_leave_out_the_custom_fields() {
     let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
     assert_eq!(names, ["testId", "testMedium", "extraMap", "lastUpdatedStamp"]);
     assert_eq!(params[2].java_type, "Map");
+}
+
+/// A write whose parameters came from outside takes the custom fields the user may change and no other: one made on behalf
+/// of someone, a request's own and one it queues, in a nested record too; a delete picks no record by one the user does
+/// not see. A service's own call writes what the service decided.
+#[test]
+fn a_write_from_outside_takes_the_custom_fields_the_user_may_change() {
+    use crate::testing::json_fields::{limited_record, SHUT_VALUE, VIEWERS};
+    let (facade, ctx) = seeded_context(&[]);
+    facade.assume_db_tables();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    limited_record(&facade);
+    let map = |key: &str, value: Value| Value::Map([(key.to_string(), value)].into_iter().collect());
+    let given = |id: &str, fields: Value| {
+        BTreeMap::from([
+            ("testId".to_string(), Value::string(id)),
+            ("customFields".to_string(), fields),
+        ])
+    };
+    let text = || Value::string("x");
+    let there = |id: &str| {
+        let find = facade.find("moqui.test.TestCustom").unwrap();
+        find.eq("testId", Value::string(id)).count().unwrap() == 1
+    };
+    const CREATE: &str = "create#moqui.test.TestCustom";
+    let behalf = super::CallOptions {
+        on_behalf: true,
+        ..super::CallOptions::default()
+    };
+    let refused = |ran: Result<BTreeMap<String, Value>, crate::context::Error>, what: &str| {
+        let error = ran.expect_err(what).message().to_string();
+        assert!(
+            error.contains("has no custom field shut that you may change"),
+            "{what}: {error}"
+        );
+        ctx.message().clear_errors();
+    };
+    let nested = BTreeMap::from([
+        ("testId".to_string(), Value::string("PARENT")),
+        (
+            "moqui.test.TestCustom".to_string(),
+            Value::List(vec![Value::Map(
+                given("NESTED", map("shut", text())).into_iter().collect(),
+            )]),
+        ),
+    ]);
+    refused(
+        super::sync_checked(CREATE, &given("A", map("shut", text())), &behalf),
+        "for an agent",
+    );
+    refused(
+        super::sync_checked("create#moqui.test.TestEntity", &nested, &behalf),
+        "a nested record",
+    );
+    assert!(!there("A") && !there("NESTED"));
+    let generic = super::CallOptions {
+        generic: true,
+        ..super::CallOptions::default()
+    };
+    refused(
+        super::sync_checked(CREATE, &given("A", map("shut", text())), &generic),
+        "for a generic tool",
+    );
+    super::sync_checked(CREATE, &given("B", map("open", text())), &behalf).unwrap();
+    super::sync_checked(CREATE, &given("C", map("shut", text())), &super::CallOptions::default()).unwrap();
+    assert!(there("B") && there("C"));
+
+    let by_value = BTreeMap::from([
+        ("testId".to_string(), Value::string("*")),
+        ("customFields.shut".to_string(), Value::string(SHUT_VALUE)),
+    ]);
+    let guessed = super::sync_checked("delete#moqui.test.TestCustom", &by_value, &behalf).unwrap_err();
+    assert!(
+        guessed.message().contains("has no customFields.shut"),
+        "{}",
+        guessed.message()
+    );
+    assert!(there("LIMITED"));
+    ctx.message().clear_errors();
+    // an administrator of the custom fields sees the field, and changes it only as a member of its group
+    for (user, _, changes) in VIEWERS {
+        crate::user::session::set_user(user, user);
+        let ran = super::sync_checked(CREATE, &given(user, map("shut", text())), &behalf);
+        if changes {
+            ran.unwrap();
+        } else {
+            refused(ran, user);
+        }
+        assert_eq!(there(user), changes, "{user}");
+    }
+    crate::user::session::reset_session();
+
+    let _web = crate::web::install(BTreeMap::new());
+    crate::web::set_request(
+        Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Access")),
+        bytes::Bytes::new(),
+    );
+    let own = super::CallOptions::default();
+    refused(
+        super::sync_checked(CREATE, &given("D", map("shut", text())), &own),
+        "a request",
+    );
+    let queue = |service: &str, parameters: &BTreeMap<String, Value>| {
+        super::prepare_async(service, parameters).map(|_| BTreeMap::new())
+    };
+    refused(queue(CREATE, &given("D", map("shut", text()))), "one it queues");
+    refused(
+        queue("create#moqui.test.TestEntity", &nested),
+        "a nested record it queues",
+    );
+    queue(CREATE, &given("D", map("open", text()))).unwrap();
 }
 
 #[test]
