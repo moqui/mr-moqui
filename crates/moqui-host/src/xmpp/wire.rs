@@ -186,6 +186,7 @@ moqui_core::extension::submit! {
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, receive_queued_stanza)?;
     moqui_core::rust_service!(map, send_queued_stanza)?;
+    super::s2s::register_services(map)?;
     Ok(())
 }
 

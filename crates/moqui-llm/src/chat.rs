@@ -302,7 +302,8 @@ pub(crate) fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -
 }
 
 /// Whether a current member of the room is external: an outside user ([`moqui_core::user::is_external_user`]) or an
-/// external actor of a chat bridge (a member with no userId), whom the agent's replies would reach on their network.
+/// external actor of a chat bridge (a member with no userId), whom the agent's replies would reach on their network. A
+/// person on another XMPP server is a member from joining a federated room, before they write.
 pub(crate) fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
     let members = facade
         .find(MEMBER)?

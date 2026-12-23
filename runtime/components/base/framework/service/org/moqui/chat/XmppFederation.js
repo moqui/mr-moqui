@@ -17,8 +17,10 @@
 //
 // A room an owner opened to other servers (ChatRoom.federationEnabled; never an encrypted room or one with a timer) is
 // joined from another server by presence to its JID with a nickname (XEP-0045): the occupant is an XmppRemoteOccupant
-// row, the room is mapped to the federation bridge by its own JID, an occupant's message is stored as theirs and
-// reflected to every occupant, and what the room's people write goes to each occupant through the bridge's adapter.
+// row and an outside member of the room from then on, whether or not they write, the room is mapped to the federation
+// bridge by its own JID, an occupant's message is stored as theirs and reflected to every occupant, and what the room's
+// people write goes to each occupant through the bridge's adapter. One a moderator takes out is an occupant no more on any
+// of their apps, is told so, and joins again only once a moderator invites them.
 
 const BRIDGE = 'moqui.chat.ChatBridge'
 const MAPPING = 'moqui.chat.ChatRoomBridge'
@@ -31,6 +33,8 @@ const OCCUPANT = 'moqui.xmpp.XmppRemoteOccupant'
 const MAX_NICK = 64
 const BLOCKED = 'moqui.xmpp.XmppBlockedJid'
 const PREFERENCE = 'moqui.security.UserPreference'
+const EXTERNAL_USER = 'moqui.chat.ChatExternalUser'
+const JIDS = 'component://framework/service/org/moqui/chat/XmppJids.js'
 /** The bridge of federation. */
 const FEDERATION = 'XMPP_FEDERATION'
 /** Who may write to a user from another server: contacts, anyone or nobody. */
@@ -38,14 +42,16 @@ const POLICY_KEY = 'CHAT_XMPP_REMOTE'
 const POLICIES = ['contacts', 'anyone', 'nobody']
 /** The longest text taken from a remote message, in characters. */
 const MAX_TEXT = 20000
-
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
 /** The most contacts of other servers a user keeps. */
 const MAX_CONTACTS = 1000
 /** The most requests of other servers' people kept for a user until they answer. */
 const MAX_REQUESTS = 200
+/** The people of other networks as actors and members (ChatExternal.js). */
+const people = (op, p) => ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js').execute(op, p)
+
+const find = (entity) => ec.entity.find(entity).disableAuthz()
+const one = (entity, fields) => find(entity).condition(fields).one()
+const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 function refuse(reasonCode, text) {
@@ -406,15 +412,93 @@ function federatedRoom(chatRoomId) {
   return encrypted ? null : room
 }
 
+/** The room's occupants on other servers, those of a blocked domain left out. */
 function occupantsOf(chatRoomId) {
-  return rows(OCCUPANT, { chatRoomId }).map((row) => ({ jid: row.occupantJid, nick: row.nick }))
+  const list = rows(OCCUPANT, { chatRoomId })
+  const domains = Array.from(new Set(list.map((row) => domainOf(row.occupantJid))))
+  const blocked = new Set(domains.length ? Array.from(find(DOMAIN).condition('remoteDomain', 'in', domains).condition('blockedDate', 'not-equals', null).list())
+    .map((row) => row.remoteDomain) : [])
+  return list.filter((row) => !blocked.has(domainOf(row.occupantJid))).map(occupantOf)
+}
+
+const occupantOf = (row) => ({ jid: row.occupantJid, nick: row.nick })
+
+/** The bare JID of an outside member of a room who is on another server, else null. */
+function memberJidOf(chatActorId) {
+  const actor = one('moqui.chat.ChatActor', { chatActorId })
+  const external = actor?.chatExternalUserId ? one(EXTERNAL_USER, { chatExternalUserId: actor.chatExternalUserId }) : null
+  return external && external.chatBridgeId === FEDERATION ? external.externalUserId : null
+}
+
+/** The room's member row of a bare JID on another server, or null. */
+function memberOfJid(chatRoomId, jid) {
+  const external = find(EXTERNAL_USER).condition('chatBridgeId', FEDERATION).condition('externalUserId', jid).limit(1).one()
+  const actor = external ? find('moqui.chat.ChatActor').condition('chatExternalUserId', external.chatExternalUserId).limit(1).one() : null
+  return actor ? one(MEMBER, { chatRoomId, chatActorId: actor.chatActorId }) : null
+}
+
+/** A room's stanzas to people on other servers once this commits: kind removed, closed or invite (send#RoomNotice). */
+function noticeAfterCommit(kind, chatRoomId, toList, fromJid) {
+  // the node of an XMPP server sends them (or its edge queue); with none here they learn it when they next write
+  if (!toList.length || !ec.factory.hasFeature('xmpp')) return
+  ec.service.special().name('org.moqui.chat.XmppServices.send#RoomNotice').parameters({ kind, chatRoomId,
+    roomsDomain: localDomains()[1], toList, fromJid: fromJid || null })
+    .registerOnCommit()
+}
+
+/** Internal (the SECA after remove#Member of an external actor): the occupants of a person of another server taken out go, and are told. */
+function removeOccupant(p) {
+  const jid = blank(p.chatActorId) ? null : memberJidOf(p.chatActorId)
+  const member = jid ? one(MEMBER, { chatRoomId: p.chatRoomId, chatActorId: p.chatActorId }) : null
+  if (!member || !member.leftDate) return {}
+  const gone = rows(OCCUPANT, { chatRoomId: p.chatRoomId }).filter((row) => bare(row.occupantJid) === jid)
+  const toList = gone.map(occupantOf)
+  for (const row of gone) row.delete()
+  noticeAfterCommit('removed', p.chatRoomId, toList)
+  return {}
+}
+
+/** Internal (update#Room): the room is closed to other servers: its people there are out, members no more, and are told. They may join if it opens again. */
+function closeRoom(p) {
+  const gone = rows(OCCUPANT, { chatRoomId: p.chatRoomId })
+  const toList = gone.map(occupantOf)
+  for (const row of gone) row.delete()
+  for (const member of rows(MEMBER, { chatRoomId: p.chatRoomId })) {
+    if (member.userId || member.leftDate || !memberJidOf(member.chatActorId)) continue
+    member.setFields({ leftDate: ec.user.nowTimestamp, removedByUserId: null }, true, null, null)
+    member.update()
+  }
+  noticeAfterCommit('closed', p.chatRoomId, toList)
+  return {}
+}
+
+/**
+ * A member's invitation of a JID on another server to a room open to them (XEP-0045 mediated): sent once this commits. A
+ * moderator's lets one who was taken out join again; the join itself is theirs, by the room's rules.
+ */
+function inviteRemoteMember(p) {
+  const jid = bare(p.remoteJid)
+  if (!jid.includes('@') || jid.length > 250 || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
+  const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', p.chatRoomId).call() || {}
+  if (ec.message.hasError()) return {}
+  if (!access.isMember) return refuse('notFound', 'Chat room not found')
+  if (!federatedRoom(p.chatRoomId)) return refuse('notFederated', 'The room is not open to other servers')
+  if (domainBlocked(domainOf(jid))) return refuse('domainBlocked', 'That server is blocked here')
+  const member = memberOfJid(p.chatRoomId, jid)
+  if (member?.leftDate && member.removedByUserId) {
+    if (!access.canModerate) return refuse('notAllowed', 'Only a moderator or owner may let someone who was taken out come back')
+    member.setFields({ removedByUserId: null }, true, null, null)
+    member.update()
+  }
+  const username = one('moqui.security.UserAccount', { userId: ec.user.userId })?.username
+  noticeAfterCommit('invite', p.chatRoomId, [{ jid }], ec.resource.script(JIDS).execute('localJid', { username }).jid)
+  return {}
 }
 
 /** The room's mapping on the federation bridge by its own JID, made the first time someone of another server joins. */
 function ensureRoomMapping(chatRoomId, roomJid) {
   const externalRoomId = bare(roomJid)
   if (mappingOf(externalRoomId)) return
-  federationBridge()
   const mapping = ec.entity.makeValue(MAPPING)
   mapping.setSequencedIdPrimary()
   mapping.setFields({ chatRoomId, chatBridgeId: FEDERATION, externalRoomId, externalRoomName: externalRoomId, directionEnumId: 'CrbBoth',
@@ -424,8 +508,9 @@ function ensureRoomMapping(chatRoomId, roomJid) {
 
 /**
  * A presence of a user of another server to a room (XEP-0045), in a transaction: available joins it (or changes the
- * nickname) when the room is open to other servers and the nickname is free, unavailable leaves it. outcome: joined
- * (occupants, subject), left, or refused (notFederated, badNick, nickTaken).
+ * nickname) when the room is open to other servers, nobody took them out and the nickname is free, unavailable leaves
+ * it (they stay an outside member, whom a moderator may take out). outcome: joined (occupants, subject), left, or refused
+ * (notFederated, removed, badNick, nickTaken).
  */
 function roomPresence(p) {
   const occupantJid = String(p.from || '').trim().toLowerCase()
@@ -437,6 +522,9 @@ function roomPresence(p) {
   const room = federatedRoom(p.chatRoomId)
   if (!room) return { outcome: 'refused', reasonCode: 'notFederated' }
   // the room's row lock: two joins with one nickname at once take it once
+  // the person's actor before the room's lock, as ingest#Event takes the two
+  federationBridge()
+  const { chatActorId } = people('externalActor', { chatBridgeId: FEDERATION, externalUserId: bare(occupantJid), displayName: String(p.nick || '').trim().slice(0, MAX_NICK) || null })
   find(ROOM).condition('chatRoomId', p.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
   const nick = String(p.nick || '').trim()
   if (!nick || Array.from(nick).length > MAX_NICK || /[\u0000-\u001f]/.test(nick)) return { outcome: 'refused', reasonCode: 'badNick' }
@@ -446,6 +534,10 @@ function roomPresence(p) {
   const localNick = memberIds.length > 0 && find('moqui.security.UserAccount').condition('userId', 'in', memberIds).condition('username', nick).count() > 0
   if (taken || localNick) return { outcome: 'refused', reasonCode: 'nickTaken' }
   const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
+  ensureRoomMapping(p.chatRoomId, p.roomJid)
+  // an outside member from now on, before a first message: the members see them, and the room counts as one with people from outside
+  if (people('ensureMember', { chatRoomId: p.chatRoomId, chatActorId, chatBridgeId: FEDERATION, comeBack: true }).removed)
+    return { outcome: 'refused', reasonCode: 'removed' }
   if (existing) {
     existing.setFields({ nick }, true, null, null)
     existing.update()
@@ -454,7 +546,6 @@ function roomPresence(p) {
     row.setFields({ chatRoomId: p.chatRoomId, occupantJid, nick, joinedDate: ec.user.nowTimestamp }, true, null, null)
     row.create()
   }
-  ensureRoomMapping(p.chatRoomId, p.roomJid)
   return { outcome: 'joined', occupantList: occupantsOf(p.chatRoomId), subject: room.topic || '' }
 }
 
@@ -581,7 +672,7 @@ const operations = {
   // made when federation starts, so first conversations do not race to make it
   ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
   createFederationBridge,
-  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence,
+  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, inviteRemoteMember,
   remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
   remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),
 }

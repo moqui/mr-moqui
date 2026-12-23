@@ -124,3 +124,26 @@ fn an_answer_goes_to_the_request_that_asked() {
     assert!(xml.contains("c1") && xml.contains("result"), "{xml}");
     assert!(router.pending.lock().unwrap().is_empty());
 }
+
+/// What a room tells someone on another server (XEP-0045): they were taken out (an outcast, status 301), the room no
+/// longer takes other servers (322), or a moderator invites them.
+#[test]
+fn a_room_tells_a_remote_member_of_their_removal_its_closing_and_an_invitation() {
+    let (room, person) = ("family@rooms.a.example", "bob@b.example/phone");
+    let notice = |kind: &str| super::room_notice(kind, room, person, "Bob", "ann@a.example").expect(kind);
+    for (kind, affiliation, status) in [("removed", "outcast", "301"), ("closed", "none", "322")] {
+        let presence = notice(kind);
+        assert_eq!(presence.attr("type"), Some("unavailable"));
+        assert_eq!(presence.attr("from"), Some("family@rooms.a.example/Bob"));
+        assert_eq!(presence.attr("to"), Some(person));
+        let x = presence.get_child("x", moqui_xmpp::ns::MUC_USER).unwrap();
+        let item = x.get_child("item", moqui_xmpp::ns::MUC_USER).unwrap();
+        assert_eq!(item.attr("affiliation"), Some(affiliation));
+        assert!(x.children().any(|child| child.attr("code") == Some(status)));
+    }
+    let invite = notice("invite");
+    assert_eq!((invite.name(), invite.attr("from")), ("message", Some(room)));
+    let x = invite.get_child("x", moqui_xmpp::ns::MUC_USER).unwrap();
+    let from = x.get_child("invite", moqui_xmpp::ns::MUC_USER).unwrap().attr("from");
+    assert_eq!(from, Some("ann@a.example"));
+}

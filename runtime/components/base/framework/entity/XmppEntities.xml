@@ -102,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="XmppRemoteOccupant" package="moqui.xmpp" use="transactional" cache="never">
         <description>A user of another server in a federated room (ChatRoom.federationEnabled, XEP-0045 over federation,
             plans/archive/JMP-Chat.md J2d): the full JID it joined from and its nickname. The room's messages go to each, from any
-            node; it goes when it leaves.</description>
+            node; it goes when it leaves, is taken out of the room, or the room is closed to other servers.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="occupantJid" type="text-medium" is-pk="true"><description>The full JID, in lower case</description></field>
         <field name="nick" type="text-medium"/>

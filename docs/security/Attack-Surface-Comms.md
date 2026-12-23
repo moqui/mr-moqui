@@ -716,8 +716,11 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   adapter with the SMS adapters' guards: public addresses over HTTPS only (`s2s-allow-internal` lifts both, never for
   link-local or metadata), three redirects, the bridge's size cap, an unsafe content type stored as
   `application/octet-stream`. A room is reached from another server only when its owner opened it
-  (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity, a nickname
-  clash is refused, and its messages are reflected only to the room's remote occupants. Stanzas are not logged; a
+  (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity but an
+  outside member from joining (agents keep out of the room from then on), a nickname
+  clash is refused, and its messages are reflected only to the room's remote occupants. One a moderator took out loses
+  every occupant row with the removal and is refused until a moderator invites them; a blocked domain's occupants get
+  nothing. Stanzas are not logged; a
   refusal is logged at debug with the domain and reason.
 - **A JMP number's JID on another server** (J6, `crates/moqui-xmpp/src/client.rs`, moqui-channels `jmp_client.rs`;
   only for a bridge an administrator or the number's person made with adapter `sms-jmp-client`). The node holding the

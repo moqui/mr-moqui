@@ -179,11 +179,17 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   (`ChatServices.update#Room` `federationEnabled`; never an encrypted room, a room with disappearing messages, or an
   external one, and a federated room takes no timer). Someone of another server joins it at
   `<chatRoomId>@rooms.<domain>/<nick>` by presence (XEP-0045): refused `registration-required` while it is closed,
-  `conflict` for a nickname another occupant or a member's username has. A joiner is a `moqui.xmpp.XmppRemoteOccupant`
+  `forbidden` when a moderator took them out, `conflict` for a nickname another occupant or a member's username has. A
+  joiner is a `moqui.xmpp.XmppRemoteOccupant`
   and gets the other remote occupants' presence, its own (status 110) and the subject; the room is mapped to the
-  federation bridge by its own JID. An occupant's groupchat message is stored as theirs (a `ChatExternalUser`, a member
-  from its first message) and reflected to every occupant from its nickname; what the room's people write goes to each
-  occupant from the writer's name, text and files. Unavailable leaves; closing the room removes its occupants.
+  federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
+  write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
+  and reflected to every occupant from its nickname; what the room's people write goes to each occupant from the
+  writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
+  outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are
+  told (unavailable, status 301) and join again only after a moderator's or owner's invitation from an XMPP app
+  (`invite#RemoteMember`, sent to them by the room; any member may invite someone who was not taken out). Closing the
+  room takes everyone on other servers out (status 322); they may join if it opens again.
 - **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
   contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
   nobody. A request to see the user's presence makes no contact until the user accepts it or adds the JID; at most 200

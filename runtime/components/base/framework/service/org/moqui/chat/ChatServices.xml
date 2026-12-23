@@ -2068,8 +2068,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (Number(room.messageTimerSeconds) > 0) { ec.message.addError(ec.l10n.localize('A room with disappearing messages is not opened to other servers')); return }
                 }
                 room.set('federationEnabled', federationEnabled ? 'Y' : 'N')
-                // closed: its remote occupants are out
-                if (!federationEnabled) ec.entity.find('moqui.xmpp.XmppRemoteOccupant').condition('chatRoomId', chatRoomId).disableAuthz().deleteAll()
+                // closed: its people on other servers are out, members no more, and are told
+                if (!federationEnabled) ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('closeRoom', {chatRoomId: chatRoomId})
             }
             if (given(visibilityEnumId) || given(retentionDays) || given(archived)) {
                 if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may change who may join, the retention or the archive')); return }

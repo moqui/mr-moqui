@@ -429,13 +429,13 @@ impl Session {
             .filter(|child| child.is("invite", ns::MUC_USER))
             .take(MOST_PER_STANZA)
         {
-            if let Target::User(user_id, _) = self.target(&attr(invite, "to")).await {
-                if let Err(err) = self
-                    .call(services::ADD_MEMBER, json!({"chatRoomId": room, "userId": user_id}))
-                    .await
-                {
-                    self.refuse(message, "cancel", "not-allowed", Some(&err.0));
-                }
+            let (service, parameters) = match self.target(&attr(invite, "to")).await {
+                Target::User(user_id, _) => (services::ADD_MEMBER, json!({"chatRoomId": room, "userId": user_id})),
+                Target::Remote(jid, _) => (services::INVITE_REMOTE, json!({"chatRoomId": room, "remoteJid": jid})),
+                _ => continue,
+            };
+            if let Err(err) = self.call(service, parameters).await {
+                self.refuse(message, "cancel", "not-allowed", Some(&err.0));
             }
         }
     }

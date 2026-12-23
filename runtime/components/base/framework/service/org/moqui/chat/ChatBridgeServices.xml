@@ -526,57 +526,19 @@ along with this software (see the LICENSE.md file). If not, see
             }
             let actor = ownerActorId ? {chatActorId: ownerActorId} : null
             if (!actor) {
-                // A first sender is made under the bridge lock. Limit the lookup so the second read
-                // after waiting for another creator does not reuse a cached empty list.
-                const findExternal = () => ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
-                        .condition('externalUserId', externalUserId).limit(1).one()
-                let externalUser = findExternal()
-                if (!externalUser) {
-                    // Serialize creators but allow a concurrent ChatRoomBridge insert to check its foreign key.
-                    // That insert can hold the ChatUserState lock this sender's join needs.
-                    ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forNoKeyUpdate(true).one()
-                    externalUser = findExternal()
-                }
-                if (!externalUser) {
-                    externalUser = ec.entity.makeValue('moqui.chat.ChatExternalUser')
-                    externalUser.setSequencedIdPrimary()
-                    externalUser.setFields({chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
-                        avatarUrl: avatarUrl, createdDate: now}, true, null, null)
-                    externalUser.create()
-                } else if ((displayName && displayName !== externalUser.displayName) || (avatarUrl && avatarUrl !== externalUser.avatarUrl)) {
-                    if (displayName) externalUser.set('displayName', displayName)
-                    if (avatarUrl) externalUser.set('avatarUrl', avatarUrl)
-                    externalUser.update()
-                }
-                actor = Array.from(ec.entity.find('moqui.chat.ChatActor').condition('chatExternalUserId', externalUser.chatExternalUserId).list())[0]
-                if (!actor) {
-                    actor = ec.entity.makeValue('moqui.chat.ChatActor')
-                    actor.setSequencedIdPrimary()
-                    actor.setFields({kindEnumId: 'CakExternal', chatExternalUserId: externalUser.chatExternalUserId, createdDate: now}, true, null, null)
-                    actor.create()
-                }
+                const people = ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js')
+                actor = people.execute('externalActor', {chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
+                    avatarUrl: avatarUrl})
                 const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
                 if (!room) { reject('noMapping', 'The mapped room is gone'); return }
                 if (room.archivedDate) { reject('archived', 'The room is archived'); return }
-                let member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
-                if (member && member.leftDate) { reject('notMember', 'The sender was taken out of the room'); return }
-                if (!member) {
-                    // as add#Member: the room's row lock, then a look again, so two first items make one member
-                    ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('chatRoomId').forUpdate(true).one()
-                    member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
-                }
-                if (!member) {
-                    member = ec.entity.makeValue('moqui.chat.ChatRoomMember')
-                    member.setFields({chatRoomId: chatRoomId, chatActorId: actor.chatActorId, userId: null, roleEnumId: 'CmrMember', joinedDate: now,
-                        lastReadEventSeq: Number(room.lastEventSeq || 0), notificationLevelEnumId: 'CnlNone', isPinned: 'N', isMuted: 'N'}, true, null, null)
-                    member.create()
-                    ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetMembership',
-                        senderActorId: actor.chatActorId, content: {action: 'join', chatActorId: actor.chatActorId, external: true},
+                const member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
+                const joined = member ? {removed: !!member.leftDate} : people.execute('ensureMember', {chatRoomId: chatRoomId, chatActorId: actor.chatActorId,
+                        chatBridgeId: chatBridgeId,
                         // an old message's sender joins at its time, so a backfill does not date the room now
-                        sentDate: item.backfill === true && originMillis != null ? originMillis : null,
-                        sourceChatBridgeId: chatBridgeId}).call()
-                    if (ec.message.hasError()) return
-                }
+                        sentDate: item.backfill === true && originMillis != null ? originMillis : null})
+                if (joined.removed) { reject('notMember', 'The sender was taken out of the room'); return }
+                if (ec.message.hasError()) return
             }
 
             // the mapping first: a second worker of the same item stops here, on the unique key

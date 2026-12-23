@@ -30,7 +30,7 @@
 //! - **The link.** [`HostLink`] is installed as `moqui_core::comms::XmppLink` while the node federates, so the chat
 //!   bridge adapters and the SIP engine send stanzas through it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
@@ -38,10 +38,14 @@ use std::time::Duration;
 
 use moqui_core::comms::XmppLink;
 use moqui_core::context::conf_env::switch_on;
+use moqui_core::entity::EntityFacade;
+use moqui_core::extension::RustServiceFn;
 use moqui_core::service::chat_bridge::{
     BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest, Encryption,
     FetchedMedia,
 };
+use moqui_lib::error::Error as LibError;
+use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use moqui_xmpp::backend::{services, Backend, Caller};
 use moqui_xmpp::minidom::Element;
@@ -980,9 +984,24 @@ impl HostRouter {
 /// A room's presence of `nick` to `to` (XEP-0045 §7): `own` with status 110, `gone` unavailable.
 fn occupant_presence(room_jid: &str, nick: &str, to: &str, own: bool, gone: bool) -> Element {
     let role = if gone { "none" } else { "participant" };
-    let mut x = E::new("x", ns::MUC_USER).c(E::new("item", ns::MUC_USER).a("affiliation", "none").a("role", role));
-    if own {
-        x = x.c(E::new("status", ns::MUC_USER).a("code", "110"));
+    let codes: &[&str] = if own { &["110"] } else { &[] };
+    presence_of(room_jid, nick, to, ("none", role), codes, gone)
+}
+
+/// A room's presence of `nick` to `to` with an affiliation and role and status `codes`.
+fn presence_of(
+    room_jid: &str,
+    nick: &str,
+    to: &str,
+    (affiliation, role): (&str, &str),
+    codes: &[&str],
+    gone: bool,
+) -> Element {
+    let mut x = E::new("x", ns::MUC_USER).c(E::new("item", ns::MUC_USER)
+        .a("affiliation", affiliation)
+        .a("role", role));
+    for code in codes {
+        x = x.c(E::new("status", ns::MUC_USER).a("code", *code));
     }
     let mut out = E::new("presence", ns::CLIENT)
         .a("from", format!("{room_jid}/{nick}"))
@@ -1048,12 +1067,82 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json) -> Vec<Element> 
             let (kind, condition) = match text("reasonCode").as_str() {
                 "nickTaken" => ("cancel", "conflict"),
                 "badNick" => ("modify", "jid-malformed"),
+                // taken out by a moderator (XEP-0045 §7.2.7)
+                "removed" => ("auth", "forbidden"),
                 _ => ("auth", "registration-required"),
             };
             vec![stanza_error(stanza, kind, condition, None)]
         }
         _ => Vec::new(),
     }
+}
+
+/// A room's stanza of `kind` to someone on another server (XEP-0045): `removed` by a moderator (§9.1, who does not come
+/// back uninvited), `closed` to other servers (§9.4's status), or an `invite` from `from` (§7.8.2).
+fn room_notice(kind: &str, room_jid: &str, to: &str, nick: &str, from: &str) -> Option<Element> {
+    match kind {
+        "removed" => Some(presence_of(
+            room_jid,
+            nick,
+            to,
+            ("outcast", "none"),
+            &["110", "301"],
+            true,
+        )),
+        "closed" => Some(presence_of(room_jid, nick, to, ("none", "none"), &["110", "322"], true)),
+        "invite" => {
+            let invite = E::new("invite", ns::MUC_USER).a("from", from);
+            Some(
+                E::new("message", ns::CLIENT)
+                    .a("from", room_jid)
+                    .a("to", to)
+                    .c(E::new("x", ns::MUC_USER).c(invite))
+                    .build(),
+            )
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
+    moqui_core::rust_service!(map, send_room_notice)
+}
+
+/// `XmppServices.send#RoomNotice`: a federated room's stanzas to people on other servers, through this node's link. One
+/// that does not go is logged, as is a node that does not federate: the change they tell of holds without them.
+///
+/// # Errors
+///
+/// None: a failure is logged.
+pub fn send_room_notice(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let text = |value: Option<&Value>| value.map(to_plain_string).unwrap_or_default();
+    let given = |name: &str| text(parameters.get(name));
+    let (kind, room) = (given("kind"), given("chatRoomId"));
+    let room_jid = format!("{}@{}", jids::room_node(&room), given("roomsDomain"));
+    let Some(Value::List(list)) = parameters.get("toList") else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(link) = moqui_core::comms::xmpp_link() else {
+        tracing::info!("XMPP s2s: room {room}'s {kind} notices did not go: this node does not federate");
+        return Ok(BTreeMap::new());
+    };
+    for person in list.iter() {
+        let Value::Map(person) = person else {
+            continue;
+        };
+        let (to, nick) = (text(person.get("jid")), text(person.get("nick")));
+        let stanza = room_notice(&kind, &room_jid, &to, &nick, &given("fromJid"));
+        let Some(stanza) = stanza else {
+            continue;
+        };
+        if let Err(err) = link.send(&String::from(&stanza)) {
+            tracing::debug!("XMPP s2s: room {room}'s {kind} notice to {to} did not go: {err}");
+        }
+    }
+    Ok(BTreeMap::new())
 }
 
 /// The presence `receive#RemoteStanza` answers a presence with: `subscribed` from the user's bare JID, or the user's
