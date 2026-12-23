@@ -184,7 +184,7 @@ listed under both.
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
-| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
+| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. An absolute session limit is a setting, none by default (7.3.2). A re-authentication gives the session a new id (7.2.4). |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
