@@ -14,10 +14,11 @@
 
 //! `moqui test-client --serve` (plans/archive/ClientTestHarness.md 6): the selected components grouped by the server
 //! their `test/client/suite.js` (with `--acceptance`, `test/acceptance/client/suite.js`) declares
-//! (`suite([...], { server: { components, specs, conf, properties } })`), and for each group this binary started as `moqui test <components>
+//! (`suite([...], { server: { components, specs, conf, properties, scanner } })`), and for each group this binary started as `moqui test <components>
 //! --spec <specs> --db snapshot --serve 127.0.0.1:0 --ready-file <file>`, with `MOQUI_CONF` set to the declared conf
 //! and the declared properties in its environment. Its standard input is a pipe this process holds, so the child also
-//! stops when the client dies without cleaning up. Once the ready file names the URL the group's specs run against it,
+//! stops when the client dies without cleaning up. With `scanner: true` a stand-in for clamd answers in this process, and
+//! the child scans with it. Once the ready file names the URL the group's specs run against it,
 //! then the pipe closes and the child stops and removes its scratch runtime.
 //!
 //! The client still opens no database and binds no port: the child does. A child that does not start fails its
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use moqui_core::resource::malware::stand_in::StandIn;
 use moqui_devkit::testkit::{spec_offline, suite_server, Failure, SpecResult, SuiteServer};
 use moqui_lib::error::Error;
 
@@ -137,7 +139,8 @@ pub(super) fn run_served(
 
 /// Whether two declarations can be one server: the same one, or the same conf and properties with named specs on both
 /// (an empty specs list runs every spec of its components, which a merge would widen). One server for the run's
-/// suites saves a server start each (plans/archive/Test-Reduction.md, "Cheaper machinery").
+/// suites saves a server start each (plans/archive/Test-Reduction.md, "Cheaper machinery"). A scanner is no difference:
+/// the merged server has one.
 fn shares_server(have: &SuiteServer, other: &SuiteServer) -> bool {
     have == other
         || (have.conf == other.conf
@@ -146,8 +149,9 @@ fn shares_server(have: &SuiteServer, other: &SuiteServer) -> bool {
             && !other.specs.is_empty())
 }
 
-/// `other`'s components and specs added to `have`'s, each once, in order.
+/// `other`'s components and specs added to `have`'s, each once, in order, and its scanner.
 fn merge_server(have: &mut SuiteServer, other: SuiteServer) {
+    have.scanner |= other.scanner;
     for component in other.components {
         if !have.components.contains(&component) {
             have.components.push(component);
@@ -298,6 +302,13 @@ fn start(server: &SuiteServer, log: &Path, index: usize, args: &ClientArgs) -> R
     }
     if let Some(browser) = pdf_browser(args) {
         command.env(crate::chromium::CHROMIUM_PATH_ENV, browser);
+    }
+    if server.scanner {
+        // it answers until this process ends
+        let scanner =
+            StandIn::start().map_err(|err| Error::new("the stand-in for a scanner did not start").with_source(err))?;
+        let name = moqui_core::context::conf_env::env_name_of("resource-facade/malware-scan@address");
+        command.env(name, scanner.address());
     }
     let mut process = command
         .spawn()
@@ -457,6 +468,14 @@ mod tests {
         assert!(shares_server(&framework, &tools));
         merge_server(&mut framework, tools);
         assert_eq!(framework, server(&["framework", "tools"], &["ClientFixtures"], load));
+        // one that wants a scanner gives it to the server they share
+        let scans = SuiteServer {
+            scanner: true,
+            ..framework.clone()
+        };
+        assert!(shares_server(&framework, &scans));
+        merge_server(&mut framework, scans);
+        assert!(framework.scanner);
         // another conf, or an empty specs list (every spec of the components), stays apart
         assert!(!shares_server(
             &framework,
