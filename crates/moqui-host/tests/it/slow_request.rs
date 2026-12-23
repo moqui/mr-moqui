@@ -83,3 +83,93 @@ fn slow_and_late(wait: Duration) {
     let (status, sets, text) = check(&new);
     assert_eq!((status, sets), (200, false), "the browser is still signed in: {text}");
 }
+
+/// The answer to a sign-in, or to signing out everywhere, is lost, so the browser goes on with the cookie it had: a page
+/// opens, a form is answered and a new sign-in is taken, all within the half minute in which a request with that cookie is
+/// sent round, and each once at the most. The test's browser follows a redirect with the cookies it has, as every one does.
+#[test]
+fn a_browser_that_never_got_its_new_cookie_goes_on_at_once() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = start("lost-answer");
+    let server = gate.server.address();
+    let form = ("Content-Type", "application/x-www-form-urlencoded");
+    // the answer after the repeats that a 307 asks for, and how many there were
+    let send = |method: &str, path: &str, cookie: &str, token: &str, body: &str| {
+        for repeats in 0..20 {
+            let request = http_request(
+                method,
+                path,
+                &[
+                    form,
+                    ("Cookie", cookie),
+                    ("X-CSRF-Token", token),
+                    ("Accept", "text/html"),
+                ],
+                body,
+            );
+            let (status, headers, text) = exchange(server, &request);
+            if status != 307 {
+                return (status, headers, text, repeats);
+            }
+            assert_eq!(header(&headers, "location").as_deref(), Some(path));
+            assert_eq!(header(&headers, "cache-control").as_deref(), Some("no-store"));
+            assert_eq!(header(&headers, "set-cookie"), None);
+        }
+        panic!("{method} {path}: too many redirects");
+    };
+    let who = |cookie: &str| exchange(server, &http_request("GET", "/ReAuth/check", &[("Cookie", cookie)], "")).0;
+    // what the browser does with the `old` cookie: its cookie after the new sign-in, and the session's token
+    let goes_on = |after: &str, old: &str, password: &str, repeats: i32| {
+        let (status, _, page, sent) = send("GET", "/Login", old, "", "");
+        assert_eq!((status, sent), (200, repeats), "a page after {after}: {page}");
+        let token = token_of(&page);
+        let (status, headers, _, sent) = send(
+            "POST",
+            "/Login/login",
+            old,
+            &token,
+            "username=john.doe&password=not-this",
+        );
+        assert_eq!((status, sent), (302, repeats), "a form after {after}");
+        assert_eq!(header(&headers, "set-cookie"), None, "a form after {after}");
+        let body = format!("username=john.doe&password={password}");
+        let (status, headers, text, sent) = send("POST", "/rest/login", old, &token, &body);
+        assert_eq!((status, sent), (200, repeats), "a sign-in after {after}: {text}");
+        let cookie = merge_cookies(old, &headers);
+        assert_ne!(cookie, old, "a sign-in after {after}: {headers:?}");
+        assert_eq!(who(&cookie), 200, "a sign-in after {after}");
+        (cookie, header(&headers, "x-csrf-token").expect("the session's token"))
+    };
+
+    let (_, headers, page, _) = send("GET", "/Login", "", "", "");
+    let visitor = merge_cookies("", &headers);
+    let sign_in = "username=john.doe&password=moqui";
+    let (status, headers, text, _) = send("POST", "/Login/login", &visitor, &token_of(&page), sign_in);
+    assert_eq!(status, 302, "{text}");
+    assert_eq!(
+        who(&merge_cookies(&visitor, &headers)),
+        200,
+        "with the cookie that was lost"
+    );
+    let (cookie, token) = goes_on("the sign-in", &visitor, "moqui", 1);
+
+    // a new password signs the account out everywhere else, and this browser's session gets another id
+    let password = "Harbour-quartz-62";
+    let change = format!("oldPassword=moqui&newPassword={password}&newPasswordVerify={password}&username=john.doe");
+    let (_, headers, text, _) = send("POST", "/Login/changePassword", &cookie, &token, &change);
+    let lost = merge_cookies(&cookie, &headers);
+    assert_ne!(lost, cookie, "{text}");
+    assert_eq!(who(&lost), 200, "with the cookie that was lost");
+    goes_on("signing out everywhere", &cookie, password, 0);
+}
+
+/// The session token in a page's form.
+fn token_of(page: &str) -> String {
+    page.split("name=\"moquiSessionToken\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the session token in the form")
+        .to_string()
+}

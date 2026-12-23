@@ -1038,8 +1038,19 @@ fn of_two_new_ids_the_one_the_browser_uses_stays() {
 fn user_of(factory: &Arc<ExecutionContextFactory>, cookie: &str, before: Option<i64>) -> Option<Option<String>> {
     let _request = RequestSessionScope::begin();
     let arrived_at = before.unwrap_or_else(now_millis);
-    let _guard = bind_request(factory, Some(cookie_value(cookie)), None, false, arrived_at).unwrap()?;
+    let _guard = given(factory, cookie, arrived_at)?;
     Some(current_username().unwrap())
+}
+
+/// The session of a request that came at `at` with `cookie`, none when it is sent round again. Each is of an address of its
+/// own, so none is another's repeat.
+fn given(factory: &Arc<ExecutionContextFactory>, cookie: &str, at: i64) -> Option<SessionGuard> {
+    let what = format!("GET /{}?", next_revision());
+    given_for(factory, cookie, at, &what)
+}
+
+fn given_for(factory: &Arc<ExecutionContextFactory>, cookie: &str, at: i64, what: &str) -> Option<SessionGuard> {
+    bind_request(factory, Some(cookie_value(cookie)), None, false, Asked { at, what }).unwrap()
 }
 
 /// Ada's session after a re-authentication whose new cookie nobody used yet: the old cookie and id, the new ones, and a
@@ -1127,12 +1138,75 @@ fn signing_out_everywhere_ends_the_old_id_at_once() {
     assert_eq!(session_user_id(&factory, &old_id).unwrap(), None);
     assert!(load_session_optional(&facade, &old_id).is_none());
     assert_eq!(current_id(&factory, &old_id), old_id, "a socket on it ends");
+    // nothing is sent round either: there is no session to come back to
     for arrived in [Some(before), None] {
-        assert_eq!(user_of(&factory, &old_cookie, arrived), None, "sent again");
+        assert_eq!(user_of(&factory, &old_cookie, arrived), Some(None));
     }
-    pass_time_for_renewed(&factory, AGAIN_MILLIS);
-    assert_eq!(user_of(&factory, &old_cookie, None), Some(None));
     assert_eq!(user_of(&factory, &kept, None), Some(Some("ada".to_string())));
+}
+
+/// A request with an old id is sent round once: its repeat with the same id is of a client that did not get the new one, and
+/// has a session for itself alone. The same request from another tab, which came before the first was answered, is no
+/// repeat. Past [`AGAIN_KEPT`] of them none is sent.
+#[test]
+fn a_request_with_an_old_id_is_sent_round_once() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let ((_, old_cookie), (_, new_cookie), _) = renewed_ada(&factory, &facade);
+    assert_eq!(user_of(&factory, &new_cookie, None), Some(Some("ada".to_string())));
+    let sent_round_at = |at: i64, what: &str| {
+        let _request = RequestSessionScope::begin();
+        let guard = given_for(&factory, &old_cookie, at, what);
+        assert!(guard.is_none() || (session_ends_with_request() && current_username().unwrap().is_none()));
+        guard.is_none()
+    };
+    let sent_round = |what: &str| sent_round_at(now_millis(), what);
+    let other_tab = now_millis();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    assert!(sent_round("GET /a?") && sent_round_at(other_tab, "GET /a?"));
+    assert!(!sent_round("GET /a?") && !sent_round("GET /a?"));
+    assert!(
+        sent_round("POST /a?") && sent_round("GET /a?b=1"),
+        "others are not its repeat"
+    );
+    for each in 3..AGAIN_KEPT {
+        assert!(sent_round(&format!("GET /{each}?")));
+    }
+    assert!(!sent_round("GET /one-more?"));
+}
+
+/// The same for the id a browser had before its sign-in, whose answer it did not get: once the account signed out
+/// everywhere, from that browser or another, nothing is sent round.
+#[test]
+fn nothing_is_sent_round_to_a_session_that_signed_out_everywhere() {
+    for (own, live) in [(true, true), (false, true), (false, false)] {
+        let (_lock, ctx, facade, _key) = setup();
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        create_user(&facade, "ada", "Secret1!");
+        let step = |cookie: Option<&str>, work: &dyn Fn()| {
+            let _request = RequestSessionScope::begin();
+            let guard = bind(&factory, cookie.map(cookie_value), None, false).unwrap();
+            work();
+            guard.session_cookie_header().unwrap()
+        };
+        let visitor = step(None, &|| ());
+        let signed_in = step(Some(&visitor), &|| login::login_user("ada", "Secret1!").unwrap());
+        assert!(is_sent_again(&factory, &visitor), "there is a session to come back to");
+        if own {
+            step(Some(&signed_in), &|| {
+                end_user_sessions("ada", None).unwrap();
+            });
+        } else {
+            flush_dirty(&factory).unwrap();
+            if !live {
+                lock_sessions(&factory).sessions.clear();
+            }
+            end_user_sessions("ada", None).unwrap();
+        }
+        assert_eq!(user_of(&factory, &visitor, None), Some(None), "{own} {live}");
+    }
 }
 
 /// Asked from another browser, or by an administrator, it ends both ids of a session that got a new one a moment ago,
@@ -1209,9 +1283,7 @@ fn the_ids_a_session_had_are_known_while_it_lives() {
     assert_eq!(user_of(&factory, &last, None), Some(Some("ada".to_string())));
     let _request = RequestSessionScope::begin();
     let cookie = format_session_cookie(&ids[5], false).unwrap();
-    let _guard = bind_request(&factory, Some(cookie_value(&cookie)), None, false, now_millis())
-        .unwrap()
-        .unwrap();
+    let _guard = given(&factory, &cookie, now_millis()).unwrap();
     assert!(!sends_session(Some(&ids[5])) && session_ends_with_request());
 }
 
@@ -1263,9 +1335,7 @@ fn a_sign_in_by_the_sessions_own_user_moves_it_and_keeps_its_token() {
 /// Whether a web request that comes now with `cookie` is sent round again ([`bind_request`]).
 fn is_sent_again(factory: &Arc<ExecutionContextFactory>, cookie: &str) -> bool {
     let _request = RequestSessionScope::begin();
-    bind_request(factory, Some(cookie_value(cookie)), None, false, now_millis())
-        .unwrap()
-        .is_none()
+    given(factory, cookie, now_millis()).is_none()
 }
 
 /// A session id no test's server holds.
@@ -1281,14 +1351,14 @@ fn a_session_moved_on_another_server_ends_here_and_its_sockets_follow() {
     let message = crate::notify::TopicMessage {
         origin_id: "another-server".to_string(),
         message_id: crate::entity::uuid_v4().unwrap(),
-        body: serde_json::json!({ "sessionIds": [held, NOT_HERE], "movedTo": "the-new-id", "again": true,
+        body: serde_json::json!({ "sessionIds": [held, NOT_HERE], "movedTo": the_new_id, "again": true,
             "follows": true }),
     };
     crate::cluster::apply_remote(&facade, crate::notify::SESSION_END, &message).unwrap();
     for old in [held.as_str(), NOT_HERE] {
         let cookie = format_session_cookie(old, false).unwrap();
         assert!(is_sent_again(&factory, &cookie));
-        assert_eq!(current_id(&factory, old), "the-new-id");
+        assert_eq!(current_id(&factory, old), the_new_id);
         assert_eq!(session_user_id(&factory, old).unwrap(), None);
     }
 }
@@ -1311,6 +1381,11 @@ fn a_logout_ends_the_session_and_its_attributes() {
 
     login::logout().unwrap();
     let signed_out = guard.session_id();
+    let the_new_id = {
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        guard.session_id()
+    };
     assert_ne!(signed_out, signed_in);
     assert!(current_username().unwrap().is_none());
     assert_eq!(session_attribute("newAccessToken"), None);

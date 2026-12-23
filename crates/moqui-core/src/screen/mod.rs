@@ -341,7 +341,15 @@ fn handle(
         session_cookie.as_deref(),
         visitor_cookie.as_deref(),
         request.https,
-        request.arrived_at,
+        user::session::Asked {
+            at: request.arrived_at,
+            what: &format!(
+                "{} {}?{}",
+                request.method,
+                request.path,
+                request.raw_query.as_deref().unwrap_or("")
+            ),
+        },
     )?
     else {
         return Ok(sent_again(request));

@@ -35,9 +35,10 @@ everywhere, a changed password and a closed account end both at once.
 
 A request that began with the old id before that ended, such as a long upload, is served in the session when its body is
 there, as one with no recent sign-in. One that comes with it in the half minute after is answered 307 to the same address,
-and the browser sends it again with its new cookie. A later one is refused, alone: no answer to an old id sets a session
-cookie, so the user stays signed in. A browser that never got the new cookie is signed out after the half minute, and
-signs in again. Open sockets and streams go on with the new id. A client that keeps no cookies sees no change.
+and the browser sends it again with its new cookie. That is once: a repeat that still has the old id, and any later one, is
+answered as nobody's, alone: no answer to an old id sets a session cookie, so the user stays signed in. A browser that
+never got the new cookie, whose old id has ended, sees the sign-in page and signs in again at once. Open sockets and streams
+go on with the new id. A client that keeps no cookies sees no change.
 
 The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_millis`, `check_reauth_password`) and
 `user/factor.rs` (`reauthenticate`).

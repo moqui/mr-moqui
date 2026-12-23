@@ -119,19 +119,30 @@ fn a_request_from_before_a_sign_in_never_takes_its_cookie_nor_its_session() {
     let slow = sent("/ReAuth/check", &before);
     assert_eq!(flow.post("/rest/login", CREDENTIALS, &mut tab).status, 200);
     assert_ne!(tab.cookie, before.cookie);
-    for late in [slow.clone(), sent("/ReAuth/check", &before)] {
-        let (status, cookie, text) = answer(&flow, late);
+    let slower = WebRequest {
+        path: "/ReAuth/sendCode".to_string(),
+        ..slow.clone()
+    };
+    for late in [slow.clone(), sent("/ReAuth/check?n=1", &before)] {
+        let (status, cookie, text) = answer(&flow, late.clone());
         assert_eq!((status, cookie), (307, false), "{text}");
+        // the repeat of a client that has no other cookie: a visitor's, not sent round for ever
+        let repeat = WebRequest {
+            arrived_at: sent("/", &before).arrived_at,
+            ..late
+        };
+        let (status, cookie, text) = answer(&flow, repeat);
+        assert_eq!((status, cookie), (401, false), "{text}");
     }
     pass_time_for_renewed(&flow.factory, LATER);
     let (status, cookie, text) = answer(&flow, sent("/ReAuth/check", &before));
     assert_eq!((status, cookie), (401, false), "{text}");
-    let slow = WebRequest {
-        arrived_at: slow.arrived_at - LATER,
-        ..slow
+    let slower = WebRequest {
+        arrived_at: slower.arrived_at - LATER,
+        ..slower
     };
     assert_eq!(
-        answer(&flow, slow).0,
+        answer(&flow, slower).0,
         307,
         "sent again, with the cookie the browser has now"
     );

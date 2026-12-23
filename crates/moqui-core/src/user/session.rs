@@ -19,6 +19,7 @@
 //! entered, reads see an empty session and writes are dropped.
 
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, MutexGuard};
@@ -207,8 +208,10 @@ const MOVING_MILLIS: i64 = 30_000;
 /// that did not see them end, or was started since, knows a late request with one ([`Renewed`]).
 const RENEWED: &str = "moquiRenewedIds";
 const RENEWED_KEPT: usize = 20;
-/// How long after an old id ended a request with it is sent round again ([`Resolved::Again`]).
+/// How long after an old id ended a request with it is sent round again, once ([`Resolved::Again`]).
 const AGAIN_MILLIS: i64 = 30_000;
+/// How many requests with one old id are sent round: what [`Renewed::sent`] holds at the most.
+const AGAIN_KEPT: usize = 50;
 /// How long an id that was replaced is remembered when no session here says it had it ([`RENEWED`]).
 const RENEWED_MILLIS: i64 = 3_600_000;
 /// The attribute of a session made for a browser whose last one a limit ended, naming that setting of `session-config`
@@ -316,16 +319,15 @@ impl SessionTable {
         let known = self.renewed.entry(id_hash(id)).or_insert_with(|| Renewed {
             to: to.to_string(),
             ended_at: None,
-            again_until: 0,
+            again: true,
             follows: true,
+            sent: HashMap::new(),
             noted: now,
         });
         known.to = to.to_string();
         known.follows &= ending.follows;
-        if known.ended_at.is_none() {
-            known.ended_at = Some(ending.at);
-            known.again_until = if ending.again { ending.at + AGAIN_MILLIS } else { 0 };
-        }
+        known.again &= ending.again;
+        known.ended_at.get_or_insert(ending.at);
     }
 
     /// The ids the session `id` says it had ([`RENEWED`]), for a server that did not see them end.
@@ -338,17 +340,46 @@ impl SessionTable {
             self.renewed.entry(hash).or_insert_with(|| Renewed {
                 to: id.to_string(),
                 ended_at: None,
-                again_until: 0,
+                again: false,
                 follows: false,
+                sent: HashMap::new(),
                 noted: now,
             });
         }
     }
 
-    /// The id the session of the ended id `id` has now, and whether what had `id` goes on in it, through every id between.
-    fn renewed_to(&self, id: &str) -> Option<(String, bool)> {
+    /// What becomes of the web request `asked`, which came with the replaced id `id`; none when `id` is no such one.
+    fn late(&mut self, id: &str, asked: Asked<'_>) -> Option<Late> {
+        let (to, follows, again) = self.renewed_to(id)?;
+        let known = self.renewed.get_mut(&id_hash(id))?;
+        let before = known.ended_at.is_some_and(|ended_at| asked.at < ended_at);
+        if before && follows {
+            return Some(Late::Follows(to));
+        }
+        let now = now_millis();
+        let soon = before || known.ended_at.is_some_and(|ended_at| now < ended_at + AGAIN_MILLIS);
+        if !again || !soon {
+            return Some(Late::Alone);
+        }
+        let full = known.sent.len() >= AGAIN_KEPT;
+        Some(match known.sent.entry(id_hash(asked.what)) {
+            // it came after the answer that sent it round: its client has no other cookie
+            Entry::Occupied(sent) if asked.at >= *sent.get() => Late::Alone,
+            // the same from another tab, on its way already
+            Entry::Occupied(_) => Late::Again(to),
+            Entry::Vacant(_) if full => Late::Alone,
+            Entry::Vacant(sent) => {
+                sent.insert(now);
+                Late::Again(to)
+            }
+        })
+    }
+
+    /// The id the session of the ended id `id` has now, whether what had `id` goes on in it, and whether a request with
+    /// `id` may be sent round to it ([`Renewed::again`]), through every id between.
+    fn renewed_to(&self, id: &str) -> Option<(String, bool, bool)> {
         let mut known = self.renewed.get(&id_hash(id))?;
-        let mut follows = known.follows;
+        let (mut follows, mut again) = (known.follows, known.again);
         for _ in 0..RENEWED_KEPT {
             if self.is_live(&known.to) {
                 break;
@@ -358,12 +389,13 @@ impl SessionTable {
                 break;
             };
             follows &= next.follows;
+            again &= next.again;
             known = next;
         }
         let due = self.sessions.get(&known.to).filter(|live| !live.retired);
         match due.and_then(|live| moving(&live.attributes)) {
-            Some((to, until)) if until <= now_millis() => Some((to, follows)),
-            _ => Some((known.to.clone(), follows)),
+            Some((to, until)) if until <= now_millis() => Some((to, follows, again)),
+            _ => Some((known.to.clone(), follows, again)),
         }
     }
 }
@@ -494,8 +526,14 @@ struct Renewed {
     /// When it ended, epoch millis: a request whose head came before that is the session's still, if `follows`. None when
     /// only the session's list names it ([`RENEWED`]), so it ended before now.
     ended_at: Option<i64>,
-    /// Until when a request with it is sent round again.
-    again_until: i64,
+    /// Whether its session has another cookie to come back with: a request with it is sent round, for [`AGAIN_MILLIS`] or
+    /// if its head came before the ending. Not after signing out, here or everywhere, nor when the time was up with no
+    /// use of the new id.
+    again: bool,
+    /// The requests with it that were sent round, by [`id_hash`] of what they asked for ([`Asked::what`]), and when. A
+    /// repeat is not sent again: the browser has no other cookie. Another server of a cluster does not know, and may send
+    /// it once more.
+    sent: HashMap<String, i64>,
     /// Whether what had the old id goes on in the session: after a re-authentication, by its own user. Not after a
     /// sign-in (the old session was another's, or nobody's), nor when the old id was ended for good.
     follows: bool,
@@ -509,6 +547,25 @@ struct Ending {
     at: i64,
     again: bool,
     follows: bool,
+}
+
+/// A web request, as which session it is given depends on it ([`bind_request`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Asked<'a> {
+    /// When its head came, epoch millis ([`crate::web::WebRequest::arrived_at`]).
+    pub at: i64,
+    /// Its method and address: what tells its repeat ([`Resolved::Again`]).
+    pub what: &'a str,
+}
+
+/// What becomes of a request with a replaced id ([`SessionTable::late`]).
+enum Late {
+    /// It began before the id ended, and is of the session that has this id now.
+    Follows(String),
+    /// Sent round, once, to the session that has this id now.
+    Again(String),
+    /// Served with a session for itself alone.
+    Alone,
 }
 
 /// The session a request is given ([`resolve_id`]).
@@ -727,11 +784,11 @@ pub fn bind(
     bind_resolved(factory, found, keeps_cookies, visitor_cookie, https)
 }
 
-/// [`bind`] for a web request whose head came at `arrived_at` (epoch millis; [`crate::web::WebRequest::arrived_at`]). Which
-/// session it belongs to was decided then, however long its body and its wait for a worker took: one that came with the id
-/// its session had before a re-authentication meanwhile is the session's all the same, with none of the recent sign-in
-/// ([`began_before`]). `None` when the browser is to send it again instead: it was on its way with an id that ended, which
-/// the browser has another for by now.
+/// [`bind`] for the web request `asked`. Which session it belongs to was decided when its head came, however long its body
+/// and its wait for a worker took: one that came with the id its session had before a re-authentication meanwhile is the
+/// session's all the same, with none of the recent sign-in ([`began_before`]). `None` when the browser is to send it again
+/// instead: it was on its way with an id that ended, which the browser has another for by now. That is once: a repeat with
+/// the same id is of a client that never got the other, and is served as anybody's with no session, whose sign-in is taken.
 ///
 /// # Errors
 ///
@@ -741,10 +798,10 @@ pub fn bind_request(
     session_cookie: Option<&str>,
     visitor_cookie: Option<&str>,
     https: bool,
-    arrived_at: i64,
+    asked: Asked<'_>,
 ) -> Result<Option<SessionGuard>, Error> {
     let presented = presented_id(session_cookie)?;
-    let found = resolve_id(factory, presented.as_deref(), Some(arrived_at))?;
+    let found = resolve_id(factory, presented.as_deref(), Some(asked))?;
     let keeps_cookies = match &found {
         Resolved::Again => return Ok(None),
         // a visit is of a session that goes on; a sign-in in it starts its own
@@ -1230,9 +1287,9 @@ fn sign_in_under_way() -> bool {
 }
 
 /// The first request with the id [`renew_id`] gave: the id before it ends, on every server, and so does another new id the
-/// same old one got (a double click), since this is the one the browser kept. With `follows` what had the old id goes on in
-/// the session ([`Renewed`]).
-fn end_id_before(factory: &ExecutionContextFactory, id: &str, follows: bool) {
+/// same old one got (a double click), since this is the one the browser kept. With `goes_on` what had the old id goes on in
+/// the session ([`Renewed`]), and a request on its way with it is sent round; without, it is over.
+fn end_id_before(factory: &ExecutionContextFactory, id: &str, goes_on: bool) {
     let before = {
         let mut table = lock_sessions(factory);
         let Some(live) = table.sessions.get_mut(id) else {
@@ -1252,8 +1309,8 @@ fn end_id_before(factory: &ExecutionContextFactory, id: &str, follows: bool) {
     }
     let ending = Ending {
         at: now_millis(),
-        again: true,
-        follows,
+        again: goes_on,
+        follows: goes_on,
     };
     end_replaced(factory, &ended, id, ending);
 }
@@ -1322,7 +1379,7 @@ pub fn current_id(factory: &ExecutionContextFactory, id: &str) -> String {
         return to;
     }
     match table.renewed_to(id) {
-        Some((to, true)) => to,
+        Some((to, true, _)) => to,
         _ => id.to_string(),
     }
 }
@@ -2899,33 +2956,27 @@ fn presented_id(session_cookie: Option<&str>) -> Result<Option<String>, Error> {
     }
 }
 
-/// The session of a request that came with the id `presented`. For a web request, whose head came at `arrived_at`, an id
-/// that was replaced is told from one that is unknown or ended ([`Renewed`]); with none a new session is made for either.
+/// The session of a request that came with the id `presented`. For the web request `asked` an id that was replaced is told
+/// from one that is unknown or ended ([`Renewed`]); with none a new session is made for either.
 fn resolve_id(
     factory: &ExecutionContextFactory,
     presented: Option<&str>,
-    arrived_at: Option<i64>,
+    asked: Option<Asked<'_>>,
 ) -> Result<Resolved, Error> {
     let mut replaced = None;
     if let Some(id) = presented {
         if adopt_presented(factory, id, pooled(factory))? {
             return Ok(Resolved::Own(id.to_string()));
         }
-        if let Some(arrived_at) = arrived_at {
-            let known = {
-                let table = lock_sessions(factory);
-                table.renewed.get(&id_hash(id)).cloned().zip(table.renewed_to(id))
-            };
-            if let Some((known, (to, follows))) = known {
-                let began_before = known.ended_at.is_some_and(|ended_at| arrived_at < ended_at);
-                if began_before && follows {
-                    if adopt_presented(factory, &to, pooled(factory))? {
-                        return Ok(Resolved::Followed(to));
-                    }
-                } else if began_before || now_millis() < known.again_until {
-                    return Ok(Resolved::Again);
+        let late = asked.and_then(|asked| lock_sessions(factory).late(id, asked));
+        if let Some(late) = late {
+            match late {
+                Late::Follows(to) if adopt_presented(factory, &to, pooled(factory))? => {
+                    return Ok(Resolved::Followed(to));
                 }
-                replaced = Some(id.to_string());
+                // a session that ended since, by a sign-out elsewhere, is nothing to come back to
+                Late::Again(to) if adopt_presented(factory, &to, pooled(factory))? => return Ok(Resolved::Again),
+                _ => replaced = Some(id.to_string()),
             }
         }
     }
@@ -3400,7 +3451,6 @@ pub(crate) fn pass_time_for_renewed(factory: &ExecutionContextFactory, millis: i
     let mut table = lock_sessions(factory);
     for known in table.renewed.values_mut() {
         known.ended_at = known.ended_at.map(|at| at - millis);
-        known.again_until -= millis;
         known.noted -= millis;
     }
     for live in table.sessions.values_mut() {
