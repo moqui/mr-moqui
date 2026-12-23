@@ -1148,7 +1148,8 @@ parameters (System, Jobs):
 - `purge_Visit_daily` removes visits older than `daysToKeep` that no order, payment, login or other record refers to.
 - `purge_EntityAuditLog_daily` removes audit log rows older than `daysToKeep`, of the entities in `entityNames` only.
   Applications read the audit log as data (a document's status history, who submitted it, the stock at a date), so name only
-  entities whose history nothing needs.
+  entities whose history nothing needs. `mantle.order.OrderItem` is not one: a cancelled order is copied with the amounts its
+  lines had, and once they are purged the discounts and charges under its lines are copied at 0.
 
 On Postgres a DBA may instead partition a log table by time, with a key in the database wider than the model's
 (`PRIMARY KEY (audit_history_seq_id, changed_date)`), and drop old partitions: the table check, finds, updates and deletes by
