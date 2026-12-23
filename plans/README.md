@@ -62,7 +62,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   and the [service reference](../docs/dev/JS-Framework-Services.md#documentservices) for sources and formats.
 - [Self-Audit.md](Self-Audit.md): the owner of an instance has it reviewed by a model of their choice, from what people ask
   Assist and take back: an internal report, and as an option one to file upstream, with security problems apart. For 0.1.0;
-  plan of 2026-12-16, nothing built.
+  plan of 2026-12-16, being built since 2026-12-23.
 - The MCP server's prompts (procedure skills as Claude Code slash commands), resources (`moqui://` skills, the
   Constitution, wiki pages, drive files and report panels) and MCP Apps (the `ui://` report chart and record card) are
   built: [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md) (MP1 to MA2, Dec 11, 2026) is archived,
