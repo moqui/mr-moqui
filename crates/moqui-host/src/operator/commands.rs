@@ -12,13 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
-//! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and `keyring-reset` (S1, S2),
-//! and `listeners` and
-//! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
-//! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with `command`
-//! and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases, shares and
-//! secret values are moved into zeroizing strings as soon as they are parsed, and never logged or answered.
+//! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
+//! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and
+//! `keyring-reset` (S1, S2), `factor-recovery` (docs/security/Factor-Recovery.md), and `listeners` and `listener`
+//! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
+//! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
+//! `command` and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases,
+//! shares and secret values are moved into zeroizing strings as soon as they are parsed, and never logged or
+//! answered.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -314,6 +315,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "factor-recovery" => factor_recovery(keeper, uid, request.name.as_deref().map_or("", str::trim)),
         "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
         "rotate" => {
             let purpose = request
@@ -389,6 +391,39 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "keyId": key_id}))
         }
         other => Err(Error::new(format!("unknown operator command {other:?}"))),
+    }
+}
+
+/// `factor-recovery`: the recoveries of lost second factors that wait for a second administrator (`recoveries`), or with a
+/// recovery's id its approval, which the service gives only where no second administrator could
+/// (docs/security/Factor-Recovery.md). It writes the audit row, with this `uid`.
+fn factor_recovery(keeper: &Keeper, uid: u32, id: &str) -> Result<Value, Error> {
+    let factory = serving(keeper)?;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let call = |service: &str, parameters: &[(&str, String)]| {
+        let parameters = parameters
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), moqui_lib::object::Value::string(value.as_str())))
+            .collect();
+        moqui_core::service::sync(&format!("org.moqui.impl.FactorRecoveryServices.{service}"), &parameters)
+            .map(|out| moqui_lib::json::to_json(&moqui_lib::object::Value::Map(out.into_iter().collect())))
+            .map_err(|err| Error::new(err.to_string()))
+    };
+    if id.is_empty() {
+        let out = call("find#WaitingApprovals", &[])?;
+        return Ok(json!({"ok": true, "recoveries": out["recoveryList"]}));
+    }
+    let out = call(
+        "approve#ByOperator",
+        &[("factorRecoveryId", id.to_string()), ("operator", format!("uid {uid}"))],
+    )?;
+    if out["applied"].as_bool() == Some(true) {
+        Ok(json!({"ok": true, "approved": id}))
+    } else {
+        let reason = out["reason"].as_str().filter(|reason| !reason.is_empty());
+        Err(Error::new(reason.unwrap_or("the recovery was not approved")))
     }
 }
 

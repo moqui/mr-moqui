@@ -304,6 +304,18 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             );
             Ok(())
         }
+        ["factor-recovery"] => {
+            let answer = to.call(json!({"command": "factor-recovery"}))?;
+            for line in recovery_lines(&answer["recoveries"]) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        ["factor-recovery", "approve", id] => {
+            to.call(json!({"command": "factor-recovery", "name": id}))?;
+            println!("Approved: the administrator who asked for it can show its code now.");
+            Ok(())
+        }
         ["surface"] => {
             let answer = to.call(json!({"command": "surface"}))?;
             for line in surface_lines(&answer["surface"]) {
@@ -396,6 +408,36 @@ fn text_of(value: &Value) -> String {
         other => other.to_string(),
     };
     text.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
+/// The recoveries `moqui operator factor-recovery` prints: a line each with its id, whose it is and who asked, then how the
+/// person was verified, and who approves it.
+fn recovery_lines(rows: &Value) -> Vec<String> {
+    let rows = rows.as_array().map_or(&[][..], Vec::as_slice);
+    if rows.is_empty() {
+        return vec!["No recovery waits for an approval".to_string()];
+    }
+    let mut lines = Vec::new();
+    for row in rows {
+        let field = |name: &str| text_of(&row[name]);
+        lines.push(format!(
+            "{}: {}, asked for by {}",
+            field("factorRecoveryId"),
+            field("username"),
+            field("requestedBy")
+        ));
+        lines.push(format!("    verified: {}: {}", field("verified"), field("note")));
+        let approvers: Vec<String> = row["approvers"].as_array().into_iter().flatten().map(text_of).collect();
+        lines.push(if approvers.is_empty() {
+            "    no second administrator can approve it: factor-recovery approve ID does".to_string()
+        } else {
+            format!(
+                "    a second administrator approves it in Admin: {}",
+                approvers.join(", ")
+            )
+        });
+    }
+    lines
 }
 
 /// The listeners as `moqui operator listeners` prints them: a line each with its name, state and address, then what
