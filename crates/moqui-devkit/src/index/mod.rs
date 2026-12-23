@@ -321,19 +321,30 @@ pub fn directory_files(name: &str, dir: &Path) -> Vec<Located> {
         .collect()
 }
 
-fn walk(dir: &Path, into: &mut Vec<PathBuf>) {
+/// The files under `root`, a real path. A link to a directory is not followed, so a loop cannot hold the walk up, and
+/// one to a file only when that is under `root` too: a component's files are its own.
+fn walk(root: &Path, into: &mut Vec<PathBuf>) {
+    walk_in(root, root, into);
+}
+
+fn walk_in(root: &Path, dir: &Path, into: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
+    let mut paths: Vec<(PathBuf, Option<std::fs::FileType>)> = entries
+        .flatten()
+        .map(|entry| (entry.path(), entry.file_type().ok()))
+        .collect();
+    paths.sort_by(|one, other| one.0.cmp(&other.0));
+    for (path, kind) in paths {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if path.is_dir() {
+        if kind.is_some_and(|kind| kind.is_dir()) {
             if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name) {
-                walk(&path, into);
+                walk_in(root, &path, into);
             }
-        } else {
+        } else if kind.is_none_or(|kind| !kind.is_symlink())
+            || std::fs::canonicalize(&path).is_ok_and(|real| real.starts_with(root) && real.is_file())
+        {
             into.push(path);
         }
     }
@@ -472,8 +483,12 @@ fn component_roots(files: &[Located]) -> Vec<PathBuf> {
     roots
 }
 
-/// Whether a resource location names something that exists.
-fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
+/// Whether a resource location names something that exists. An address of another server is taken as it is written, as
+/// the check of a file takes it: reading files asks nothing of an address they name.
+pub(crate) fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
+    if location.starts_with("http:") || location.starts_with("https:") {
+        return true;
+    }
     if location.starts_with(hemp::CRATE_SCHEME) {
         return query::location_file(factory, location).is_some();
     }

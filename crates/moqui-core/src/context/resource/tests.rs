@@ -336,7 +336,7 @@ fn an_http_location_reaches_an_internal_address_only_off_production() {
     });
     let read = |production: bool, url: &str| {
         crate::web::TEST_PRODUCTION.with(|flag| flag.set(Some(production)));
-        let got = super::http_get(url, false);
+        let got = super::http_get(url, None);
         crate::web::TEST_PRODUCTION.with(|flag| flag.set(None));
         got
     };
