@@ -527,7 +527,7 @@ function startSso(p) {
 function completeSso(p) {
     const row = ssoHandoff(p, true)
     if (
-        ec.web.sessionAttributes.passSsoHandoffId !== row.ssoHandoffId ||
+        !System.secretEquals(ec.web.sessionAttributes.passSsoHandoffId, row.ssoHandoffId) ||
         row.codeHash
     )
         fail('NotFound', ec.l10n.localize('Sign-in handoff expired'))
@@ -558,9 +558,8 @@ function exchangeSso(p) {
     const row = ssoHandoff(p, true)
     if (
         row.clientId !== p.clientId ||
-        !row.codeHash ||
-        row.codeHash !== digest(p.code || '') ||
-        row.verifierHash !== digest(p.verifier || '') ||
+        !System.secretEquals(digest(p.code || ''), row.codeHash) ||
+        !System.secretEquals(digest(p.verifier || ''), row.verifierHash) ||
         ec.user.timestampMillis(row.codeExpireDate) <= now()
     )
         fail('AuthenticationRequired', ec.l10n.localize('Sign-in handoff expired'))

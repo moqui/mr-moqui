@@ -250,7 +250,7 @@ pub fn answer(
 /// A fresh random client nonce.
 pub fn cnonce() -> String {
     let mut bytes = [0u8; 12];
-    let _ = getrandom::fill(&mut bytes);
+    getrandom::fill(&mut bytes).expect("the system random source works");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -325,7 +325,7 @@ const NONCE_SALT: usize = 8;
 impl NonceBook {
     pub fn new(realm: &str, lifetime_secs: u64) -> Self {
         let mut key = [0u8; 32];
-        let _ = getrandom::fill(&mut key);
+        getrandom::fill(&mut key).expect("the system random source works");
         NonceBook {
             key,
             realm: realm.to_string(),
@@ -360,7 +360,7 @@ impl NonceBook {
     /// the same second are not taken for a replay) and their MAC with the source.
     pub fn nonce(&self, now_secs: u64, source: Option<IpAddr>) -> String {
         let mut salt = [0u8; NONCE_SALT];
-        let _ = getrandom::fill(&mut salt);
+        getrandom::fill(&mut salt).expect("the system random source works");
         let mut bytes = Vec::with_capacity(8 + NONCE_SALT + 16);
         bytes.extend_from_slice(&now_secs.to_be_bytes());
         bytes.extend_from_slice(&salt);
