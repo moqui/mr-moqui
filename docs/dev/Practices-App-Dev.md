@@ -596,6 +596,10 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   `m-record-header` holding `m-record-title` (a key chip, an h5 name and a caption of facts),
   `m-record-status` (a `status-bar` or a state chip), `m-record-foot` (tags, links) and `m-record-actions`. Readers
   see the same header with fewer actions, not a separate label stack.
+- **A record on one page**, without tabs: `m-record-body` holding `m-record-columns` with `m-record-main`,
+  `m-record-side` (the side boxes) and `m-record-last`, in the order a phone shows them. The side boxes are a column at
+  the right when the page itself, not the window, has 1100px. Its facts are `m-field-text` rows in the groups of an
+  `m-fact-grid`, as many groups beside each other as fit; `m-fact-wide` is a line under them.
 - **One primary action**, chosen by status (Approve, Publish, Activate; New when there is no record yet):
   `btn-type="primary"` on a link, `type="primary"` on a `container-dialog`. The other actions go in a `button-menu`
   "More" with `icon="more_horiz"`.
