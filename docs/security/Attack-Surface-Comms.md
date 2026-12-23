@@ -67,7 +67,8 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
 
 `/call/<token>` is a call link's guest page. Its token is 32 random characters; only its hash is stored. The token is
 refused once the link is revoked or expired. The page's transitions are `joinGuest`, `guestState`, `iceServers`,
-`recordingState`, `ackRecording`, `withdrawRecording` and `leaveGuest`, all
+`recordingState`, `ackRecording`, `withdrawRecording`, `ackTranscript`, `withdrawTranscript`, `boardFile`,
+`uploadBoardFile` and `leaveGuest`, all
 without the session token. `joinGuest` takes a name of up to 60 characters and gives a 40-character credential that
 lasts 4 hours (hash kept). basic-comms declares a per-client rate limit for it (`call-guest`: `POST /call/*/joinGuest`,
 10 a minute, burst 5), which applies only while per-client web protection is on (`webapp-list/webapp[webroot]@trusted-proxies` set, or
@@ -511,10 +512,11 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 - **Codecs.** G.711 and G.722 are decoded in house, in safe Rust: tables are indexed only with masked values and sums
   saturate. Opus is opus-rs 0.1.42, a Rust port of libopus with no C code but with unchecked indexing
   (`get_unchecked`), raw pointers and `transmute` throughout. The wrapper (`crates/moqui-audio/src/opus.rs`) sets
-  the output size (5,760 samples) and no input limit, so frames go to `decode` and `decode_fec` as they came: from a
+  the output size (5,760 samples) and checks each packet's framing before the library sees it (`packet_valid`,
+  SEC-COM-87). Frames come from a
   phone or trunk that negotiated Opus, and from any leg that publishes audio, a guest's included, while the call has a
-  mixed recording, captions or a phone leg (each decodes every browser's Opus). The recorder catches a panic and fails
-  the recording; the captions thread and the phone leg's worker (`crates/moqui-host/src/sip/leg.rs`) do not. A jitter
+  mixed recording, captions or a phone leg (each decodes every browser's Opus). The decoder catches a panic
+  and is made anew, for every one of these. A jitter
   buffer holds 10 frames a stream, and a stream idle 5 seconds is dropped.
 - **DTMF.** `DtmfReceiver` takes a new digit only after the previous digit's end bit or 40 ms of RTP time, and
   `DigitRate` allows 20 digits a second (`dtmf.rs`). The leg's worker reads at most 64 datagrams a tick
@@ -718,7 +720,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   `application/octet-stream`. A room is reached from another server only when its owner opened it
   (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity but an
   outside member from joining (agents keep out of the room from then on), a nickname
-  clash is refused, and its messages are reflected only to the room's remote occupants. One a moderator took out loses
+  clash is refused (with a local member's name, on an exact match only), and its messages are reflected only to the room's remote occupants. One a moderator took out loses
   every occupant row with the removal and is refused until a moderator invites them; a blocked domain's occupants get
   nothing. Stanzas are not logged; a
   refusal is logged at debug with the domain and reason.
@@ -820,8 +822,10 @@ user's number that nobody answers, and on the access number (`PnrVoicemail`) whe
 
 The bridge layer ([Chat bridges](../interfaces/Chat-Bridges.md), C1) opens no port. The host routes two endpoints for
 it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and `GET /channels/{bridge}/media/{token}`
-(their rows are in [Attack-Surface-Routes.md](Attack-Surface-Routes.md)). Five adapters are registered
-(`crates/moqui-channels/src/lib.rs`): SMS for Telnyx, Twilio and Sinch, and RCS for Twilio and Sinch.
+(their rows are in [Attack-Surface-Routes.md](Attack-Surface-Routes.md)). The adapters registered
+(`crates/moqui-channels/src/lib.rs`, `adapters`) are SMS for Telnyx, Twilio and Sinch, RCS for Twilio and Sinch,
+GroupMe, a phone's SIM, iMessage through BlueBubbles, JMP and the JMP client, and the mesh ones. The iMessage bridge's
+webhook has no signature: its proof is a secret in the URL's query.
 
 - **Input.** No screen transition names `ChatBridgeServices.ingest#Event`: services and code in the server call it (an
   adapter, after its
@@ -885,7 +889,7 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
   `external-conversation` (`mutation: true`), and the spam filter calls the `call-context` hook the same way for a
   first contact. With `VoicePolicy.smsSpamLookup` Y a first contact also causes a paid Twilio Lookup, at most
   `smsSpamLookupMaxPerDay` (100) a day. A Twilio bridge's file fetch carries the API's Basic credentials to the URL in
-  the signed webhook's `MediaUrl{N}`, whatever its host (the header is dropped on a redirect to another host), and
+  the signed webhook's `MediaUrl{N}` only at the API's own origin or the media service's (`media_auth`, SEC-COM-96), and
   the paging of `ParticipantConversations` follows a `next_page_url` that starts with `conversationsBaseUrl` as a
   string. A group text makes, deletes and hooks Twilio Conversations on the provider account with the bridge's
   credentials (`providers/twilio/group.rs`).
@@ -929,7 +933,7 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
   the caller is in (their mappings), at most 600 numbers an hour a user (`moqui.sms.names.asked`), the first contact name
   the apps' `call-context` providers give the caller (`call#Providers` as the user, the apps they may open); it takes no
   other user's id, so a user learns of a number only what their own apps would show them for a call from it, and
-  cannot read an app's contacts by guessing numbers. `open#PairRoom` has no count or rate: each call with a new number
+  cannot read an app's contacts by guessing numbers. `open#PairRoom` has an hourly limit of new rooms a user (`newRoomAllowed`, SEC-COM-99): each call with a new number
   makes a room and member rows for all the number's users and pushes "joined" to them, and it makes the number one of a
   phone room the user is in, which is all `find#PhoneNames` asks, so the bound on what a user with a text number reads
   of an app's contacts is the providers' own answer for that user and the 600 an hour.

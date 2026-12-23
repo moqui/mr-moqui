@@ -631,7 +631,9 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-22, besides the units and passes [Coverage](#coverage) shows as
 left:
 
-- **The open findings of the anonymous surface**: 62 Low and 22 Info, for the owner to pick from. With them, what the readers found wrong in the maps (each report's "Map corrections").
+- **The open findings of the anonymous surface**: 62 Low and 22 Info, for the owner to pick from. What the readers
+  found wrong in the maps is corrected, and the sign-in pathways they listed are in
+  [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
 - **Untested change:** SEC-COM-225 was made from reading alone; a person checks a JMP number's texts and calls before the
   release.
 - **The final pin**, after the fixes below, and the second check (P8) of every entry here by someone who did not write it.

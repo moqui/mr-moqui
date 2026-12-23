@@ -259,7 +259,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |
-| API4:2023 Unrestricted Resource Consumption | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | Per-client limits are off until web protection is on. The A2A, MCP and gateway bodies (4, 4 and 16 MiB) are read before the login (SEC-AI-88); messages to a working A2A task are not counted (SEC-AI-85); one user can fill the agent pool (SEC-AI-89). |
+| API4:2023 Unrestricted Resource Consumption | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | Per-client limits are off until web protection is on. The A2A and MCP bodies (4 MiB) are read before the login, and at most 64 KiB of a gateway's (SEC-AI-88); messages to a working A2A task are not counted (SEC-AI-85); one user can fill the agent pool (SEC-AI-89). |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-5.2.1](V5-File-Handling.md) | Gap | none |  |
@@ -461,7 +461,7 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |  |
 |  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | none |  |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |  |
-| 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Gap | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are not documented together (6.1.3); the recent sign-in guard has open entries (SEC-ADM-81, SEC-WEB-84). |
+| 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are not documented together (6.1.3); the recent sign-in guard has open entries (SEC-ADM-81, SEC-WEB-84). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |  |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |  |

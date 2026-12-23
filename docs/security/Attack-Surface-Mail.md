@@ -153,7 +153,7 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 - How the `imap` crate reads a literal, and whether any allocation there is bounded, was not read.
 - What the scheduler does with a `sync#DueEmailAccounts` run blocked in a socket read past its job lease, and whether blocked threads accumulate, was not traced.
 - What Mantle does when the edge path marks a template's message `ES_BOUNCED` was not read.
-- Whether the listener's hourly limits are applied before the edge backend's `deliver`, as before the store backend's, was not traced. `smtp.rs` and `delivery.rs` were read in part only (`deliver_one`, `same_message`, `notice_authenticated` not read in this pass).
+- The listener's hourly limits are tested in the session at `MAIL`, before either backend's `deliver`, and charged after the message is stored. `smtp.rs` and `delivery.rs` were read in part only (`deliver_one`, `same_message`, `notice_authenticated` not read in this pass).
 - How the mail client shows a message whose stored verdict is `dmarc=none` with `spf=pass` and `dkim=pass` of another domain was not traced.
 - Who can call `get#DkimRecord` was not traced.
 - `moqui_lib::net::internal_address` for mapped and translated IPv6 forms was not read.
