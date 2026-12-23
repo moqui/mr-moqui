@@ -42,7 +42,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskList"/>
         </element>
         <element id="etx5g" kind="form" label="Quick create">
-            <interaction>a project and a name given</interaction>
+            <shows>only when the tasks come from this instance</shows>
+            <interaction>a name given, and a project if it has one</interaction>
             <response>the task is made and listed</response>
             <link type="designs" ref="story/PickUpTask#ak5y6"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#QuickCreateForm"/>

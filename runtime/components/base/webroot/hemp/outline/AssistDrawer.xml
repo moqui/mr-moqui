@@ -38,6 +38,11 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/WorkWithAssist#awion"/>
             <link type="designs" ref="framework:story/AgentWork#afcwe"/>
         </element>
+        <element id="eqyoh" kind="table" label="My skills">
+            <shows>the skills the user has saved</shows>
+            <interaction>one edited, retired or shared for review</interaction>
+            <link type="designs" ref="story/WorkWithAssist#at4zy"/>
+        </element>
     </section>
     <section id="sjk6t" title="Conversation">
         <element id="ekumm" kind="label" label="Answer">
@@ -75,6 +80,14 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e453d" kind="button" label="Stop">
             <link type="designs" ref="story/WorkWithAssist#anbuz"/>
             <link type="designs" ref="framework:story/AgentWork#a289l"/>
+        </element>
+    </section>
+    <section id="sgtjg" title="In a text field">
+        <element id="efkcf" kind="button" label="Assist">
+            <shows>rewrite, shorten, translate, fix grammar</shows>
+            <response>the new text shown, and it replaces the old one, goes below it or is discarded, as the user
+                chooses</response>
+            <link type="designs" ref="framework:story/AgentWork#auawp"/>
         </element>
     </section>
 </screen-outline>

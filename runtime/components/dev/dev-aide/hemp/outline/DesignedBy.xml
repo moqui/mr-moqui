@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Designed by" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>A shared section of the entity, service and screen editors (plans/Dev-HEMP.md §3.5, §6), in the browser's
-        views (screen/devstatic) and the terminal's (template/HempParts.xml HempDesignedBy in EditTui.xml and
-        DesignTui.xml): the design items that name the artifact, so a developer sees what an artifact was built for
-        before changing it.</description>
+    <description>A shared section of the entity, service and screen editors, in the browser's views
+        (screen/devstatic) and the terminal's (template/HempParts.xml HempDesignedBy in EditTui.xml and DesignTui.xml):
+        the design items that name the artifact, so a developer sees what an artifact was built for before changing
+        it.</description>
     <link type="code" file="src/hemp/designed.rs"/>
     <link type="code" file="screen/devstatic/DevAide.js"/>
     <section id="sl8ne" title="Designed by">

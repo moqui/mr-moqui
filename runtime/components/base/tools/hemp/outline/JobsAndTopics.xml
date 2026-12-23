@@ -51,8 +51,10 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#CreateJobParameter"/>
         </element>
         <element id="etata" kind="table" label="Notifications">
-            <shows>who is told when a run fails</shows>
+            <shows>who may be told when a run fails</shows>
             <interaction>a user added, muted or removed</interaction>
+            <response>one added is told once the topic of failed jobs notifies them, by their own setting or its
+                default</response>
             <link type="designs" ref="story/KeepOperating#a7yty"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobNotifications"/>
             <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#AddRecipient"/>

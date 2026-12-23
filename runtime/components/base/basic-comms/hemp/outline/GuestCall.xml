@@ -20,8 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="srzsu" title="Join">
         <element id="e8i8m" kind="form" label="Your name, Join, Ask to join">
             <interaction>a name given, the microphone and camera tried</interaction>
-            <response>the call opens, or the guest waits until a host lets them in; a link that is over says
-                so</response>
+            <response>the call opens, or the guest waits until someone in the call lets them in; a link that is over
+                says so</response>
             <link type="designs" ref="story/MeetInCalls#a5fvs"/>
             <link type="designs" ref="framework:story/CallRouting#a50oj"/>
         </element>
@@ -34,12 +34,12 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DrawOnBoards#a1w09"/>
         </element>
         <element id="egcwf" kind="button" label="Acknowledge, Withdraw consent">
-            <shows>that the call is recorded, and by whom</shows>
+            <shows>that the call is recorded or written down, and by whom</shows>
             <link type="designs" ref="story/MeetInCalls#azgfg"/>
             <link type="designs" ref="framework:story/CallRouting#aujrw"/>
         </element>
         <element id="el9lk" kind="button" label="Leave">
-            <link type="designs" ref="story/MeetInCalls#a1k72"/>
+            <link type="designs" ref="story/MeetInCalls#ap3pt"/>
             <link type="designs" ref="framework:story/CallRouting#avs34"/>
         </element>
     </section>

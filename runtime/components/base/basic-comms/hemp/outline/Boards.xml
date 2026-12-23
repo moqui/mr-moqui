@@ -36,7 +36,6 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>shapes, text and pictures drawn; a flowchart made from its text</interaction>
             <response>everyone who has it open sees each change at once</response>
             <link type="designs" ref="story/DrawOnBoards#ae808"/>
-            <link type="designs" ref="story/DrawOnBoards#a66km"/>
         </element>
         <element id="evfli" kind="button" label="Ask Assist">
             <interaction>what is to be drawn or changed said in words</interaction>
@@ -49,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="e5noe" kind="table" label="History">
             <shows>the versions with their notes</shows>
-            <interaction>one opened, and Return to current board</interaction>
+            <interaction>one opened to look at, and Return to current board</interaction>
             <link type="designs" ref="story/DrawOnBoards#ajx16"/>
         </element>
         <element id="e5c56" kind="button" label="Download">

@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.basic.email.EmailLabel"/>
     </statement>
     <statement id="d90kn">
-        <text>Reader of a shared account has what they have read.</text>
+        <text>User whose mail client follows an account has the place up to which it has the changes.</text>
         <link type="designs" ref="story/Mail#aldfr"/>
         <link type="implements" artifact="entity:moqui.basic.email.EmailUserState"/>
     </statement>

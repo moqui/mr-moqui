@@ -27,12 +27,14 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="requires" ref="story/ManageInstances#ap1u6"/>
     </requirement>
     <requirement id="r644e">
-        <text>Who may only look can see each screen and change nothing.</text>
+        <text>Who may only look changes nothing on any screen, and a screen that needs a right of its own names
+            it.</text>
         <link type="requires" ref="story/WorkWithRecords#a66d6"/>
         <link type="requires" ref="story/WatchServers#a965w"/>
     </requirement>
     <requirement id="r91ah">
-        <text>A secret is never shown again once it is stored.</text>
+        <text>A secret is never shown again once it is stored, except to the instance administrator in the record of
+            a connection.</text>
         <link type="requires" ref="story/ConnectSystems#ac2ac"/>
         <link type="requires" ref="story/AdministerSignIn#azg0w"/>
     </requirement>

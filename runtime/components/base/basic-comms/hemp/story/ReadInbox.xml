@@ -38,7 +38,10 @@ along with this software (see the LICENSE.md file). If not, see
     </activity>
     <break/>
     <activity id="az10w" actors="framework:User">
-        <action>reports unwanted mail, corrects a wrong judgement and keeps a sender out</action>
+        <action>reports unwanted mail, or says that mail was held as unwanted by mistake</action>
+    </activity>
+    <activity id="avfjx" actors="framework:User">
+        <action>keeps a sender out</action>
     </activity>
     <activity id="adkzv" actors="framework:User">
         <condition>If it came from a mailing list</condition>

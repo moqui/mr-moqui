@@ -16,8 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Dev Assist and its workers (docs/tools/Dev-AIDE.md, Dev Assist). The developer's tier bounds what
-        the agent may do, and what an agent writes waits for a person unless the developer chose otherwise for a
-        worktree.</description>
+        the agent may do, and what an agent writes waits for a person, unless the developer chose a mode in which safe changes go through: judged by a model in the main tree, unjudged in a worktree. What lands from a worktree always asks.</description>
     <activity id="accr3" actors="SoftwareDeveloper">
         <action>describes the change wanted, on the page it concerns</action>
     </activity>
@@ -55,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
     </activity>
     <activity id="aujib" actors="Agent">
         <condition>If the change has Rust code</condition>
-        <action>builds and tests it apart from the developer's machine</action>
+        <action>builds and tests it in a container, apart from the running instance</action>
     </activity>
     <activity id="a34if" actors="SoftwareDeveloper">
         <condition>Once the work is complete</condition>

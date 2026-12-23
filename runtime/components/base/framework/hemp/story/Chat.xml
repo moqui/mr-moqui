@@ -54,6 +54,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="ady7s" actors="User">
         <action>keeps unwanted texts apart and corrects a wrong judgement</action>
     </activity>
+    <activity id="avwwg" actors="User">
+        <condition>If they want to hear nothing from someone</condition>
+        <action>blocks them, and lets them reach them again</action>
+    </activity>
     <activity id="al4um" actors="User">
         <condition>If they carry a radio</condition>
         <action>reads and writes in a room without the internet</action>

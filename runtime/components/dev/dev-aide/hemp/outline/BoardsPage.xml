@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Boards page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Boards › Summary (plans/Dev-HEMP.md §7.6, H23 to H26): what a board is in a HEMP set and its kinds, as a
-        phase page says what its phase is; plain labels and a list, so the terminal shows it.</description>
+    <description>Boards › Summary: what a board is in a HEMP set and its kinds, as a phase page says what its phase
+        is; plain labels and a list, so the terminal shows it.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/Summary.xml"/>
     <section id="sx2ka" title="Boards">
         <element id="ep7cv" kind="label" label="What a board is">

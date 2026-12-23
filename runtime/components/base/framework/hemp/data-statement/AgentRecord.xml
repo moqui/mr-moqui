@@ -44,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="d4xsb">
         <text>Remote agent or tool server has its address, its credential and the agents that may use it.</text>
         <link type="designs" ref="story/AgentWork#a6muq"/>
+        <link type="designs" ref="story/AgentWork#angtd"/>
         <link type="implements" artifact="entity:moqui.agent.AgentRemoteA2a"/>
         <link type="implements" artifact="entity:moqui.agent.AgentMcpServer"/>
     </statement>

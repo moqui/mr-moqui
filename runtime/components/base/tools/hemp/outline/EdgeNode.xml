@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Edge node" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>On an instance that is not reachable from outside: pairing with an edge node, and the link to
-        it.</description>
+    <description>On an instance that is not reachable from outside: pairing with an edge node, and the link to it.
+        An edge node that stands behind a front node pairs with it here in the same way.</description>
     <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Status.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair.xml"/>
@@ -78,6 +78,12 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#LinkStatus"/>
             <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#EdgeMemberList"/>
             <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#EdgeSetup"/>
+        </element>
+        <element id="ehw17" kind="label" label="Front node">
+            <shows>on an edge node, the front node before it, its address and the last connection</shows>
+            <interaction>Pair with a front node, or Unpair front</interaction>
+            <link type="designs" ref="story/ConnectSystems#aima7"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9jqc"/>
         </element>
         <element id="ezpak" kind="table" label="Queue and replication">
             <shows>what waits for the edge node and what failed, by kind, and the records it keeps a copy of</shows>

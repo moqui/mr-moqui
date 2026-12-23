@@ -27,8 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.impl.ServiceServices.clean#ServiceJobRun"/>
     <trigger>A job's time comes, or someone runs it.</trigger>
     <step id="tfo9n"><text>Take the job's lock, so one server of the cluster runs it.</text></step>
-    <step id="tpnti"><text>Call its service with the job's values, with no user of its own; run by hand, as the one
-        who runs it.</text></step>
+    <step id="tpnti"><text>Call its service with the job's values and no user, also when someone asked for the run;
+        a run an application starts for a user is made as that user.</text></step>
     <step id="tywwi"><text>Record the run with its result, its messages and its errors, and the items that
         failed.</text></step>
     <step id="thdho"><text>Tell the job's topic and the users who follow it.</text></step>

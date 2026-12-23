@@ -30,8 +30,9 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="evzwc" kind="button" label="Check tables">
             <shows>what the check does: it creates what is missing and drops nothing</shows>
-            <response>the missing tables, columns, indexes and keys are created</response>
-            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
+            <response>the missing tables, columns, indexes and keys are created, and the statements that ran are
+                listed</response>
+            <link type="designs" ref="story/WorkWithDatabase#ab4ub"/>
             <link type="designs" ref="framework:story/Operate#awgne"/>
         </element>
     </section>
@@ -56,6 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>what the table lacks or has beside the definition</shows>
             <interaction>Check table, or Plan changes</interaction>
             <link type="designs" ref="story/WorkWithDatabase#awwaz"/>
+            <link type="designs" ref="story/WorkWithDatabase#ab4ub"/>
             <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
             <link type="designs" ref="framework:story/Operate#awgne"/>
             <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#TableDiffList"/>

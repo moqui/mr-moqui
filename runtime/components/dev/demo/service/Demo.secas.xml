@@ -17,34 +17,44 @@ along with this software (see the LICENSE.md file). If not, see
     and update#PartyUserAccount go through update#UserAccount. Any active sign-in factor makes the login ask for a
     second one, so creating a factor is refused too. -->
 <secas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-eca.xsd">
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedPassword" service="org.moqui.impl.UserServices.update#Password" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedResetPassword" service="org.moqui.impl.UserServices.reset#Password" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedAccount" service="org.moqui.impl.UserServices.update#UserAccount" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange"
                 in-map="Object.assign({}, context, {accountUpdate: true, changes: Object.assign({}, context)})"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedDisable" service="org.moqui.impl.UserServices.disable#UserAccount" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedFactorEmail" service="org.moqui.impl.UserServices.create#UserAuthcFactorEmail" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedFactorSms" service="org.moqui.impl.UserServices.create#UserAuthcFactorSms" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedFactorTotp" service="org.moqui.impl.UserServices.create#UserAuthcFactorTotp" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedSetupTotp" service="org.moqui.impl.UserServices.setup#UserAuthcFactorTotp" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedSingleUseCodes" service="org.moqui.impl.UserServices.create#SingleUseAuthcCodes" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedSingleUseFactor" service="org.moqui.impl.UserServices.create#SingleUseAuthcFactor" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>

@@ -43,10 +43,13 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="framework:story/SignIn#avwwp"/>
         </element>
         <element id="eyabs" kind="form" label="First administrator">
-            <shows>in place of the rest while there is no account; from another machine also the secret of the
-                startup log</shows>
+            <shows>in place of the rest while there is no account and the setup is turned on, else a line on how to
+                turn it on; from another machine or through an edge node also the secret of the startup log</shows>
             <link type="designs" ref="story/EnterApplications#aehpb"/>
             <link type="designs" ref="framework:story/SignIn#anebf"/>
+            <field id="fg034" label="Also join Administrators - Advanced">
+                <description>who may run code on the server</description>
+            </field>
         </element>
     </section>
     <section id="sj7mg" title="Password">

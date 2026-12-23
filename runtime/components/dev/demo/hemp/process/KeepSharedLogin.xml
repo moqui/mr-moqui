@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Keep the shared login for the next visitor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/TryDemo#aqzle"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedPassword"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedResetPassword"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedAccount"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedDisable"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedFactorEmail"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedFactorSms"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedFactorTotp"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedSetupTotp"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedSingleUseCodes"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoSharedSingleUseFactor"/>
+    <trigger>A signed-in user changes how an account is signed in to.</trigger>
+    <step id="tt26c"><text>Go on when the account is none of the shared ones the conf names.</text></step>
+    <step id="tiv3g"><text>Refuse a new password, a reset, another name, a disabled account, any change of its
+        second factors and any other field but the full name, address, language, time zone and currency.</text></step>
+</process-outline>

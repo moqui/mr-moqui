@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="managerFingerprint"/><parameter name="managerUrl"/>
         </out-parameters>
     </service>
-    <!-- hemp: framework:process/SealedStart -->
+    <!-- hemp: framework:process/AdoptInstance -->
     <service verb="create" noun="InstancePairingCode" type="rust"
             location="moqui_host::manage_link::services::create_instance_pairing_code" allow-remote="false" transaction="ignore">
         <description>A one-time code for an instance this manager did not make (an existing server being adopted), good
@@ -175,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- on a managed instance -->
-    <!-- hemp: framework:process/SealedStart -->
+    <!-- hemp: framework:process/AdoptInstance -->
     <service verb="pair" noun="Manager" type="rust" location="moqui_host::manage_link::services::pair_manager"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Pair this server with a manager by a code made in its System › Instances, pinning the manager's link

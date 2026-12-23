@@ -33,7 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.resource.GitRunner"/>
     </statement>
     <statement id="d3sga">
-        <text>Secret of a repository is for named environments or all.</text>
+        <text>Secret is of a repository or an owner, and is for protected branches, for tags or for one
+            environment.</text>
         <link type="designs" ref="story/GitHosting#aq58a"/>
         <link type="implements" artifact="entity:moqui.resource.GitCiSecret"/>
     </statement>

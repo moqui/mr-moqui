@@ -29,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerList.xml#TriggerList"/>
         </element>
         <element id="evajy" kind="form" label="New Trigger">
-            <interaction>an agent and a schedule or a document of records given</interaction>
-            <response>the trigger is there, paused</response>
+            <interaction>an agent and what starts it chosen: the clock, or records that change</interaction>
+            <response>the trigger is there, paused unless chosen otherwise, and its page opens for the rest</response>
             <link type="designs" ref="story/SetUpAgents#a6gcg"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerList.xml#CreateTrigger"/>
         </element>

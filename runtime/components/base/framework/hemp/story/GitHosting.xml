@@ -35,10 +35,6 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="ae8yh" actors="Developer">
         <action>merges it once its rules are met</action>
     </activity>
-    <activity id="aa3bn" actors="Developer">
-        <condition>If the repository has a contributor agreement</condition>
-        <action>signs it</action>
-    </activity>
     <break/>
     <activity id="a75tb" actors="Developer">
         <action>reviews the checks that ran on a commit</action>

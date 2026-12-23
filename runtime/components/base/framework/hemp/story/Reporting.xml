@@ -52,6 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If the limit is crossed</condition>
         <action>receives the alert, and hears when it is over</action>
     </activity>
+    <activity id="ayomb" actors="User">
+        <action>has a list they saved sent to them or stored, at the times they set</action>
+    </activity>
     <activity id="azush" actors="DataSteward">
         <condition>If definitions are kept with code</condition>
         <action>keeps them the same in a repository</action>

@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
     <objective id="o8b3d" priority="high">
         <text>A conversation is as private as its members want.</text>
         <link type="objective" ref="story/EncryptedChat#ago0z"/>
-        <link type="objective" ref="story/MeetInCalls#a5fvs"/>
+        <link type="objective" ref="story/MeetInCalls#abd2u"/>
     </objective>
     <objective id="od7c3" priority="medium">
         <text>It works in the browser, in the apps and in a terminal.</text>

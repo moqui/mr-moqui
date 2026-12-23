@@ -1439,6 +1439,7 @@ along with this software (see the LICENSE.md file). If not, see
             connection also with its grantId, listed while its grant lives.</description>
         <out-parameters><parameter name="deviceList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="revoke" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::revoke_device_key">
         <description>Sign one of the current user's devices out, by its loginKey (the stored hash): its next request is
             refused, and its notification socket closes within a minute. An MCP OAuth client's key revokes its grant (the
@@ -1446,6 +1447,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="loginKey" required="true"/>
             <parameter name="grantId"><description>The MCP OAuth grant of the device row, when it has one</description></parameter></in-parameters>
     </service>
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="renew" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::renew_device_key">
         <description>A new key for the device of this request's login_key header, with the same deviceName and a full
             login-key/@device-expire-hours, given once; the header's key ends ten minutes later, so requests already sent

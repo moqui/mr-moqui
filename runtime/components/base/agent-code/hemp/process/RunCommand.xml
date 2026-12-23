@@ -16,6 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The only way a thread is changed. crates/moqui-code has the code.</description>
     <link type="designs" ref="story/CodeWithAgents#acmzc"/>
+    <link type="designs" ref="story/CodeWithAgents#aiw3o"/>
+    <link type="designs" ref="story/CodeWithAgents#acjqq"/>
     <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
     <link type="designs" ref="story/CodeWithAgents#amz9x"/>
     <link type="designs" ref="story/CodeWithAgents#agivm"/>

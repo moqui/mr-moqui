@@ -49,6 +49,10 @@ along with this software (see the LICENSE.md file). If not, see
         <action>write to each other, each from where they are</action>
     </activity>
     <break/>
+    <activity id="amz9e" actors="framework:User">
+        <condition>If they have conversations with one person on several networks</condition>
+        <action>keeps them together, and chooses the one to write in</action>
+    </activity>
     <activity id="apxld" actors="framework:User">
         <condition>If they look after the room</condition>
         <action>decides who is in it, who may join and what others may do</action>

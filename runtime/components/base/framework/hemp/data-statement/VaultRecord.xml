@@ -16,8 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/security/Vaults.md. What the server stores of a vault it cannot read.</description>
     <statement id="di0ou">
-        <text>Vault is personal, a group's or operational, and has a version of its key for each time its members
-            changed for good.</text>
+        <text>Vault is personal or operational, has one or more members, and has a version of its key for each time
+            its members changed for good.</text>
         <link type="designs" ref="story/Secrets#aqsbi"/>
         <link type="implements" artifact="entity:moqui.security.vault.Vault"/>
         <link type="implements" artifact="entity:moqui.security.vault.VaultKeyVersion"/>
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.security.vault.VaultItemHistory"/>
     </statement>
     <statement id="dmhc4">
-        <text>Delivery is a secret one user sealed to another.</text>
+        <text>Delivery is a secret that a user or an instance sealed to a user.</text>
         <link type="designs" ref="story/Secrets#acx4s"/>
         <link type="implements" artifact="entity:moqui.security.vault.VaultDelivery"/>
     </statement>

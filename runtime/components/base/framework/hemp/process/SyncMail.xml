@@ -15,13 +15,14 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Sync a mail account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>docs/interfaces/Mail-Inbound.md.</description>
-    <link type="designs" ref="story/WorkByTheClock#amxi0"/>
+    <link type="designs" ref="story/WorkByTheClock#aw4hm"/>
     <link type="designs" ref="story/Mail#aldfr"/>
     <link type="designs" ref="story/Mail#abdb5"/>
     <link type="designs" ref="story/Mail#axrtw"/>
     <link type="designs" ref="story/Mail#aspfw"/>
     <link type="designs" ref="story/Mail#aagh2"/>
     <link type="designs" ref="story/Mail#a3uok"/>
+    <link type="designs" ref="story/Mail#ac8li"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.sync#EmailAccount"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.sync#DueEmailAccounts"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.push#RemoteChanges"/>
@@ -29,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.send#OutOfOfficeReplies"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.discover#EmailServer"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.report#Spam"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.unsubscribe#Message"/>
     <trigger>The account is due, its server says there is mail, or its user asks.</trigger>
     <step id="t98v1"><text>Make the changes the user made here on the server first.</text></step>
     <step id="ttuc7"><text>Bring the folders in line, never over a kind the user chose.</text></step>
@@ -39,4 +41,6 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="tyh7d"><text>Send the automatic answer where one is on, once to each sender in a number of days and
         never to a list.</text></step>
     <step id="tzs12"><text>Bring the open pages and counts up to date.</text></step>
+    <step id="t767u"><text>Leave a list by the way its message offers: a request to its address, a mail to it, or
+        its page for the user to open.</text></step>
 </process-outline>

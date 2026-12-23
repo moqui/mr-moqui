@@ -17,7 +17,6 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/GitHosting#ah6ro"/>
     <link type="designs" ref="story/GitHosting#ai69z"/>
     <link type="designs" ref="story/GitHosting#ae8yh"/>
-    <link type="designs" ref="story/GitHosting#aa3bn"/>
     <link type="implements" artifact="service:org.moqui.git.GitReviewServices.create#MergeRequest"/>
     <link type="implements" artifact="service:org.moqui.git.GitReviewServices.check#MergeRequest"/>
     <link type="implements" artifact="service:org.moqui.git.GitReviewServices.submit#MergeRequestReview"/>
@@ -30,5 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         so.</text></step>
     <step id="tmgs0"><text>Refuse until the target's rules are met: approvals, successful checks, a method they
         allow.</text></step>
+    <step id="twnzc"><text>Ask the hosting application whether these commits may enter, such as whether their
+        authors signed its agreement.</text></step>
     <step id="to86l"><text>Merge exactly the commit that was approved and checked.</text></step>
 </process-outline>

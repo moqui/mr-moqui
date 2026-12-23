@@ -383,7 +383,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- hemp: framework:process/FireTrigger -->
+    <!-- hemp: framework:process/EvaluateAgents -->
     <service verb="review" noun="AgentLesson" type="rust" location="moqui_llm::skills::services::review_agent_lesson">
         <description>For System > LLM > Lessons: approve a lesson for every user (statusId AglApproved), reject a proposed
             one or withdraw an approved one (AglRejected). A lesson is its author's alone until approved, and shows only

@@ -15,9 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <process-story title="User and Agent change code together"
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>What the component does so far (docs/ai/Agent-Code.md): threads, settings, runs on record and the
-        socket a client works through. It has no screens yet; the client is a program that speaks its
-        protocol.</description>
+    <description>Threads, settings, runs on record and the socket a client works through (docs/ai/Agent-Code.md).
+        The component has no screens: the client is a program that speaks its protocol.</description>
     <activity id="a4m1p" actors="framework:Administrator">
         <action>decides what holds for everyone's threads</action>
     </activity>
@@ -26,6 +25,12 @@ along with this software (see the LICENSE.md file). If not, see
     </activity>
     <activity id="acmzc" actors="framework:User">
         <action>begins a thread, with the model and the rights the agent has in it</action>
+    </activity>
+    <activity id="aiw3o" actors="framework:User">
+        <action>changes the model or the rights of a thread</action>
+    </activity>
+    <activity id="acjqq" actors="framework:User">
+        <action>chooses which threads they are told about</action>
     </activity>
     <activity id="a8fub" actors="framework:User">
         <action>reviews their threads and what is new in them</action>
