@@ -137,7 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>UserSecurityChecks.assertDocumentExpression(fieldPath)</script></actions>
     </eeca>
     <!-- a DataDocument's title and a link's URL and label are templates, and a link's condition is script, run as whoever
-        reads a search hit or a notification of the document: writing one needs DATABASE_ADMIN too
+        reads a search hit or a notification of the document, and its manual services run where the document is read or
+        indexed: writing one, or naming such a service, needs DATABASE_ADMIN too
         (plans/archive/Security-Review.md SEC-SCR-05). Only a value that changes is checked, so another field of a document whose
         title a seed load wrote can still be changed. -->
     <eeca id="DataDocumentTitleTemplate" entity="moqui.entity.document.DataDocument"
@@ -145,6 +146,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>
             if (eecaOperation != "update" || documentTitle != originalValue?.documentTitle)
                 UserSecurityChecks.assertDocumentTemplate(documentTitle)
+            if (eecaOperation != "update" || manualDataServiceName != originalValue?.manualDataServiceName)
+                UserSecurityChecks.assertStoredExpression(manualDataServiceName, "DataDocument.manualDataServiceName")
+            if (eecaOperation != "update" || manualMappingServiceName != originalValue?.manualMappingServiceName)
+                UserSecurityChecks.assertStoredExpression(manualMappingServiceName, "DataDocument.manualMappingServiceName")
         </script></actions>
     </eeca>
     <eeca id="DataDocumentLinkTemplate" entity="moqui.entity.document.DataDocumentLink"

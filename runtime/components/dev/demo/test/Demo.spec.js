@@ -349,34 +349,43 @@ feature("the demo's conf turns on the Login screen's Test Login", {
     },
 })
 
-// Every visitor is John Doe, who reads every entity: a visit is stored without its visitor's address, when it is made and
-// when the address is written again, and no request trace, which has the address, is stored.
+// Every visitor is John Doe, who reads every entity: a record that has its visitor's address is stored without it, when it
+// is made and when the address is written again; no request trace, which has the address, is stored, and the log has none.
 feature("no visitor's address is kept", {
     when() {
+        const records = [
+            ["moqui.server.Visit", "visitId", ["clientIpAddress", "clientHostName"], { initialLocale: "en" }],
+            ["moqui.security.ArtifactAuthzFailure", "failureId", ["clientIpAddress"], { artifactName: "DemoSpec" }],
+            ["moqui.terminal.TerminalSession", "terminalSessionId", ["clientIp"], { username: "demo.spec" }],
+            ["moqui.resource.GitUpdate", "updateId", ["remoteAddress"], { source: "push" }],
+        ]
         ec.artifactExecution.disableAuthz()
         try {
-            const visit = ec.entity.makeValue("moqui.server.Visit")
-            visit.setFields({ clientIpAddress: "203.0.113.77", clientHostName: "203.0.113.77", initialLocale: "en" }, true, null, null)
-            visit.setSequencedIdPrimary()
-            visit.create()
-            const stored = () => ec.entity.find("moqui.server.Visit").condition("visitId", visit.visitId).useCache(false).one()
-            const created = stored()
-            const again = stored()
-            again.clientIpAddress = "203.0.113.78"
-            again.update()
-            const updated = stored()
-            stored().delete()
-            return { created, updated }
+            const wrong = records.filter(([entityName, key, fields, others]) => {
+                const row = ec.entity.makeValue(entityName)
+                row.setFields(Object.assign({}, others, ...fields.map((name) => ({ [name]: "203.0.113.77" }))), true, null, null)
+                row.setSequencedIdPrimary()
+                row.create()
+                const stored = () => ec.entity.find(entityName).condition(key, row[key]).useCache(false).one()
+                const created = stored()
+                const again = stored()
+                for (const name of fields) again[name] = "203.0.113.78"
+                again.update()
+                const updated = stored()
+                stored().delete()
+                const hidden = fields.every((name) => created[name] == "hidden" && updated[name] == "hidden")
+                const kept = Object.keys(others).every((name) => created[name] == others[name])
+                return !hidden || !kept
+            })
+            return { wrong: wrong.map(([entityName]) => entityName).join(", ") }
         } finally {
             ec.artifactExecution.enableAuthz()
         }
     },
-    then({ created, updated }) {
-        created.clientIpAddress == "hidden"
-        created.clientHostName == "hidden"
-        created.initialLocale == "en"
-        updated.clientIpAddress == "hidden"
+    then({ wrong }) {
+        wrong == ""
         ec.factory.getConfValue("telemetry@enabled") == "false"
+        ec.factory.getConfValue("logging@client-address") == "false"
     },
 })
 
