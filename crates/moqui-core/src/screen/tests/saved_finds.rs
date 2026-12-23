@@ -249,6 +249,76 @@ fn a_fenced_render_takes_the_page_size_but_does_not_keep_it() {
         .is_empty());
 }
 
+/// Deleting a find deletes the user's schedules of it, with the record of their last run. A find a group still has stays,
+/// with the schedules of its members; deleted for good, it takes every schedule and default of it.
+#[test]
+fn a_deleted_find_takes_its_schedules_along() {
+    let site = Site::new("delete-scheduled");
+    site.world.user("cy", Some("FIND_GROUP"));
+    let id = site.save_find("Weekly");
+    let create = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = site.world.facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            value.set(*name, Value::string(*field));
+        }
+        value.create(&site.world.facade).unwrap();
+    };
+    let delete = format!("formLocation=Rows&formListFindId={id}&DeleteFind=Y");
+    let schedule_users = || -> Vec<String> {
+        site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id)
+            .iter()
+            .map(|row| moqui_lib::object::to_plain_string(row.get("userId").unwrap()))
+            .collect()
+    };
+    let share = [("formListFindId", id.as_str()), ("userGroupId", "FIND_GROUP")];
+    create("moqui.screen.form.FormListFindUserGroup", &share);
+    site.post("/formSaveFind", &Site::schedule_body(&id));
+    let ada = schedule_users().remove(0);
+    let scheduled = site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id);
+    let scheduled_id = moqui_lib::object::to_plain_string(scheduled[0].get("screenScheduledId").unwrap());
+    create(
+        "moqui.screen.ScreenScheduledLock",
+        &[("screenScheduledId", &scheduled_id)],
+    );
+    site.post_as("cy", "/formSaveFind", &Site::schedule_body(&id));
+    site.post_as(
+        "cy",
+        "/formSaveFind",
+        &format!("formLocation=Rows&formListFindId={id}&MakeDefault=Y"),
+    );
+    assert_eq!(schedule_users().len(), 2);
+
+    // Ada's go; the group still has the find, so its member's stay.
+    site.post("/formSaveFind", &delete);
+    let left = schedule_users();
+    assert!(left.len() == 1 && left[0] != ada, "{left:?}");
+    assert!(site
+        .rows("moqui.screen.ScreenScheduledLock", "screenScheduledId", &scheduled_id)
+        .is_empty());
+    assert_eq!(
+        site.rows("moqui.screen.form.FormListFind", "formListFindId", &id).len(),
+        1
+    );
+
+    // No longer the group's and deleted by its last user, nothing of it is left.
+    for shared in site.rows("moqui.screen.form.FormListFindUserGroup", "formListFindId", &id) {
+        shared.delete(&site.world.facade).unwrap();
+    }
+    create(
+        "moqui.screen.form.FormListFindUser",
+        &[("formListFindId", &id), ("userId", &ada)],
+    );
+    site.post("/formSaveFind", &delete);
+    for entity in [
+        "moqui.screen.ScreenScheduled",
+        "moqui.screen.form.FormListFindUserDefault",
+        "moqui.screen.form.FormListFindField",
+        "moqui.screen.form.FormListFind",
+    ] {
+        assert!(site.rows(entity, "formListFindId", &id).is_empty(), "{entity}");
+    }
+}
+
 /// The subject of a scheduled find is its description as the user wrote it, then the date expression that
 /// render#ScheduledScreen replaces (framework/test/ScheduledScreen.spec.js).
 #[test]

@@ -645,7 +645,33 @@ pub(crate) fn process_saved_find(transition_screen: &str) -> Result<Option<Strin
     save_find(&facade, &user, find_id, existing, &form)
 }
 
-/// `DeleteFind`: drop the user's link to the find and default, and the find itself once no user or group has it.
+/// Delete the schedules of a saved find, the user's or everyone's: they would go on sending, and they keep the find from
+/// being deleted. Each schedule's row is locked before its lock record is deleted, the order of render#ScheduledScreen.
+fn delete_schedules(facade: &EntityFacade, find_id: &str, user: Option<&str>) -> Result<(), Error> {
+    let mut find = facade
+        .find("moqui.screen.ScreenScheduled")?
+        .eq("formListFindId", Value::string(find_id));
+    if let Some(user) = user {
+        find = find.eq("userId", Value::string(user));
+    }
+    for schedule in find
+        .order_by("screenScheduledId", false)
+        .for_update(true)
+        .list()?
+        .into_values()
+    {
+        delete_all(
+            facade,
+            "moqui.screen.ScreenScheduledLock",
+            &[("screenScheduledId", &text(&schedule, "screenScheduledId"))],
+        )?;
+        schedule.delete(facade)?;
+    }
+    Ok(())
+}
+
+/// `DeleteFind`: drop the user's link to the find, their default and their schedules of it, and the find itself, with
+/// what is left of it for anyone, once no user or group has it.
 fn delete_find(facade: &EntityFacade, user: &str, find_id: &str, exists: bool) -> Result<Option<String>, Error> {
     if !exists {
         add_error(&format!("Saved find with ID {find_id} not found, not deleting"));
@@ -665,6 +691,7 @@ fn delete_find(facade: &EntityFacade, user: &str, find_id: &str, exists: bool) -
         return Ok(None);
     };
     mine.delete(facade)?;
+    delete_schedules(facade, find_id, Some(user))?;
     let users = rows(
         facade,
         "moqui.screen.form.FormListFindUser",
@@ -676,12 +703,15 @@ fn delete_find(facade: &EntityFacade, user: &str, find_id: &str, exists: bool) -
         &[("formListFindId", find_id)],
     )?;
     if users.is_empty() && groups.is_empty() {
-        delete_all(
-            facade,
+        // a user who had it through a group since removed may still have a schedule or a default of it
+        delete_schedules(facade, find_id, None)?;
+        for entity in [
+            "moqui.screen.form.FormListFindUserDefault",
             "moqui.screen.form.FormListFindField",
-            &[("formListFindId", find_id)],
-        )?;
-        delete_all(facade, "moqui.screen.form.FormListFind", &[("formListFindId", find_id)])?;
+            "moqui.screen.form.FormListFind",
+        ] {
+            delete_all(facade, entity, &[("formListFindId", find_id)])?;
+        }
     }
     Ok(None)
 }

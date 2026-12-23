@@ -1,7 +1,8 @@
 // render#ScheduledScreen (service/org/moqui/impl/ScreenServices.xml) renders a schedule that has a user as that user, with
 // only what the user may view, although the job runs it with nobody signed in and authorization off: a user who may view
 // the screen gets the file, one who may not or cannot sign in gets none, and the run is recorded either way. The subject of
-// a user's schedule is the user's text: only its date expression is replaced. Run: ./moq test framework --spec ScheduledScreen
+// a user's schedule is the user's text: only its date expression is replaced. Deleting a saved find deletes its schedules
+// (moqui-core screen/saved_finds.rs), here with the database's foreign keys and row locks. Run: ./moq test framework --spec ScheduledScreen
 const capture = ec.factory.getTool("MailCapture")
 const SCREEN = "apps/system/Security/UserAccount/UserAccountList"
 const LIST = "component://tools/screen/System/Security/UserAccount/UserAccountList.xml"
@@ -105,5 +106,40 @@ feature("a schedule sends nothing to a user who may not view the screen or canno
         closed.errors == ""
         closed.messages.length == 0
         closed.recorded == 1
+    }
+})
+
+feature("deleting a saved find deletes its schedules, and a run queued before that does nothing", {
+    when() {
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        const save = parameters => {
+            const rendered = ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+                .render(SCREEN + "/formSaveFind", {formLocation: "UserAccountList", ...parameters}, "post")
+            const errors = Array.from(rendered.errorMessages || []).join(" ")
+            ec.message.clearErrors()
+            return errors
+        }
+        const count = (entityName, fields) => sys(() => ec.entity.find(entityName).condition(fields).useCache(false).count())
+        const errors = [save({_findDescription: "SSC deleted find", username: "ssc"})]
+        const find = sys(() => ec.entity.find("moqui.screen.form.FormListFind").condition("description", "SSC deleted find").one())
+        const formListFindId = find?.formListFindId
+        errors.push(save({formListFindId, ScheduleFind: "Y", screenPath: SCREEN, renderMode: "csv", cronSelected: "0 0 6 ? * MON"}))
+        const scheduled = sys(() => ec.entity.find("moqui.screen.ScreenScheduled").condition({formListFindId}).one())
+        const screenScheduledId = scheduled?.screenScheduledId
+        sys(() => make("moqui.screen.ScreenScheduledLock", {screenScheduledId, lastRunTime: ec.user.nowTimestamp}))
+        errors.push(save({formListFindId, DeleteFind: "Y"}))
+        const left = count("moqui.screen.form.FormListFind", {formListFindId}) + count("moqui.screen.ScreenScheduled", {formListFindId}) +
+            count("moqui.screen.ScreenScheduledLock", {screenScheduledId})
+        capture.clear()
+        ec.service.sync().name("org.moqui.impl.ScreenServices.render#ScheduledScreen").parameters({screenScheduledId}).disableAuthz().call()
+        errors.push(ec.message.hasError() ? ec.message.getErrorsString() : "")
+        ec.message.clearErrors()
+        return {errors: errors.join(""), formListFindId, screenScheduledId, left, sent: Array.from(capture.getMessages()).length}
+    },
+    then({errors, formListFindId, screenScheduledId, left, sent}) {
+        errors == ""
+        !!formListFindId && !!screenScheduledId
+        left == 0
+        sent == 0
     }
 })
