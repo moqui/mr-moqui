@@ -2,6 +2,7 @@
 // get#WikiPageReference, get#WikiPageFile, get#WikiPageAttachment, WikiPageName.js; plans/archive/Security-Review-Medium.md
 // SEC-BOS-85): a doubled, leading or trailing slash finds the same record as the file, so a page restricted to its members
 // is not read, nor its attachments, by a path its record is not at; a file of a two-part type (Name.md.fancy) is page Name.
+// A blog post is written by whoever may change its page (check#WikiBlogAccess): here a restricted page's member.
 // Run: ./moq test framework --spec WikiPagePaths
 const W = "org.moqui.resource.WikiServices."
 const ownerId = "SPEC_WP_OWNER"
@@ -111,5 +112,25 @@ feature("a file of a two-part script type is the page of its name less the type:
         file.error == "" && file.exists == true && file.filePagePath == "Plain"
         children.some(child => child.pageName == "Plain" && child.pagePath == "Plain")
         !children.some(child => child.pageName == "Plain.md")
+    }
+})
+
+feature("a page's member makes a blog post of it, changes the post and gives it another page of theirs", {
+    when() {
+        const pageId = pagePath => asSystem(() => ec.entity.find("moqui.resource.wiki.WikiPage").condition({wikiSpaceId: SPACE, pagePath}).one().wikiPageId)
+        const secretId = pageId("Policies/Secret")
+        const policiesId = pageId("Policies")
+        const made = invokeAs("spec.wp.owner", "create#WikiBlog", {wikiSpaceId: SPACE, wikiPageId: secretId, title: "Spec post", summary: "First"})
+        const post = () => asSystem(() => ec.entity.find("moqui.resource.wiki.WikiBlog").condition("wikiBlogId", made.wikiBlogId).useCache(false).one().getMap())
+        const created = post()
+        const changed = invokeAs("spec.wp.owner", "update#WikiBlog", {wikiBlogId: made.wikiBlogId, title: "Spec post two", summary: "Second"})
+        const after = post()
+        const moved = invokeAs("spec.wp.owner", "update#WikiBlog", {wikiBlogId: made.wikiBlogId, wikiPageId: policiesId})
+        return {made, created, changed, after, moved, movedTo: post().wikiPageId, secretId, policiesId}
+    },
+    then(r) {
+        r.made.error == "" && r.created.wikiPageId == r.secretId && r.created.title == "Spec post"
+        r.changed.error == "" && r.after.title == "Spec post two" && r.after.summary == "Second" && r.after.wikiPageId == r.secretId
+        r.moved.error == "" && r.movedTo == r.policiesId
     }
 })

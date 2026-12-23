@@ -100,7 +100,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="branch" type="text-short"><description>The branch locations read and write; main when empty</description></field>
         <field name="localPath" type="text-medium"><description>The bare repository directory for remote and local
             kinds: a name under runtime/git (git/NAME or NAME), or an absolute path under a root git-server@repository-roots
-            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/archive/Sealed-Secrets.md §3.7)</description></field>
+            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/archive/Sealed-Secrets.md §3.7).
+            Set by a holder of GIT_REPOSITORY_ADMIN or the system only (Git.eecas.xml)</description></field>
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"><description>HTTPS password or token for fetch</description></field>
         <field name="fetchIntervalMinutes" type="number-integer"><description>For remote: fetch#AllGitRepositories
@@ -1193,6 +1194,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="WKPG" name="parentWikiPageId"/>
         <alias entity-alias="WKPG" name="publishedVersionName"/>
         <alias entity-alias="WKPG" name="pagePath"/>
+        <alias entity-alias="WKPG" name="restrictView"/>
     </view-entity>
     <entity entity-name="WikiBlogCategory" package="moqui.resource.wiki" use="nontransactional">
         <field name="wikiPageCategoryId" type="id" is-pk="true"/>

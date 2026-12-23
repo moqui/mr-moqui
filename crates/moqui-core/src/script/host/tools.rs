@@ -324,15 +324,23 @@ macro_rules! tools_js {
         w.allEntities = () => { ops.push(["allEntities", true]); return w; };
         w.dependentRecords = (flag) => { ops.push(["dependentLevels", flag ? 2 : 0]); return w; };
         w.orderBy = (fields) => { for (const field of Array.from(fields || [])) ops.push(["orderBy", field]); return w; };
-        w.file = (filename) => host.writeData(ops, "file", filename, null).count;
-        w.directory = (path) => host.writeData(ops, "directory", path, null).count;
-        w.zipFile = (within, zipFilename) => host.writeData(ops, "zipFile", within, zipFilename).count;
+        // what the full backup written last is without, or null: the values no restore of it would bring back
+        let leftOut = null;
+        w.getLeftOut = () => leftOut;
+        const write = (mode, first, second) => {
+            const written = host.writeData(ops, mode, first, second);
+            leftOut = written.leftOut;
+            return written;
+        };
+        w.file = (filename) => write("file", filename, null).count;
+        w.directory = (path) => write("directory", path, null).count;
+        w.zipFile = (within, zipFilename) => write("zipFile", within, zipFilename).count;
         w.zipDirectory = (within, zipFilename) => {
             if (typeof zipFilename !== "string") throw new Error("zipDirectory to a stream is not available; write a zip file and send it as a resource");
-            return host.writeData(ops, "zipDirectory", within, zipFilename).count;
+            return write("zipDirectory", within, zipFilename).count;
         };
         // Java's writer(Writer): the text comes back, and the caller sends it.
-        w.text = () => host.writeData(ops, "text", null, null).text;
+        w.text = () => write("text", null, null).text;
         return w;
     };
     ec.entity.makeDataLoader = function () {
@@ -398,8 +406,14 @@ macro_rules! tools_js {
             from == null ? null : from, thru == null ? null : thru, pretty === true || String(pretty) === "true");
         return {
             getDataDocuments: (id, condition, from, thru) => ec.entity.getDataDocuments(id, condition, from, thru),
+            unheldEntityName: (id) => host.documentUnheldEntity(String(id)),
             writeDocumentsToWriter: (writer, ids, condition, from, thru, pretty) => {
                 const result = write("text", null, ids, condition, from, thru, pretty);
+                writer.write(result.text);
+                return result.count;
+            },
+            writeUserDocumentsToWriter: (writer, ids, condition, from, thru, pretty) => {
+                const result = write("userText", null, ids, condition, from, thru, pretty);
                 writer.write(result.text);
                 return result.count;
             },
@@ -1383,6 +1397,7 @@ static METHODS: &[Method] = &[
     method!("tools", "sharedHas", [Text], shared_has),
     method!("tools", "sharedKeys", [], shared_keys),
     method!("tools", "getFindFiltersForUser", [Text], get_find_filters_for_user),
+    method!("tools", "documentUnheldEntity", [Text], document_unheld_entity),
     method!(
         "tools",
         "getAllEntityNamesWithMaster",
@@ -1916,7 +1931,7 @@ pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Resul
     Err(refused(format!("{text} is a path of its own")))
 }
 
-/// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text}`.
+/// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text, leftOut}`.
 fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let ops = call.value_or_null(0);
     let mode = call.text_or_empty(1);
@@ -1999,6 +2014,10 @@ fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             count
         }
     };
+    out.insert(
+        "leftOut".to_string(),
+        writer.left_out().map_or(Value::Null, Value::string),
+    );
     out.insert(
         "count".to_string(),
         Value::I64(i64::try_from(count).unwrap_or(i64::MAX)),
@@ -3237,12 +3256,15 @@ fn run_as_system(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `ec.artifactExecution.runAsLogin(username, body)`: `body()` logged in as the user, as `internalLoginUser` does, in a
 /// fresh execution context that shares the caller's transaction ([`crate::user::in_own_scope`]). Authorization is on
 /// there whatever the caller disabled, and nothing is inherited from the caller's artifact stack (an `anonymous-all`
-/// service's grant), so `body` may do what the user may. A user who cannot log in is an `AuthenticationRequired` error and
-/// `body` does not run.
+/// service's grant), so `body` may do what the user may, less what the caller's session is narrowed by (what its user
+/// turned off for agents, a narrow credential's scope: `user/withhold.rs`), as the caller's async work is. A user who
+/// cannot log in is an `AuthenticationRequired` error and `body` does not run.
 /// Only a service's own code may call it, as `runAsSystem`, and the shim passes `body` in the same way.
 fn run_as_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::system_scope_allowed("runAsLogin").map_err(|err| HostError::message(err.message()))?;
     let username = call.text_or_empty(0);
+    // the caller's origin with its session's narrowing, set after the login, which starts the scope's session without one
+    let origin = crate::service::pool::current_origin();
     let ran = crate::user::in_own_scope(|| {
         // the login may run nested scripts (the entity ECA rules of the account), so the engine is lent for it
         let mut login = Ok(());
@@ -3256,6 +3278,7 @@ fn run_as_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
             )),
             _ => HostError::Context(err),
         })?;
+        with_ec(|ec| ec.set_agent_origin(origin.clone()))?;
         call.ops.call_back(1, Vec::new())
     });
     match ran {
@@ -3472,6 +3495,14 @@ fn get_find_filters_for_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(list(rows))
 }
 
+/// `ec.entity.getEntityDataDocument().unheldEntityName(dataDocumentId)`: the entity in the document whose records no
+/// filter holds to the user's organizations ([`crate::user::document_unheld_entity`]), or null.
+fn document_unheld_entity(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let id = call.text_or_empty(0);
+    let entity = crate::user::document_unheld_entity(&id).map_err(|err| HostError::message(err.message()))?;
+    Ok(Ret::Value(entity.map_or(Value::Null, Value::String)))
+}
+
 fn resolve_rest_service(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let path = call.text_or_empty(0);
     let method = call.text_or_empty(1);
@@ -3631,8 +3662,8 @@ fn pretty_to_camel_case(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// The host side of `ec.entity.getEntityDataDocument()`'s writers: `mode` `text` gives `{text, count}` for
-/// `writeDocumentsToWriter`, `file` and `dir` write under `path` (`writeDocumentsToFile`, `writeDocumentsToDirectory`)
-/// and give `{count}`. After the condition come `fromUpdateStamp`, `thruUpdateStamp` and `prettyPrint`.
+/// `writeDocumentsToWriter`, `userText` the same of the rows the user's own find reads (`writeUserDocumentsToWriter`),
+/// `file` and `dir` write under `path` (`writeDocumentsToFile`, `writeDocumentsToDirectory`) and give `{count}`. After the condition come `fromUpdateStamp`, `thruUpdateStamp` and `prettyPrint`.
 fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     use moqui_db::sql::Condition;
     let mode = call.text_or_empty(0);
@@ -3670,9 +3701,10 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
         path
     };
     let count = match mode.as_str() {
-        "text" => {
-            let (text, count) = crate::entity::document::documents_json(&facade, &ids, condition, from, thru, pretty)
-                .map_err(HostError::Lib)?;
+        "text" | "userText" => {
+            use crate::entity::document::{documents_json, user_documents_json};
+            let of = if mode == "text" { documents_json } else { user_documents_json };
+            let (text, count) = of(&facade, &ids, condition, from, thru, pretty).map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
             count
         }

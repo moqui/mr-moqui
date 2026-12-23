@@ -768,7 +768,7 @@ fn a_registered_desk_phone_rings_answers_and_is_heard() {
         return;
     }
     const CALLEE: &str = "sip.desk";
-    const PASSWORD: &str = "Sip-desk-77!";
+    const PASSWORD: &str = "Lagoon-quartz-77!";
     // the phone: its signaling and media sockets
     let phone = Trunk::new();
     let gate = crate::common::start_with_properties(

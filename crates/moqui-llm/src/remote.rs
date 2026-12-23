@@ -331,7 +331,7 @@ pub(crate) fn client(allow_private: bool) -> &'static RestClient {
     let slot = if allow_private { &PRIVATE } else { &PUBLIC };
     slot.get_or_init(|| {
         RestClient::new()
-            .deny_internal_addresses(!allow_private)
+            .private_network(allow_private)
             .redirects(0, false)
             .connect_timeout(CONNECT_TIMEOUT)
             .max_response_bytes(BODY_CAP)
@@ -1157,6 +1157,26 @@ fn test_out(ok: bool, message: &str, more: Vec<(&str, Value)>) -> BTreeMap<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A remote agent's or MCP server's row that allows the private network is held to the deployer's list all the same.
+    #[test]
+    fn a_row_that_allows_the_private_network_is_held_to_the_outbound_list() {
+        moqui_lib::net::install_outbound_hosts(|| {
+            moqui_core::context::conf_env::setting("resource-facade@outbound-hosts")
+        });
+        for (hosts, listed) in [("agent.example.com", false), ("127.0.0.1", true)] {
+            let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+                &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+                moqui_core::service::ServicePools::idle(),
+                moqui_core::context::framework_dir(),
+            );
+            let _entered = context.enter();
+            // nothing listens there: a call that goes out fails to connect
+            let err = client(true).get("http://127.0.0.1:1/mcp").send(false).unwrap_err();
+            let refused = err.message().contains("resource-facade@outbound-hosts");
+            assert_eq!(refused, !listed, "{hosts}: {err}");
+        }
+    }
 
     #[test]
     fn an_admin_url_is_checked_for_internal_addresses_however_written() {

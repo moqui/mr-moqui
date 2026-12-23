@@ -181,7 +181,9 @@ along with this software (see the LICENSE.md file). If not, see
             the record's own folder). visible (with checkVisible, the default): mapped, and each of those records one the
             user may see as the record visibility hook answers (org.moqui.chat.ChatServices.check#RecordVisible: the
             service the user's theme names in STRT_RECORD_VISIBLE_SERVICE, called as the user with checkOnly; with no such
-            theme value no record is visible, logged once), each record asked once per execution context (one request).
+            theme value no record is visible, logged once), each record asked once per execution context (one request); a hook
+            that answers fileRule for a record is asked again for each file and folder in the record's own folder that a path
+            goes through (recordFile), so a file kept from some who see the record is not visible to them.
             With no user, only authorization disabled sees the records. It says nothing about membership: get#DriveAccess
             calls it below the manage level, and so do the lists across a records drive. Another kind of drive: isRecords
             false and each path visible; no drive: nothing visible.</description>
@@ -215,17 +217,22 @@ along with this software (see the LICENSE.md file). If not, see
             const userId = ec.user.userId
             const everything = !userId && ec.artifactExecution.authzDisabled()
             const shared = ec.context.sharedMap
-            const recordVisible = (entityName, recordId) => {
+            // 'no', 'yes', or 'files': visible, and its files by a rule of their own
+            const ask = (entityName, recordId, recordFile) => {
+                const key = ['moqui.drive.recordVisible', userId, entityName, recordId].concat(recordFile == null ? [] : [recordFile]).join('\n')
+                if (typeof shared[key] === 'string') return shared[key]
+                const out = ec.service.sync().name('org.moqui.chat.ChatServices.check#RecordVisible')
+                        .parameters({recordEntityName: entityName, recordId: recordId, recordFile: recordFile}).call()
+                const answer = out?.recordVisible !== true ? 'no' : out.fileRule === true ? 'files' : 'yes'
+                shared[key] = answer
+                return answer
+            }
+            // recordFile: the name in the record's own folder the path goes through, null for that folder itself
+            const recordVisible = (entityName, recordId, recordFile) => {
                 if (everything) return true
                 if (!userId || !entityName) return false
-                const key = `moqui.drive.recordVisible\n${userId}\n${entityName}\n${recordId}`
-                const known = shared[key]
-                if (known === true || known === false) return known
-                const out = ec.service.sync().name('org.moqui.chat.ChatServices.check#RecordVisible')
-                        .parameters({recordEntityName: entityName, recordId: recordId}).call()
-                const visible = out != null && out.recordVisible === true
-                shared[key] = visible
-                return visible
+                const answer = ask(entityName, recordId, null)
+                return answer === 'files' && recordFile != null ? ask(entityName, recordId, recordFile) !== 'no' : answer !== 'no'
             }
             for (const raw of paths) {
                 // a . or .. segment is never in the map
@@ -250,7 +257,7 @@ along with this software (see the LICENSE.md file). If not, see
                 let visible = mapped
                 if (checkVisible !== false) for (const found of records) {
                     if (!visible) break
-                    if (!recordVisible(found.recordEntityName, found.recordId)) visible = false
+                    if (!recordVisible(found.recordEntityName, found.recordId, segments[found.depth] ?? null)) visible = false
                 }
                 records.reverse()
                 pathInfoList.push({path: text, mapped: mapped, visible: visible,
@@ -3232,20 +3239,27 @@ along with this software (see the LICENSE.md file). If not, see
             share = check.routeContext
             const row = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token))).disableAuthz().one()
             if (row.passwordHash != null) {
+                // each try is a log line naming the share, never the password or the link
+                const tried = `Shared link ${row.resourceShareId}: password`
                 // each try counted first, by the link and by the requester, so guessing stops before the hash is computed
                 if (password) {
                     const attempt = (key, limit) => ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.record#Attempt')
                             .parameters({input: {key, limit, windowMillis: 600000}}).requireNewTransaction(true).disableAuthz().call().result.allowed
                     const requester = ec.resource.script('component://framework/service/org/moqui/public/Account.js').requesterKey()
                     if (!attempt('share-password:share:' + row.resourceShareId, 10) || !attempt('share-password:ip:' + requester, 30)) {
+                        ec.logger.warn(tried + ' not checked, too many tries')
                         ec.message.addError(ec.l10n.localize('Too many tries of the password; wait a few minutes and try again'))
                         return
                     }
                 }
                 if (!password || !ec.user.passwordsMatch(String(password), row.passwordHash, 'argon2')) {
-                    if (password) ec.message.addError(ec.l10n.localize('The password is not right'))
+                    if (password) {
+                        ec.logger.warn(tried + ' wrong')
+                        ec.message.addError(ec.l10n.localize('The password is not right'))
+                    }
                     return
                 }
+                ec.logger.info(tried + ' right')
             }
             passwordOk = true
             grant = ec.resource.makeGrant(`${row.linkTokenHash}\n${row.passwordHash || ''}`, `share:${row.resourceShareId}`, 3600)

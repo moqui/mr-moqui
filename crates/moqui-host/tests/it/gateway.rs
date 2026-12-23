@@ -1176,7 +1176,7 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
     );
     let (status, _, _) = send(
         address,
-        &bearer("abcd-efgh-jkmn-pqrs-tuvw"),
+        &bearer("abcd-efgh-jkmn-pqrs-tuvw-xyz2-3456"),
         "GET",
         "/models",
         &Json::Null,

@@ -136,6 +136,8 @@ along with this software (see the LICENSE.md file). If not, see
             tableCheckTitle = tableCheck ? L('Schema differences') + ' · ' + L('checked') + ' ' + ec.l10n.format(new Date(Number(tableCheck.time)), 'HH:mm') +
                 (tableCheck.failed ? ' · ' + number(tableCheck.failed) + ' ' + L('failed') : '') : ''
             tableCheckStyle = tableCheck && tableCheck.failed ? 'text-warning' : ''
+            // left out for a user who may not have the screens counted
+            screenCountShown = screens.screenCount != null || screens.counting === true
             screenCountText = screens.screenCount != null ? number(screens.screenCount) : '…'
             screenCountTitle = screens.screenCount != null ? L('Screens') : L('Screens') + ' · ' + L('being counted')
             databaseSizeText = facts.databaseSize != null ? bytes(facts.databaseSize) : DASH
@@ -313,7 +315,8 @@ along with this software (see the LICENSE.md file). If not, see
             <number-card id="EntitiesCard" title="Entities" value="${entityCountText}" icon="sym_o_table" link="../Schema/Entities?viewOption=exclude-views"/>
             <number-card id="ViewEntitiesCard" title="View entities" value="${viewEntityCountText}" icon="sym_o_join_inner" link="../Schema/Entities?viewOption=views"/>
             <number-card id="ServicesCard" title="Services" value="${serviceCountText}" icon="sym_o_bolt" link="../Service/ServiceReference"/>
-            <number-card id="ScreensCard" title="${screenCountTitle}" value="${screenCountText}" icon="sym_o_web_asset" link="../ArtifactStats"/>
+            <number-card id="ScreensCard" title="${screenCountTitle}" value="${screenCountText}" icon="sym_o_web_asset" link="../ArtifactStats"
+                    condition="screenCountShown"/>
             <number-card id="EcaRulesCard" title="ECA rules" value="${ecaCountText}" icon="sym_o_rule" link="../ArtifactStats"/>
             <number-card id="TableCheckCard" title="${tableCheckTitle}" value="${tableCheckText}" icon="sym_o_difference" style="${tableCheckStyle}"
                     link="../Schema/Entities" condition="tableCheckShown"/>

@@ -1156,6 +1156,18 @@ interface MoquiUserFacade {
     /** `nowTimestamp`, date filters with no date, and the entity-auto `fromDate` and audit log stamps use this time for this execution context; null clears it. */
     setEffectiveTime(time: TimestampInput | null): void;
     readonly passwordRules: { minLength: number; minDigits: number; minOthers: number };
+    /** Why the password may not become the account's, as the message to show, or null when it may: it is common or breached, contains a name of the account, the host or the organization (user-facade/password@screen), or a word of @refuse-words. The length and character minimums are passwordRules. For a new password only, never a sign-in. */
+    passwordRefused(password: string | null, userId: string | null): string | null;
+    /** Whether the user signs in with a second factor: they have one, or are in a group with requireAuthcFactor (signInFactors(userId).required). */
+    secondFactorRequired(userId: string): boolean;
+    /** What a sign-in asks for after the password: whether it asks, the factors whose code is taken, and, with none of those, whether the account has an email address a code can be sent to. */
+    signInFactors(userId: string): { required: boolean; factorIds: string[]; accountEmail: boolean };
+    /** The stored forms of a batch of printed single-use codes, in their order: argon2id, with one random salt for the batch. */
+    printedCodeHashes(codes: string[]): string[];
+    /** The index in storedHashes (single-use factors' factorOption) of the one the code is, or -1. One argon2 hash is made for each batch of printed codes among them. */
+    matchSingleUseCode(code: string | null, storedHashes: (string | null)[]): number;
+    /** The digest of what a sent code belongs to, which it keeps (UserAuthcFactor.attemptHash) and is taken in alone: the attempt of a session that proved a password and waits for the code, the session of a signed-in user, or the login key of a request signed in by one. */
+    codeAttempt(): string;
     getPreference(key: string): string | null;
     /** The kind of login key this request's user signed in with (the `api_key` or `login_key` header, or `loginUserKey`): `device` (a device's key), `token` (an access token or a key for git alone, which only git over HTTP and the REST resources that declare `key-scope` git take), `session` (a `getLoginKey` key) or `scoped` (a key for one service, tasks or the gateway, which only that service's login and the REST resources that declare its `key-scope` take); null for any other login. A key made for one service signs in its request alone, never the web session. */
     readonly loginKeyKind: "device" | "token" | "session" | "scoped" | null;
@@ -2265,6 +2277,16 @@ interface MoquiWebUtilities {
     lastPathSegment(path: string): string;
     /** Why a scheduled report may not be saved at the location (outside the report save-roots, a .., a component, the conf or a .env file), or null. */
     reportSaveLocationProblem(location: string): string | null;
+    /** The parts of a URL as an outbound call reads it, or null for text that is not an absolute URL. The host is in
+     * lower case, with no brackets; the port is the scheme's default when none is written. */
+    urlParts(text: string | null | undefined): {
+        scheme: string;
+        host: string | null;
+        port: number | null;
+        path: string;
+        query: string | null;
+        userInfo: string | null;
+    } | null;
     isRestrictedGenericEntity(entityName: string): boolean;
     /** isRestrictedGenericEntity, or an entity only its own services write: a generic tool's write refuses it. With a
      * field name, also a field no generic write takes: a password field, or an identity field of UserAccount. */

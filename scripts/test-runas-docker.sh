@@ -57,7 +57,7 @@ if [ "${1:-}" = "--inside" ]; then
     fi
     echo "srv ALL=(root) NOPASSWD: $unsafe term-exec *" >/etc/sudoers.d/moqui-term-unsafe
     chmod 0440 /etc/sudoers.d/moqui-term-unsafe
-    refused=$(sudo -u srv script -qec "sudo -n -- $unsafe term-exec --run-as $ACCOUNT --spec e30" /dev/null 2>&1 || true)
+    refused=$(sudo -u srv script -qec "sudo -n -- $unsafe term-exec --run-as $ACCOUNT --spec-file /nonexistent" /dev/null 2>&1 || true)
     rm /etc/sudoers.d/moqui-term-unsafe
     if ! grep -q "is not root's" <<<"$refused"; then
         echo "FAIL: term-exec ran from a binary its user could replace: $refused" >&2

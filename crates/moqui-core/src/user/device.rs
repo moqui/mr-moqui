@@ -274,7 +274,7 @@ pub fn expired_cookie(https: bool) -> String {
 ///
 /// Returns an error when the system random source fails.
 pub fn new_registration_code() -> Result<(String, String), Error> {
-    let code = super::login::new_app_password()?;
+    let code = super::login::readable_secret(20)?;
     let hash = code_hash(&code)?;
     Ok((code, hash))
 }

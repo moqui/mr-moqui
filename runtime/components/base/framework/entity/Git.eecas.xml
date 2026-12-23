@@ -46,4 +46,31 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
     </eeca>
+    <!-- A repository's localPath is a place on the server's disk, and the one who makes a repository reads and writes what is
+        there: only a holder of GIT_REPOSITORY_ADMIN chooses one, however the row is written, as for a drive's
+        (FileServices.create#Drive). A write with authorization disabled is the system's. Empty, or the repository's own id,
+        is the place it has anyway (runtime/git/repositoryId). No two repositories have one place, whoever writes. -->
+    <eeca id="GitRepositoryLocalPath" entity="moqui.resource.GitRepository" on-create="true" on-update="true"
+            run-before="true" get-original-value="true" run-on-error="true">
+        <actions><script><![CDATA[
+            const updating = eecaOperation == 'update' && originalValue != null
+            if (updating && !entityValue.isFieldGiven('localPath')) return
+            const git = ec.factory.getRuntimePath() + '/git/'
+            const placeOf = (path) => {
+                const given = String(path || '').trim()
+                return (given.startsWith(git) ? given.slice(git.length) : given.replace(/^git\//, '')) || String(repositoryId)
+            }
+            const place = placeOf(localPath)
+            if (updating && place === placeOf(originalValue.localPath)) return
+            const other = (field, values) => ec.entity.find('moqui.resource.GitRepository').condition(field, 'in', values)
+                .condition('repositoryId', 'not-equals', String(repositoryId)).selectField('repositoryId,localPath').disableAuthz().list()
+            const {denied, refused} = ec.resource.script('component://framework/service/org/moqui/Refusals.js')
+            if (other('localPath', [place, 'git/' + place, git + place]).length || other('repositoryId', [place]).some(row => !row.localPath))
+                throw refused('REPOSITORY_PLACE_TAKEN: ' + ec.l10n.localize('Another repository has that place on the disk'))
+            if (!updating && place === String(repositoryId)) return
+            if (ec.artifactExecution.authzDisabled() || ec.user.hasPermission('GIT_REPOSITORY_ADMIN')) return
+            throw denied('PERMISSION_DENIED: ' +
+                ec.l10n.localize('Only a holder of GIT_REPOSITORY_ADMIN sets where a repository is on the disk'))
+        ]]></script></actions>
+    </eeca>
 </eecas>

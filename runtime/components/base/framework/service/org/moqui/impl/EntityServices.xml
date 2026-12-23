@@ -64,6 +64,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- A data document's fields, conditions and groups are changed by who may change it in Tools; another user makes and
+        changes a report for a group of theirs, held to what they read (DataDocumentChange.js). -->
     <service verb="create" noun="DataDocument">
         <in-parameters>
             <auto-parameters include="nonpk"/>
@@ -74,16 +76,24 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="moqui.entity.document.DataDocument" value-field="existing"/>
             <if condition="existing != null || ec.entity.isEntityDefined(dataDocumentId)"><return error="true" message="ID '${dataDocumentId}' already in use"/></if>
+            <set field="change" from="ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js')"/>
+            <script>change.requireGroup(userGroupId)</script>
 
-            <service-call name="create#moqui.entity.document.DataDocument" in-map="context" out-map="context"/>
+            <service-call name="create#moqui.entity.document.DataDocument" in-map="change.documentFields(context)" out-map="context"/>
             <if condition="userGroupId"><service-call name="create#moqui.entity.document.DataDocumentUserGroup"
                     in-map="{dataDocumentId: dataDocumentId, userGroupId: userGroupId}"/></if>
+            <script>change.requireReport(dataDocumentId)</script>
         </actions>
     </service>
     <service verb="update" noun="DataDocument">
         <implements service="org.moqui.impl.EntityServices.create#DataDocument"/>
         <actions>
-            <service-call name="update#moqui.entity.document.DataDocument" in-map="context" out-map="context"/>
+            <set field="change" from="ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js')"/>
+            <script>
+                change.requireChange(dataDocumentId)
+                if (userGroupId) change.requireGroup(userGroupId)
+            </script>
+            <service-call name="update#moqui.entity.document.DataDocument" in-map="change.documentFields(context)" out-map="context"/>
             <if condition="userGroupId">
                 <entity-find entity-name="moqui.entity.document.DataDocumentUserGroup" list="ddugList">
                     <econdition field-name="dataDocumentId"/></entity-find>
@@ -94,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                             in-map="{dataDocumentId: dataDocumentId, userGroupId: userGroupId}"/>
                 </if>
             </if>
+            <script>change.requireReport(dataDocumentId)</script>
         </actions>
     </service>
     <service verb="clone" noun="DataDocument">
@@ -157,8 +168,11 @@ along with this software (see the LICENSE.md file). If not, see
             <auto-parameters entity-name="moqui.entity.document.DataDocumentField" include="nonpk"/>
         </in-parameters>
         <actions>
+            <set field="change" from="ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js')"/>
+            <script>change.requireChange(dataDocumentId)</script>
             <if condition="fieldNameAlias"><set field="fieldNameAlias" from="StringUtilities.prettyToCamelCase(fieldNameAlias, false)"/></if>
             <service-call name="create#moqui.entity.document.DataDocumentField" in-map="context"/>
+            <script>change.requireReport(dataDocumentId)</script>
         </actions>
     </service>
     <service verb="update" noun="DataDocumentField">
@@ -169,6 +183,8 @@ along with this software (see the LICENSE.md file). If not, see
             <auto-parameters entity-name="moqui.entity.document.DataDocumentField" include="nonpk"/>
         </in-parameters>
         <actions>
+            <set field="change" from="ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js')"/>
+            <script>change.requireChange(dataDocumentId)</script>
             <if condition="fieldNameAlias"><set field="fieldNameAlias" from="StringUtilities.prettyToCamelCase(fieldNameAlias, false)"/></if>
             <if condition="!fieldSeqId">
                 <entity-find entity-name="moqui.entity.document.DataDocumentField" list="ddfList">
@@ -176,6 +192,48 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="fieldSeqId" from="ddfList.length ? ddfList[0].fieldSeqId : null"/>
             </if>
             <service-call name="update#moqui.entity.document.DataDocumentField" in-map="context"/>
+            <script>change.requireReport(dataDocumentId)</script>
+        </actions>
+    </service>
+    <service verb="delete" noun="DataDocumentField">
+        <in-parameters>
+            <parameter name="dataDocumentId" required="true"/>
+            <parameter name="fieldSeqId" required="true"/>
+        </in-parameters>
+        <actions>
+            <script>ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js').requireChange(dataDocumentId)</script>
+            <service-call name="delete#moqui.entity.document.DataDocumentField" in-map="context"/>
+        </actions>
+    </service>
+    <service verb="create" noun="DataDocumentCondition">
+        <in-parameters>
+            <parameter name="dataDocumentId" required="true"/>
+            <auto-parameters entity-name="moqui.entity.document.DataDocumentCondition" include="nonpk"/>
+        </in-parameters>
+        <actions>
+            <script>ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js').requireChange(dataDocumentId)</script>
+            <service-call name="create#moqui.entity.document.DataDocumentCondition" in-map="context"/>
+        </actions>
+    </service>
+    <service verb="update" noun="DataDocumentCondition">
+        <in-parameters>
+            <parameter name="dataDocumentId" required="true"/>
+            <parameter name="conditionSeqId" required="true"/>
+            <auto-parameters entity-name="moqui.entity.document.DataDocumentCondition" include="nonpk"/>
+        </in-parameters>
+        <actions>
+            <script>ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js').requireChange(dataDocumentId)</script>
+            <service-call name="update#moqui.entity.document.DataDocumentCondition" in-map="context"/>
+        </actions>
+    </service>
+    <service verb="delete" noun="DataDocumentCondition">
+        <in-parameters>
+            <parameter name="dataDocumentId" required="true"/>
+            <parameter name="conditionSeqId" required="true"/>
+        </in-parameters>
+        <actions>
+            <script>ec.resource.script('component://framework/service/org/moqui/impl/DataDocumentChange.js').requireChange(dataDocumentId)</script>
+            <service-call name="delete#moqui.entity.document.DataDocumentCondition" in-map="context"/>
         </actions>
     </service>
 
@@ -289,6 +347,8 @@ along with this software (see the LICENSE.md file). If not, see
                 } else {
                     recordsWritten = edw.zipFile(baseName + "." + fileType.toLowerCase(), ec.factory.getRuntimePath() + "/db/snapshot/" + baseName + ".zip")
                 }
+                // the file is there, and a restore of it would lose these values: an error, so the job's run says it
+                if (edw.getLeftOut()) ec.message.addError(edw.getLeftOut())
             ]]></script>
         </actions>
     </service>
@@ -363,8 +423,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="EncryptedFieldStatus" type="rust"
             location="moqui_core::service::tools::get_encrypted_field_status" transaction="ignore">
-        <description>For each entity with an encrypted field: the values still in a format of Moqui Java
-            (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
+        <description>For each entity with an encrypted field: the values not in the current format, so in one
+            of Moqui Java or in plain text (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
             sign-in; it gives counts only, never a value.</description>
         <out-parameters>
             <parameter name="oldFormatTotal" type="Long"/>

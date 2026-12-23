@@ -66,7 +66,7 @@ image built without an overlay takes it off.
   first start, keeps it in the container for the next ones and throws the recovery shares away. Never do that where
   there is data to keep.
 - **Visitors' addresses.** Everyone is John Doe and reads what the server stores, so the
-  [demo component](../../components/dev/demo/README.md) keeps no address and turns telemetry off.
+  [demo component](../../components/dev/demo/README.md) keeps no address, in the database or the log, and turns telemetry off.
 - **The community** is to read. What is written there is public at once and everyone has John Doe's password, so its
   sign-in is not served: the conf has no Account mount for the host, and the data turns the site's off.
 - **The Shop** takes orders and accounts from anyone, pays through the test gateways and sends no mail.

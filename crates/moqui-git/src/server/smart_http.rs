@@ -73,13 +73,24 @@ pub(crate) fn check_url(url: &str, private_network: bool) -> Result<(), String> 
     if authority.is_empty() || url.chars().any(char::is_whitespace) {
         return Err("the URL has no host".into());
     }
-    Ok(())
+    moqui_lib::remote_url::RemoteUrl::parse(url).map(|_| ())
+}
+
+/// Why `url` may not be a webhook's address: what [`check_url`] refuses of a remote's, but for a query, which many
+/// services give their webhooks (a key of the receiver's own).
+pub(crate) fn check_webhook_url(url: &str, private_network: bool) -> Result<(), String> {
+    let url = url.trim();
+    let (address, query) = url.split_once('?').unwrap_or((url, ""));
+    if query.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err("the URL has white space or a control character in its query".into());
+    }
+    check_url(address, private_network)
 }
 
 impl Remote<'_> {
     fn client(&self, timeout: Duration) -> RestClient {
         RestClient::new()
-            .deny_internal_addresses(!self.private_network)
+            .private_network(self.private_network)
             .timeout(timeout)
             .redirects(0, false)
     }

@@ -14,11 +14,12 @@
 
 //! A host session as another OS account (plans/archive/Terminal-Fancy2.md §4.6, D1): a person's own account on a shared dev
 //! server, or Agent Code's `run-as` account, by one mechanism. The server starts `sudo -n -- <moqui> term-exec --run-as
-//! <account> --spec <b64>` under a sudoers line the administrator installs (`moqui term-exec --print-setup`). As root,
+//! <account> --spec-file <path>` under a sudoers line the administrator installs (`moqui term-exec --print-setup`). As root,
 //! `term-exec` reads [`CONF_PATH`] (root's, written by no one else): the group whose members may be used, accounts named
 //! one by one, and the server's own account. The server is not trusted to name them. It checks the account, gives it
 //! the pty, starts itself again as a child that drops to the account (supplementary groups, gid, uid: one thread, so
-//! rustix's thread calls drop it whole) and then becomes the program, and stays as the parent that ends it: a SIGHUP or
+//! rustix's thread calls drop it whole), takes the program's environment and directory and then becomes the program, and
+//! stays as the parent that ends it: `sudo` and all that runs as root have a fixed environment, never the caller's. A SIGHUP or
 //! SIGTERM, which sudo relays from the server, goes to the program's group, SIGKILL 5 seconds later; it exits with the
 //! program's status. Linux only: rustix's credential calls are Linux's. No new `unsafe`; the accounts are read with
 //! `getent`, so NSS (LDAP, SSSD) accounts are found too. The binary sudo runs (`terminal@run-as-exec`, else this one)
@@ -186,7 +187,9 @@ pub(crate) fn check(
     Ok(account)
 }
 
-/// What the server hands the supervisor in its arguments: sudo clears the environment that carries it otherwise.
+/// What the server hands the supervisor, in a file of its own that one argument names ([`RunSpec::write`]): sudo clears
+/// the environment that carries it otherwise, and what is in it (the profile's variables, the session's token) does not
+/// go in the arguments, which the machine's other accounts and sudo's log see.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RunSpec {
     pub argv: Vec<String>,
@@ -200,19 +203,14 @@ pub(crate) struct RunSpec {
 
 impl RunSpec {
     pub fn encode(&self) -> String {
-        use base64::Engine as _;
-        let json = serde_json::json!({"argv": self.argv, "arg0": self.arg0, "env": self.env,
-            "directory": self.directory, "accountShell": self.account_shell});
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.to_string())
+        serde_json::json!({"argv": self.argv, "arg0": self.arg0, "env": self.env,
+            "directory": self.directory, "accountShell": self.account_shell})
+        .to_string()
     }
 
+    /// The spec in `text`; the error says nothing of what is in it.
     pub fn decode(text: &str) -> Result<Self, String> {
-        use base64::Engine as _;
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(text)
-            .map_err(|err| format!("the spec is not base64: {err}"))?;
-        let value: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|err| format!("the spec is not JSON: {err}"))?;
+        let value: serde_json::Value = serde_json::from_str(text).map_err(|_| "the spec is not JSON".to_string())?;
         let strings = |value: &serde_json::Value| -> Vec<String> {
             value
                 .as_array()
@@ -236,13 +234,90 @@ impl RunSpec {
     }
 }
 
-/// The command line that starts `spec` as `account` through `sudo`: the server's (or the holder's) helper line. `exec`
-/// is the binary sudo runs (`terminal@run-as-exec`); `None` is this one.
+/// How long a written spec is kept when nothing read it (sudo refused, the supervisor did not start).
+pub(crate) const SPEC_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+/// The longest spec the supervisor reads.
+const MAX_SPEC: u64 = 1024 * 1024;
+
+impl RunSpec {
+    /// Write it to a new file in `dir`, both this user's alone. The supervisor empties the file once it has read it, and
+    /// the server removes it ([`SPEC_KEPT`]); one an earlier run of the server left is removed here.
+    pub fn write(&self, dir: &std::path::Path) -> io::Result<std::path::PathBuf> {
+        use std::io::Write as _;
+        moqui_lib::private_fs::create_dir_all(dir)?;
+        for left in std::fs::read_dir(dir)?.flatten() {
+            let old = left
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > SPEC_KEPT));
+            if old {
+                let _ = std::fs::remove_file(left.path());
+            }
+        }
+        let path = dir.join(super::registry::new_id().map_err(|err| io::Error::other(err.to_string()))?);
+        moqui_lib::private_fs::file_options()
+            .write(true)
+            .create_new(true)
+            .open(&path)?
+            .write_all(self.encode().as_bytes())?;
+        Ok(path)
+    }
+}
+
+/// Whether a file of `owner` uid and `mode` is a spec of the server's user `server`: a plain file of its own, which no
+/// one else may read or write.
+pub(crate) fn spec_file_safe(plain: bool, owner: u32, mode: u32, server: u32) -> Result<(), String> {
+    if !plain || owner != server || mode & 0o077 != 0 {
+        return Err("the spec is not a file of the server's own user alone".to_string());
+    }
+    Ok(())
+}
+
+/// The spec in the file `path` of the server's user `server` (its group `group`), which is emptied. It is opened as that
+/// user, not as root: the path is the server's word, and root opens nothing the server could not. No link is followed.
+#[cfg(target_os = "linux")]
+fn read_spec(path: &str, server: u32, group: Option<u32>) -> Result<RunSpec, String> {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::process::{Gid, Uid};
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let as_user = |uid: Uid| rustix::thread::set_thread_res_uid(Uid::ROOT, uid, Uid::ROOT);
+    let as_group = |gid: Gid| rustix::thread::set_thread_res_gid(Gid::ROOT, gid, Gid::ROOT);
+    // one thread here: the thread's credentials are the process's. Root's other groups are given up for good: nothing
+    // after this needs them, and the program gets its account's
+    rustix::thread::set_thread_groups(&[]).map_err(|err| format!("the groups: {err}"))?;
+    as_group(group.map_or(Gid::ROOT, Gid::from_raw)).map_err(|err| format!("the server's group: {err}"))?;
+    as_user(Uid::from_raw(server)).map_err(|err| format!("the server's user: {err}"))?;
+    let opened = rustix::fs::open(
+        path,
+        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    );
+    as_user(Uid::ROOT)
+        .and_then(|()| as_group(Gid::ROOT))
+        .map_err(|err| format!("root again: {err}"))?;
+    let mut file = std::fs::File::from(opened.map_err(|err| format!("the spec: {err}"))?);
+    let meta = file.metadata().map_err(|err| format!("the spec: {err}"))?;
+    spec_file_safe(meta.is_file(), meta.uid(), meta.mode(), server)?;
+    if meta.len() > MAX_SPEC {
+        return Err("the spec is too long".to_string());
+    }
+    let mut text = String::new();
+    (&mut file)
+        .take(MAX_SPEC)
+        .read_to_string(&mut text)
+        .map_err(|_| "the spec is not text".to_string())?;
+    file.set_len(0).map_err(|err| format!("the spec: {err}"))?;
+    RunSpec::decode(&text)
+}
+
+/// The command line that starts the spec in the file `spec` as `account` through `sudo`: the server's (or the holder's)
+/// helper line. `exec` is the binary sudo runs (`terminal@run-as-exec`); `None` is this one.
 pub(crate) fn helper(
     sudo: &str,
     exec: Option<&str>,
     account: &str,
-    spec: &RunSpec,
+    spec: &std::path::Path,
 ) -> io::Result<(String, Vec<String>)> {
     let exe = match exec {
         Some(exec) => exec.to_string(),
@@ -255,8 +330,8 @@ pub(crate) fn helper(
         "term-exec",
         "--run-as",
         account,
-        "--spec",
-        &spec.encode(),
+        "--spec-file",
+        &spec.to_string_lossy(),
     ];
     Ok((sudo.to_string(), args.iter().map(|arg| (*arg).to_string()).collect()))
 }
@@ -276,6 +351,12 @@ pub(crate) fn environment(spec_env: &[(String, String)], account: &Account) -> V
     }
     env.remove(DROP_ENV);
     env.into_iter().collect()
+}
+
+/// What `sudo` itself is started with: nothing of the program's environment, which goes in the spec. The system's own
+/// `PATH`, by which `sudo` is found when `terminal@run-as-sudo` is a name.
+pub(crate) fn sudo_environment() -> Vec<(String, String)> {
+    vec![("PATH".to_string(), DEFAULT_PATH.to_string())]
 }
 
 /// The sudoers line and the `run-as.conf` an administrator installs (`moqui term-exec --print-setup`). `unsafe_why` is
@@ -386,7 +467,7 @@ impl Accounts for GetEnt {
     }
 }
 
-/// `term-exec --run-as <account> --spec <b64>`, run as root through sudo: check, start the program as the account, and
+/// `term-exec --run-as <account> --spec-file <path>`, run as root through sudo: check, start the program as the account, and
 /// supervise it. Answers the exit status.
 #[cfg(target_os = "linux")]
 pub(crate) fn supervise(args: &[String]) -> i32 {
@@ -402,8 +483,12 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
             .and_then(|at| args.get(at + 1))
             .cloned()
     };
-    let (Some(name), Some(spec)) = (value_of("--run-as"), value_of("--spec")) else {
-        return fail("--run-as needs an account and --spec".to_string());
+    let (Some(name), Some(spec)) = (value_of("--run-as"), value_of("--spec-file")) else {
+        return fail(
+            "--run-as needs an account and --spec-file; a server of another version asks for something else: install the \
+             binary terminal@run-as-exec names again, from this server's version"
+                .to_string(),
+        );
     };
     if !rustix::process::geteuid().is_root() {
         return fail("--run-as runs as root, through sudo (moqui term-exec --print-setup)".to_string());
@@ -416,7 +501,12 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     {
         return fail(err);
     }
-    let spec = match RunSpec::decode(&spec) {
+    let from_sudo = |name: &str| std::env::var(name).ok().and_then(|id| id.parse::<u32>().ok());
+    let server_uid = from_sudo("SUDO_UID");
+    let Some(server) = server_uid else {
+        return fail("--run-as is run through sudo, which says for whom (SUDO_UID)".to_string());
+    };
+    let spec = match read_spec(&spec, server, from_sudo("SUDO_GID")) {
         Ok(spec) => spec,
         Err(err) => return fail(err),
     };
@@ -429,7 +519,6 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
         Ok(conf) => conf,
         Err(err) => return fail(err),
     };
-    let server_uid = std::env::var("SUDO_UID").ok().and_then(|uid| uid.parse().ok());
     let account = match check(&conf, &name, server_uid, &GetEnt) {
         Ok(account) => account,
         Err(err) => return fail(err),
@@ -450,26 +539,35 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     } else {
         (spec.argv.clone(), spec.arg0.clone())
     };
-    let directory = Some(spec.directory.as_str())
-        .filter(|dir| !dir.is_empty() && std::path::Path::new(dir).is_dir())
-        .unwrap_or(&account.home)
-        .to_string();
+    let directories = [spec.directory.as_str(), account.home.as_str()]
+        .into_iter()
+        .filter(|directory| !directory.is_empty())
+        .map(str::to_string)
+        .collect();
     let groups: Vec<String> = account.groups.iter().map(u32::to_string).collect();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(err) => return fail(format!("this program: {err}")),
     };
-    let exec_spec = serde_json::json!({"argv": argv, "arg0": arg0}).to_string();
+    // the child is root until it dropped to the account: it starts with nothing the caller chose, and takes the
+    // program's environment and directory as the account
+    let exec_spec = super::exec::ExecSpec {
+        argv,
+        arg0,
+        env: Some(environment(&spec.env, &account)),
+        directories,
+    }
+    .to_json();
     let child = std::process::Command::new(exe)
         .arg("term-exec")
         .env_clear()
-        .envs(environment(&spec.env, &account))
+        .env("PATH", DEFAULT_PATH)
         .env(super::exec::EXEC_ENV, exec_spec)
         .env(
             DROP_ENV,
             format!("{}:{}:{}", account.uid, account.gid, groups.join(",")),
         )
-        .current_dir(&directory)
+        .current_dir("/")
         .spawn();
     let child = match child {
         Ok(child) => child,

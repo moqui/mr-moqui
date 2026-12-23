@@ -60,10 +60,10 @@ pub struct CallOptions {
     /// `rollback` (plans/archive/Monitoring.md, Later: Business operations).
     pub operation_retry: bool,
     /// `generic()`: a call of a service a request or a stored row names, not one the framework's own code makes: Tools ›
-    /// Service Run and a `ServiceJob`'s run. Its entity-auto write, and each record nested in it, refuses an entity no
+    /// Service Run and a `ServiceJob`'s run. Its entity-auto write refuses an entity no
     /// generic write takes and an account's password or identity change, as Service REST and the other generic tools do
-    /// (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a defined service, which checks its own
-    /// permissions, runs as any call does, and so do the entity-auto calls it makes.
+    /// and as a record nested in any call does (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a
+    /// defined service, which checks its own permissions, runs as any call does, and so do the entity-auto calls it makes.
     pub generic: bool,
     /// The parameters are of another than the code that makes the call, as an agent's of a tool: its entity-auto write, and
     /// each record nested in it, takes only the custom fields the user may change, as a request's own call does
@@ -432,7 +432,12 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     } else {
         None
     };
-    let mut cleaned = match validate::clean(&def, std::borrow::Cow::Borrowed(parameters), facade.as_ref()) {
+    let mut cleaned = match validate::clean(
+        &def,
+        std::borrow::Cow::Borrowed(parameters),
+        facade.as_ref(),
+        validate::called_from_outside(),
+    ) {
         Ok(cleaned) => cleaned,
         Err(err) if err.kind() == crate::context::ErrorKind::Validation => {
             tracing::warn!(service = %def.name, "async call not queued, input failed validation: {}", err.message());
@@ -623,7 +628,8 @@ pub fn sync_apart(
 
 enum Dispatch<'a> {
     Ordinary,
-    Queued(&'a Proof),
+    /// A call that was queued, with the authority it carries: its parameters were checked when it was made.
+    Queued(Option<&'a Proof>),
     Scope,
 }
 
@@ -637,7 +643,7 @@ pub(super) fn queued_call(
         name,
         std::borrow::Cow::Borrowed(parameters),
         options,
-        proof.map_or(Dispatch::Ordinary, Dispatch::Queued),
+        Dispatch::Queued(proof),
     )
 }
 
@@ -791,7 +797,7 @@ fn sync_input(
         }
     }
     if let Some(entry) = delegated {
-        if matches!(dispatch, Dispatch::Queued(_)) {
+        if matches!(dispatch, Dispatch::Queued(Some(_))) {
             return Err(Error::new(
                 "Queued user authority cannot be transferred to another node",
             ));
@@ -812,7 +818,7 @@ fn sync_input(
     // Java's `currentParameters`: what a pre-validate rule sets is what is validated.
     // the credentials of the call as given, before a rule changes them (they log in after validation)
     let credentials = auth_credentials(&parameters);
-    if let Dispatch::Queued(proof) = dispatch {
+    if let Dispatch::Queued(Some(proof)) = dispatch {
         reject_queued_credentials(&parameters)?;
         // A service's pre-validate and pre-auth rules can have effects. Check the original parameters before
         // those rules, then verify the actual frame again with any changes they made.
@@ -830,7 +836,8 @@ fn sync_input(
     // Input that fails its checks is validation errors in the message facade and no run, as in Java: the caller sees
     // the errors (a screen shows them by their fields) instead of a failed call.
     let mark = crate::context::ExecutionContext::with_current(|ctx| ctx.message().error_mark());
-    let mut cleaned = match validate::clean(&def, input, facade.as_ref()) {
+    let outside = !matches!(dispatch, Dispatch::Queued(_)) && validate::called_from_outside();
+    let mut cleaned = match validate::clean(&def, input, facade.as_ref(), outside) {
         Ok(cleaned) => cleaned,
         Err(err) if err.kind() == crate::context::ErrorKind::Validation && options.soft_validate => {
             if let Some(mark) = mark {
@@ -893,7 +900,7 @@ fn sync_input(
     // The service goes on the artifact stack, so the entity operations it makes inherit its
     // authorization. Only a service that requires authentication needs an allow record.
     let _frame = ServiceFrame::push(&def, &cleaned, options.no_remember_parameters)?;
-    if let Dispatch::Queued(proof) = dispatch {
+    if let Dispatch::Queued(Some(proof)) = dispatch {
         proof.verify(&def.name)?;
     }
     let facade = facade.ok_or_else(|| Error::new("no entity facade is installed"))?;
@@ -1666,6 +1673,16 @@ pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamD
     validate::declared_in(&def, facade.as_ref()).ok()
 }
 
+/// Whether a call of `name` with the whole context leaves out the maps in it: an entity-auto service that a screen calls
+/// (a transition, or an action of one). Its call takes the context as it is, and what a screen's context holds came with
+/// the request; a screen that writes nested records passes them in its in-map.
+pub(crate) fn context_without_maps(name: &str) -> bool {
+    if ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false) {
+        return false;
+    }
+    resolve(&canonical(name), current_facade().as_ref()).is_ok_and(|def| def.kind == ServiceKind::EntityAuto)
+}
+
 /// What a call reads from its input besides its declared in-parameters ([`context_in_params`]).
 pub(crate) const CALL_INPUT_NAMES: [&str; 4] = [
     "authUsername",
@@ -1792,7 +1809,8 @@ impl ToolService {
     }
 
     /// The input as a call checks it: converted, defaulted, unknown names dropped when the service validates its
-    /// input. The validation errors the check adds to the message facade are taken out again.
+    /// input. The validation errors the check adds to the message facade are taken out again. For an agent's tools,
+    /// whose arguments come from outside a service even where the run is one.
     ///
     /// # Errors
     ///
@@ -1803,6 +1821,7 @@ impl ToolService {
             &self.def,
             std::borrow::Cow::Borrowed(parameters),
             current_facade().as_ref(),
+            true,
         );
         if let Some(mark) = mark {
             ExecutionContext::with_current(|ctx| ctx.message().take_errors_since(mark));
@@ -2060,7 +2079,7 @@ pub fn generic_entity_refusal(
         && !(sensitive::is_secret_config_entity(&full_name) && crate::user::is_in_group("ADMIN")?);
     if refused || sensitive::account_owned_email_server(facade, &full_name, parameters)? {
         return Ok(Some(format!(
-            "Entity {full_name} is written only by its own services, not by a generic call of its entity-auto services"
+            "Entity {full_name} is written only by its own services, not by a generic call of its entity-auto services nor as a record nested in another"
         )));
     }
     Ok(None)
@@ -2137,8 +2156,9 @@ struct AutoCall {
     trusted_load: bool,
     /// A non-generic call made inside the body of a service.
     command: bool,
-    /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
-    /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
+    /// A generic call ([`CallOptions::generic`]): the record is refused where a generic write is refused. The
+    /// framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not; a record nested in
+    /// one is, whoever calls ([`run_entity`]).
     generic: bool,
     /// [`CallOptions::on_behalf`].
     on_behalf: bool,
@@ -2282,7 +2302,7 @@ fn drop_posted_stamps(
         if reserved(key) {
             continue;
         }
-        let Ok(Some(link)) = link_for(facade, noun, key) else {
+        let Ok(Some(link)) = link_for(facade, noun, key, false) else {
             continue;
         };
         let children: Vec<&mut Value> = if matches!(value, Value::Map(_)) {
@@ -2315,7 +2335,9 @@ fn drop_posted_stamps(
     }
 }
 
-/// An entity-auto write of `noun` and the records nested in it.
+/// An entity-auto write of `noun` and the records nested in it. A nested record is one of a relationship the entity
+/// declares and that may be written through it ([`link_for`]), and but in a load never of an entity only its own services
+/// write: a service that writes one of those calls it for that entity.
 fn run_entity(
     facade: &EntityFacade,
     verb: &str,
@@ -2327,14 +2349,14 @@ fn run_entity(
     if depth > 8 {
         return Err(LibError::new("nested entity-auto is too deep"));
     }
-    if call.generic {
+    if call.generic || (depth > 0 && !call.trusted_load) {
         let refusal = match generic_entity_refusal(facade, noun, parameters) {
             Ok(None) => account_write_refusal(facade, verb, noun, parameters)?,
             Ok(refusal) => refusal,
             Err(err) => return Err(LibError::new(err.message())),
         };
         if let Some(refusal) = refusal {
-            tracing::warn!(entity = %noun, "{refusal}");
+            tracing::warn!(entity = %noun, nested = depth > 0, "{refusal}");
             return Err(LibError::new(refusal));
         }
     }
@@ -2612,7 +2634,10 @@ fn nest(
         if children.is_empty() {
             continue;
         }
-        let Some(link) = link_for(facade, noun, key)? else {
+        let Some(link) = link_for(facade, noun, key, call.trusted_load)? else {
+            if facade.with_entity(key, |_, _, _| Ok(())).is_ok() {
+                tracing::warn!(entity = %noun, key = %key, "A nested record is not stored: not a relationship the entity declares and may write");
+            }
             continue;
         };
         for mut child in children {
@@ -2692,7 +2717,11 @@ struct FieldSnap {
     is_pk: bool,
 }
 
-fn link_for(facade: &EntityFacade, parent: &str, key: &str) -> Result<Option<Link>, LibError> {
+/// Where the records under `key` of a `parent` record go: the entity of the relationship of that name which the parent
+/// declares, one that may be written through it (`mutable`). A load's records (`by_entity`, [`AutoCall::trusted_load`])
+/// may name one the model made (the reverse of a relationship that points at the parent) and any other entity too. None
+/// for any other key, whose value is not read.
+fn link_for(facade: &EntityFacade, parent: &str, key: &str, by_entity: bool) -> Result<Option<Link>, LibError> {
     facade.with_entity(parent, |entity, _, model| {
         let parent_pks = entity
             .pk_field_names()
@@ -2700,8 +2729,9 @@ fn link_for(facade: &EntityFacade, parent: &str, key: &str) -> Result<Option<Lin
             .map(str::to_string)
             .collect::<Vec<_>>();
         if let Some(relationship) = entity.relationship(key) {
-            let key_is_entity = model.entity(key).is_ok();
-            if relationship.mutable || key_is_entity {
+            let key_is_entity = || model.entity(key).is_ok();
+            let writable = relationship.mutable && (by_entity || !relationship.is_auto_reverse);
+            if writable || (by_entity && key_is_entity()) {
                 let target = model.entity(&relationship.related_entity_name)?;
                 let fields = snap_fields(target);
                 let pairs = expand_key_map(&relationship.relationship_type, &relationship.key_map, &fields);
@@ -2718,6 +2748,9 @@ fn link_for(facade: &EntityFacade, parent: &str, key: &str) -> Result<Option<Lin
                     &fields,
                 )));
             }
+        }
+        if !by_entity {
+            return Ok(None);
         }
         if let Ok(target) = model.entity(key) {
             let fields = snap_fields(target);

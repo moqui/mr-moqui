@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo"/>
         <in-parameters>
             <parameter name="username"/>
-            <parameter name="password"/>
+            <parameter name="password" allow-html="any"/>
             <parameter name="code"/>
         </in-parameters>
         <out-parameters>
@@ -88,8 +88,8 @@ along with this software (see the LICENSE.md file). If not, see
             </auto-parameters>
             <parameter name="deferIdentityLink" type="Boolean" default="false"><description>Public registration defers application identity provisioning until verified membership.</description></parameter>
             <parameter name="username" required="true"/>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="requirePasswordChange" default-value="N"/>
             <parameter name="disabled" default-value="N"/>
             <parameter name="emailAddress"><text-email/></parameter>
@@ -207,11 +207,11 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="userId"><description>Defaults to the current userId in the ExecutionContext.</description></parameter>
             <parameter name="username"><description>May be used instead of userId to identify user.</description></parameter>
-            <parameter name="oldPassword" required="true"><description>Ignored when a password administrator (ADMIN_PASSWORD) sets
+            <parameter name="oldPassword" required="true" allow-html="any"><description>Ignored when a password administrator (ADMIN_PASSWORD) sets
                 another account's password, one that holds no access the administrator lacks, after signing in in the last
                 five minutes (require#RecentAuth).</description></parameter>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="code"><description>Second factor authentication, required if second factor required for user (via group or authc factors configured)</description></parameter>
             <parameter name="endCredentials" type="Boolean" default="false"><description>Also end the account's login keys
                 (device keys, access tokens, connected MCP clients) and app passwords, but for the device key the change is
@@ -293,7 +293,8 @@ along with this software (see the LICENSE.md file). If not, see
                         last minutes, while it is still the account's password (ec.user.preAuthenticated), never for a
                         signed-in one, so a session left signed in cannot change the password with a code alone (SEC-ADM-03). -->
                     <set field="waiting" from="ec.user.preAuthenticated('passwordChange')"/>
-                    <if condition="waiting?.userId === userId">
+                    <!-- one with no code is asked for the old password again below, not counted as a wrong code -->
+                    <if condition="waiting?.userId === userId &amp;&amp; code">
                         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"
                                 in-map="{userId: userId, code: code, countFailure: true}" out-map="validateCodeOut"/>
                         <if condition="!validateCodeOut.verified">
@@ -350,8 +351,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="PasswordInternal" authenticate="false" allow-remote="false">
         <in-parameters>
             <parameter name="userId" required="true"/>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="requirePasswordChange" default-value="N"/>
             <parameter name="disabled"><description>Written when given. Not given, a tarpit lock (disabled with a
                 disabledDateTime) ends and an account disabled for good stays disabled (SEC-ADM-01).</description></parameter>
@@ -393,6 +394,14 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="others" from="(newPassword.match(/[^\p{Nd}\p{L}]/gu) || []).length"/>
             <if condition="others &lt; minOthers">
                 <message public="true" type="warning">Password needs ${minOthers} other characters (not letter or digit)</message>
+                <set field="passwordIssues" from="true"/>
+            </if>
+
+            <!-- long enough, but common or breached, or holding a name of the account or the system, or a word the conf
+                refuses (user-facade/password@screen, @refuse-words; crates/moqui-core/src/user/screen.rs) -->
+            <set field="refusedMessage" from="ec.user.passwordRefused(newPassword, userId)"/>
+            <if condition="refusedMessage">
+                <message public="true" type="warning">${refusedMessage}</message>
                 <set field="passwordIssues" from="true"/>
             </if>
 
@@ -504,7 +513,8 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- The reset password and its argon2 hash are made first, for every request: an unknown, closed or
                 already reset account then answers after the same work as one that gets a reset password, so the time
                 does not tell whether the account exists (SEC-WEB-09). -->
-            <set field="resetPassword" from="ec.user.randomString(12)"/>
+            <!-- 22 characters of base64: 132 bits (OWASP ASVS v5.0.0-11.5.1) -->
+            <set field="resetPassword" from="ec.user.randomString(22)"/>
             <set field="resetPasswordHash" from="ec.user.hashPassword(resetPassword)"/>
             <!-- find by userId -->
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount" for-update="true"/>
@@ -662,8 +672,8 @@ along with this software (see the LICENSE.md file). If not, see
             exists and create the first administrator. Only this new account receives the initial memberships.</description>
         <in-parameters>
             <parameter name="username" required="true"/>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="userFullName"/>
             <parameter name="emailAddress"><text-email/></parameter>
             <parameter name="setupSecret"><description>The one-time setup secret the server writes to its startup log
@@ -774,6 +784,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <return/></if>
 
             <script><![CDATA[
+                // what a sign-in asks and takes (crates/moqui-core/src/user/factor.rs sign_in_factors)
+                const signIn = ec.user.signInFactors(userId)
                 userAuthcFactorList = Array.from(ec.entity.find('moqui.security.UserAuthcFactor').condition('userId', userId)
                     .conditionDate('fromDate', 'thruDate', null).orderBy('factorTypeEnumId,fromDate').list()).map(factor => ({
                         factorId: factor.factorId, userId: factor.userId, fromFactorId: factor.fromFactorId ?? null,
@@ -781,19 +793,13 @@ along with this software (see the LICENSE.md file). If not, see
                         needsValidation: factor.needsValidation ?? null,
                         factorOption: ['UafEmail', 'UafSms'].includes(factor.factorTypeEnumId) ? factor.factorOption : null
                     }))
+                // What a sign-in offers: its factors, and where there are none a code to the account's own address, for
+                // which send#ExternalAuthcCode takes the special factorId 'UserAccountEmail'.
+                factors = userAuthcFactorList.filter(factor => signIn.factorIds.includes(factor.factorId)).map(factor => ({
+                    factorId: factor.factorId, factorTypeEnumId: factor.factorTypeEnumId, factorOption: factor.factorOption}))
+                if (signIn.accountEmail) factors.push({factorId: 'UserAccountEmail', factorTypeEnumId: 'UafEmail',
+                    factorOption: ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one().emailAddress})
             ]]></script>
-
-            <!-- if user has no authc factors configured allow code via UserAccount.emailAddress -->
-            <!-- NOTE: org.moqui.impl.UserServices.send#AuthcCode looks for a special factorId of 'UserAccountEmail' for this purpose -->
-            <set field="factors" from="userAuthcFactorList.filter(factor =&gt; factor.fromFactorId == null).map(factor =&gt; ({
-                factorId: factor.factorId, factorTypeEnumId: factor.factorTypeEnumId, factorOption: factor.factorOption}))"/>
-            <if condition="factors.length == 0">
-                <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
-                <if condition="userAccount?.get('emailAddress')">
-                    <set field="factors" from="[{factorId: 'UserAccountEmail', userId: userId,
-                            factorTypeEnumId: 'UafEmail', factorOption: userAccount.get('emailAddress')}]"/>
-                </if>
-            </if>
 
             <!-- a sorted list for the TreeSet -->
             <set field="factorTypeEnumIds" from="[...new Set(factors.map((it) => it.factorTypeEnumId))].sort()"/>
@@ -805,25 +811,13 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="get" noun="UserAuthcFactorRequired" authenticate="false">
-        <!-- NOTE: has authenticate="false" for use in MoquiShiroRealm during login, not anonymous-view/-all to not open it up that much -->
-        <!-- The login does not call this service: crates/moqui-core/src/user/factor.rs second_factor_required is the same
-            rule in Rust. Change both together. -->
-        <description>This service is the definition of when a 2nd factor is required for a user, used in MoquiShiroRealm and elsewhere</description>
+        <!-- NOTE: has authenticate="false" for use during login, not anonymous-view/-all to not open it up that much -->
+        <description>Whether the user signs in with a second factor: they have one, or are in a group that requires one. The
+            login asks the same function, and get#UserAuthcFactorInfo offers what it answers:
+            crates/moqui-core/src/user/factor.rs sign_in_factors, which states the rule.</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="secondFactorRequired" type="Boolean"/></out-parameters>
-        <actions>
-            <entity-find-count entity-name="moqui.security.UserAuthcFactor" count-field="uafCount">
-                <date-filter/><econdition field-name="userId"/></entity-find-count>
-            <if condition="uafCount == 0"><then>
-                <entity-find-count entity-name="moqui.security.UserGroup" count-field="userGroupCount">
-                    <econdition field-name="userGroupId" operator="in" from="ec.user.getUserGroupIdSet(userId)"/>
-                    <econdition field-name="requireAuthcFactor" value="Y"/>
-                </entity-find-count>
-                <set field="secondFactorRequired" from="userGroupCount &gt; 0"/>
-            </then><else>
-                <set field="secondFactorRequired" from="true"/>
-            </else></if>
-        </actions>
+        <actions><set field="secondFactorRequired" from="ec.user.secondFactorRequired(userId)"/></actions>
     </service>
 
     <service verb="validate" noun="ExternalUserAuthcCode" authenticate="anonymous-all">
@@ -902,39 +896,45 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="verified" from="false"/>
-            <!-- TOTP codes are checked as the samstevens verifier did: SHA1, 6 digits, 30 seconds, one period of drift. -->
-
-
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">
                 <date-filter/>
                 <econdition field-name="userId"/>
                 <econdition field-name="factorTypeEnumId" operator="not-equals" value="UafEmail"/>
             </entity-find>
 
+            <!-- Single-use codes: a sent one only where it was asked for (attemptHash; ASVS v5.0.0-6.6.2), a
+                printed one in any. The stored codes are hashes, a batch of printed ones argon2id with one salt, so one
+                guess costs one hash (ASVS v5.0.0-6.5.2). -->
+            <script><![CDATA[
+                const attempt = ec.user.codeAttempt()
+                const singleUse = Array.from(userAuthcFactorList).filter(factor => factor.factorTypeEnumId === 'UafSingleUse' &&
+                    (!factor.fromFactorId || factor.attemptHash === attempt))
+                const matched = singleUse[ec.user.matchSingleUseCode(code, singleUse.map(factor => factor.factorOption))]
+                singleUseFactor = matched && ec.user.takeFactorCode(matched.factorId, null) ? matched : null
+            ]]></script>
+            <if condition="singleUseFactor">
+                <set field="factorId" from="singleUseFactor.factorId"/>
+                <set field="verified" from="true"/>
+                <!-- A code sent to the account email names the UserAccountEmail pseudo factor, which has no row to update;
+                    Java's update of it fails the verify. -->
+                <if condition="singleUseFactor.fromFactorId &amp;&amp; singleUseFactor.fromFactorId != 'UserAccountEmail'">
+                    <service-call name="update#moqui.security.UserAuthcFactor" in-map="{factorId: singleUseFactor.fromFactorId, needsValidation: 'N'}"/></if>
+                <return/>
+            </if>
+
+            <!-- TOTP codes are checked as the samstevens verifier did: SHA1, 6 digits, 30 seconds, one period of drift
+                (none with user-facade/login@authenticator-drift-steps 0). -->
             <iterate list="userAuthcFactorList" entry="userAuthcFactor">
-                <if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafSingleUse'">
-                    <then>
-                        <!-- This checks to see whether the hashed single use code in the database is the input code hashed. -->
-                        <if condition="userAuthcFactor.get('factorOption') == ec.user.singleUseCodeHash(code) &amp;&amp;
-                                ec.user.takeFactorCode(userAuthcFactor.get('factorId'), null)">
-                            <set field="factorId" from="userAuthcFactor.get('factorId')"/>
-                            <set field="verified" from="true"/>
-                            <!-- A code sent to the account email names the UserAccountEmail pseudo factor, which has no row to update;
-                                Java's update of it fails the verify. -->
-                            <if condition="userAuthcFactor.get('fromFactorId') &amp;&amp; userAuthcFactor.get('fromFactorId') != 'UserAccountEmail'"><service-call name="update#moqui.security.UserAuthcFactor" in-map="{factorId: userAuthcFactor.get('fromFactorId'), needsValidation: 'N'}"/></if>
-                        </if>
-                    </then>
-                    <else-if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafTotp'">
-                        <!-- This checks to see whether the secret key stored in the database matches the input code at this
-                            time, for a step after the last one taken: a code works once (SEC-WEB-12) -->
-                        <set field="totpStep" from="ec.user.totpCodeStep(userAuthcFactor.get('factorOption'), code, userAuthcFactor.get('lastTotpStep'))"/>
-                        <if condition="totpStep != null &amp;&amp; ec.user.takeFactorCode(userAuthcFactor.get('factorId'), totpStep)">
-                            <set field="factorId" from="userAuthcFactor.get('factorId')"/>
-                            <set field="verified" from="true"/>
-                            <service-call name="update#moqui.security.UserAuthcFactor" in-map="{factorId: userAuthcFactor.get('factorId'),
-                                    needsValidation: 'N'}"/>
-                        </if>
-                    </else-if>
+                <if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafTotp'">
+                    <!-- This checks to see whether the secret key stored in the database matches the input code at this
+                        time, for a step after the last one taken: a code works once (SEC-WEB-12) -->
+                    <set field="totpStep" from="ec.user.totpCodeStep(userAuthcFactor.get('factorOption'), code, userAuthcFactor.get('lastTotpStep'))"/>
+                    <if condition="totpStep != null &amp;&amp; ec.user.takeFactorCode(userAuthcFactor.get('factorId'), totpStep)">
+                        <set field="factorId" from="userAuthcFactor.get('factorId')"/>
+                        <set field="verified" from="true"/>
+                        <service-call name="update#moqui.security.UserAuthcFactor" in-map="{factorId: userAuthcFactor.get('factorId'),
+                                needsValidation: 'N'}"/>
+                    </if>
                 </if>
             </iterate>
         </actions>
@@ -973,18 +973,20 @@ along with this software (see the LICENSE.md file). If not, see
             <script>
                 for (let i = 0; i &lt; numberOfCodes; i++) singleUseCodes.push(ec.user.randomCode(8))
             </script>
-            <iterate list="singleUseCodes" entry="code">
-                <set field="factorOption" from="ec.user.singleUseCodeHash(code)"/>
+            <!-- eight digits that last a year: argon2id, one random salt for the batch (ASVS v5.0.0-6.5.2) -->
+            <iterate list="ec.user.printedCodeHashes(singleUseCodes)" entry="factorOption">
                 <service-call name="create#moqui.security.UserAuthcFactor" in-map="context"/>
             </iterate>
         </actions>
     </service>
     <service verb="create" noun="SingleUseAuthcFactor">
-        <description>Create a single use authentication factor.</description>
+        <description>Create a single use authentication factor: a code to send from fromFactorId, taken only in the
+            sign-in or session this is called in (ec.user.codeAttempt; ASVS v5.0.0-6.6.2), or with no fromFactorId one the caller hands over, taken in any.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
             <parameter name="fromFactorId"/>
-            <parameter name="thruDate" type="Timestamp" default="Date.now() + 86400000"/>
+            <parameter name="thruDate" type="Timestamp" default="Date.now() + ec.user.loginRules.sentCodeMinutes * 60000"><description>
+                When the code ends: user-facade/login@sent-code-minutes from now (10) when not given.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="factorId"/>
@@ -1008,6 +1010,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="fromDate" from="ec.user.nowTimestamp"/>
             <set field="code" from="ec.user.randomCode(6)"/>
             <set field="factorOption" from="ec.user.singleUseCodeHash(code)"/>
+            <set field="attemptHash" from="fromFactorId ? ec.user.codeAttempt() : null"/>
             <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
         </actions>
     </service>
@@ -1018,6 +1021,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <!-- this service is for external use, don't return the code: <parameter name="code"/> -->
+            <parameter name="limited" type="Boolean"><description>True with the error of a limit: one code each half minute
+                for a factor, and user-facade/login@sent-codes-per-hour for the account.</description></parameter>
         </out-parameters>
         <actions>
             <set field="username" from="ec.user.preAuthenticated('passwordChange')?.username || ec.user.username"/>
@@ -1035,17 +1040,31 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="fromDate" operator="greater" from="new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - 30000).toISOString()"/>
             </entity-find-count>
             <if condition="recentSendCount &gt; 0">
+                <set field="limited" from="true"/>
                 <return error="true" message="A code was sent a moment ago: wait half a minute before asking for another"/></if>
+
+            <!-- before the sign-in only what it offers (get#UserAuthcFactorInfo): not a phone never verified. A signed-in
+                user may have a code sent to verify any factor of their own that is in date. -->
+            <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="factorInfo"
+                    in-map="{userId: userAccount.get('userId')}"/>
+            <set field="offered" from="Array.from(factorInfo?.sendableFactors || []).concat(ec.user.userId ? Array.from(factorInfo?.userAuthcFactorList || []) : [])"/>
+            <if condition="!offered.some(factor =&gt; factor.factorId === factorId)">
+                <if condition="factorId === 'UserAccountEmail'">
+                    <return error="true" message="User has other authentication factors configured, cannot use account email address"/></if>
+                <return error="true" message="Authentication factor ${factorId} not found"/>
+            </if>
+
+            <!-- and so many an hour for the account, over all its factors and sessions: counted at once and in its own
+                transaction, so requests side by side do not pass it -->
+            <service-call name="org.moqui.public.AccountServices.record#Attempt" out-map="sentOut" transaction="force-new"
+                    in-map="{input: {key: 'sentCode:' + userAccount.get('userId'), limit: ec.user.loginRules.sentCodesPerHour, windowMillis: 3600000}}"/>
+            <if condition="!sentOut?.result?.allowed">
+                <set field="limited" from="true"/>
+                <log level="warn" message="A code for the sign-in of user ${userAccount.get('userId')} was refused: the account had ${ec.user.loginRules.sentCodesPerHour} sent within the hour"/>
+                <return error="true" message="Too many codes were sent for this account within an hour: try again later"/></if>
 
             <!-- special case for email OTP with UserAccount.emailAddress -->
             <if condition="factorId === 'UserAccountEmail'">
-                <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">
-                    <date-filter/><econdition field-name="userId" from="userAccount.get('userId')"/>
-                    <econdition field-name="fromFactorId" operator="is-null"/>
-                </entity-find>
-                <if condition="userAuthcFactorList.length">
-                    <return error="true" message="User has other authentication factors configured, cannot use account email address"/></if>
-
                 <service-call name="org.moqui.impl.UserServices.send#AuthcCodeUserAccountEmail"
                         in-map="{username: username}" out-map="context"/>
                 <return/>
@@ -1119,8 +1138,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="send" noun="AuthcCodeUserAccountEmail">
         <in-parameters><parameter name="username" required="true"/>
-            <parameter name="thruDate" type="Timestamp"><description>When the code ends; empty takes a day (a
-                re-authentication's code gives ten minutes).</description></parameter></in-parameters>
+            <parameter name="thruDate" type="Timestamp"><description>When the code ends; empty takes
+                user-facade/login@sent-code-minutes.</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <parameter name="code"/>
@@ -1171,6 +1190,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="userId" from="userAuthcFactor.get('userId')"/>
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
+            <if condition="!ec.user.loginRules.phoneCodes"><return error="true" message="Codes by text message are turned off here"/></if>
             <set field="contactNumber" from="userAuthcFactor.get('factorOption')"/>
 
             <!-- create a new single use authc factor code and get it's factorId -->
@@ -1237,7 +1257,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="create" noun="UserAuthcFactorSms">
-        <description>Creates a UserAuthcFactor entry for SMS</description>
+        <description>Creates a UserAuthcFactor entry for SMS; refused while user-facade/login@phone-codes is false. The number is
+            a second factor once a code sent to it was given back (needsValidation N).</description>
         <in-parameters>
             <parameter name="userId" required="true"><description>User to enable Factor Method</description></parameter>
             <parameter name="fromDate" type="Timestamp" default="ec.user.nowTimestamp"/>
@@ -1252,6 +1273,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
+            <if condition="!ec.user.loginRules.phoneCodes"><return error="true" message="Codes by text message are turned off here"/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
                 a condition (plans/archive/Sealed-Secrets.md §3.2) -->
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userFactorList">
@@ -1271,7 +1293,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Create an Authenticator App Factor.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
-            <parameter name="thruDate" type="Timestamp" default="Date.now() + 365 * 86400000"/>
+            <parameter name="thruDate" type="Timestamp"><description>No end when empty. An end given here ends the
+                factor for good: with no other, the password alone signs in after it.</description></parameter>
             <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
@@ -1450,7 +1473,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="create" noun="UserAppPassword" type="rust" location="moqui_core::service::user_keys::create_app_password">
         <description>A new app password for the current user, for one device or app and one protocol (scope): only that
             protocol's server takes it, with the username; the web login does not. It is shown only in the out parameters
-            (20 letters and digits in groups of four); only its hash is stored. Needs a sign-in in the last five minutes
+            (28 letters and digits in groups of four); only its hash is stored. Needs a sign-in in the last five minutes
             (require#RecentAuth).</description>
         <in-parameters>
             <parameter name="name" required="true"><description>The device or app, such as "Pat's iPhone"</description></parameter>

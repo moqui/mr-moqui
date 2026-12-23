@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
             is now. codeNeeded: codeText and sendableFactors ({factorId, label}: send#ReauthCode). An account without a
             password signs in again through its identity provider instead (an error here).</description>
         <in-parameters>
-            <parameter name="password"/>
+            <parameter name="password" allow-html="any"/>
             <parameter name="code"/>
         </in-parameters>
         <out-parameters>

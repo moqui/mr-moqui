@@ -15,18 +15,21 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The redirect URI of a mail account's sign-in with Google or Microsoft (docs/interfaces/Mail-OAuth.md): the provider sends the
     popup back here with the state and the code (or an error). org.moqui.mail.EmailClientServices.complete#OAuthSignIn
     checks the state against the user's session, exchanges the code and stores the sign-in, and sends the popup's page,
-    which tells its opener (this server's own origin only) how it ended. A deployment registers
-    {its webroot URL}/emailOAuth/callback at the providers, or sets email-client@oauth-redirect-uri. -->
+    which tells its opener (this server's own origin only) how it ended. A deployment registers at each provider an address
+    of its own, {its webroot URL}/emailOAuth/callback/{oauthProviderEnumId}, or with email-client@oauth-redirect-uri set
+    {that}/{oauthProviderEnumId}: an answer at another provider's address is refused. -->
 <!-- hemp: webroot:outline/ConfirmAgain -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
 
     <!-- A GET from the provider: no session token (the state is the check), and the user is the session's -->
     <transition name="callback" read-only="true" require-session-token="false" begin-transaction="false">
+        <path-parameter name="oauthProviderEnumId"/>
         <actions><script><![CDATA[
             const params = ec.web.parameters
             const text = (value) => value == null || value === '' ? null : String(value)
             ec.service.sync().name('org.moqui.mail.EmailClientServices.complete#OAuthSignIn').parameters({
+                oauthProviderEnumId: text(params.oauthProviderEnumId), issuer: text(params.iss),
                 state: text(params.state), code: text(params.code), error: text(params.error),
                 errorDescription: text(params.error_description), sendPage: true}).call()
             ]]></script></actions>

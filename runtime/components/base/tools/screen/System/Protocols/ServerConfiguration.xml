@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Server configuration" default-menu-index="4" menu-image="sym_o_dns" menu-image-type="icon">
     <parameter name="protocolKey"/>
 
-    <transition name="runCheck">
+    <transition name="runCheck" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.test#Protocol" out-map="tested"
                     in-map="{protocolKey:checkProtocolKey, checkKey:checkKey, confirmed:(confirmed === 'Y')}"/>

@@ -38,7 +38,7 @@ adb_bin=$sdk/platform-tools/adb
 out=target/screen-share-walk
 app=org.moqui.mobile
 origin=http://localhost:$port
-password='CallsClient1!!'
+password='Meadow-quartz-43!'
 [ -x "$adb_bin" ] || { echo "no adb in $sdk (ANDROID_HOME)" >&2; exit 1; }
 # android-screen-share.py runs adb from PATH
 export PATH="$sdk/platform-tools:$PATH"

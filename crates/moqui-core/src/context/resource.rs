@@ -595,7 +595,7 @@ impl ResourceFacade {
             }),
             "dbresource" => self.db_ref(strip_hash(location)),
             "file" => self.file_ref(location),
-            "runtime" => Ok(self.runtime_ref(location)),
+            "runtime" => self.runtime_ref(location),
             "component" => self.component_ref(location),
             // Compatibility alias for a path in the framework component (`service/`, `entity/`,
             // `data/`, `screen/`, `template/`). Seed email templates now use
@@ -1228,18 +1228,14 @@ impl ResourceFacade {
         })
     }
 
-    fn runtime_ref(&self, location: &str) -> ResourceRef {
+    fn runtime_ref(&self, location: &str) -> Result<ResourceRef, Error> {
         let relative = strip_prefix(strip_hash(location), &["runtime://", "runtime:"]);
         let relative = relative.trim_start_matches('/');
-        let path = if relative.is_empty() {
-            self.runtime_dir.clone()
-        } else {
-            self.runtime_dir.join(relative)
-        };
-        ResourceRef {
+        let path = super::locate::join(self.runtime_dir.clone(), relative, location, true)?;
+        Ok(ResourceRef {
             location: location.to_string(),
             stored: Stored::File(FileResource::new(path.to_string_lossy())),
-        }
+        })
     }
 
     fn component_ref(&self, location: &str) -> Result<ResourceRef, Error> {
@@ -1257,7 +1253,7 @@ impl ResourceFacade {
                 "component {name} is not registered for location {location}"
             )));
         };
-        let path = if relative.is_empty() { root } else { root.join(relative) };
+        let path = super::locate::join(root, relative, location, false)?;
         Ok(ResourceRef {
             location: location.to_string(),
             stored: Stored::File(FileResource::new(path.to_string_lossy())),

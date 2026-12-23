@@ -8,7 +8,7 @@
 // deployment profile.
 
 const VIEW_USER = "sec.view.only"
-const VIEW_PASSWORD = "SecView1!!"
+const VIEW_PASSWORD = "Heath-ridge-83!"
 
 // A user of test/ClientFixtures.spec.js, signed in over REST in a session of its own and never logged out (a REST
 // logout ends every session of the user); in the deployment profile the feature skips.
@@ -114,11 +114,11 @@ feature("v5.0.0-8.3.1: a method-override header is authorized as the action it n
         { action: "view", method: "GET", path: "/rest/s1/moqui/users", status: 200 },
         { action: "update", method: "PATCH", path: "/rest/s1/moqui/users/SEC_API_VIEW", status: 403 },
     ],
-    given() { requireFixture("sec.api.view", "SecApiView1!!") },
+    given() { requireFixture("sec.api.view", "Indigo-ridge-59!") },
     when({ method, path, action }) {
         const opts = { headers: { "X-HTTP-Method-Override": method }, accept: "json" }
         if (action == "update") opts.json = { emailAddress: "sec-should-not-write@example.com" }
-        return { res: session({ user: "sec.api.view", password: "SecApiView1!!" }).post(path, opts) }
+        return { res: session({ user: "sec.api.view", password: "Indigo-ridge-59!" }).post(path, opts) }
     },
     then({ res, status, action }) {
         res.status == status

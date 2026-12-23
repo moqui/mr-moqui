@@ -171,12 +171,17 @@ impl Transport for HttpTransport {
 }
 
 /// Check `commit` of the repository at `url` out into the empty directory `workspace` with the system `git`, a
-/// shallow fetch of that commit alone. The token goes to git in its environment configuration, not its arguments.
+/// shallow fetch of that commit alone. The token goes to git in its environment configuration, not its arguments, and
+/// only to the scheme, host and port of `url`: git follows no redirect, and `git-lfs` has it only for the same server.
 ///
 /// # Errors
 ///
 /// When `git` is not there or a command fails, with what it printed.
 pub fn checkout(url: &str, commit: &str, depth: u64, token: &str, workspace: &Path) -> Result<String, String> {
+    // git gets the address as it is read here, never the text the server sent
+    let remote = moqui_lib::remote_url::RemoteUrl::parse(url).map_err(|why| format!("the job's cloneUrl: {why}"))?;
+    let url = remote.as_str();
+    let header = crate::header_setting(url).ok_or("the job's cloneUrl is not an http or https URL")?;
     let run = |args: &[&str]| -> Result<String, String> {
         let output = Command::new("git")
             .args(args)
@@ -184,11 +189,13 @@ pub fn checkout(url: &str, commit: &str, depth: u64, token: &str, workspace: &Pa
             .stdin(Stdio::null())
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ASKPASS", "false")
-            .env("GIT_CONFIG_COUNT", "2")
-            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env("GIT_CONFIG_COUNT", "3")
+            .env("GIT_CONFIG_KEY_0", &header)
             .env("GIT_CONFIG_VALUE_0", format!("Authorization: Bearer {token}"))
             .env("GIT_CONFIG_KEY_1", "credential.helper")
             .env("GIT_CONFIG_VALUE_1", "")
+            .env("GIT_CONFIG_KEY_2", "http.followRedirects")
+            .env("GIT_CONFIG_VALUE_2", "false")
             .output()
             .map_err(|err| format!("git did not run: {err}"))?;
         let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);

@@ -392,6 +392,52 @@ fn a_disabled_server_and_an_internal_address_are_refused_before_a_connection() {
     transport("OUTER").unwrap();
 }
 
+/// A mail server's host is held to the deployer's list whatever its `allowPrivateNetwork`, for sending and for
+/// reading, and the refusal names the setting: nothing was sent, and the server test says why.
+#[cfg(feature = "imap")]
+#[test]
+fn a_mail_server_off_the_outbound_list_is_refused_by_the_setting_s_name() {
+    let _lock = lock_tests();
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    let facade = moqui_core::testing::open();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for (hosts, listed) in [("mail.example.com", false), ("127.0.0.1", true)] {
+        let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+            &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        );
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        for allow in ["Y", "N"] {
+            let mut server = facade.make_value("moqui.basic.email.EmailServer").unwrap();
+            server.set("smtpHost", Value::string("127.0.0.1"));
+            server.set("smtpPort", Value::string("25"));
+            server.set("allowPrivateNetwork", Value::string(allow));
+            let sent = super::smtp_transport(&server, &super::SmtpAuth::None, None).map(|_| ());
+            let read = crate::inbound::connect_tcp("127.0.0.1", port, allow == "N").map(|_| ());
+            for outcome in [&sent, &read] {
+                let text = outcome.as_ref().err().map(ToString::to_string).unwrap_or_default();
+                assert_eq!(
+                    text.contains("resource-facade@outbound-hosts"),
+                    !listed,
+                    "{hosts} {allow}: {text}"
+                );
+                assert_eq!(outcome.is_ok(), listed && allow == "Y", "{hosts} {allow}: {text}");
+            }
+            if !listed {
+                let err = sent.unwrap_err();
+                assert_eq!(super::delivery_outcome(&server, &err), "retryable");
+                assert_eq!(
+                    super::test_failure_kind(&err.to_string()),
+                    "the host is not in resource-facade outbound-hosts"
+                );
+            }
+        }
+    }
+}
+
 /// SEC-OUT-02, SEC-MAIL-02: a server whose `allowPrivateNetwork` is not Y reaches no internal address on a production
 /// instance (a mail account's server among them, which its own services never give Y), and none reaches a link-local
 /// or metadata address. SEC-OUT-01: a session that signs in requires TLS unless the server is on this machine.

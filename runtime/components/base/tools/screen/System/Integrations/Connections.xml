@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="state"/>
     <parameter name="pageIndex"/>
 
-    <transition name="createConnection">
+    <transition name="createConnection" method="post">
         <actions>
             <!-- the kind and, for a gateway, its provider type come as one choice: kind, or kind:type -->
             <set field="newAdapterKey" from="String(newKind || '').split(':')[0]"/>

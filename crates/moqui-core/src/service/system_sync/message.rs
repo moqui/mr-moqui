@@ -197,6 +197,7 @@ pub(super) fn send_rest(
         crate::entity::fence::Effect::RemoteCall,
         &format!("HTTP POST {}", crate::outbound::redacted(&url)),
     )?;
+    crate::outbound::check_listed(&url)?;
     let response = crate::outbound::send(crate::outbound::Request {
         method: crate::outbound::Method::Post,
         url,

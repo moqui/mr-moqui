@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::*;
 
-/// One key for the tests of this process (made once: RSA-2048 takes a moment).
+/// One key for the tests of this process (made once: RSA-3072 takes a moment).
 fn test_key() -> &'static DkimKey {
     static KEY: OnceLock<DkimKey> = OnceLock::new();
     KEY.get_or_init(|| DkimKey::parse(&DkimKey::generate().unwrap()).unwrap())
@@ -164,6 +164,10 @@ fn an_ordinary_header_block_is_judged() {
 fn the_record_and_the_signing_domain() {
     let record = test_key().record();
     assert!(record.starts_with("v=DKIM1; k=rsa; p=MII"), "{record}");
+    // a key made here is RSA-3072 (ASVS 11.2.3): the modulus, 384 bytes, fills the record's public key
+    let public = record.rsplit("p=").next().unwrap();
+    let der = base64::engine::general_purpose::STANDARD.decode(public).unwrap();
+    assert!((384..450).contains(&der.len()), "{} bytes", der.len());
     // a PEM key reads as the base64 one
     let base64 = DkimKey::generate().unwrap();
     let lines: Vec<&str> = base64
