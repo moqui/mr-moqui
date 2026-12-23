@@ -2904,7 +2904,9 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
 - **What it answers.** `send#Message` hands each message to the agent members (`deliver#AgentMessage`, async).
   `handle#ChatMessage` reads the message from the room, so the sender is whoever posted it, and answers a message that
   mentions the agent, any message of a direct room with it, and the sender's next message in a thread where the agent
-  already works for them. Messages of agents (the chat or run-as user of any agent) start nothing. A message sent
+  already works for them. Messages of agents (the chat or run-as user of any agent) start nothing. To one that came
+  through a bridge, as a line of a mesh radio does, the agent answers only that it does not act on it (`through_bridge`);
+  from a radio, `assist` asks an agent ([Chat-Commands](../tools/Chat-Commands.md#admin-over-a-mesh)). A message sent
   before the agent joined or before the conversation began, one the conversation answered already, and one older than
   five minutes that is not its sender's newest are left, so handing the entry point an old message starts no run. Only
   an agent's chat user may be given the `agent` role (`add#Member`, `set#MemberRole`).

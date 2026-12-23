@@ -101,7 +101,7 @@ A direct message to the server's radio is a line:
 | `rooms` | The rooms followed on the mesh, each with its tag: `1 Ops, 2 Family` |
 | `follow ops` | Follow a room you are in, by its name (exact, a word's start, or within the name; several: which one?). It gets the lowest free tag. Not an end-to-end encrypted room, nor one whose messages disappear |
 | `1 running late` | Post to room 1. A line that starts with a number of up to 3 digits is read so |
-| `running late` | A line that is none of these posts to the room used last |
+| `running late` | A line that is none of these posts to the room used last. To an agent it is no question: the agent answers that it does not act on it, and `!assist` asks one ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)) |
 | `to maria the gate is open` | Write to a person (a username, a full name, or a first name only one has), among the people you could find in the people search: no system account, no external user, no one an app refuses you, no one who blocked you. Their direct room with you, found or made and followed. A name that is several people's answers with at most 3 of them |
 | `unfollow 2` | Stop room 2 |
 | `quiet 2h`, `quiet 2 30m`, `quiet off` | A quiet period: what comes in it is not sent to the radio (all rooms, or room 2); at most a week |
