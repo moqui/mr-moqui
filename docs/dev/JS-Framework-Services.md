@@ -199,13 +199,16 @@ The recovery of a lost second factor ([Factor-Recovery](../security/Factor-Recov
 
 | Service | |
 |---|---|
-| `request#StaffRecovery` | `userId*`, `verifyMethodEnumId` (`FvmInPerson`, `FvmVideoCall`, `FvmPhoneCall`), `verifyNote` → `factorRecoveryId`, `approvalRequired`, `operatorApproves` |
+| `request#StaffRecovery` | `userId*`, `verifyMethodEnumId` (`FvmInPerson`, `FvmVideoCall`, `FvmPhoneCall`), `verifyNote` → `factorRecoveryId`, `approvalRequired`, `operatorApproves`, `personTold` (false when the server cannot mail the owner) |
 | `approve#StaffRecovery`, `cancel#Recovery` | `factorRecoveryId*`: the second administrator's approval; the end of an open one |
 | `reveal#StaffCode` | `factorRecoveryId*` → `recoveryCode`, `codeExpireDate`, `username`: once, to who asked for it |
 | `find#Recoveries` | `userId*` → `recoveryList`, `canRequest` |
 
-The rest are the sign-in pages' (`use#RecoveryCode`, `get#Enrolment`, `confirm#Enrolment`, `cancel#ByLink`), the customer's steps
-(`request#CustomerRecovery`, `start#CustomerRecovery`), the job's (`run#FactorRecoveries`) and the server's own.
+The administrator signed in themselves in the last minutes; a job under their name, or Login as, has no such sign-in. The rest
+are the sign-in pages' (`use#RecoveryCode`, `get#Enrolment`, `confirm#Enrolment`,
+`cancel#ByLink`), the customer's steps (`request#CustomerRecovery`, `start#CustomerRecovery`), `moqui operator`'s
+(`find#WaitingApprovals`, `approve#ByOperator`, `start#ByOperator`: nobody else's, `ec.user.operatorUid()`), the job's
+(`run#FactorRecoveries`) and the server's own.
 
 ### SystemMessageServices
 

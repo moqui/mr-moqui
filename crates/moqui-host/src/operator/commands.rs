@@ -316,6 +316,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         }
         "listener" => listener(keeper, uid, request),
         "factor-recovery" => factor_recovery(keeper, uid, request.name.as_deref().map_or("", str::trim)),
+        "factor-recovery-start" => factor_recovery_start(keeper, uid, &request),
         "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
         "rotate" => {
             let purpose = request
@@ -394,37 +395,73 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
     }
 }
 
-/// `factor-recovery`: the recoveries of lost second factors that wait for a second administrator (`recoveries`), or with a
-/// recovery's id its approval, which the service gives only where no second administrator could
-/// (docs/security/Factor-Recovery.md). It writes the audit row, with this `uid`.
-fn factor_recovery(keeper: &Keeper, uid: u32, id: &str) -> Result<Value, Error> {
+/// A service of the recovery of a lost second factor, run for this command (docs/security/Factor-Recovery.md); its refusal,
+/// `applied` false with a reason, is an error.
+fn recovery_call(keeper: &Keeper, uid: u32, service: &str, parameters: &[(&str, String)]) -> Result<Value, Error> {
     let factory = serving(keeper)?;
-    let context = factory.new_context();
-    let _entered = context.enter();
-    let _authz = context.disable_authz();
-    let call = |service: &str, parameters: &[(&str, String)]| {
-        let parameters = parameters
-            .iter()
-            .map(|(name, value)| ((*name).to_string(), moqui_lib::object::Value::string(value.as_str())))
-            .collect();
-        moqui_core::service::sync(&format!("org.moqui.impl.FactorRecoveryServices.{service}"), &parameters)
-            .map(|out| moqui_lib::json::to_json(&moqui_lib::object::Value::Map(out.into_iter().collect())))
-            .map_err(|err| Error::new(err.to_string()))
-    };
+    let parameters = parameters
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), moqui_lib::object::Value::string(value.as_str())))
+        .collect();
+    let name = format!("org.moqui.impl.FactorRecoveryServices.{service}");
+    let out = moqui_core::service::call_as_operator(&factory, uid, &name, &parameters)?;
+    let out = moqui_lib::json::to_json(&moqui_lib::object::Value::Map(out.into_iter().collect()));
+    if out["applied"].as_bool() == Some(false) {
+        return Err(Error::new(out["reason"].as_str().unwrap_or("refused")));
+    }
+    Ok(out)
+}
+
+/// `factor-recovery`: the recoveries of lost second factors that wait for a second administrator (`recoveries`), or with a
+/// recovery's id its approval, which the service gives only where no second administrator could. It writes the audit row,
+/// with this `uid`.
+fn factor_recovery(keeper: &Keeper, uid: u32, id: &str) -> Result<Value, Error> {
     if id.is_empty() {
-        let out = call("find#WaitingApprovals", &[])?;
+        let out = recovery_call(keeper, uid, "find#WaitingApprovals", &[])?;
         return Ok(json!({"ok": true, "recoveries": out["recoveryList"]}));
     }
-    let out = call(
+    recovery_call(
+        keeper,
+        uid,
         "approve#ByOperator",
-        &[("factorRecoveryId", id.to_string()), ("operator", format!("uid {uid}"))],
+        &[("factorRecoveryId", id.to_string())],
     )?;
-    if out["applied"].as_bool() == Some(true) {
-        Ok(json!({"ok": true, "approved": id}))
-    } else {
-        let reason = out["reason"].as_str().filter(|reason| !reason.is_empty());
-        Err(Error::new(reason.unwrap_or("the recovery was not approved")))
-    }
+    Ok(json!({"ok": true, "approved": id}))
+}
+
+/// `factor-recovery-start`: the recovery of the account `name` by the operator, who verified the person (`method`, and the
+/// note in `reason`), only where no administrator could do it; the code is in the answer, this once.
+fn factor_recovery_start(keeper: &Keeper, uid: u32, request: &Request) -> Result<Value, Error> {
+    let text = |value: &Option<String>| value.as_deref().map_or("", str::trim).to_string();
+    let method = match text(&request.method).as_str() {
+        "in-person" => "FvmInPerson",
+        "video-call" => "FvmVideoCall",
+        "phone-call" => "FvmPhoneCall",
+        _ => {
+            return Err(Error::new(
+                "say how you verified the person: --verified in-person|video-call|phone-call",
+            ))
+        }
+    };
+    let out = recovery_call(
+        keeper,
+        uid,
+        "start#ByOperator",
+        &[
+            ("username", text(&request.name)),
+            ("verifyMethodEnumId", method.to_string()),
+            ("verifyNote", text(&request.reason)),
+            // the address the links of the server's mails start with
+            ("rootUrl", serving(keeper)?.webapp_root_url("webroot")),
+        ],
+    )?;
+    Ok(json!({
+        "ok": true,
+        "username": out["username"],
+        "code": out["recoveryCode"],
+        "expires": out["codeExpireText"],
+        "told": out["personTold"],
+    }))
 }
 
 /// `listener`: one listener turned on or off, moved or set, or with `service` one service carried on it turned on or

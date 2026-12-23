@@ -664,7 +664,7 @@ function manageFactorRecovery(p) {
         throttle('session', ec.web?.sessionAttributes?.moquiPreAuthcUsername || null)
         return recovery('use#RecoveryCode', { code: p.code, siteId: p.siteId })
     }
-    if (p.action === 'enrolment') return recovery('get#Enrolment', { issuer: p.issuer })
+    if (p.action === 'enrolment') return recovery('get#Enrolment', { issuer: p.issuer, pageUrl: p.pageUrl })
     if (p.action === 'confirm') {
         throttle('factorStep')
         const out = recovery('confirm#Enrolment', { code: p.code })

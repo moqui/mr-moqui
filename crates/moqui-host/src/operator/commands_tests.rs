@@ -111,6 +111,7 @@ fn the_listener_commands_are_the_operators_and_need_a_serving_server() {
             r#"{"command":"surface"}"#,
             r#"{"command":"factor-recovery"}"#,
             r#"{"command":"factor-recovery","name":"100"}"#,
+            r#"{"command":"factor-recovery-start","name":"ada","method":"in-person","reason":"At the desk"}"#,
             r#"{"command":"listener","name":"HTTP","enabled":true,"reason":"setup"}"#,
         ] {
             let own_user = run(&keeper, Access::Status, 1000, line);

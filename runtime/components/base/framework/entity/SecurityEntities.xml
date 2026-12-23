@@ -384,12 +384,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="verifyNote" type="text-medium"><description>What the administrator wrote of it, for the record</description></field>
         <field name="requestedDate" type="date-time"/>
         <field name="requestedByUserId" type="id"><description>The administrator; empty for a customer's own</description></field>
-        <field name="approvalRequired" type="text-indicator"><description>Y: the account holds a sealed permission or is in a
-            privileged group, so a second administrator approves before the code is made</description></field>
+        <field name="requestedByOperator" type="text-short"><description>The system user of moqui operator that started it, where no
+            administrator could</description></field>
         <field name="approvedDate" type="date-time"/>
         <field name="approvedByUserId" type="id"/>
         <field name="approvedByOperator" type="text-short"><description>The system user of moqui operator that approved, where no
             second administrator could</description></field>
+        <field name="approvedAccess" type="text-long"><description>The sealed permissions and privileged groups the account had when
+            it was approved, separated by spaces: with any other the recovery waits for an approval, or ends</description></field>
         <field name="siteId" type="id"><description>A customer's: the PASS site it was asked for at, where alone its code is
             taken</description></field>
         <field name="pageUrl" type="text-medium"><description>The address of the page its mails link to, from the site's or this
@@ -400,13 +402,13 @@ along with this software (see the LICENSE.md file). If not, see
             waits; when the code was made, for an administrator's</description></field>
         <field name="usableDate" type="date-time"><description>A customer's: when the code is made and mailed</description></field>
         <field name="remindedDate" type="date-time"><description>When the second notice went out</description></field>
-        <field name="codeHash" type="text-medium"><description>The argon2id hash of the code; emptied when it is taken, so a
-            code works once</description></field>
+        <field name="codeHash" type="text-medium"><description>The argon2id hash of the code; emptied when the recovery is used or
+            ends, so a code makes one new factor</description></field>
         <field name="expireDate" type="date-time"><description>When what is waited for now ends: the link, the approval or the
             code</description></field>
-        <field name="takenDate" type="date-time"><description>When the code was given, and the setting up of a new factor
+        <field name="takenDate" type="date-time"><description>When the code was given last, and the setting up of a new factor
             opened</description></field>
-        <field name="attemptHash" type="text-medium"><description>The digest of the session's attempt that gave the code, which
+        <field name="attemptHash" type="text-medium"><description>The digest of the session's attempt that gave the code last, which
             alone sets up the new factor (ec.user.codeAttempt)</description></field>
         <field name="newFactorOption" type="text-medium" encrypt="true" audit="count"><description>The new authenticator's secret
             until its first code is given</description></field>

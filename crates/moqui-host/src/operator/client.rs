@@ -316,6 +316,26 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             println!("Approved: the administrator who asked for it can show its code now.");
             Ok(())
         }
+        ["factor-recovery", "start", username, "--verified", method, "--note", note] => {
+            let request =
+                json!({"command": "factor-recovery-start", "name": username, "method": method, "reason": note});
+            let mut answer = to.call(request)?;
+            println!(
+                "Recovery code for {}: {}",
+                text_of(&answer["username"]),
+                text_of(&answer["code"])
+            );
+            println!(
+                "Shown this once, good until {}. Hand it over in the conversation in which you verified the person: \
+                 they sign in with their password, choose that they lost their second factor and enter it.",
+                text_of(&answer["expires"])
+            );
+            if answer["told"] != Value::Bool(true) {
+                eprintln!("Warning: the server cannot mail the account's owner about it: tell them yourself.");
+            }
+            scrub(&mut answer);
+            Ok(())
+        }
         ["surface"] => {
             let answer = to.call(json!({"command": "surface"}))?;
             for line in surface_lines(&answer["surface"]) {

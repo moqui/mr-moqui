@@ -81,10 +81,15 @@ Where the design left a choice or did not work as written, the safer way was tak
   enrolment left half done never leaves the account with its password alone. The enrolment lasts 30 minutes, in the session that
   gave the code.
 - **A second administrator** also approves for a member of a privileged group, not only for a holder of a sealed permission. A
-  request waits a day for it. Who asked shows the code; who approved does not.
-- **`moqui operator` approves only where no second administrator could**, and starts nothing: an instance's only administrator who
-  loses their own factor has nobody to ask for it. Printed codes or a second person are the answer; it was not widened.
-- **An account in any user group**, now or from a later date, is an administrator's to recover, whether or not it opens BOSS.
+  request waits three days for it. Who asked shows the code; who approved does not. Access that ended in the last 30 days, or
+  begins later, counts, and access given after the approval needs another.
+- **`moqui operator` approves, or starts a recovery, only where no administrator could**: an instance's only administrator who loses
+  their own factor has nobody else to ask. No job, script or request can do it in its place.
+- **An account in any user group**, now, in the last 30 days or from a later date, is an administrator's to recover, whether or not
+  it opens BOSS.
+- **A code makes one new factor**, and is not spent by being entered: the password and the code open the setting up again, with
+  another secret, for as long as the code is good.
+- **No mail, no offer:** a site offers a customer's recovery only where all four of its mails can be sent.
 - **A changed address or password cancels** an administrator's recovery too.
 - **No other way:** an administrator neither ends nor adds a factor of an account whose sign-in asks for one.
 - **On web pages only.** The terminal's sign-in dialog, `ssh`, `/rest/login` and the client apps' own sign-in forms do not take a

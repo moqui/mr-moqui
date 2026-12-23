@@ -92,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
             else {
                 let out = call(services[step], {userId, factorRecoveryId: context.factorRecoveryId, verifyMethodEnumId: context.verifyMethodEnumId, verifyNote: context.verifyNote})
                 if (step === 'request' && !ec.message.hasError() && out.applied) {
+                    if (!out.personTold) ec.message.addMessage(ec.l10n.localize('The server cannot mail the person about this. Tell them yourself that a recovery started. Readiness says what the mails lack.'), 'warning')
                     if (!out.approvalRequired) out = call(services.reveal, {factorRecoveryId: out.factorRecoveryId})
                     else ec.message.addMessage(out.operatorApproves
                         ? ec.l10n.localize('No other administrator can approve this: on the server, moqui operator factor-recovery approves it. Then show the code here.')
@@ -469,7 +470,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <!-- the code of a recovery just made: whoever reads it with the password signs in, so no model does -->
                         <section name="RecoveryCodeShown" condition="recoveryCodeShown" ai-opt-out="true"><widgets>
                             <label type="h5" text="Recovery code for ${recoveryCodeShown}"/>
-                            <label type="p" text="Give it to the person now, in the conversation in which you verified them. They sign in with their password, choose that they lost their second factor, and enter it. It works once and is shown only now."/>
+                            <label type="p" text="Give it to the person now, in the conversation in which you verified them. They sign in with their password, choose that they lost their second factor, and enter it. It sets up one new app and is shown only now."/>
                         </widgets></section>
                         <section name="FactorRecoverySection" condition="recoveryFound?.recoveryList?.length"><widgets>
                             <!-- hemp: tools:outline/UserAccounts#e1u3i -->

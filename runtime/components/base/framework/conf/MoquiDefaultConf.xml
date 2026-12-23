@@ -1004,8 +1004,10 @@
         <!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md). customer-wait-hours: how long a
             customer who asked for one on a PASS site waits for its code, while notices go out that the owner can cancel it
             by; 24 at least. staff-code-minutes: how long the code an administrator hands over is good for, 5 to 1440.
-            customer-enabled: false leaves every account to an administrator. -->
-        <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true"/>
+            customer-enabled: false leaves every account to an administrator, as a second factor required of ALL_USERS does.
+            approver-scope-service: a component's service that says which administrators (administratorIds) reach the account
+            (userId), where it limits them to organizations. -->
+        <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true" approver-scope-service=""/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
             and sealed permission checks in force. Members of SYSMSG_RECEIVE may call

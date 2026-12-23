@@ -403,8 +403,8 @@ pub fn count_failed_login(user_id: &str) -> Result<(), Error> {
 
 /// The service that compares a code with the user's factors, with no count (`UserServices.xml`).
 const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorCode";
-/// The service that compares a code with the account's recovery of a lost factor, with no count, and takes it.
-const TAKE_RECOVERY_CODE: &str = "org.moqui.impl.FactorRecoveryServices.take#RecoveryCode";
+/// The service that compares a code with the account's recovery of a lost factor, with no count.
+const COMPARE_RECOVERY_CODE: &str = "org.moqui.impl.FactorRecoveryServices.compare#RecoveryCode";
 /// The service that cancels an account's open recovery when a factor of its own was used.
 const CANCEL_RECOVERY: &str = "org.moqui.impl.FactorRecoveryServices.cancel#OnFactorUse";
 const FACTOR_RECOVERY: &str = "moqui.security.FactorRecovery";
@@ -433,7 +433,7 @@ pub fn check_counted_code(user_id: &str, code: &str) -> Result<Option<String>, E
     checked
 }
 
-/// The code of a recovery of a lost factor (`moqui.security.FactorRecovery`), taken once: behind the same gate as
+/// The code of a recovery of a lost factor (`moqui.security.FactorRecovery`): behind the same gate as
 /// [`check_counted_code`], and counted as a failed login when wrong. `site_id` is the PASS site it is given at, empty for
 /// this server's own pages. The recovery's id, or `None`. It is no factor's code: it opens the setting up of a new factor
 /// and finishes no sign-in.
@@ -442,7 +442,7 @@ pub fn check_counted_code(user_id: &str, code: &str) -> Result<Option<String>, E
 ///
 /// As [`check_counted_code`].
 pub fn check_counted_recovery_code(user_id: &str, code: &str, site_id: &str) -> Result<Option<String>, Error> {
-    let checked = counted_code(user_id, code, TAKE_RECOVERY_CODE, &[("siteId", site_id)]);
+    let checked = counted_code(user_id, code, COMPARE_RECOVERY_CODE, &[("siteId", site_id)]);
     if !matches!(checked, Ok(Some(_))) {
         log_sign_in(
             SignInResult::Refused,

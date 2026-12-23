@@ -35,6 +35,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="factorRecoveryId"/>
             <parameter name="approvalRequired" type="Boolean"/>
             <parameter name="operatorApproves" type="Boolean"/>
+            <parameter name="personTold" type="Boolean"><description>False when the server cannot mail the account's owner about
+                it: the administrator tells them</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('requestStaff', {userId, verifyMethodEnumId, verifyNote}))</script></actions>
     </service>
@@ -102,8 +104,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ===== moqui operator, on the server ===== -->
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="find" noun="WaitingApprovals" authenticate="anonymous-all" allow-remote="false">
-        <description>The recoveries that wait for an approval, and who could give it: for moqui operator, with authorization
-            disabled and nobody signed in.</description>
+        <description>The recoveries that wait for an approval, and who could give it: for moqui operator alone
+            (ec.user.operatorUid).</description>
         <out-parameters>
             <parameter name="recoveryList" type="List"/>
         </out-parameters>
@@ -111,10 +113,10 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="approve" noun="ByOperator" authenticate="anonymous-all" allow-remote="false">
-        <description>The approval of moqui operator, only where no second administrator could give it.</description>
+        <description>The approval of moqui operator, only where no second administrator could give it. For that command alone
+            (ec.user.operatorUid): a job, a script or a request is refused.</description>
         <in-parameters>
             <parameter name="factorRecoveryId" required="true"/>
-            <parameter name="operator" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="applied" type="Boolean"/>
@@ -122,7 +124,30 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reason"/>
             <parameter name="factorRecoveryId"/>
         </out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('approveByOperator', {factorRecoveryId, operator}))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('approveByOperator', {factorRecoveryId}))</script></actions>
+    </service>
+    <!-- hemp: framework:process/AccountRecovery -->
+    <service verb="start" noun="ByOperator" authenticate="anonymous-all" allow-remote="false">
+        <description>The recovery of an account that no administrator could recover, such as the only administrator's own, by moqui
+            operator alone (ec.user.operatorUid), who verified the person: answers the code, this once.</description>
+        <in-parameters>
+            <parameter name="username" required="true"/>
+            <parameter name="verifyMethodEnumId"/>
+            <parameter name="verifyNote"/>
+            <parameter name="rootUrl"><description>The address the links of the server's mails start with</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="factorRecoveryId"/>
+            <parameter name="recoveryCode"/>
+            <parameter name="codeExpireDate" type="Timestamp"/>
+            <parameter name="codeExpireText"/>
+            <parameter name="username"/>
+            <parameter name="personTold" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('startByOperator', {username, verifyMethodEnumId, verifyNote, rootUrl}))</script></actions>
     </service>
 
     <!-- ===== a customer on a PASS site ===== -->
@@ -196,9 +221,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ===== using it ===== -->
     <!-- hemp: framework:process/AccountRecovery -->
-    <service verb="take" noun="RecoveryCode" authenticate="anonymous-all" allow-remote="false">
-        <description>Compare the code of an account's recovery and take it, once. Only through ec.user.checkCountedRecoveryCode,
-            which counts a wrong one as a failed sign-in.</description>
+    <service verb="compare" noun="RecoveryCode" authenticate="anonymous-all" allow-remote="false">
+        <description>Whether the code is the account's recovery's. Only through ec.user.checkCountedRecoveryCode, which counts a
+            wrong one as a failed sign-in. It changes nothing: use#RecoveryCode does.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
             <parameter name="code"/>
@@ -208,7 +233,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="verified" type="Boolean"/>
             <parameter name="factorId"><description>The recovery's id</description></parameter>
         </out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('takeCode', {userId, code, siteId}))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('compareCode', {userId, code, siteId}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="cancel" noun="OnFactorUse" authenticate="anonymous-all" transaction="force-new" allow-remote="false">
@@ -222,7 +247,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="use" noun="RecoveryCode" authenticate="anonymous-all" allow-remote="false">
         <description>The code beside the password that this session's sign-in proved: opens the setting up of a new
-            authenticator, and nothing else.</description>
+            authenticator, and nothing else. Until that is done the same code opens it again, and ends the one before.</description>
         <in-parameters>
             <parameter name="code"/>
             <parameter name="siteId"/>
@@ -238,15 +263,18 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What the authenticator app is given, for the session that is setting it up; open false for any other.</description>
         <in-parameters>
             <parameter name="issuer"/>
+            <parameter name="pageUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="open" type="Boolean"/>
+            <parameter name="customersMay" type="Boolean"><description>Whether the site of pageUrl offers a customer's recovery, the same for
+                every account</description></parameter>
             <parameter name="username"/>
             <parameter name="qrIssuer"/>
             <parameter name="qrSecret"/>
             <parameter name="qrUri"/>
         </out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('getEnrolment', {issuer}))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').execute('getEnrolment', {issuer, pageUrl}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="confirm" noun="Enrolment" authenticate="anonymous-all" allow-remote="false">

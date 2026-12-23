@@ -3,15 +3,21 @@
 //
 // - an administrator verifies the person (in person, a video call, a call to the number on their employee record), asks
 //   (requestStaff) and hands over a code that is shown once (revealStaffCode); a second administrator approves first for an
-//   account that holds a sealed permission or is in a privileged group (approveStaff; moqui operator where there is none);
+//   account that holds a sealed permission or is in a privileged group (approveStaff; moqui operator where there is none).
+//   For an account that no administrator could recover, moqui operator does both (startByOperator);
 // - a customer on a PASS site gives the password, follows a mailed link (requestCustomer, sendLink, startCustomer) and waits,
 //   with notices that the owner cancels by; then the code is mailed (advance, which the job run#FactorRecoveries calls).
 //
-// Using it is the same for both: the password's sign-in waits for its second factor, the code is taken once (useCode,
-// takeCode), and the session may set up a new authenticator and nothing else (confirmEnrolment). The old factors work until
-// the new one gave its first code: they end in that transaction, so a recovery left half done never leaves an account that
-// signs in with the password alone. A right code of an old factor cancels an open recovery (user/login.rs cancel_recovery),
-// and so does the Cancel link of any notice (cancelByLink) and a change of the account's address or password.
+// Using it is the same for both: the password's sign-in waits for its second factor, the code is given (useCode), and the
+// session may set up a new authenticator and nothing else (confirmEnrolment). The old factors work until the new one gave its
+// first code: they end in that transaction, and the recovery with them, so one left half done never leaves an account that
+// signs in with the password alone, and a code makes one new factor. Until then the same password and code open the setting up
+// again, for as long as the code is good, with another secret, and end the one before. A right code of an old factor cancels
+// an open recovery (user/login.rs cancel_recovery), and so does the Cancel link of any notice (cancelByLink) and a change of
+// the account's address or password.
+//
+// What the account holds is asked at each step, not only at the request (stopped, unapproved): access can be ended for the
+// recovery and given back after it.
 //
 // The code, the link's token and the new secret are in no log, message, audit row or queued call.
 const {find, one, rows, text, refusal: refused, toMillis, nowMillis} = ec.resource.script(
@@ -34,13 +40,16 @@ const DAY = 24 * HOUR
 // leaves the owner with links that still work.
 const REQUESTS = 3
 const REQUEST_DAYS = 7
-// how long an administrator's request waits for its approval and its code, and a mailed code for its use
-const APPROVAL_MILLIS = DAY
+// how long an administrator's request waits for its approval and its code (over a weekend), and a mailed code for its use
+const APPROVAL_MILLIS = 3 * DAY
 const CUSTOMER_CODE_MILLIS = DAY
 // how long after its time a customer's step is still made: a server or a mail relay that was down longer ends the recovery
 const LATE_MILLIS = 7 * DAY
 // as the session's proof waits (user/pre_authc.rs ENROL_MILLIS)
 const ENROL_MILLIS = 30 * 60000
+// How long access that ended still counts: longer than any recovery takes from its request to its use, and long enough that
+// somebody misses the access an administrator ended to recover the account without the second one.
+const LATELY_MILLIS = 30 * DAY
 
 const digest = value => ec.user.singleUseCodeHash(String(value))
 const identity = () => ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
@@ -74,56 +83,118 @@ const accountHash = account =>
 // has no way to give. Whoever lost what is asked for is recovered.
 const recoverable = userId => ec.user.signInFactors(userId).required
 const openAt = (row, at) => (toMillis(row.fromDate) ?? -Infinity) <= at && (toMillis(row.thruDate) ?? Infinity) > at
-// An account an administrator gave access to, now or from a later date: it signs in to this server's own applications, so an
-// administrator who knows the person recovers it. So does one of a server where everyone owes a second factor. Every
+// The rows of an entity with dates (memberships, grants) that hold now, or with lately that held in the last LATELY_MILLIS or
+// begin later. One that changed in that time counts whatever its dates say, since an end can be dated back, and so does one
+// that was deleted (AccessHistory.js).
+function held(entityName, current, lately, matches) {
+    const now = nowMillis()
+    if (!lately) return Array.from(current).filter(row => openAt(row, now))
+    const since = now - LATELY_MILLIS
+    return Array.from(current)
+        .filter(row => (toMillis(row.thruDate) ?? Infinity) > since || (toMillis(row.lastUpdatedStamp) ?? 0) > since)
+        .concat(
+            ec.resource
+                .script("component://framework/service/org/moqui/admin/AccessHistory.js")
+                .withDeleted(entityName, [], since)
+                .filter(matches)
+        )
+}
+const groupsOf = (userId, lately) => [
+    ...new Set(held(MEMBER, rows(MEMBER, {userId}), lately, row => row.userId === userId).map(row => row.userGroupId))
+]
+// An account an administrator gave access to, lately or from a later date: it signs in to this server's own applications, so
+// an administrator who knows the person recovers it. So does one of a server where everyone owes a second factor. Every
 // application here opens to a user group and none to everyone, so an account in no group has only its PASS sites.
 const administratorsOnly = userId =>
-    rows(MEMBER, {userId}).some(row => (toMillis(row.thruDate) ?? Infinity) > nowMillis()) ||
-    one("moqui.security.UserGroup", {userGroupId: "ALL_USERS"})?.requireAuthcFactor === "Y"
+    groupsOf(userId, true).length > 0 || one("moqui.security.UserGroup", {userGroupId: "ALL_USERS"})?.requireAuthcFactor === "Y"
 
-// What the account holds that not everyone may be given: its privileged groups and sealed permissions.
-function holdings(userId) {
-    const now = nowMillis()
-    const groups = rows(MEMBER, {userId}).filter(row => openAt(row, now)).map(row => row.userGroupId)
-    const granted = new Set(
-        groups.length
-            ? Array.from(find("moqui.security.UserGroupPermission").condition("userGroupId", "in", groups).list())
-                  .filter(row => openAt(row, now))
-                  .map(row => row.userPermissionId)
-            : []
+// What the account holds that not everyone may be given: its privileged groups and sealed permissions, now, or with lately
+// those it held or is to hold as well.
+function holdings(userId, lately) {
+    const groups = groupsOf(userId, lately)
+    if (!groups.length) return []
+    const grants = held(
+        "moqui.security.UserGroupPermission",
+        find("moqui.security.UserGroupPermission").condition("userGroupId", "in", groups).useCache(false).list(),
+        lately,
+        row => groups.includes(row.userGroupId)
     )
+    const granted = new Set(grants.map(row => row.userPermissionId))
     const privileged = new Set(Array.from(UserSecurityChecks.privilegedGroups()))
     return Array.from(UserSecurityChecks.sealedPermissions())
         .filter(id => granted.has(id))
         .concat(groups.filter(id => privileged.has(id)))
 }
-// The administrators who could approve the recovery: not who asked nor the account's own user, holding the permission and all
-// that the account holds, and able to sign in.
-function approvers(row) {
+// The administrators who could recover the account or, beside the one who asked, approve that: not the account's own user,
+// holding the permission and all that the account holds, able to sign in, and with a page that reaches the account.
+function administratorsOf(userId, requestedByUserId = null) {
     const now = nowMillis()
     const groups = rows("moqui.security.UserGroupPermission", {userPermissionId: MANAGE})
         .filter(grant => openAt(grant, now))
         .map(grant => grant.userGroupId)
     if (!groups.length) return []
-    const held = holdings(row.userId)
+    const needed = holdings(userId, true)
     const members = Array.from(find(MEMBER).condition("userGroupId", "in", groups).list()).filter(member => openAt(member, now))
-    return [...new Set(members.map(member => member.userId))].filter(userId => {
-        if (userId === row.requestedByUserId || userId === row.userId) return false
-        const account = accountOf(userId)
-        if (closed(account) || (!account.currentPassword && !account.externalUserId)) return false
-        const signIn = ec.user.signInFactors(userId)
-        if (signIn.required && !signIn.factorIds.length && !signIn.accountEmail) return false
-        const own = holdings(userId)
-        return held.every(id => own.includes(id))
-    })
+    return inReach(
+        userId,
+        [...new Set(members.map(member => member.userId))].filter(id => {
+            if (id === requestedByUserId || id === userId) return false
+            const account = accountOf(id)
+            if (closed(account) || (!account.currentPassword && !account.externalUserId)) return false
+            const signIn = ec.user.signInFactors(id)
+            if (signIn.required && !signIn.factorIds.length && !signIn.accountEmail) return false
+            const own = holdings(id, false)
+            return needed.every(access => own.includes(access))
+        })
+    )
 }
+// Those of the administrators whose pages reach the account, by the service of a component that scopes them to organizations
+// (user-facade/factor-recovery@approver-scope-service, Mantle's). With an error all of them stay: moqui operator acts only
+// where nobody else could.
+function inReach(userId, administratorIds) {
+    const service = conf("approver-scope-service")
+    if (!service || !administratorIds.length) return administratorIds
+    ec.message.pushErrors()
+    try {
+        const out = ec.service.sync().throwOnError(true).name(service).parameters({userId, administratorIds}).disableAuthz().call()
+        const reaching = new Set(Array.from(out?.administratorIds || []))
+        return administratorIds.filter(id => reaching.has(id))
+    } catch (error) {
+        ec.logger.error("Which administrators reach user " + userId + " could not be read (" + service + "): " + error.message)
+        return administratorIds
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+const approvers = row => administratorsOf(row.userId, row.requestedByUserId)
+const usernames = userIds => userIds.map(userId => accountOf(userId).username).join(", ")
 
 // ===== the record =====
 const lockRow = factorRecoveryId => (factorRecoveryId ? find(RECOVERY, {factorRecoveryId}).forUpdate(true).one() : null)
+// the setting up of a new factor that a code opened, for as long as its session may do it
+const isEnrolling = row => !!row.takenDate && toMillis(row.takenDate) + ENROL_MILLIS > nowMillis()
+// past its time, whether or not the job has closed it yet: it blocks nothing and nothing is done with it
+const isLapsed = row => !!row.expireDate && toMillis(row.expireDate) <= nowMillis() && !isEnrolling(row)
 const openRows = userId =>
-    Array.from(find(RECOVERY, {userId}).condition("statusId", "in", OPEN).useCache(false).list())
+    Array.from(find(RECOVERY, {userId}).condition("statusId", "in", OPEN).useCache(false).list()).filter(row => !isLapsed(row))
+const isStaffs = row => !!(row.requestedByUserId || row.requestedByOperator)
 // a customer's link that nobody followed asks for nothing yet
-const isUnfollowed = row => !row.requestedByUserId && !row.startedDate
+const isUnfollowed = row => !isStaffs(row) && !row.startedDate
+// The access of the account that no second administrator approved. What was approved is kept by name, so access given after
+// the approval waits for another.
+function unapproved(row) {
+    const approved = text(row.approvedAccess).split(" ")
+    return holdings(row.userId, true).filter(id => !approved.includes(id))
+}
+// Why an open recovery does not go on as the account is now, or null: asked at each step, as the account can change between.
+function stopped(row, account) {
+    if (closed(account)) return "the account was closed"
+    if (row.accountHash !== accountHash(account)) return "the account's address or password changed"
+    if (!isStaffs(row)) return customerRefusal(account)
+    // before the code it waits for the approval
+    return row.statusId === READY && unapproved(row).length ? "the account has access that no second administrator approved" : null
+}
 function set(row, fields) {
     for (const [name, value] of Object.entries(fields)) row.set(name, value)
     row.update()
@@ -155,7 +226,7 @@ function evidence(row, summary, note = null) {
 // start, as whoever knew the old one can ask no more.
 const recentRequests = (account, staff) =>
     Array.from(find(RECOVERY, {userId: account.userId, accountHash: accountHash(account)}).list()).filter(
-        row => !!row.requestedByUserId === staff && toMillis(row.requestedDate) > nowMillis() - REQUEST_DAYS * DAY
+        row => isStaffs(row) === staff && toMillis(row.requestedDate) > nowMillis() - REQUEST_DAYS * DAY
     )
 // Sixteen digits, 53 bits, in four groups: read aloud in any language, typed on any keyboard. Kept as an argon2id hash.
 function newCode() {
@@ -168,6 +239,15 @@ function newCancelToken() {
 }
 
 // ===== mails and notices =====
+const TEMPLATES = ["FACTOR_RECOVERY_LINK", "FACTOR_RECOVERY_NOTICE", "FACTOR_RECOVERY_CODE", "FACTOR_RECOVERY_DONE"]
+// Whether each mail of a recovery can go out: its template names a From address and a mail server that sends. A customer is
+// offered no recovery while one cannot, since it would end at that step.
+const canMail = (templates = TEMPLATES) =>
+    templates.every(emailTemplateId => {
+        const template = one("moqui.basic.email.EmailTemplate", {emailTemplateId})
+        const server = template?.emailServerId ? one("moqui.basic.email.EmailServer", {emailServerId: template.emailServerId}) : null
+        return !!text(template?.fromAddress) && !!text(server?.smtpHost) && server.disabled !== "Y"
+    })
 // The addresses and phones that are shown to be the owner's: the account's address, one the owner verified, a factor that
 // was confirmed. Whoever holds the mailbox alone does not hold the others.
 function contacts(row, at) {
@@ -202,6 +282,7 @@ function sendMail(emailTemplateId, toAddress, bodyParameters) {
     // a relay that did not take it is an outcome, not an error
     if (out?.deliveryOutcome) throw new Error("the mail was not sent (" + out.deliveryOutcome + (out.notSentReason ? ", " + out.notSentReason : "") + ")")
 }
+// The token of a link is in a parameter that the logs and the stored visit leave out (context/identity.rs secret_parameter).
 const pageLink = (row, name, token) =>
     row.pageUrl ? row.pageUrl + (row.pageUrl.includes("?") ? "&" : "?") + name + "=" + encodeURIComponent(token) : ""
 const NOTICES = {
@@ -215,7 +296,7 @@ const NOTICES = {
 function notify(row, kind, needed) {
     // the factors a recovery ended were the owner's contacts until then
     const {account, addresses, phones} = contacts(row, kind === "used" ? toMillis(row.closedDate) - 1 : nowMillis())
-    const cancelUrl = row.cancelToken ? pageLink(row, "cancel", row.cancelToken) : ""
+    const cancelUrl = row.cancelToken ? pageLink(row, "cancelToken", row.cancelToken) : ""
     const when = value => (value ? ec.l10n.format(new Date(toMillis(value)), "yyyy-MM-dd HH:mm z") : "")
     const parameters = {
         kind, username: text(account?.username), cancelUrl, usableText: when(row.usableDate), whenText: when(ec.user.nowTimestamp)
@@ -264,6 +345,7 @@ function sendNotice(p) {
 // ===== an administrator =====
 // Who may act on the recovery of an account: a holder of the permission who is not the account's own user, holds all that
 // the account holds, and signed in a moment ago (check#AccountAction's rules; a session left open recovers no account).
+// Nobody answers for one of two administrators: a job under their name and Login as have no sign-in of theirs.
 function administers(userId, recent = true) {
     const me = ec.user.userId
     if (!me) throw new Error(localize("Sign in to recover a second factor"))
@@ -276,62 +358,80 @@ function administers(userId, recent = true) {
         return refused("reauthRequired", localize("Confirm it is you: sign in again to do this"))
     return null
 }
-// This server's own page with a notice's Cancel link: at the name the mails link to, else the webapp's.
-function ownPageUrl() {
+// This server's own page with a notice's Cancel link, at the address the links of its mails start with: the template's
+// webHostName, its mail server's link base URL, else the webapp's own (`rootUrl` outside a request). None when that names this
+// machine: the mail is read on another.
+function ownPageUrl(rootUrl = null) {
     const template = one("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_NOTICE"})
-    let root = template?.webHostName ? "https://" + template.webHostName : ""
+    let root = text(template?.webHostName) ? "https://" + text(template.webHostName) : ""
     if (!root && template?.emailServerId)
         root = text(one("moqui.basic.email.EmailServer", {emailServerId: template.emailServerId})?.webBaseUrl)
-    if (!root) {
-        try {
-            root = text(ec.web?.getWebappRootUrl("webroot", null, true, true))
-        } catch (error) {
-            root = ""
-        }
+    if (!root) root = text(rootUrl || ec.web?.getWebappRootUrl(true, null))
+    const own = /^https?:\/\/([^/:]*\.)?(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\])(:|\/|$)/i.test(root)
+    return root && !own ? root.replace(/\/+$/, "") + "/FactorRecovery" : null
+}
+// Why no administrator's recovery of the account starts, or null: how the person was verified, the account, one open at a
+// time, three a week.
+function startRefusal(account, p) {
+    if (!STAFF_METHODS.includes(p.verifyMethodEnumId))
+        return refused("VERIFY_METHOD", localize("Say how you verified the person: in person, by a video call, or by a call to the number on their employee record"))
+    const note = text(p.verifyNote)
+    if (!note) return refused("VERIFY_NOTE", localize("Write down how you verified the person"))
+    if (note.length > 255) return refused("VERIFY_NOTE", localize("Write at most 255 characters"))
+    if (closed(account)) return refused("ACCOUNT_CLOSED", localize("The account is closed"))
+    if (!recoverable(account.userId)) return refused("NO_FACTOR", localize("The account has no second factor to recover"))
+    if (openRows(account.userId).some(row => !isUnfollowed(row)))
+        return refused("RECOVERY_OPEN", localize("A recovery of this account is open already: cancel it first"))
+    if (recentRequests(account, true).length >= REQUESTS)
+        return refused("RECOVERY_LIMIT", localize("The account had three recoveries within a week: wait, or set another password first"))
+    return null
+}
+function addStaffRow(account, p, fields) {
+    const row = add({
+        userId: account.userId, statusId: REQUESTED, verifyMethodEnumId: p.verifyMethodEnumId, verifyNote: text(p.verifyNote),
+        requestedDate: ec.user.nowTimestamp, pageUrl: ownPageUrl(p.rootUrl), expireDate: nowMillis() + APPROVAL_MILLIS,
+        accountHash: accountHash(account), ...newCancelToken(), ...fields
+    })
+    const method = one("moqui.basic.Enumeration", {enumId: p.verifyMethodEnumId})?.description || p.verifyMethodEnumId
+    evidence(row, "requested" + (row.requestedByOperator ? " by moqui operator (" + row.requestedByOperator + ")" : "") + ", verified: " + method, p.verifyNote)
+    later("send#Notice", {factorRecoveryId: row.factorRecoveryId, kind: "staff"})
+    return row
+}
+// The code of an administrator's recovery, made now: only its hash is kept.
+function giveCode(row) {
+    const code = newCode()
+    const expireDate = nowMillis() + staffCodeMillis()
+    set(row, {statusId: READY, startedDate: ec.user.nowTimestamp, codeHash: code.hash, expireDate})
+    evidence(row, "code shown to who asked for it")
+    return {
+        applied: true, reasonCode: null, reason: null, factorRecoveryId: row.factorRecoveryId, recoveryCode: code.shown,
+        codeExpireDate: expireDate, username: accountOf(row.userId).username
     }
-    return root ? root.replace(/\/+$/, "") + "/FactorRecovery" : null
 }
 // request#StaffRecovery: the administrator verified the person, and says how. The code is made by reveal#StaffCode.
 function requestStaff(p) {
     const userId = text(p.userId)
     const refusal = administers(userId)
     if (refusal) return refusal
-    if (!STAFF_METHODS.includes(p.verifyMethodEnumId))
-        return refused("VERIFY_METHOD", localize("Say how you verified the person: in person, by a video call, or by a call to the number on their employee record"))
-    const note = text(p.verifyNote)
-    if (!note) return refused("VERIFY_NOTE", localize("Write down how you verified the person"))
-    if (note.length > 255) return refused("VERIFY_NOTE", localize("Write at most 255 characters"))
     const account = lockAccount(userId)
-    if (closed(account)) return refused("ACCOUNT_CLOSED", localize("The account is closed"))
-    if (!recoverable(userId)) return refused("NO_FACTOR", localize("The account has no second factor to recover"))
-    if (openRows(userId).some(row => !isUnfollowed(row)))
-        return refused("RECOVERY_OPEN", localize("A recovery of this account is open already: cancel it first"))
-    if (recentRequests(account, true).length >= REQUESTS)
-        return refused("RECOVERY_LIMIT", localize("The account had three recoveries within a week: wait, or set another password first"))
-    const approvalRequired = holdings(userId).length > 0
-    const row = add({
-        userId, statusId: REQUESTED, verifyMethodEnumId: p.verifyMethodEnumId, verifyNote: note,
-        requestedDate: ec.user.nowTimestamp, requestedByUserId: ec.user.userId, approvalRequired: approvalRequired ? "Y" : "N",
-        pageUrl: ownPageUrl(), expireDate: nowMillis() + APPROVAL_MILLIS, accountHash: accountHash(account), ...newCancelToken()
-    })
-    const method = one("moqui.basic.Enumeration", {enumId: p.verifyMethodEnumId})?.description || p.verifyMethodEnumId
-    evidence(row, "requested, verified: " + method, note)
-    later("send#Notice", {factorRecoveryId: row.factorRecoveryId, kind: "staff"})
+    const unstarted = startRefusal(account, p)
+    if (unstarted) return unstarted
+    const row = addStaffRow(account, p, {requestedByUserId: ec.user.userId})
+    const approvalRequired = unapproved(row).length > 0
     return {
         applied: true, reasonCode: null, reason: null, factorRecoveryId: row.factorRecoveryId, approvalRequired,
-        operatorApproves: approvalRequired && !approvers(row).length
+        operatorApproves: approvalRequired && !approvers(row).length, personTold: canMail([TEMPLATES[1]])
     }
 }
 // The row of an administrator's recovery that waits for its approval or its code, locked, or a refusal.
 function waitingStaff(p) {
     const row = lockRow(text(p.factorRecoveryId))
-    if (!row || !row.requestedByUserId) throw new Error(localize("The recovery is not available"))
+    if (!row || !isStaffs(row)) throw new Error(localize("The recovery is not available"))
     const refusal = ec.user.userId ? administers(row.userId) : null
     if (refusal) return {refusal}
-    if (row.statusId !== REQUESTED || toMillis(row.expireDate) <= nowMillis())
+    if (row.statusId !== REQUESTED || isLapsed(row))
         return {refusal: refused("RECOVERY_ENDED", localize("The recovery no longer waits: start another"))}
-    const account = accountOf(row.userId)
-    if (closed(account) || row.accountHash !== accountHash(account))
+    if (stopped(row, accountOf(row.userId)))
         return {refusal: refused("ACCOUNT_CHANGED", localize("The account's address or password changed, or it was closed: start another"))}
     return {row}
 }
@@ -342,34 +442,65 @@ function approveStaff(p) {
     if (refusal) return refusal
     if (row.requestedByUserId === ec.user.userId)
         return refused("SECOND_ADMINISTRATOR", localize("Another administrator approves the recovery you asked for"))
-    if (row.approvalRequired !== "Y" || row.approvedDate)
-        return refused("RECOVERY_APPROVED", localize("The recovery waits for no approval"))
-    set(row, {approvedDate: ec.user.nowTimestamp, approvedByUserId: ec.user.userId})
-    evidence(row, "approved")
+    const access = unapproved(row)
+    if (!access.length) return refused("RECOVERY_APPROVED", localize("The recovery waits for no approval"))
+    // administers asks what the account holds now; an approval covers what it held lately too
+    const own = holdings(ec.user.userId, false)
+    const beyond = access.filter(id => !own.includes(id) || !(ec.user.isInGroup(id) || ec.user.hasPermission(id)))
+    if (beyond.length)
+        return refused("IDENTITY_PRIVILEGED", beyond.join(", ") + ": " + localize("the account has or lately had this access, which you do not have"))
+    approve(row, {approvedByUserId: ec.user.userId, approvedByOperator: null}, "approved")
     return {applied: true, reasonCode: null, reason: null, factorRecoveryId: row.factorRecoveryId}
 }
-// approve#ByOperator: moqui operator factor-recovery approve, on the server, only where no second administrator could.
+// The approval, of the access the account holds now.
+function approve(row, by, summary) {
+    set(row, {approvedDate: ec.user.nowTimestamp, approvedAccess: holdings(row.userId, true).join(" "), ...by})
+    evidence(row, summary)
+}
+
+// ===== moqui operator, on the server =====
+// The system user of the command. Only the command's own call has it (ec.user.operatorUid): a job runs a service with nobody
+// signed in and authorization off as well, and whoever writes a job is no second administrator.
+function operator() {
+    const uid = ec.user.operatorUid()
+    if (uid == null) throw new Error("Only moqui operator does this, on the server")
+    return "uid " + uid
+}
+// approve#ByOperator: moqui operator factor-recovery approve, only where no second administrator could.
 function approveByOperator(p) {
-    if (ec.user.userId || !ec.artifactExecution.authzDisabled()) throw new Error("Only moqui operator approves this way")
+    const by = operator()
     const {row, refusal} = waitingStaff(p)
     if (refusal) return refusal
-    if (row.approvalRequired !== "Y" || row.approvedDate) return refused("RECOVERY_APPROVED", "The recovery waits for no approval")
+    if (!unapproved(row).length) return refused("RECOVERY_APPROVED", "The recovery waits for no approval")
     const others = approvers(row)
-    if (others.length)
-        return refused(
-            "SECOND_ADMINISTRATOR",
-            "A second administrator approves this one: " + others.map(userId => accountOf(userId).username).join(", ")
-        )
-    set(row, {approvedDate: ec.user.nowTimestamp, approvedByOperator: text(p.operator).slice(0, 60)})
-    evidence(row, "approved by moqui operator (" + text(p.operator) + ")")
+    if (others.length) return refused("SECOND_ADMINISTRATOR", "A second administrator approves this one, in Admin: " + usernames(others))
+    approve(row, {approvedByUserId: null, approvedByOperator: by}, "approved by moqui operator (" + by + ")")
     return {applied: true, reasonCode: null, reason: null, factorRecoveryId: row.factorRecoveryId}
+}
+// start#ByOperator: moqui operator factor-recovery start, for an account that no administrator could recover, such as the only
+// administrator's own. The operator verified the person, and hands over the code: whoever is root on the server can write its
+// database, so this opens nothing new, and leaves the evidence and the notice of any other.
+function startByOperator(p) {
+    const by = operator()
+    const username = text(p.username)
+    const found = username ? find(ACCOUNT, {username}).useCache(false).one() : null
+    if (!found) return refused("NO_ACCOUNT", "There is no account " + username)
+    const account = lockAccount(found.userId)
+    const refusal = startRefusal(account, p)
+    if (refusal) return refusal
+    const others = administratorsOf(account.userId)
+    if (others.length) return refused("ADMINISTRATOR", "An administrator recovers this account, in Admin: " + usernames(others))
+    const row = addStaffRow(account, p, {requestedByOperator: by})
+    if (unapproved(row).length) approve(row, {approvedByOperator: by}, "approved by moqui operator (" + by + "): nobody else could")
+    const given = giveCode(row)
+    return {...given, codeExpireText: ec.l10n.format(new Date(given.codeExpireDate), "yyyy-MM-dd HH:mm z"), personTold: canMail([TEMPLATES[1]])}
 }
 // find#WaitingApprovals: for moqui operator, which recoveries wait for an approval and who could give it.
 function waitingApprovals() {
-    if (ec.user.userId || !ec.artifactExecution.authzDisabled()) throw new Error("Only moqui operator asks this")
+    operator()
     return {
-        recoveryList: rows(RECOVERY, {statusId: REQUESTED, approvalRequired: "Y"})
-            .filter(row => !row.approvedDate && toMillis(row.expireDate) > nowMillis())
+        recoveryList: rows(RECOVERY, {statusId: REQUESTED})
+            .filter(row => isStaffs(row) && !isLapsed(row) && unapproved(row).length)
             .map(row => ({
                 factorRecoveryId: row.factorRecoveryId,
                 username: accountOf(row.userId)?.username || row.userId,
@@ -389,16 +520,8 @@ function revealStaffCode(p) {
     if (refusal) return refusal
     if (row.requestedByUserId !== ec.user.userId)
         return refused("NOT_REQUESTER", localize("Who asked for the recovery hands over its code"))
-    if (row.approvalRequired === "Y" && !row.approvedDate)
-        return refused("APPROVAL_REQUIRED", localize("A second administrator approves first"))
-    const code = newCode()
-    const expireDate = nowMillis() + staffCodeMillis()
-    set(row, {statusId: READY, startedDate: ec.user.nowTimestamp, codeHash: code.hash, expireDate})
-    evidence(row, "code shown to who asked for it")
-    return {
-        applied: true, reasonCode: null, reason: null, factorRecoveryId: row.factorRecoveryId, recoveryCode: code.shown,
-        codeExpireDate: expireDate, username: accountOf(row.userId).username
-    }
+    if (unapproved(row).length) return refused("APPROVAL_REQUIRED", localize("A second administrator approves first"))
+    return giveCode(row)
 }
 // cancel#Recovery by an administrator: it takes nothing from the account, so no recent sign-in is asked.
 function cancelByAdministrator(p) {
@@ -417,30 +540,29 @@ function findRecoveries(p) {
     const me = ec.user.userId
     const manages = ec.user.hasPermission(MANAGE) && userId !== me && !ec.user.heldBeyond(userId)
     const name = id => (id ? one(ACCOUNT, {userId: id})?.username || id : "")
-    const now = nowMillis()
     const list = Array.from(find(RECOVERY, {userId}).orderBy("-requestedDate").limit(10).list())
         .filter(row => !isUnfollowed(row))
         .map(row => {
-            const open = OPEN.includes(row.statusId) && (row.takenDate || toMillis(row.expireDate ?? now + 1) > now)
-            const waits = open && row.statusId === REQUESTED && !!row.requestedByUserId
-            const unapproved = waits && row.approvalRequired === "Y" && !row.approvedDate
+            const open = OPEN.includes(row.statusId) && !isLapsed(row)
+            const waits = open && row.statusId === REQUESTED && isStaffs(row)
+            const waitsForApproval = waits && unapproved(row).length > 0
             return {
                 factorRecoveryId: row.factorRecoveryId,
                 statusId: open || !OPEN.includes(row.statusId) ? row.statusId : "FrecExpired",
                 verifyMethod: one("moqui.basic.Enumeration", {enumId: row.verifyMethodEnumId})?.description || "",
                 verifyNote: row.verifyNote || "",
                 requestedDate: toMillis(row.requestedDate),
-                requestedBy: name(row.requestedByUserId),
+                requestedBy: name(row.requestedByUserId) || (row.requestedByOperator ? "moqui operator" : ""),
                 approvedBy: name(row.approvedByUserId) || (row.approvedByOperator ? "moqui operator" : ""),
                 usableDate: toMillis(row.usableDate),
                 expireDate: open ? toMillis(row.expireDate) : null,
                 closedDate: toMillis(row.closedDate),
                 closedReason: row.closedReason || "",
                 open,
-                waitsForApproval: unapproved,
-                operatorApproves: unapproved && !approvers(row).length,
-                canApprove: manages && unapproved && row.requestedByUserId !== me,
-                canReveal: manages && waits && !unapproved && row.requestedByUserId === me,
+                waitsForApproval,
+                operatorApproves: waitsForApproval && !approvers(row).length,
+                canApprove: manages && waitsForApproval && row.requestedByUserId !== me,
+                canReveal: manages && waits && !waitsForApproval && row.requestedByUserId === me,
                 canCancel: manages && open
             }
         })
@@ -455,10 +577,12 @@ function findRecoveries(p) {
 // the answer and its time are the same whether or not a link goes out.
 function requestCustomer(p) {
     const waiting = ec.user.preAuthenticated("signIn")
-    if (waiting && !p.pageUrl) ec.logger.error("No factor recovery link for site " + p.siteId + ": it has no canonical host with an account app")
-    else if (waiting && p.siteId) later("send#CustomerLink", {userId: waiting.userId, siteId: p.siteId, pageUrl: p.pageUrl})
+    if (waiting && p.siteId && customersMay(p)) later("send#CustomerLink", {userId: waiting.userId, siteId: p.siteId, pageUrl: p.pageUrl})
     return {}
 }
+// Whether the site offers a customer's recovery, the same for every account, so its page may say so: the setting, a page for
+// the links to open, and mails that can go out.
+const customersMay = p => customerEnabled() && !!text(p.pageUrl) && canMail()
 // Why a customer's recovery of the account does not go on, or null.
 function customerRefusal(account) {
     if (!customerEnabled()) return "customers do not recover a factor themselves here"
@@ -494,7 +618,7 @@ function sendLink(p) {
     try {
         sendMail("FACTOR_RECOVERY_LINK", made.account.emailAddress, {
             kind: "link",
-            username: made.account.username, startUrl: pageLink(row, "start", token), waitHours: waitMillis() / HOUR, linkDays: REQUEST_DAYS
+            username: made.account.username, startUrl: pageLink(row, "startToken", token), waitHours: waitMillis() / HOUR, linkDays: REQUEST_DAYS
         })
     } catch (error) {
         ec.logger.error("The link of factor recovery " + row.factorRecoveryId + " was not mailed: " + error.message)
@@ -513,8 +637,7 @@ function startCustomer(p) {
     if (!found) return none
     const account = lockAccount(found.userId)
     const row = lockRow(found.factorRecoveryId)
-    if (row.statusId !== REQUESTED || !row.linkHash || row.siteId !== text(p.siteId) || toMillis(row.expireDate) <= nowMillis()) return none
-    if (customerRefusal(account) || row.accountHash !== accountHash(account)) return none
+    if (row.statusId !== REQUESTED || !row.linkHash || row.siteId !== text(p.siteId) || isLapsed(row) || stopped(row, account) || !canMail()) return none
     if (openRows(row.userId).some(other => !isUnfollowed(other))) return none
     if (recentRequests(account, false).filter(other => other.startedDate).length >= REQUESTS) return none
     set(row, {linkHash: null, startedDate: ec.user.nowTimestamp, expireDate: nowMillis() + LATE_MILLIS, ...newCancelToken()})
@@ -552,15 +675,11 @@ function advance(p) {
     if (!row || !OPEN.includes(row.statusId)) return {}
     const now = nowMillis()
     const account = accountOf(row.userId)
-    if (closed(account)) return end("FrecCancelled", "the account was closed")
-    if (row.accountHash !== accountHash(account)) return end("FrecCancelled", "the account's address or password changed")
-    // a code that was given goes on for as long as its session may set up the new factor
-    if (row.takenDate) return toMillis(row.takenDate) + ENROL_MILLIS <= now ? end("FrecExpired", "no new factor was set up") : {}
-    if (row.expireDate && toMillis(row.expireDate) <= now)
-        return end("FrecExpired", row.statusId === READY ? "the code was not used" : row.requestedByUserId ? "not approved, or no code was made" : row.startedDate ? "its mails could not be sent in time" : "the link was not followed")
-    if (row.requestedByUserId || !row.startedDate || row.statusId === READY) return {}
-    const refusal = customerRefusal(account)
+    if (isLapsed(row))
+        return end("FrecExpired", row.takenDate ? "no new factor was set up" : row.statusId === READY ? "the code was not used" : isStaffs(row) ? "not approved, or no code was made" : row.startedDate ? "its mails could not be sent in time" : "the link was not followed")
+    const refusal = stopped(row, account)
     if (refusal) return end("FrecCancelled", refusal)
+    if (isStaffs(row) || !row.startedDate || row.statusId === READY) return {}
     if (!row.usableDate) {
         const usableDate = now + waitMillis()
         set(row, {usableDate, expireDate: usableDate + LATE_MILLIS, ...(waitMillis() > DAY ? {} : {remindedDate: ec.user.nowTimestamp})})
@@ -576,7 +695,7 @@ function advance(p) {
         set(row, {statusId: READY, codeHash: code.hash, expireDate})
         sendMail("FACTOR_RECOVERY_CODE", account.emailAddress, {
             kind: "code",
-            username: account.username, recoveryCode: code.shown, cancelUrl: pageLink(row, "cancel", row.cancelToken),
+            username: account.username, recoveryCode: code.shown, cancelUrl: pageLink(row, "cancelToken", row.cancelToken),
             expireText: ec.l10n.format(new Date(expireDate), "yyyy-MM-dd HH:mm z")
         })
         evidence(row, "code mailed")
@@ -605,37 +724,40 @@ function run() {
 }
 
 // ===== using it =====
-// take#RecoveryCode, only through ec.user.checkCountedRecoveryCode: the account's gate is passed and a wrong code counts as a
-// failed sign-in. The code is one account's, at one site when it was asked for there, once: taken, its hash is gone.
-function takeCode(p) {
+// compare#RecoveryCode, only through ec.user.checkCountedRecoveryCode: the account's gate is passed and a wrong code counts as
+// a failed sign-in. The code is one account's, at one site when it was asked for there, for its own time, while the account is
+// as it was. It holds the row to the end of the transaction and changes nothing.
+function compareCode(p) {
     const given = text(p.code).replace(/\D/g, "")
     const found = openRows(text(p.userId)).find(row => row.statusId === READY && row.codeHash)
     const row = found && lockRow(found.factorRecoveryId)
-    const account = row && accountOf(row.userId)
     const stands =
         row && row.statusId === READY && !!row.codeHash && toMillis(row.expireDate) > nowMillis() &&
-        (!row.siteId || row.siteId === text(p.siteId)) && !closed(account) && row.accountHash === accountHash(account)
+        (!row.siteId || row.siteId === text(p.siteId)) && !stopped(row, accountOf(row.userId))
     if (!stands || !given) {
         // the work of a comparison, so the time does not tell whether a recovery waits
         ec.user.hashPassword(given || "-")
         return {verified: false}
     }
     if (!ec.user.passwordsMatch(given, row.codeHash, "argon2", "", false)) return {verified: false}
-    set(row, {codeHash: null, takenDate: ec.user.nowTimestamp})
     return {verified: true, factorId: row.factorRecoveryId}
 }
-// use#RecoveryCode: beside the password this session's sign-in proved, opens the setting up of a new authenticator.
+// use#RecoveryCode: beside the password this session's sign-in proved, opens the setting up of a new authenticator. Given
+// again, after a closed page or a time that ran out, it opens another one with a secret of its own and ends the one before: the
+// row names one attempt, so of two sessions the last can finish, and whoever saw the first secret has nothing.
 function useCode(p) {
     const waiting = ec.user.preAuthenticated("signIn")
     if (!waiting) return {opened: false, signInAgain: true}
     const factorRecoveryId = ec.user.checkCountedRecoveryCode(waiting.userId, text(p.code), text(p.siteId))
-    if (!factorRecoveryId) return {opened: false}
+    const row = lockRow(factorRecoveryId)
+    // used by another session since the comparison
+    if (!row || row.statusId !== READY) return {opened: false}
     const newFactorOption = ec.user.totpSecret()
     if (!newFactorOption) throw new Error("No secret for a new authenticator")
     ec.user.openFactorEnrolment(waiting.userId)
-    const row = lockRow(factorRecoveryId)
-    set(row, {newFactorOption, attemptHash: ec.user.codeAttempt()})
-    evidence(row, "code given with the password; a new factor is being set up")
+    const again = !!row.takenDate
+    set(row, {newFactorOption, attemptHash: ec.user.codeAttempt(), takenDate: ec.user.nowTimestamp})
+    evidence(row, "code given with the password" + (again ? " again" : "") + "; a new factor is being set up")
     return {opened: true}
 }
 // The recovery whose new factor this session, and no other, may set up now.
@@ -644,15 +766,15 @@ function enrolling() {
     if (!waiting) return null
     const attempt = ec.user.codeAttempt()
     const row = openRows(waiting.userId).find(
-        found => found.takenDate && found.newFactorOption && System.secretEquals(attempt, found.attemptHash) &&
-            toMillis(found.takenDate) + ENROL_MILLIS > nowMillis()
+        found => isEnrolling(found) && found.newFactorOption && System.secretEquals(attempt, found.attemptHash)
     )
     return row ? {row, waiting} : null
 }
-// get#Enrolment: what the authenticator app is given, on the page of the session that sets it up.
+// get#Enrolment: what the authenticator app is given, on the page of the session that sets it up; customersMay: whether the
+// site offers a customer's recovery.
 function getEnrolment(p) {
     const found = enrolling()
-    if (!found) return {open: false}
+    if (!found) return {open: false, customersMay: customersMay(p)}
     const issuer = text(p.issuer) || ec.web?.getHostName(false) || "MR Moqui"
     return {
         open: true, username: found.waiting.username, qrIssuer: issuer, qrSecret: found.row.newFactorOption,
@@ -666,7 +788,8 @@ function confirmEnrolment(p) {
     if (!found) return {confirmed: false, signInAgain: true}
     const row = lockRow(found.row.factorRecoveryId)
     const account = lockAccount(row.userId)
-    if (row.statusId !== READY || !row.newFactorOption || closed(account) || row.accountHash !== accountHash(account))
+    // the code may have been given in another session since, or the account changed
+    if (row.statusId !== READY || row.attemptHash !== found.row.attemptHash || stopped(row, account))
         return {confirmed: false, signInAgain: true}
     const step = ec.user.totpCodeStep(row.newFactorOption, text(p.code), null)
     if (step == null) return {confirmed: false}
@@ -704,14 +827,17 @@ function confirmEnrolment(p) {
 }
 
 const operations = {
-    requestStaff, approveStaff, approveByOperator, waitingApprovals, revealStaffCode, cancelByAdministrator, findRecoveries,
+    requestStaff, approveStaff, approveByOperator, startByOperator, waitingApprovals, revealStaffCode, cancelByAdministrator, findRecoveries,
     requestCustomer, sendLink, startCustomer, cancelByLink, cancelOnFactorUse, advance, run, sendNotice,
-    takeCode, useCode, getEnrolment, confirmEnrolment
+    compareCode, useCode, getEnrolment, confirmEnrolment
 }
 ;({
     // recoverable(userId): whether an account has a factor that only a recovery replaces, for the services that would end or
     // add one of another's account (UserServices check#OthersFactor)
     recoverable,
+    // for the readiness check: whether the mails can go out, and whether an administrator's notice has a Cancel link
+    canMail,
+    ownPageUrl,
     // Each reads and writes the account's own rows whatever the caller may do: what a caller may do is asked above.
     execute: (operation, parameters) => {
         if (!Object.hasOwn(operations, operation)) throw new Error("Unknown factor recovery operation " + operation)

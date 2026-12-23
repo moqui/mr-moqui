@@ -1065,6 +1065,10 @@ moqui operator <command> [--socket PATH | --files]
     factor-recovery approve ID
                              Approve one in place of a second administrator, only where there is none who could;
                              ask the administrator who started it how they verified the person first
+    factor-recovery start USERNAME --verified in-person|video-call|phone-call --note TEXT
+                             Recover the second factor of an account that no administrator could recover, such as the
+                             only administrator's, after verifying the person yourself; prints the code to hand over,
+                             once. The note is kept on the account's audit log
     surface                  The role report (plans/archive/Sealed-Secrets.md 3.9): the build's package, features and
                              what it leaves out, the listeners, the integrations, the key files on disk, the
                              secrets runtime/.env still sets (names only) and the accounts in privileged groups
@@ -1467,7 +1471,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH | --files]"
         }

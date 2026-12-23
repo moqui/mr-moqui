@@ -1190,7 +1190,11 @@ along with this software (see the LICENSE.md file). If not, see
                     identity they verified; 5 to 1440</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="customer-enabled" type="boolean" default="true">
                 <xs:annotation><xs:documentation>Whether a customer may start a recovery on a PASS site; false leaves every
-                    account to an administrator</xs:documentation></xs:annotation></xs:attribute>
+                    account to an administrator, as a second factor required of ALL_USERS does</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="approver-scope-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>The service of a component that limits administrators to organizations: of
+                    administratorIds, those who reach the account userId (out administratorIds). moqui operator acts only where
+                    none is left</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="authz">
