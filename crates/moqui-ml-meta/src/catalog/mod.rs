@@ -104,10 +104,21 @@ pub enum Mode {
     Tts,
     Vad,
     Chat,
+    Image,
+    Video,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 6] = [Mode::Embed, Mode::Classify, Mode::Stt, Mode::Tts, Mode::Vad, Mode::Chat];
+    pub const ALL: [Mode; 8] = [
+        Mode::Embed,
+        Mode::Classify,
+        Mode::Stt,
+        Mode::Tts,
+        Mode::Vad,
+        Mode::Chat,
+        Mode::Image,
+        Mode::Video,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -117,7 +128,15 @@ impl Mode {
             Mode::Tts => "tts",
             Mode::Vad => "vad",
             Mode::Chat => "chat",
+            Mode::Image => "image",
+            Mode::Video => "video",
         }
+    }
+
+    /// Whether its models are large ones, which step aside or are unloaded for the small (speech, embedding, reranking)
+    /// and not the other way.
+    pub fn large(self) -> bool {
+        matches!(self, Mode::Chat | Mode::Image | Mode::Video)
     }
 
     pub fn parse(text: &str) -> Option<Mode> {
@@ -163,6 +182,10 @@ pub struct FileLoad {
     /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dtype_on: BTreeMap<String, String>,
+    /// The setting that says where the script loads it: `cpu` there keeps it off the GPU the model runs on (an image
+    /// model's text encoder, `encoder_device`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_setting: Option<String>,
 }
 
 impl Default for FileLoad {
@@ -173,6 +196,7 @@ impl Default for FileLoad {
             dtype: None,
             dtype_instead: BTreeMap::new(),
             dtype_on: BTreeMap::new(),
+            device_setting: None,
         }
     }
 }
@@ -192,6 +216,15 @@ pub fn dtype_name(dtype: &str) -> Option<&'static str> {
 }
 
 impl FileLoad {
+    /// Whether the script loads the file on the CPU though the model runs on a GPU, by the model's `settings`.
+    pub fn on_cpu(&self, settings: &serde_json::Value) -> bool {
+        self.device_setting
+            .as_ref()
+            .and_then(|name| settings.get(name))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|device| device == "cpu")
+    }
+
     /// What the script loads the file at with `asked` (the model's dtype) on a device of `class`: its own `dtype`, else
     /// `asked` (or what `dtype_instead` gives for it), else `dtype_on`'s for the class; `None` is `ec.ml.load`'s own
     /// rule (f32 on a CPU, the file's own on a GPU).
@@ -618,6 +651,8 @@ struct RawFile {
     dtype_instead: BTreeMap<String, String>,
     #[serde(default)]
     dtype_on: BTreeMap<String, String>,
+    #[serde(default)]
+    device_setting: Option<String>,
 }
 
 /// The working memory assumed when an entry gives none.
@@ -686,9 +721,9 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
         };
         let weights = matches!(extension(&file.path).as_str(), "safetensors" | "gguf");
         let dtyped = file.dtype.is_some() || !file.dtype_instead.is_empty() || !file.dtype_on.is_empty();
-        if !weights && (file.only.is_some() || !file.quantize || dtyped) {
+        if !weights && (file.only.is_some() || !file.quantize || dtyped || file.device_setting.is_some()) {
             return Err(format!(
-                "file '{}': only, quantize and the dtype rules are for a weight file",
+                "file '{}': only, quantize, device_setting and the dtype rules are for a weight file",
                 file.path
             ));
         }
@@ -707,6 +742,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
                     .iter()
                     .map(|(class, dtype)| (class.clone(), dtype_name(dtype).unwrap_or_default().to_string()))
                     .collect(),
+                device_setting: file.device_setting,
             },
         });
     }

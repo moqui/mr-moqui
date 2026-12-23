@@ -399,7 +399,7 @@ fn a_local_node_federates_through_its_edge_node_and_its_stanzas_wait_while_it_is
         "the waiting message arrived once: {now}"
     );
 
-    // once the local node's JIDs are replicated, a user it does not have is not found at the edge node
+    // once the local node's JIDs are replicated, a room it does not have is not found at the edge node
     let edge_facade = edge.server.factory().entity().unwrap();
     wait_until(WAIT, "the local node's JIDs replicated whole", || {
         let context = edge.server.factory().new_context();
@@ -412,7 +412,7 @@ fn a_local_node_federates_through_its_edge_node_and_its_stanzas_wait_while_it_is
     });
     remote
         .send(stanza(
-            "<message xmlns='jabber:client' type='chat' id='n1' from='friend@b.example/phone' to='nobody@moqui.local'><body>Hi</body></message>",
+            "<message xmlns='jabber:client' type='chat' id='n1' from='friend@b.example/phone' to='nowhere@rooms.moqui.local'><body>Hi</body></message>",
         ))
         .unwrap();
     let not_found = rt

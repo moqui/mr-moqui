@@ -41,6 +41,9 @@ const TRANSCRIPT_CONSENT = 'moqui.call.CallNoticeConsent'
 const TRANSCRIPT = 'moqui.call.CallTranscript'
 const TRANSCRIPT_CONSENT_HISTORY = 'moqui.call.CallNoticeConsentHistory'
 const WEB_LEGS = ['CltWeb', 'CltGuest']
+/** How often one person consents again after withdrawing, in this long; a withdrawal is always taken (as CallRecordings.js). */
+const MAX_CONSENTS_AGAIN = 5
+const CONSENTS_AGAIN_MS = 600000
 /** The transcript off: the fields of CallCaptions that say it is kept (its startedDate stays: a room's default is used once). */
 const TRANSCRIPT_OFF = { transcriptOn: 'N', transcriptPauseReason: null }
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
@@ -559,6 +562,13 @@ function partyLegIds(leg) {
   return Array.from(ids)
 }
 
+/** Whether the leg's person withdrew and consented again as often as they may for now (as CallRecordings.js). */
+function consentedTooOften(leg) {
+  return find(TRANSCRIPT_CONSENT_HISTORY).condition({ noticeKindEnumId: 'CnkTranscript', callSessionId: leg.callSessionId })
+    .condition('callLegId', 'in', partyLegIds(leg)).condition('withdrawnDate', '>=', new Date(ms(ec.user.nowTimestamp) - CONSENTS_AGAIN_MS))
+    .count() >= MAX_CONSENTS_AGAIN
+}
+
 /**
  * The withdrawal a leg's party gave the transcript turned on now on another of its legs, when that was its latest
  * answer: a new leg of someone who withdrew starts withdrawn, so they are not kept again by rejoining.
@@ -726,6 +736,9 @@ function ackTranscript(p) {
   const got = answering(p)
   if (got.refusal) return got.refusal
   const consent = transcriptConsent(got.row, got.leg, false)
+  if (consent.withdrawnDate && consentedTooOften(got.leg)) {
+    return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
+  }
   if (!consent.ackDate || consent.withdrawnDate) acknowledgeTranscript(consent, 'CamClick')
   if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
   return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }

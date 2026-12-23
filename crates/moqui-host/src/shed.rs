@@ -23,9 +23,9 @@
 //!   and `cpu_trip`, widens the shed set exponentially (`+1`, `+2`, `+4`, ...) every `step_seconds` (`7s`) while still
 //!   tripped, and lets everyone back in once pressure drops below `cpu_release`.
 //! - Targets actors by raw growth over the prior minute (by requests or bytes, normalized by current server traffic),
-//!   falling back to the biggest senders when there is no prior window or not enough growers. While an actor is in the
-//!   shed set its prior-minute baseline stays frozen and shed attempts still count so a sustained multi-minute spike
-//!   remains targeted until capacity scales or the spike subsides.
+//!   all of a new actor's traffic counting as growth, falling back to the biggest senders when not enough grew. While
+//!   an actor is in the shed set its prior-minute baseline stays frozen and shed attempts still count so a sustained
+//!   multi-minute spike remains targeted until capacity scales or the spike subsides.
 //! - Supports `off`, `shadow` (decides and counts without refusing), and `enforce` modes.
 
 use std::collections::{HashMap, HashSet};
@@ -544,9 +544,10 @@ fn rotate_buckets<K: Eq + Hash>(inner: &mut Inner<K>, now: Instant) {
 
 /// Pick up to `target_count` actors to shed:
 /// 1. Actors whose raw requests or bytes grew over their previous minute, ranked by the larger of their share of total
-///    current requests and total current bytes (`max(req_growth / total_reqs, byte_growth / total_bytes)`).
-/// 2. Fallback to the biggest current senders by the same combined impact when fewer than `target_count` grew (e.g.,
-///    cold start with an empty prior minute).
+///    current requests and total current bytes (`max(req_growth / total_reqs, byte_growth / total_bytes)`). All of the
+///    traffic of an actor with none in the previous minute is growth, so a new one ranks by its size among those that
+///    grew (on a cold start, every actor does).
+/// 2. Fallback to the biggest current senders by the same combined impact when fewer than `target_count` grew.
 fn select_targets<K: Eq + Hash + Clone>(actors: &HashMap<K, ActorTraffic>, target_count: usize) -> HashSet<K> {
     if target_count == 0 || actors.is_empty() {
         return HashSet::new();
@@ -562,10 +563,9 @@ fn select_targets<K: Eq + Hash + Clone>(actors: &HashMap<K, ActorTraffic>, targe
         if traffic.current.requests == 0 && traffic.current.bytes == 0 {
             continue;
         }
-        let has_baseline = traffic.previous.requests > 0 || traffic.previous.bytes > 0;
         let req_growth = traffic.current.requests.saturating_sub(traffic.previous.requests);
         let byte_growth = traffic.current.bytes.saturating_sub(traffic.previous.bytes);
-        if has_baseline && (req_growth > 0 || byte_growth > 0) {
+        if req_growth > 0 || byte_growth > 0 {
             let req_impact = req_growth as f64 / req_denom;
             let byte_impact = if total_bytes > 0 {
                 byte_growth as f64 / byte_denom

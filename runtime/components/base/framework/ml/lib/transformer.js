@@ -39,7 +39,10 @@
 //   the logits to those token ids: full-vocabulary logits are never computed for every position. `hidden_at` picks
 //   positions the same way for `hidden_at`, the final norm's output there, `(batch, hidden_size)`. Gives
 //   `{hidden, hidden_at, logits}`; `hidden` is the final norm's output at every position, `(batch, seq, hidden_size)`,
-//   unless `hidden: false`.
+//   unless `hidden: false`. `hidden_layers`, a list of layer counts, asks instead for the states between the layers,
+//   as transformers' `output_hidden_states` numbers them: 0 the embeddings, `i` what layer `i` of `num_hidden_layers`
+//   gives, before the final norm. It gives `{hidden_layers}` alone, in the order asked, and runs no layer past the
+//   last of them (an image model's text encoder).
 // - `new_cache(model, max_len)`: a key/value cache per layer for decode steps; `forward` appends to it.
 // - `last_index(mask)`, `pick(hidden, at)`, `logits(model, x, rows)`.
 //
@@ -174,8 +177,9 @@ function load(sd, settings) {
                 .reciprocal()
                 .div(s.rope_factor)
             if (s.rope_llama3) f = ec.ml.tensor(llama3_frequencies(f.to_array(), s.rope_llama3))
-            else if (sd.has("rope_freqs.weight")) f = f.div(sd.get("rope_freqs.weight").float())
-            return f
+            else if (sd.has("rope_freqs.weight")) f = f.div(sd.get("rope_freqs.weight").float().to(f.device))
+            // beside the weights, which a script may load on another device than the session's
+            return f.to(sd.device)
         })
     )
     return {settings: s, embed, layers, norm, lm_head, inv_freq}
@@ -303,7 +307,7 @@ function forward(model, ids, opts) {
         positions = mask
             ? mask.float().cumsum(1).sub(1).clamp(0, null).narrow(1, past, t)
             : ec.ml
-                  .arange(past, past + t, {dtype: "float32"})
+                  .arange(past, past + t, {dtype: "float32", device: model.inv_freq.device})
                   .unsqueeze(0)
                   .expand(b, t)
     }
@@ -312,13 +316,21 @@ function forward(model, ids, opts) {
     const sin = angles.sin()
     const attn_mask = mask ? mask.view(b, 1, 1, past + t) : null
     let h = given_embeds || model.embed.forward(ids)
-    for (let i = 0; i < model.layers.length; i++) {
+    const wanted = o.hidden_layers || null
+    if (wanted && !wanted.every(n => Number.isInteger(n) && n >= 0 && n <= model.layers.length)) {
+        throw new Error(`transformer.forward: hidden_layers ${wanted} of a model of ${model.layers.length} layers`)
+    }
+    const count = wanted ? Math.max(0, ...wanted) : model.layers.length
+    const states = new Map([[0, h]])
+    for (let i = 0; i < count; i++) {
         const layer = model.layers[i]
         const next = ec.ml.scope(() => layer_forward(model, layer, cache ? cache.layers[i] : null, h, cos, sin, attn_mask, past))
-        if (h !== given_embeds) h.dispose()
+        if (h !== given_embeds && !(wanted && wanted.includes(i))) h.dispose()
         h = next
+        if (wanted && wanted.includes(i + 1)) states.set(i + 1, h)
     }
     if (cache) cache.length = past + t
+    if (wanted) return {hidden_layers: wanted.map(n => states.get(n))}
     const out = {}
     const given = v => v !== undefined && v !== null
     if (given(o.hidden_at)) out.hidden_at = model.norm.forward(pick(h, o.hidden_at))

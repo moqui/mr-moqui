@@ -14,6 +14,21 @@
 
 use super::*;
 
+/// A call the web protection check refuses on the HTTPS listener is answered with the matching gRPC status and the
+/// refusal's `Retry-After`; one that is served has its own answer.
+#[tokio::test]
+async fn a_call_on_the_https_listener_has_a_grpc_answer() {
+    let mut refusal = crate::http::plain(429, "too many requests");
+    refusal.headers_mut().insert("retry-after", 7.into());
+    let answer = refused(&refusal);
+    let status = tonic::Status::from_header_map(answer.headers()).expect("a gRPC status");
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+    assert_eq!(answer.headers()["retry-after"], "7");
+    let served = within_call_timeout(async { Ok(tonic::Status::ok("done").into_http()) }).await;
+    let status = tonic::Status::from_header_map(served.headers()).expect("a gRPC status");
+    assert_eq!((status.code(), status.message()), (tonic::Code::Ok, "done"));
+}
+
 /// SEC-CLU-88: `Track` counts a call in flight in its connection's activity from the call until its answer's body is
 /// done, so a download in progress is not idle; a call with no connection activity (the HTTPS listener's) is passed
 /// through.

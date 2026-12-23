@@ -35,6 +35,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use moqui_xmpp::jids;
 use moqui_xmpp::minidom::Element;
+use moqui_xmpp::s2s::limits::Blocks;
 use moqui_xmpp::s2s::S2s;
 use moqui_xmpp::session::xml::attr;
 
@@ -67,6 +68,14 @@ impl Wire {
         }
     }
 
+    /// Whether an administrator blocked `domain`, or one it is a subdomain of.
+    pub(crate) fn is_blocked(&self, domain: &str) -> bool {
+        match self {
+            Wire::Streams(s2s) => s2s.upgrade().is_some_and(|s2s| s2s.limits.is_blocked(domain)),
+            Wire::Edge(out) => out.blocks.is_blocked(domain),
+        }
+    }
+
     /// The wire while it takes stanzas: its streams run, or it is the edge node's queue, which always does.
     pub(crate) fn ready(&self) -> Option<Wire> {
         match self {
@@ -86,6 +95,9 @@ impl moqui_xmpp::Outbound for Wire {
 /// (the senders run on async tasks, and a queue item is a database row).
 pub(crate) struct EdgeOut {
     sender: Mutex<mpsc::Sender<String>>,
+    /// The domains this node's administrator blocked; the edge node, which has other nodes' streams too, does not know
+    /// them.
+    pub(super) blocks: Arc<Blocks>,
 }
 
 impl EdgeOut {
@@ -112,12 +124,16 @@ impl EdgeOut {
         }
         Arc::new(EdgeOut {
             sender: Mutex::new(sender),
+            blocks: Arc::default(),
         })
     }
 
     fn send(&self, stanza: &Element) -> Result<(), String> {
-        if jids::parse(&attr(stanza, "to")).is_none() {
+        let Some(to) = jids::parse(&attr(stanza, "to")) else {
             return Err("a stanza for another server needs a 'to' JID".to_string());
+        };
+        if self.blocks.is_blocked(&to.domain) {
+            return Err(format!("{} is blocked", to.domain));
         }
         lock(&self.sender)
             .send(String::from(stanza))
@@ -265,6 +281,10 @@ pub fn receive_queued_stanza(
             "this node does not federate through its edge node now (xmpp-server@s2s-through-edge)",
         ));
     };
+    if let Err(why) = router.takes_from(&domain, &stanza) {
+        tracing::warn!("XMPP s2s: a stanza the edge node queued is not taken: {why}");
+        return Ok(BTreeMap::new());
+    }
     router.route_now(&domain, stanza);
     Ok(BTreeMap::new())
 }

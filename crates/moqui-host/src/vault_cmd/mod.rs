@@ -127,7 +127,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
             if key["hasKey"] != json!(true) {
                 return Err(Error::new("You have no personal vault key yet: moqui vault key init"));
             }
-            println!("{}  {}", text(&key, "personalKeyId"), text(&key, "fingerprint"));
+            println!(
+                "{}  {}",
+                shown_field(&key, "personalKeyId"),
+                shown_field(&key, "fingerprint")
+            );
             Ok(())
         }
         ["key", "check", username] => key_check(&mut remote, &mut client, username),
@@ -143,13 +147,35 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
     }
 }
 
-/// A server's text for the terminal: a control character (a newline, an escape that moves the cursor or recolors) is
-/// shown escaped, so a name cannot forge a line of the approval prompt.
+/// Whether `c` could drive the terminal or reorder what is shown around it: a control character (a newline, an escape
+/// that moves the cursor or recolors) or a bidirectional override or isolate, as `moqui_tui`'s `clean_text` drops.
+fn is_unsafe(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A server's text, or a name another member wrote, for the terminal: what [`is_unsafe`] names is shown escaped, so a
+/// name cannot forge a line of the approval prompt.
 fn shown(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() {
+            if is_unsafe(c) {
                 c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// An item's body as JSON for the terminal: what [`is_unsafe`] names is a JSON escape, and the line ends of the layout
+/// stay.
+fn shown_json(body: &Value) -> String {
+    serde_json::to_string_pretty(body)
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if is_unsafe(c) && c != '\n' {
+                format!("\\u{:04x}", u32::from(c))
             } else {
                 c.to_string()
             }
@@ -314,7 +340,7 @@ fn key_check(remote: &mut Remote, client: &mut VaultClient, username: &str) -> R
     if key["hasKey"] != json!(true) {
         return Err(Error::new(format!("{username} has no personal vault key")));
     }
-    println!("{username}'s key fingerprint:\n  {}", text(&key, "fingerprint"));
+    println!("{username}'s key fingerprint:\n  {}", shown_field(&key, "fingerprint"));
     let same = ask(&format!("Does {username} read you the same words? [y/N]"), false)?;
     if !matches!(same.trim(), "y" | "Y" | "yes") {
         return Err(Error::new("Not checked"));
@@ -328,7 +354,7 @@ fn key_check(remote: &mut Remote, client: &mut VaultClient, username: &str) -> R
         )
         .map_err(vault_err)?;
     remote.post("/keyChecks", &json!({ "check": check }))?;
-    println!("Checked: {username}'s key {}", text(&key, "personalKeyId"));
+    println!("Checked: {username}'s key {}", shown_field(&key, "personalKeyId"));
     Ok(())
 }
 
@@ -336,17 +362,17 @@ fn key_check(remote: &mut Remote, client: &mut VaultClient, username: &str) -> R
 fn list(remote: &mut Remote) -> Result<(), Error> {
     let vaults = remote.get("/vaults", &[])?;
     for vault in vaults["vaultList"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let name = match text(vault, "vaultName") {
+        let name = match shown_field(vault, "vaultName") {
             name if name.is_empty() => "(name sealed)".to_string(),
             name => name,
         };
         println!(
             "{}  {}  {}  {}  {} items  {name}",
-            text(vault, "vaultId"),
-            text(vault, "vaultKindEnumId"),
-            text(vault, "lockEnumId"),
-            text(vault, "roleEnumId"),
-            text(vault, "itemCount"),
+            shown_field(vault, "vaultId"),
+            shown_field(vault, "vaultKindEnumId"),
+            shown_field(vault, "lockEnumId"),
+            shown_field(vault, "roleEnumId"),
+            shown_field(vault, "itemCount"),
         );
     }
     Ok(())
@@ -452,7 +478,7 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
         println!(
             "You have not checked this server's lease key. Its fingerprint:
   {}",
-            text(&got, "leaseKeyFingerprint")
+            shown_field(&got, "leaseKeyFingerprint")
         );
         let same = ask("Does the server's operator read you the same words? [y/N]", false)?;
         if !matches!(same.trim(), "y" | "Y" | "yes") {
@@ -501,14 +527,19 @@ fn open(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, item_id: 
         let body: Value = match client.call("item_open", item_args(vault_id, item)) {
             Ok(opened) => serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null),
             Err(err) => {
-                eprintln!("{id}: {err}");
+                eprintln!("{}: {}", shown(&id), shown(&err));
                 continue;
             }
         };
         if item_id.is_empty() {
-            println!("{id}  {}  {}", text(&body, "type"), text(&body, "name"));
+            println!(
+                "{}  {}  {}",
+                shown(&id),
+                shown_field(&body, "type"),
+                shown_field(&body, "name")
+            );
         } else {
-            println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+            println!("{}", shown_json(&body));
         }
     }
     Ok(())
@@ -546,7 +577,7 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
         let summary = match client.call("item_summary", args.clone()) {
             Ok(summary) => summary,
             Err(err) => {
-                eprintln!("{id}: {err}");
+                eprintln!("{}: {}", shown(&id), shown(&err));
                 continue;
             }
         };
@@ -555,7 +586,7 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
             continue;
         }
         if let Some(error) = otp["error"].as_str() {
-            eprintln!("{id} {}: {error}", text(&summary, "name"));
+            eprintln!("{} {}: {}", shown(&id), shown_field(&summary, "name"), shown(error));
             continue;
         }
         let first = |names: &[(&Value, &str)]| {
@@ -616,9 +647,10 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
                     ));
                 }
                 Err(err) => out.push_str(&format!(
-                    "{:<24}  {:<32}  {err}\n",
+                    "{:<24}  {:<32}  {}\n",
                     clipped(&row.issuer, 24),
-                    clipped(&row.account, 32)
+                    clipped(&row.account, 32),
+                    shown(&err)
                 )),
             }
         }
@@ -640,9 +672,9 @@ fn grouped(code: &str) -> String {
     }
 }
 
-/// `text` cut to `width` characters.
+/// `text` for the terminal ([`shown`]), cut to `width` characters.
 fn clipped(text: &str, width: usize) -> String {
-    text.chars().take(width).collect()
+    shown(text).chars().take(width).collect()
 }
 
 /// A vault's key opened in `client`: a single-secret vault's by its password or generated key, asked for here; a shared
@@ -710,15 +742,24 @@ fn export_open(file: &str, item_id: &str) -> Result<(), Error> {
         let body: Value = match opened {
             Ok(opened) => serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null),
             Err(err) => {
-                eprintln!("{id}: {err}");
+                eprintln!("{}: {}", shown(&id), shown(&err));
                 continue;
             }
         };
         if item_id.is_empty() {
-            println!("{id}  {}  {}", text(&body, "type"), text(&body, "name"));
+            println!(
+                "{}  {}  {}",
+                shown(&id),
+                shown_field(&body, "type"),
+                shown_field(&body, "name")
+            );
         } else {
-            println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+            println!("{}", shown_json(&body));
         }
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

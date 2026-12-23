@@ -449,6 +449,8 @@ enum Command {
         from: moqui_core::comms::JingleFrom,
         stanza: Box<moqui_xmpp::minidom::Element>,
     },
+    /// Domains an administrator blocked: their Jingle calls end.
+    JingleBlocked(Arc<moqui_xmpp::s2s::limits::Blocks>),
     /// An outbound Jingle proposal rang its time.
     JingleRingTimeout {
         leg: String,
@@ -470,6 +472,13 @@ fn bridge_jingle(from: &moqui_core::comms::JingleFrom, stanza_xml: &str) -> bool
     stanza_xml
         .parse::<moqui_xmpp::minidom::Element>()
         .is_ok_and(|stanza| to_engine(from, &stanza))
+}
+
+/// End the calls this process's engine has with a domain of `blocks`, when one runs.
+pub(crate) fn end_blocked_calls(blocks: &Arc<moqui_xmpp::s2s::limits::Blocks>) {
+    if let Some((_, engine)) = lock(engine()).as_ref() {
+        let _ = engine.send(Command::JingleBlocked(Arc::clone(blocks)));
+    }
 }
 
 fn to_engine(from: &moqui_core::comms::JingleFrom, stanza: &moqui_xmpp::minidom::Element) -> bool {
@@ -2145,6 +2154,7 @@ impl Engine {
             }
             Command::ReadPairings => {}
             Command::Jingle { from, stanza } => self.jingle(&from, *stanza).await,
+            Command::JingleBlocked(blocks) => self.jingle_blocked(&blocks),
             Command::JingleRingTimeout { leg } => self.jingle_ring_timeout(&leg),
             Command::EndCalls { done } => {
                 self.end_calls().await;

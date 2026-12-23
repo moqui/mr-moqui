@@ -814,7 +814,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@allow-origins` | empty (`localhost,127.0.0.1` in the dev conf) | Other origins allowed for CORS; `*` allows any origin without credentials |
 | `webapp-list/webapp[webroot]@trusted-proxies` | empty | Address ranges of the proxies in front ([proxies](#behind-a-proxy-or-load-balancer)) |
 | `webapp-list/webapp[webroot]@client-ip-header` | empty | The header those proxies put the client address in |
-| `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health` answers |
+| `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too |
 | `client-lan@enabled` | `true` | The apps' LAN path: on the HTTPS listener a client offering the ALPN `moqui-lan/1` gets the certificate of `edge@link-key`, whose pin and the local addresses `/qapps/clientConfig` gives a signed-in app, so the desktop and mobile apps reach this server on the LAN when its name cannot be reached ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan)); `false` keeps them on the name. Read when HTTPS starts |
 | `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
 | `client-lan@addresses` | empty | Local addresses the client config announces to the apps (a request signed in by a device key): host or host:port (the HTTPS listen port when none), comma or space separated, for a routed site network or a name on its DNS. The host's own interface addresses follow (loopback, link-local and container or VM bridges left out) only when this is set or `client-lan@discovery` is on; with neither, none is announced. The nodes behind one name may present different `edge@link-key`s (an app keeps up to eight pins) or share one |
@@ -900,8 +900,8 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/queue@tick-seconds`, `calls@transfer-ring-seconds` | `5`, `30` | How often the SIP engine checks each call waiting in a queue (offers, the wait limit, the caller's place; 1 to 30), and how long a blind transfer's target rings before the caller goes to their voicemail (10 to 120) ([SIP, Queues](interfaces/SIP.md#queues), [Transfer and merge](interfaces/SIP.md#transfer-and-merge)) |
 | `calls@hold-music-location`, `calls/queue@prompt-location` | empty | Hold music for calls on hold and in queues without their own (WAV or Ogg Opus, looped; empty: a tone pattern; use only audio you may use), and a folder of `0.wav` to `9.wav` that speaks a queue caller's place (empty: pips) ([SIP, Queues](interfaces/SIP.md#queues)) |
 | `sip-server/registrar@min-expires`, `sip-server/registrar@max-expires`, `sip-server/registrar@default-expires`, `sip-server/registrar@nat-expires` | `60`, `3600`, `600`, `60` | A phone binding's expiry in seconds: its bounds, when the phone asks none, and behind a NAT without Outbound ([SIP, Registrar](interfaces/SIP.md#registrar)) |
-| `voicemail@max-seconds`, `voicemail@trash-days` | `120`, `30` | The longest voicemail message (10 to 600), and how long a deleted one waits in the trash before it and its audio go (0 keeps them) ([Voicemail](interfaces/Voicemail.md)) |
-| `voicemail@prompt-location` | empty | A folder (any resource location) with the recorded speech played after the voicemail tones: `greeting.wav`, `enter-box.wav`, `enter-pin.wav`, `pin-refused.wav`, `menu.wav`, `no-messages.wav`, `goodbye.wav`; empty plays tones only ([Voicemail, Prompts](interfaces/Voicemail.md#prompts)) |
+| `voicemail@max-seconds`, `voicemail@max-messages`, `voicemail@trash-days` | `120`, `500`, `30` | The longest voicemail message (10 to 600), the most a box holds (0 is no limit), and how long a deleted one waits in the trash before it and its audio go (0 keeps them) ([Voicemail](interfaces/Voicemail.md)) |
+| `voicemail@prompt-location` | empty | A folder (any resource location) with the recorded speech played after the voicemail tones: `greeting.wav`, `enter-box.wav`, `enter-pin.wav`, `pin-refused.wav`, `menu.wav`, `no-messages.wav`, `mailbox-full.wav`, `goodbye.wav`; empty plays tones only ([Voicemail, Prompts](interfaces/Voicemail.md#prompts)) |
 | `voicemail@pin-min-digits` | `6` | The fewest digits a new voicemail PIN has (4 to 12); four fall to the box's limit of failed tries in weeks ([Voicemail](interfaces/Voicemail.md#phone-access)) |
 | `voicemail@transcribe`, `voicemail@transcribe-language` | `false`, empty | `true` sends each voicemail to the speech provider (the model bound to `transcribe`) for its transcript, by the deployment's recording and transcription policy; the language as an ISO 639-1 code |
 | `instance@node-role` | empty | `front_edge` makes this an edge node, which takes links from paired local nodes on its HTTPS listener and has both option sets, the front (web access, ports, balancing) and the edge (delegate, queue, replicate, mail, chat, calls, SIP, PASS) ([Edge node](#a-local-server-with-an-edge-node)); `front` has the front set alone and `edge` the edge set alone, for a front node and the edge nodes behind it ([A front node](#a-front-node), [Full stack](#full-stack)); `all-in-one` makes a full server that also takes local nodes' links, routing each item by its owner ([All-in-one node](#an-all-in-one-node)). Another value is logged and means a normal node |
@@ -1450,6 +1450,9 @@ for SASL EXTERNAL; without one they fall back to dialback, which `s2s-require-va
 `/health` answers `{"ready":true}` to loopback and to the addresses in `webapp-list/webapp[webroot]@status-ips`, and 404 to everyone else.
 Through a reverse proxy whose client-ip header is believed, the client it names must be in `webapp-list/webapp[webroot]@status-ips` too:
 list a monitor that probes through the proxy, or have it probe the port directly.
+While no `client-ip-header` is set, a request a proxy on this machine passed on (one with an `X-Forwarded-For`,
+`Forwarded` or like header) is answered 404: set the header, and list the monitor, for `/health` or `/metrics` through
+that proxy. `/status` is answered by the same rule.
 
 The gRPC listener (webroot `grpc-listen-port`, default 4317, at `grpc-listen-bind` or the web bind address) and the edge tunnel
 ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured, and each
@@ -3418,7 +3421,12 @@ every package; the manager's end needs `instances` too). The instance opens no p
 - **A link from a new address.** A link of an instance from another address than its live link's, or than its last
   link's within `manage@address-change-wait-seconds` (300) of that link going down, is refused and told to the
   administrators (topic `InstanceLinkAddress`), until an operator confirms the move on the instance's page (*Allow a new
-  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. A holder of a stolen link
+  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. The last address, the
+  link's state and the confirmation are on the instance's row (`AppInstancePairing.linkAddress` and `linkMoveDate`,
+  `AppInstanceObserved.linkState`), so the rule and a confirmation hold on every cluster member and over a restart of
+  the manager; an instance that comes back from its usual address, has just paired or never linked is taken at once.
+  When a cluster member stopped without closing its links, their rows say linked until each instance links again, and
+  one that moved meanwhile needs the confirmation. A holder of a stolen link
   key gets no command from a claim of unsealed; under the automatic unseal policy it still gets the root key by
   transit from the instance's own address, or after the wait, until the instance is revoked (the limit of the link key,
   §4.4), and that unseal from a new address raises Monitor's alert.

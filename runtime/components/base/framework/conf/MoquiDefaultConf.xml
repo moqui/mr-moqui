@@ -384,9 +384,11 @@
 
     <!-- Voicemail (V2; plans/archive/Comms-Framework.md §5.3, docs/interfaces/Voicemail.md): an inbound call to a user goes to their
         box after its rings (calls@ring-seconds by default), when they are in another call, or when they decline it.
-        voicemail@max-seconds: the longest message (10 to 600). voicemail@prompt-location: a folder (any resource location)
-        with the recorded speech played after the prompts' tones: greeting.wav (the default greeting), enter-box.wav,
-        enter-pin.wav, pin-refused.wav, menu.wav, no-messages.wav, goodbye.wav (16-bit PCM WAV); empty plays tones only.
+        voicemail@max-seconds: the longest message (10 to 600). voicemail@max-messages: the most messages a box holds, its
+        trash not counted (0: no limit); a full one tells the caller so and takes no more until some are deleted.
+        voicemail@prompt-location: a folder (any resource location) with the recorded speech played after the prompts'
+        tones: greeting.wav (the default greeting), enter-box.wav, enter-pin.wav, pin-refused.wav, menu.wav,
+        no-messages.wav, mailbox-full.wav, goodbye.wav (16-bit PCM WAV); empty plays tones only.
         voicemail@greeting-text: the default greeting as text, spoken by the model bound to speak when there is no
         greeting.wav (a box's own recording or greetingText comes first).
         voicemail@trash-days: messages in a trash are deleted after this many days (0 keeps them).
@@ -447,7 +449,7 @@
                 credential-hours="4" external-urls="" max-allocations="1000" max-kbps="4000" allowed-peers=""
                 auth-secret="CHANGEME"/>
     </media-server>
-    <voicemail max-seconds="120" prompt-location="" trash-days="30" transcribe="false" transcribe-language=""
+    <voicemail max-seconds="120" max-messages="500" prompt-location="" trash-days="30" transcribe="false" transcribe-language=""
             pin-min-digits="6" greeting-text=""/>
 
     <!-- The PASS authority (mr-pass's deployments, docs in that component): grpc-enabled turns on its gRPC service, over

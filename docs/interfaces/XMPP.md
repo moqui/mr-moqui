@@ -167,7 +167,7 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   is. What the remote sends goes through `XmppServices.receive#RemoteStanza` to `ingest#Event` (the sender a member, as
   a `ChatExternalUser`, from its first message); what the user writes there, from the web or an XMPP app, goes out
   through the bridge's delivery as a `chat` message from the user's bare JID asking for a receipt (XEP-0184), and the
-  remote's `<received>` marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
+  remote's `<received>`, from that JID, marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
   the JID. Chat states, markers and Jingle messages to or from a remote JID pass as they are, not kept.
 - **Files.** A remote's file link (XEP-0066 `jabber:x:oob`; a body that is only the link is no text, as XMPP apps send
   a file) is fetched by the federation bridge's adapter into the message, which is posted once
@@ -180,7 +180,10 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   (`ChatServices.update#Room` `federationEnabled`; never an encrypted room, a room with disappearing messages, or an
   external one, and a federated room takes no timer). Someone of another server joins it at
   `<chatRoomId>@rooms.<domain>/<nick>` by presence (XEP-0045): refused `registration-required` while it is closed,
-  `forbidden` when a moderator took them out, `conflict` for a nickname another occupant or a member's username has. A
+  `forbidden` when a moderator took them out, `conflict` for a nickname another occupant has or that is a member's
+  username or shown name (case, letter width, spaces and characters that show nothing do not tell two names apart),
+  `service-unavailable` while the room has 1000 people of other servers, or 500 of theirs. A person has at most 10 apps in
+  a room: past that the one that joined longest ago is out. The members see an occupant as `<nick> (<server>)`. A
   joiner is a `moqui.xmpp.XmppRemoteOccupant`
   and gets the other remote occupants' presence, its own (status 110) and the subject; the room is mapped to the
   federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
@@ -195,9 +198,16 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 - **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
   contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
   nobody. A request to see the user's presence makes no contact until the user accepts it or adds the JID; at most 200
-  wait for a user, and a declined one is deleted. Never
-  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked (`moqui.xmpp.XmppRemoteDomain`
-  with a `blockedDate`; no screen yet). A message not taken is dropped, not answered, so a stranger learns nothing.
+  wait for a user, 50 from one server, and a declined one is deleted. Never
+  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked. A message not taken is
+  dropped, not answered, so a stranger learns nothing.
+- **Blocking a server.** An administrator blocks a domain, and its subdomains with it, by a `blockedDate` on its
+  `moqui.xmpp.XmppRemoteDomain` row (in the Tools app's entity data edit; no screen of its own yet). It holds both ways: at once
+  nothing from it reaches a user or a room, and its people are out of every room (not told, as nothing goes to it);
+  within 10 seconds, on each node of a cluster, its streams close, none opens, and the calls federation carries with it
+  end. What a user writes in a conversation with someone there fails as `domainBlocked`. Clearing the
+  date or deleting the row lifts it: its people may join the rooms again, by each room's rules. Behind an edge node the
+  local node's block holds for the local node; one on the edge node's own row closes the streams, for every paired node.
 - **Roster and presence** (RFC 6121). Outside JIDs are `moqui.xmpp.XmppRosterItem` rows with their subscription: a
   roster set adds one, a subscription the user sends or receives moves it (`note#RosterSubscription` and
   `receive#RemoteStanza`). A remote contact's presence reaches the user only once the user subscribed to it; the user's
@@ -234,7 +244,9 @@ servers whether a local node is up or away, and the stanzas cross the link on th
   back to its sender as `resource-constraint` (to try again) and presence is dropped, so mail and the pairing's other
   work keep the rest. It answers the domains' ping and disco#info itself. Each paired node
   replicates its users, its rooms open to other servers and its JMP numbers (set `xmppJids`), so a stanza to anyone else
-  is not found at the edge node, up or away. While the node is away: messages and subscriptions wait on the queue and
+  goes no further than the edge node, up or away: to a room or number that is not there it is answered
+  `item-not-found`, and to a username that is not there it is dropped with no answer, as a message its user does not
+  take is. While the node is away: messages and subscriptions wait on the queue and
   arrive in order, once; an iq to a JID and a room join are refused `recipient-unavailable`; other presence is not kept.
   Nothing is sent out, as the local node is the source. `send#QueuedStanza` sends a node's `xmppOut` only from that
   pairing's domains.

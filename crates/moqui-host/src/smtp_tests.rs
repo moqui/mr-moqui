@@ -1032,7 +1032,9 @@ async fn internet_mode_takes_the_mail_when_rspamd_is_not_reached() {
 /// Internet mode settings with the hourly limits given, the rest as the conf's defaults.
 fn hourly(messages_per_hour: u64, bytes_per_hour: u64) -> Internet {
     let records = moqui_mail::dns::Records::offline();
-    records.fix_txt("example.org", "v=spf1 ip4:127.0.0.1 -all").unwrap();
+    records
+        .fix_txt("example.org", "v=spf1 ip4:127.0.0.1 ip4:192.0.2.0/24 -all")
+        .unwrap();
     Internet {
         max_per_ip: 5,
         per_minute: 30,
@@ -1215,6 +1217,67 @@ fn an_hourly_window_forgets_mail_older_than_an_hour() {
     assert_eq!(hour.0.len(), 1);
     hour.expire(later + HOUR);
     assert!(hour.is_empty());
+}
+
+/// A sender's allowance is its address's wherever its domain has its mail sent from; mail SPF did not pass for is
+/// counted by the network it came from.
+#[test]
+fn a_sender_is_counted_as_itself_when_spf_passed() {
+    let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+    assert_eq!(
+        sender_key(" Ann@Example.org ", None).as_deref(),
+        Some("ann@example.org")
+    );
+    let from = |client: &str| sender_key("ann@example.org", Some(ip(client)));
+    assert_eq!(from("192.0.2.1"), from("192.0.2.200"));
+    assert_ne!(from("192.0.2.1"), from("198.51.100.1"));
+    assert_ne!(from("192.0.2.1"), sender_key("ann@example.org", None));
+    assert_eq!(sender_key("", None), None);
+    assert_eq!(sender_key("", Some(ip("192.0.2.1"))), None);
+    assert_eq!(network_of(ip("2001:db8:1:2::5")), ip("2001:db8:1::"));
+    assert_eq!(network_of(ip("::ffff:192.0.2.7")), ip("192.0.2.0"));
+}
+
+/// The hosts of one network share a quarter of the connections, behind PROXY too, and another network's have theirs; a
+/// client named in `allowed-addresses` has no such share.
+#[tokio::test]
+async fn internet_mode_keeps_connections_for_other_networks() {
+    let mut open = config("10.9.9.9");
+    open.allowed = Vec::new();
+    open.proxy_protocol = true;
+    open.proxies = vec![AllowedNet::parse("127.0.0.1").unwrap()];
+    open.max_connections = 8;
+    open.internet = Some(Internet {
+        max_per_ip: 1,
+        ..hourly(100, 1 << 20)
+    });
+    let (address, _fake, _stop) = start(open.clone()).await;
+    let _one = hello(address, "192.0.2.1").await;
+    let _two = hello(address, "192.0.2.2").await;
+    let mut three = Client::connect(address).await;
+    three.send("PROXY TCP4 192.0.2.3 127.0.0.1 40000 25\r\n").await;
+    assert_eq!(
+        three.reply().await,
+        "421 4.7.0 Too many connections from your address, try again later"
+    );
+    let _other = hello(address, "198.51.100.1").await;
+
+    open.allowed = vec![AllowedNet::parse("192.0.2.0/24").unwrap()];
+    let (address, _fake, _stop) = start(open).await;
+    let mut named = Vec::new();
+    for host in 1..=4 {
+        named.push(hello(address, &format!("192.0.2.{host}")).await);
+    }
+}
+
+/// Rspamd is asked with the names as the client gave them, an internationalized address in UTF-8.
+#[test]
+fn the_names_rspamd_is_asked_with_are_in_utf8() {
+    assert_eq!(header_text("gw.example.org"), "gw.example.org");
+    assert_eq!(
+        header_text("jos\u{e9}@example.org").as_bytes(),
+        "jos\u{e9}@example.org".as_bytes()
+    );
 }
 
 #[test]

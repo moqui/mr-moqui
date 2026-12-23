@@ -161,8 +161,9 @@ A lease is how the server uses operational items (§3.7):
    lease names its cluster member, and another member's leases are that member's).
 
 A lease's operation, and an operational item's binding, name and type, hold no control character (a newline, an
-escape): the server refuses one, and `moqui vault approve` and the shell show any it finds escaped, so a name cannot
-forge a line of the approval prompt.
+escape): the server refuses one, and `moqui vault` (in all it prints of the server's and other members' names, ids and
+fingerprints) and the shell show any they find escaped, so a name cannot forge a line of the approval prompt or drive
+the terminal.
 
 A leased value stays in its operation. It is never a parameter of a queued or scheduled call: an async call, a call
 registered for the end of a transaction, a job run, a call queued when the service queue is full and a call's tx

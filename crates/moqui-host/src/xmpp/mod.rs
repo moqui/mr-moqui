@@ -53,6 +53,7 @@
 //!   that node's link (`edge_link::tunnel::xmpp_to_pairing`), and the rest are served here, so one pair of ports
 //!   takes every domain.
 
+pub(crate) mod blocks;
 #[cfg(feature = "edge")]
 pub(crate) mod edge_s2s;
 pub(crate) mod s2s;
@@ -489,6 +490,7 @@ impl XmppNode {
         config.federation = federation.is_some();
         let server = new_server(factory, config, outbound);
         if let Some(federation) = &federation {
+            blocks::keep(factory, &federation.blocks(), runtime.handle());
             // remote users' stanzas to the server's sessions and services, and the federation bridge's sends
             federation.attach(
                 &server,

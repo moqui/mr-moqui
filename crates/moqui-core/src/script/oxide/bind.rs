@@ -751,7 +751,8 @@ fn convert_args(
             (ArgKind::Int | ArgKind::OptInt, JsValue::Float(number)) => Arg::Int(*number as i32),
             (ArgKind::OptNumber | ArgKind::Number, JsValue::Int(number)) => Arg::Number(f64::from(*number)),
             (ArgKind::OptNumber | ArgKind::Number, JsValue::Float(number)) => Arg::Number(*number),
-            (ArgKind::Callback, JsValue::Object(object)) => match scope.as_callable(object)? {
+            (ArgKind::OptCallback, _) if void => Arg::Undefined,
+            (ArgKind::Callback | ArgKind::OptCallback, JsValue::Object(object)) => match scope.as_callable(object)? {
                 Some(callable) => {
                     callbacks.push(callable);
                     Arg::Callback(callbacks.len() - 1)

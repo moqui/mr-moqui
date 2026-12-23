@@ -117,6 +117,7 @@ fn reference(l: &DecoderLayer, h: &Tensor, cache: Option<&mut KVCache>, step: &S
             attn_mask: step.attn_mask,
             causal: Causal::Offset((past + c) as isize),
             scale: None,
+            half: false,
         };
         parts.push(general_path(&q.narrow(2, c, n).unwrap(), &k, &v, &opts).unwrap());
     }

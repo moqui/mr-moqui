@@ -24,7 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.call.VoicemailServices.act#PhoneVoicemail"/>
     <link type="implements" artifact="service:org.moqui.call.VoicemailServices.check#VoicemailPin"/>
     <trigger>A call goes to voicemail.</trigger>
-    <step id="tqcyi"><text>Say the greeting of the box of the person or group called.</text></step>
+    <step id="tqcyi"><text>Say the greeting of the box of the person or group called; when the box is full, say so and
+        take no message.</text></step>
     <step id="tbzrj"><text>Store the message; keep it without its sound when that cannot be stored.</text></step>
     <step id="trtc5"><text>Tell the box's owner on their devices, and by mail if they want it.</text></step>
     <step id="t2cq6"><text>Write down what was said, when that is on.</text></step>

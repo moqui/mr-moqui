@@ -256,7 +256,8 @@ along with this software (see the LICENSE.md file). If not, see
             classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV
             or Ogg Opus); text to speech speaks text, kept as a WAV at audioLocation (one per user, under the runtime);
             a chat model answers text as a message (128 tokens without thinking, or 4096 including low effort reasoning for Glimmer) with its reply, the time to its
-            first token and its tokens a second. The rate (texts/s, times real time or tokens/s) is kept per model and
+            first token and its tokens a second; an image model makes an image of text, kept as a PNG at imageLocation (one
+            per user too). The rate (texts/s, times real time, tokens/s or steps/s) is kept per model and
             device in LlmLocalModelSpeed.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
@@ -276,6 +277,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="transcript"/>
             <parameter name="audioSeconds" type="Double"/>
             <parameter name="audioLocation"/>
+            <parameter name="imageLocation"/>
             <parameter name="reply"/>
             <parameter name="firstTokenMs" type="Integer"/>
         </out-parameters>

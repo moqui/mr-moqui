@@ -57,6 +57,13 @@ fn table() -> Vec<(&'static str, Does)> {
         ("ask", reads()),
         ("browser", reads()),
         ("call_screen", reads()),
+        ("make_image", reads()),
+        (
+            "make_video",
+            Does::None(
+                "no video model is bound here, which it says before it asks; judged by moqui-llm's approval/auto/tests.rs",
+            ),
+        ),
         ("page", reads()),
         ("preview", reads()),
         ("check", reads()),

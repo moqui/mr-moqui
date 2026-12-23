@@ -53,7 +53,7 @@ pub fn values(name: &str, n: usize) -> Vec<f32> {
         .collect()
 }
 
-fn tensor(name: &str, dims: &[usize], dtype: GgmlDType) -> (String, QTensor) {
+pub fn tensor(name: &str, dims: &[usize], dtype: GgmlDType) -> (String, QTensor) {
     let mut v = values(name, dims.iter().product());
     for x in &mut v {
         *x = match name {
@@ -84,10 +84,51 @@ fn byte_tokens() -> Vec<String> {
         .collect()
 }
 
-fn write(path: &Path, meta: &[(String, G)], tensors: &[(String, QTensor)]) {
+pub fn write(path: &Path, meta: &[(String, G)], tensors: &[(String, QTensor)]) {
     let meta: Vec<(&str, &G)> = meta.iter().map(|(k, v)| (k.as_str(), v)).collect();
     let tensors: Vec<(&str, &QTensor)> = tensors.iter().map(|(k, v)| (k.as_str(), v)).collect();
     gguf_file::write(&mut std::fs::File::create(path).unwrap(), &meta, &tensors).unwrap();
+}
+
+/// The metadata of a byte-level tokenizer whose split is `pre`'s, with the chat's own tokens and a template.
+pub fn tokenizer(pre: &str) -> Vec<(String, G)> {
+    let text = |s: &str| G::String(s.to_string());
+    let mut tokens = byte_tokens();
+    tokens.extend(
+        [
+            "<|im_start|>",
+            "<|im_end|>",
+            "<|endoftext|>",
+            "<|vision_start|>",
+            "<|image_pad|>",
+            "<|vision_end|>",
+            "!!",
+        ]
+        .map(String::from),
+    );
+    assert_eq!(
+        (tokens.len(), tokens[IMAGE as usize].as_str()),
+        (VOCAB, "<|image_pad|>")
+    );
+    vec![
+        ("tokenizer.ggml.model".to_string(), text("gpt2")),
+        ("tokenizer.ggml.pre".into(), text(pre)),
+        (
+            "tokenizer.ggml.token_type".into(),
+            G::Array(
+                (0..VOCAB)
+                    .map(|i| G::I32(if (256..262).contains(&i) { 3 } else { 1 }))
+                    .collect(),
+            ),
+        ),
+        (
+            "tokenizer.ggml.tokens".into(),
+            G::Array(tokens.iter().map(|t| text(t)).collect()),
+        ),
+        ("tokenizer.ggml.merges".into(), G::Array(vec![text("! !")])),
+        ("tokenizer.ggml.eos_token_id".into(), G::U32(257)),
+        ("tokenizer.chat_template".into(), text(TEMPLATE)),
+    ]
 }
 
 /// Writes the two shards, [`FILES`], into `dir`.
@@ -215,42 +256,7 @@ pub fn write_body(dir: &Path, sections: bool) {
         ("qwen4exp.ple.head_offsets".into(), u64s(&[0, 31, 68, 109])),
         ("qwen4exp.ple.head_vocab_sizes".into(), u64s(&[31, 37, 41, 43])),
     ]);
-    let mut tokens = byte_tokens();
-    tokens.extend(
-        [
-            "<|im_start|>",
-            "<|im_end|>",
-            "<|endoftext|>",
-            "<|vision_start|>",
-            "<|image_pad|>",
-            "<|vision_end|>",
-            "!!",
-        ]
-        .map(String::from),
-    );
-    assert_eq!(
-        (tokens.len(), tokens[IMAGE as usize].as_str()),
-        (VOCAB, "<|image_pad|>")
-    );
-    meta.extend([
-        ("tokenizer.ggml.model".to_string(), text("gpt2")),
-        ("tokenizer.ggml.pre".into(), text("qwen4")),
-        (
-            "tokenizer.ggml.token_type".into(),
-            G::Array(
-                (0..VOCAB)
-                    .map(|i| G::I32(if (256..262).contains(&i) { 3 } else { 1 }))
-                    .collect(),
-            ),
-        ),
-        (
-            "tokenizer.ggml.tokens".into(),
-            G::Array(tokens.iter().map(|t| text(t)).collect()),
-        ),
-        ("tokenizer.ggml.merges".into(), G::Array(vec![text("! !")])),
-        ("tokenizer.ggml.eos_token_id".into(), G::U32(257)),
-        ("tokenizer.chat_template".into(), text(TEMPLATE)),
-    ]);
+    meta.extend(tokenizer("qwen4"));
     write(&dir.join(FILES[0]), &meta, &t);
     let engram = tensor("per_layer_token_embd.weight", &[152, 8], f32);
     write(&dir.join(FILES[1]), &[], &[engram]);

@@ -343,6 +343,9 @@ pub(crate) async fn run_as<T: Send + 'static>(
     .unwrap_or_else(|_| Err(Refusal::new(500, "ingest worker stopped")))
 }
 
+/// The longest a request's body takes to arrive, over HTTP and gRPC: its request holds one of the receiver's permits.
+pub(crate) const BODY_WAIT: Duration = Duration::from_secs(30);
+
 /// The ingest source of a managed instance's key, `instance:<AppInstance id>` (moqui-instance `monitor::ingest_source`).
 const INSTANCE_SOURCE: &str = "instance:";
 /// The metrics a manager records of its managed instances itself, which the shipped instance alert rules read: never
@@ -578,12 +581,7 @@ async fn ingest(
         }
     };
     let limit = body_limit(&state.factory);
-    let body = match tokio::time::timeout(
-        Duration::from_secs(30),
-        axum::body::to_bytes(request.into_body(), limit),
-    )
-    .await
-    {
+    let body = match tokio::time::timeout(BODY_WAIT, axum::body::to_bytes(request.into_body(), limit)).await {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(_)) => return refused(Refusal::new(413, "ingest body exceeds the configured limit")),
         Err(_) => return refused(Refusal::new(408, "ingest body timed out")),

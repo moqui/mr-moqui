@@ -23,6 +23,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_core::context::{Authz, ExecutionContext, Tarpit};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
@@ -292,23 +293,44 @@ fn replace_personal_key(params: &Params, facade: &EntityFacade) -> Out {
     ]))
 }
 
+/// Counts a lookup by username against the caller's tarpit (`AT_OTHER` `vault:keyByUsername`, `VaultTypeData.xml`), so
+/// one account cannot go through many names.
+fn count_name_lookup() -> Result<(), LibError> {
+    ExecutionContext::with_current(|ec| -> Result<(), moqui_core::context::Error> {
+        ec.push_checked(
+            "AT_OTHER",
+            "vault:keyByUsername",
+            "view",
+            Authz::NotRequired,
+            Tarpit::Count,
+            None,
+        )?;
+        let _ = ec.pop();
+        Ok(())
+    })
+    .unwrap_or(Ok(()))
+    .map_err(LibError::from)
+}
+
 /// `get#UserPublicKey`: another user's active personal key (public halves and fingerprint), to add them as a member
-/// or send them a delivery once its fingerprint is compared.
+/// or send them a delivery once its fingerprint is compared. `hasKey` false alone says there is no such key: whether
+/// the account exists is not told.
 fn get_user_public_key(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     user()?;
     let mut user_id = text(params, "userId");
     if user_id.is_empty() {
         let username = required(params, "username")?;
+        count_name_lookup()?;
         let account = find(facade, "moqui.security.UserAccount")?
             .eq("username", Value::string(&username))
             .one()?;
         user_id = account.map(|row| field(&row, "userId")).unwrap_or_default();
     }
-    let mut answer = match active_key(facade, &user_id)? {
-        Some(row) => key_json(&row)?,
-        None => out([("hasKey", Value::Bool(false))]),
+    let Some(row) = active_key(facade, &user_id)? else {
+        return Ok(out([("hasKey", Value::Bool(false))]));
     };
+    let mut answer = key_json(&row)?;
     answer.insert("userId".to_string(), Value::string(user_id));
     Ok(answer)
 }

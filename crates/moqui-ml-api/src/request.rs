@@ -36,6 +36,10 @@ pub enum Kind {
     Transcriptions,
     /// `POST /audio/speech`: text in, audio out.
     Speech,
+    /// `POST /images/generations`: text in, an image out ([`crate::making`]).
+    Images,
+    /// `POST /images/edits`, a multipart form: images and text in, an image out ([`crate::edits`]).
+    ImageEdits,
 }
 
 impl Kind {
@@ -98,6 +102,29 @@ impl Kind {
                 "timestamp_granularities[]",
             ],
             Kind::Speech => &["model", "input", "voice", "response_format", "speed"],
+            Kind::Images => &[
+                "model",
+                "prompt",
+                "n",
+                "size",
+                "response_format",
+                "output_format",
+                "seed",
+                "user",
+            ],
+            // the form's parts: `image` (`image[]` for several) is a file, the others short text fields
+            Kind::ImageEdits => &[
+                "model",
+                "prompt",
+                "image",
+                "image[]",
+                "n",
+                "size",
+                "response_format",
+                "output_format",
+                "seed",
+                "user",
+            ],
         }
     }
 
@@ -109,6 +136,8 @@ impl Kind {
             Kind::Embeddings => "/embeddings",
             Kind::Transcriptions => "/audio/transcriptions",
             Kind::Speech => "/audio/speech",
+            Kind::Images => "/images/generations",
+            Kind::ImageEdits => "/images/edits",
         }
     }
 
@@ -119,7 +148,7 @@ impl Kind {
             Kind::Chat => &["messages", "tools"],
             Kind::Responses => &["input", "instructions", "tools"],
             Kind::Embeddings | Kind::Speech => &["input"],
-            Kind::Transcriptions => &["prompt"],
+            Kind::Transcriptions | Kind::Images | Kind::ImageEdits => &["prompt"],
         }
     }
 }
@@ -198,6 +227,8 @@ pub struct Request {
     pub prompt_chars: usize,
     /// A transcription's audio.
     pub audio: Option<Audio>,
+    /// The files of the images to edit.
+    pub images: Vec<Vec<u8>>,
 }
 
 /// The output limit a request's fields ask for: the most of [`OUTPUT_LIMITS`] given.
@@ -321,13 +352,26 @@ pub(crate) fn model_of(fields: &mut Map<String, Json>) -> Result<String, ApiErro
 
 /// Check a request body for `kind`: a JSON object of allowlisted fields with a `model` and the content the API needs,
 /// one choice (`n` 1), and output limits that are whole numbers. A transcription is a form, never JSON
-/// ([`crate::audio::read_transcription`]).
+/// ([`crate::audio::read_transcription`]), and so is an image edit ([`crate::edits::read`]).
 ///
 /// # Errors
 ///
 /// The 400 naming what is wrong.
 pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
-    let mut fields = parse_body(body)?;
+    let what = match kind {
+        Kind::Transcriptions => "a transcription",
+        Kind::ImageEdits => "an image edit",
+        _ => return prepare_fields(kind, parse_body(body)?),
+    };
+    Err(invalid(
+        None,
+        "invalid_value",
+        &format!("{what} is a multipart/form-data request"),
+    ))
+}
+
+/// [`prepare`] of a request's fields.
+pub(crate) fn prepare_fields(kind: Kind, mut fields: Map<String, Json>) -> Result<Request, ApiError> {
     if let Some(field) = fields.keys().find(|key| !kind.fields().contains(&key.as_str())) {
         let why = match field.as_str() {
             "previous_response_id" | "conversation" | "background" | "prompt" => {
@@ -347,11 +391,16 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
         Some(Json::Bool(stream)) => stream,
         Some(_) => return Err(invalid(Some("stream"), "invalid_type", "stream must be true or false")),
     };
-    if stream && kind == Kind::Embeddings {
+    if stream && matches!(kind, Kind::Embeddings | Kind::Images | Kind::ImageEdits) {
+        let what = if kind == Kind::Embeddings {
+            "embeddings"
+        } else {
+            "images"
+        };
         return Err(invalid(
             Some("stream"),
             "unsupported_parameter",
-            "embeddings do not stream",
+            &format!("{what} do not stream"),
         ));
     }
     let mut include_usage = false;
@@ -439,13 +488,9 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
             _ => return Err(invalid(Some("input"), "invalid_value", "input must be text or a list")),
         },
         Kind::Speech => check_speech(&fields)?,
-        Kind::Transcriptions => {
-            return Err(invalid(
-                None,
-                "invalid_value",
-                "a transcription is a multipart/form-data request",
-            ))
-        }
+        Kind::Images | Kind::ImageEdits => crate::making::check_making(&fields)?,
+        // a form of its own fields
+        Kind::Transcriptions => {}
     }
     if let Some(tools) = fields.get("tools") {
         check_tools(kind, tools)?;
@@ -456,7 +501,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
             fields.get("reasoning").and_then(|reasoning| reasoning.get("effort")),
             "reasoning.effort",
         )?,
-        Kind::Embeddings | Kind::Transcriptions | Kind::Speech => None,
+        Kind::Embeddings | Kind::Transcriptions | Kind::Speech | Kind::Images | Kind::ImageEdits => None,
     };
     let prompt_chars = prompt_chars(kind, &fields);
     Ok(Request {
@@ -468,6 +513,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Request, ApiError> {
         fields,
         prompt_chars,
         audio: None,
+        images: Vec::new(),
     })
 }
 

@@ -225,6 +225,7 @@ impl Listener for EdgeS2s {
         .map_err(Error::new)?;
         routes.attach(&s2s);
         routes.keep_fresh(&s2s, handle);
+        crate::xmpp::blocks::keep(ctx.factory, &s2s.limits.blocks, handle);
         let target = Target::optional(NAME, PORT, &host, port, Proto::Tcp);
         let listener =
             crate::edge::on_runtime(handle, BIND_LIMIT, async move { TcpListener::bind((host, port)).await })

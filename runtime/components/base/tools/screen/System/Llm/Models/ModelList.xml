@@ -118,7 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="CreateBindingDialog" button-text="Bind Feature">
                 <!-- hemp: tools:outline/Models#e518m -->
                 <form-single name="CreateBinding" transition="storeBinding">
-                    <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, transcribe, transcribe-live, speak, text-action, auto-approve, or a component's own">
+                    <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, transcribe, transcribe-live, speak, image, image-edit, video, text-action, auto-approve, or a component's own">
                         <text-line size="20"/></default-field></field>
                     <field name="modelId"><default-field title="Model"><drop-down>
                         <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>

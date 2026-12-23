@@ -1122,6 +1122,7 @@ pub fn gpu_need(spec: &ModelSpec, gpu: &DeviceInfo) -> Need {
             let load = spec.file_loads.iter().find(|(path, _)| path == f);
             (spec.dir.join(f), load.map(|(_, load)| load.clone()).unwrap_or_default())
         })
+        .filter(|(_, load)| !load.on_cpu(&spec.settings))
         .collect();
     if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
         return spec.need;

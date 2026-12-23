@@ -7,7 +7,10 @@
 //! with the HTTPS listener's certificates (ALPN h2), else plain h2c, and admits each connection by the edge guard as
 //! for HTTP. Each service is wrapped in [`KeyFirst`], which checks the request's key before tonic reads its message
 //! (SEC-TLS-17).
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::telemetry::ingest::Signal;
@@ -73,7 +76,8 @@ pub(crate) fn add_routes(
 /// A collector service behind the ingest key's check (SEC-TLS-17): the key in the request's headers is authorized,
 /// with one of the receiver's permits, before the inner service reads and decodes the message, so a made-up key costs
 /// no decode of a message up to `body-limit` and is refused within the concurrency budget. The [`receiver::Authorized`]
-/// goes to the service in the request's extensions and holds its permit until the request is done. A refused key is a
+/// goes to the service in the request's extensions and holds its permit until the request is done; the message has
+/// [`receiver::BODY_WAIT`] to arrive. A refused key is a
 /// failed sign-in of its client ([`receiver::note_refusal`]). While the receiver's switches are off, read on each call,
 /// a call is answered as one for no such service (`UNIMPLEMENTED`, as tonic's routes answer it) before anything else
 /// (plans/archive/Runtime-Config.md §3.8): the services are mounted always.
@@ -114,7 +118,7 @@ where
     type Error = std::convert::Infallible;
     type Future = tonic::codegen::BoxFuture<Self::Response, Self::Error>;
 
-    fn poll_ready(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+    fn poll_ready(&mut self, cx: &mut std::task::Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
     }
 
@@ -150,8 +154,52 @@ where
                     }
                 }
             }
+            let request = request.map(|body| tonic::body::Body::new(Arriving::within(body, receiver::BODY_WAIT)));
             inner.call(request).await
         })
+    }
+}
+
+/// A call's message as it arrives, which fails with `DEADLINE_EXCEEDED` when it has not ended by a deadline, so a call
+/// gives its permit back as an OTLP/HTTP request does.
+struct Arriving {
+    body: tonic::body::Body,
+    deadline: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl Arriving {
+    fn within(body: tonic::body::Body, wait: std::time::Duration) -> Self {
+        Self {
+            body,
+            deadline: Box::pin(tokio::time::sleep(wait)),
+        }
+    }
+}
+
+impl hyper::body::Body for Arriving {
+    type Data = <tonic::body::Body as hyper::body::Body>::Data;
+    type Error = Status;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Status>>> {
+        match Pin::new(&mut self.body).poll_frame(cx) {
+            Poll::Pending => self
+                .deadline
+                .as_mut()
+                .poll(cx)
+                .map(|()| Some(Err(Status::deadline_exceeded("the message took too long to arrive")))),
+            ready => ready,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
     }
 }
 

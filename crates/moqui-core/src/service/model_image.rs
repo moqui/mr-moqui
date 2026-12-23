@@ -73,15 +73,28 @@ pub fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
+/// What reading an image's header may take.
+#[cfg(feature = "image")]
+const HEADERS: u64 = 8 << 20;
+
 /// The width and height an image's header gives, as it would be shown upright or not; `None` when the bytes are no image
-/// the server reads, and in a build without the `image` feature. Nothing is decoded.
+/// the server reads, and in a build without the `image` feature. No pixel is decoded.
 #[cfg(feature = "image")]
 pub fn size_of(bytes: &[u8]) -> Option<(u32, u32)> {
-    ::image::ImageReader::new(std::io::Cursor::new(bytes))
+    header(bytes).map(|decoder| ::image::ImageDecoder::dimensions(&decoder))
+}
+
+/// An image read as far as its header, a color profile past [`HEADERS`] left out.
+#[cfg(feature = "image")]
+fn header(bytes: &[u8]) -> Option<impl ::image::ImageDecoder + '_> {
+    let mut reader = ::image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
+        .ok()?;
+    // a PNG's color profile is inflated with its header, up to the reader's own 512 MiB
+    let mut limits = ::image::Limits::default();
+    limits.max_alloc = Some(HEADERS);
+    reader.limits(limits);
+    reader.into_decoder().ok()
 }
 
 /// [`size_of`] in a build with no image decoder: nothing.
@@ -114,6 +127,82 @@ pub fn render(_bytes: &[u8], _max_side: u32) -> Result<ModelImage, RenderError> 
     ))
 }
 
+/// The pixels of an image: RGB bytes, row by row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pixels {
+    pub rgb: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The pixels of the image in `bytes`, upright and on white where it is transparent, for a caller that writes a file of its own. It waits for an image slot.
+///
+/// # Errors
+///
+/// As [`render`].
+#[cfg(feature = "image")]
+pub fn pixels(bytes: &[u8]) -> Result<Pixels, RenderError> {
+    let _slot = slot()?;
+    let (image, _) = super::images::decode(bytes)?;
+    let rgb = if image.color().has_alpha() {
+        super::images::on_white(&image).into_rgb8()
+    } else {
+        image.into_rgb8()
+    };
+    let (width, height) = rgb.dimensions();
+    Ok(Pixels {
+        rgb: rgb.into_raw(),
+        width,
+        height,
+    })
+}
+
+/// [`pixels`] in a build with no image decoder: an error.
+///
+/// # Errors
+///
+/// Always.
+#[cfg(not(feature = "image"))]
+pub fn pixels(_bytes: &[u8]) -> Result<Pixels, RenderError> {
+    Err(RenderError::Refused(
+        "no image decoder is built into this server (the image feature)".to_string(),
+    ))
+}
+
+/// The JPEG file of `rgb`, the RGB bytes of an image of `width` by `height` row by row: a frame of a video being made. It
+/// takes no image slot, as nothing of it came from outside.
+///
+/// # Errors
+///
+/// Returns an error for bytes that are not such an image, and in a build without the `image` feature.
+#[cfg(feature = "image")]
+pub fn jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, LibError> {
+    use ::image::ImageEncoder as _;
+    if Some(rgb.len() as u64) != (u64::from(width) * u64::from(height)).checked_mul(3) {
+        return Err(LibError::new(format!(
+            "{} bytes are no image of {width} by {height}",
+            rgb.len()
+        )));
+    }
+    let mut bytes = Vec::new();
+    ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
+        .write_image(rgb, width, height, ::image::ExtendedColorType::Rgb8)
+        .map_err(|err| LibError::new(format!("Could not write a JPEG image: {err}")))?;
+    Ok(bytes)
+}
+
+/// [`jpeg`] in a build with no image encoder: an error.
+///
+/// # Errors
+///
+/// Always.
+#[cfg(not(feature = "image"))]
+pub fn jpeg(_rgb: &[u8], _width: u32, _height: u32, _quality: u8) -> Result<Vec<u8>, LibError> {
+    Err(LibError::new(
+        "no image encoder is built into this server (the image feature)",
+    ))
+}
+
 /// The largest PNG kept: about what a full screen of text takes. A larger one (a photo, a map) is a JPEG.
 #[cfg(feature = "image")]
 const LOSSLESS_MAX: usize = 1024 * 1024;
@@ -127,19 +216,24 @@ const LOSSY_MAX: usize = 3 * 1024 * 1024;
 const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(feature = "image")]
+fn slot() -> Result<super::images::Slot, RenderError> {
+    super::images::image_slot_within(SLOT_WAIT).ok_or_else(|| {
+        RenderError::Busy(format!(
+            "no image slot came free in {} s (resource-facade@image-max-concurrent)",
+            SLOT_WAIT.as_secs()
+        ))
+    })
+}
+
+#[cfg(feature = "image")]
 fn render_with(bytes: &[u8], max_side: u32, lossless_max: usize) -> Result<ModelImage, RenderError> {
-    use super::images::{decode, image_slot_within, on_white};
+    use super::images::{decode, on_white};
     use ::image::codecs::jpeg::JpegEncoder;
     use ::image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
     use ::image::imageops::FilterType;
     use ::image::DynamicImage;
 
-    let _slot = image_slot_within(SLOT_WAIT).ok_or_else(|| {
-        RenderError::Busy(format!(
-            "no image slot came free in {} s (resource-facade@image-max-concurrent)",
-            SLOT_WAIT.as_secs()
-        ))
-    })?;
+    let _slot = slot()?;
     let (image, format) = decode(bytes)?;
     let (width, height) = fitted(image.width(), image.height(), max_side);
     let image = if (width, height) == (image.width(), image.height()) {

@@ -47,6 +47,23 @@ function clientRegistered(clientId, clientSecret, siteId, verified) {
         (siteId == null || sites.includes(siteId))
     )
 }
+/* What a limit counts a client's address by, as the host's web protection does (its `client-ipv6-prefix`): an IPv6 address
+   by its network, since one client holds the whole of it, any other text as it is. */
+function clientNetwork(address) {
+    const text = String(address || '').trim().toLowerCase()
+    if (!/^[0-9a-f:]+$/.test(text) || !text.includes(':')) return text
+    const [head, tail] = text.split('::').map((half) => half.split(':').filter(Boolean))
+    const zeros = 8 - head.length - (tail?.length || 0)
+    if (zeros < 0) return text
+    const set = ec.factory.getConfValue('webapp-list/webapp[webroot]/web-protection@client-ipv6-prefix')
+    const prefix = /^\d+$/.test(set || '') ? Number(set) : 64
+    return [...head, ...Array(zeros).fill('0'), ...(tail || [])]
+        .map((group, at) => {
+            const cut = 16 - Math.min(16, Math.max(0, prefix - at * 16))
+            return ((parseInt(group, 16) >> cut) << cut).toString(16)
+        })
+        .join(':')
+}
 /* A registered PASS deployment forwards its browser's address; everyone else is limited by their own. Mantle's
    PassAuthority sets the key (passRequester) for a call of a client it has verified, over REST or gRPC, only for the
    length of that call. The headers a request names a client by are not read here: PassApi counts wrong secrets. */
@@ -55,7 +72,7 @@ function requesterKey() {
     if (preset) return String(preset)
     const request = ec.web?.request
     if (!request) return 'service'
-    return request.remoteAddr || 'service'
+    return clientNetwork(request.remoteAddr) || 'service'
 }
 /* Each action's limits: attempts per requester in ten minutes, and per address (an email or a user name) in its window.
    A sign-in ('session': startSession and completeSession) counts per requester, so one client cannot try one password
@@ -633,4 +650,4 @@ function execute(op, p) {
         if (!was) ec.artifactExecution.enableAuthz()
     }
 }
-;({ execute, authenticateDelegation, clientRegistered, requesterKey })
+;({ execute, authenticateDelegation, clientRegistered, clientNetwork, requesterKey })

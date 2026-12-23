@@ -441,21 +441,23 @@ impl Drop for AnonymousSlot {
     }
 }
 
+/// `git-server` `anonymous-max-concurrent`: half of `max-concurrent` when it is not set, at least one.
+pub(crate) fn anonymous_share(factory: &ExecutionContextFactory) -> usize {
+    let workers = Some(factory.conf_number("git-server", "max-concurrent", 4))
+        .filter(|n| *n > 0)
+        .unwrap_or(4);
+    Some(factory.conf_number("git-server", "anonymous-max-concurrent", 0))
+        .filter(|n| *n > 0)
+        .unwrap_or((workers / 2).max(1))
+}
+
 /// A slot for a request with no credentials that is about to be served, or [`Refusal::Busy`] when they are all taken.
 /// Asked only once the request may view its repository: a request that is answered 401 (every signed-in client's first
 /// one) takes none.
 fn anonymous_slot() -> Result<AnonymousSlot, Refusal> {
-    let jobs = factory()?.extension(|factory| {
-        let workers = Some(factory.conf_number("git-server", "max-concurrent", 4))
-            .filter(|n| *n > 0)
-            .unwrap_or(4);
-        let max = Some(factory.conf_number("git-server", "anonymous-max-concurrent", 0))
-            .filter(|n| *n > 0)
-            .unwrap_or((workers / 2).max(1));
-        AnonymousJobs {
-            running: std::sync::atomic::AtomicUsize::new(0),
-            max,
-        }
+    let jobs = factory()?.extension(|factory| AnonymousJobs {
+        running: std::sync::atomic::AtomicUsize::new(0),
+        max: anonymous_share(factory),
     });
     if jobs.running.fetch_add(1, Ordering::AcqRel) >= jobs.max {
         jobs.running.fetch_sub(1, Ordering::AcqRel);

@@ -233,4 +233,11 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.dev\.InstanceLinkServices\.(get#InstanceUnsealKey|send#InstanceSealedShare|confirm#InstanceRecoveryShare)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="VaultServicesALL" userGroupId="ALL_USERS" artifactGroupId="VaultServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- AT_OTHER counts a caller's lookups of a vault key by username (get#UserPublicKey): 30 a minute, as people share
+        with a few others at a time; a lookup by userId, as the screens make for each member, is not counted -->
+    <moqui.security.ArtifactGroup artifactGroupId="VaultKeyNameLookups" description="Vault key lookups by username"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="VaultKeyNameLookups" artifactName="vault:keyByUsername"
+            nameIsPattern="N" artifactTypeEnumId="AT_OTHER" inheritAuthz="N"/>
+    <moqui.security.ArtifactTarpit userGroupId="ALL_USERS" artifactGroupId="VaultKeyNameLookups" maxHitsCount="30"
+            maxHitsDuration="60" tarpitDuration="300"/>
 </entity-facade-xml>

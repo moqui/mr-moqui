@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use super::{Known, KnownJids, NodeJids};
+use super::{is_username, Known, KnownJids, NodeJids};
 
 fn set(items: &[&str]) -> HashSet<String> {
     items.iter().map(|item| (*item).to_string()).collect()
@@ -41,4 +41,11 @@ fn a_jid_is_known_by_its_nodes_copies_and_left_to_a_node_whose_set_is_not_whole_
     assert_eq!(known.find("local-a", "+15550100003", false), Known::No);
     // a node whose set has not been sent whole decides itself
     assert_eq!(known.find("local-b", "ann", false), Known::NotLoaded);
+}
+
+#[test]
+fn a_room_or_number_not_here_is_answered_and_a_username_never_is() {
+    assert!(is_username("bob", false));
+    assert!(!is_username("+15550100001", false));
+    assert!(!is_username("lobby", true));
 }

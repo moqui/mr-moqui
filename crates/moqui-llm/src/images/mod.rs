@@ -101,6 +101,13 @@ pub enum ToolImage {
     /// The bytes of one just taken. The run stores it with the result: a read tool runs under the read fence and
     /// writes nothing itself.
     Taken { name: String, bytes: Arc<[u8]> },
+    /// The bytes of one a model made just now ([`crate::imagine`]), stored as a taken one with the file saying so.
+    Made {
+        name: String,
+        bytes: Arc<[u8]>,
+        model: String,
+        seed: Option<u32>,
+    },
 }
 
 /// The data of a tool result's part that names its images; `None` for a result with none.

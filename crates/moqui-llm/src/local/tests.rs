@@ -363,6 +363,9 @@ fn transcribe_live_falls_back_to_transcribe_when_unbound() {
     assert_eq!(bound_feature("transcribe-live", batch), Some("transcribe"));
     assert_eq!(bound_feature("transcribe", batch), Some("transcribe"));
     assert_eq!(bound_feature("transcribe-live", none), None);
+    assert_eq!(bound_feature("image-edit", |name| name == "image"), Some("image"));
+    assert_eq!(bound_feature("image-edit", |_| true), Some("image-edit"));
+    assert_eq!(bound_feature("image", |name| name == "image-edit"), None);
     // only the live feature falls back
     assert_eq!(
         bound_feature("transcribe", |name: &str| name == "transcribe-live"),
@@ -494,6 +497,65 @@ fn a_call_ends_at_its_deadline_or_cancel_and_a_name_is_an_id() {
     assert_eq!(with_permit(&canceled, || Ok(1)).unwrap_err().code(), "canceled");
     assert_eq!(with_permit(&NONE, || Ok(1)).unwrap(), 1);
     assert!(max_concurrent() >= 1);
+}
+
+/// The images of a model are made one at a time in the order asked, one that gives up leaves the line, another model's do
+/// not wait for them, and too many are refused.
+#[test]
+fn images_of_a_model_are_made_in_the_order_they_were_asked_for() {
+    let waiting = |model: &str| lock(&IMAGE_LINES).get(model).map_or(0, VecDeque::len);
+    let until = |count: usize| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while waiting("line") != count && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(waiting("line"), count);
+    };
+    let made = Mutex::new(Vec::new());
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let left = crate::provider::CancelToken::new();
+    std::thread::scope(|scope| {
+        let made = &made;
+        scope.spawn(move || {
+            in_line("line", &NONE, || {
+                finished.recv().unwrap();
+                lock(made).push(0);
+                Ok(())
+            })
+        });
+        until(1);
+        for id in 1..=4 {
+            let left = left.clone();
+            scope.spawn(move || {
+                let call = Call::new(None, (id == 2).then_some(&left));
+                let done = in_line("line", &call, || {
+                    lock(made).push(id);
+                    Ok(())
+                });
+                assert_eq!(
+                    done.map_err(|error| error.code()),
+                    if id == 2 { Err("canceled") } else { Ok(()) }
+                );
+            });
+            until(id + 1);
+        }
+        assert_eq!(in_line("other", &NONE, || Ok(9)).unwrap(), 9);
+        let short = Call::within(Duration::from_millis(20));
+        assert_eq!(in_line("line", &short, || Ok(())).unwrap_err().code(), "timeout");
+        left.cancel();
+        until(4);
+        finish.send(()).unwrap();
+    });
+    assert_eq!(*lock(&made), [0, 1, 3, 4]);
+    assert_eq!(waiting("line"), 0);
+    lock(&IMAGE_LINES).insert("full".to_string(), (0..=MOST_WAITING_IMAGES as u64).collect());
+    let error = in_line("full", &NONE, || Ok(())).unwrap_err();
+    assert!(error.message().contains("wait"), "{error}");
+    assert_eq!(
+        waiting("full"),
+        MOST_WAITING_IMAGES + 1,
+        "the refused one took no place"
+    );
     assert_eq!(
         LocalError::Timeout("t".to_string()).to_provider().class,
         crate::provider::ErrorClass::Timeout

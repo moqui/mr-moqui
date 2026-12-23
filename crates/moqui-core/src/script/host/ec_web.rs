@@ -131,6 +131,7 @@ pub(super) static WEB: HostClass = HostClass {
         method!("ec.web", "reservedPaths", [], reserved_paths),
         method!("ec.web", "reservedSubPaths", [], reserved_sub_paths),
         method!("ec.web", "servesFrameworkScreens", [], serves_framework_screens),
+        method!("ec.web", "mayReadStatus", [], may_read_status),
     ],
     hidden: &[
         method!("ec.web", "sendError", [Int, OptText, OptText], send_error),
@@ -527,6 +528,15 @@ fn serves_framework_screens(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     let factory = super::factory()?;
     let host = crate::web::host_name(false);
     Ok(Value::Bool(crate::screen::info::host_serves_framework_screens(&factory, &host)).into())
+}
+
+/// Whether the status routes answer this request ([`crate::web::status`]): one made on this machine, or by an address of
+/// the webroot's `status-ips`. False with no request.
+fn may_read_status(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let factory = super::factory()?;
+    let allowed = crate::web::current_request()
+        .is_some_and(|request| crate::web::status::request_allowed(&factory, &request));
+    Ok(Value::Bool(allowed).into())
 }
 
 fn session_token(_call: &mut Call<'_>) -> Result<Ret, HostError> {

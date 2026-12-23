@@ -96,8 +96,9 @@ use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sour
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
-    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Opened, Segment,
-    SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, MadeVideo,
+    ModelStatus, Opened, Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, VideoLimits,
+    VideoOptions, VideoPart, Voice,
 };
 use crate::conf::ModelConf;
 use crate::provider::CancelToken;
@@ -328,6 +329,36 @@ impl LocalEngine for Dispatch {
         call: &Call<'_>,
     ) -> Result<(), LocalError> {
         Self::engine(model)?.speak(model, text, options, on_frame, call)
+    }
+
+    fn edits_at_once(&self, model: &ModelConf) -> usize {
+        Self::engine(model).map_or(0, |engine| engine.edits_at_once(model))
+    }
+
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        Self::engine(model)?.generate_image(model, prompt, options, on_step, call)
+    }
+
+    fn video_limits(&self, model: &ModelConf) -> Option<VideoLimits> {
+        Self::engine(model).ok()?.video_limits(model)
+    }
+
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &VideoOptions,
+        on_part: &mut dyn FnMut(VideoPart) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        Self::engine(model)?.generate_video(model, prompt, options, on_part, call)
     }
 
     fn chat(
@@ -2160,6 +2191,144 @@ impl LocalEngine for BuiltIn {
         self.blind_to_images(model)
     }
 
+    fn edits_at_once(&self, model: &ModelConf) -> usize {
+        let settings = self.spec(model, Mode::Image).map(|spec| spec.settings);
+        let most = settings.ok().and_then(|settings| settings.get("max_images")?.as_u64());
+        most.and_then(|most| usize::try_from(most).ok()).unwrap_or(0)
+    }
+
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        // what the model refuses, said before it is loaded
+        if !options.images.is_empty() {
+            let settings = self.spec(model, Mode::Image)?.settings;
+            moqui_ml_proto::image::check_making(&settings, &Json::Null, options.images.len())
+                .map_err(|error| refused_making(&error).unwrap_or(LocalError::Invalid(error)))?;
+        }
+        let own = given([
+            ("width", options.width),
+            ("height", options.height),
+            ("steps", options.steps),
+            ("seed", options.seed),
+        ]);
+        let request = Request::GenerateImage {
+            prompt: prompt.to_string(),
+            options: own,
+            images: options.images.clone(),
+        };
+        let made = self.making(model, Mode::Image, request, call, &mut |chunk| match chunk {
+            Chunk::Step { step } => on_step(small(&step, "step").unwrap_or(0), small(&step, "steps").unwrap_or(0)),
+            _ => true,
+        })?;
+        let Some(response) = made else {
+            return Ok(None);
+        };
+        match response {
+            Response::Image { stopped: true, .. } => Ok(None),
+            Response::Image {
+                pixels,
+                width,
+                height,
+                result,
+                ..
+            } if Some(pixels.len() as u64) == (u64::from(width) * u64::from(height)).checked_mul(3) => {
+                Ok(Some(MadeImage {
+                    width,
+                    height,
+                    rgb: pixels,
+                    seed: small(&result, "seed"),
+                    steps: small(&result, "steps"),
+                    tokens: result.get("tokens").and_then(Json::as_u64).unwrap_or(0),
+                    truncated: result.get("truncated").and_then(Json::as_bool) == Some(true),
+                }))
+            }
+            Response::Image {
+                pixels, width, height, ..
+            } => Err(LocalError::Failed(format!(
+                "model {} gave {} bytes for an image of {width} by {height}",
+                model.id,
+                pixels.len()
+            ))),
+            other => Err(unexpected(model, &other)),
+        }
+    }
+
+    fn video_limits(&self, model: &ModelConf) -> Option<VideoLimits> {
+        if self.mode_of(&model.name) != Some(Mode::Video) {
+            return None;
+        }
+        let settings = self.spec(model, Mode::Video).ok()?.settings;
+        let most = |name: &str| settings.get(name).and_then(Json::as_u64);
+        Some(VideoLimits {
+            max_pixels: most("max_pixels").unwrap_or(u64::MAX),
+            max_frames: most("max_frames")
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(u32::MAX),
+        })
+    }
+
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &VideoOptions,
+        on_part: &mut dyn FnMut(VideoPart) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        let own = given([
+            ("width", options.width),
+            ("height", options.height),
+            ("frames", options.frames),
+            ("seed", options.seed),
+        ]);
+        // what the model refuses, said before it is loaded
+        let settings = self.spec(model, Mode::Video)?.settings;
+        moqui_ml_proto::image::check_video(&settings, &own)
+            .map_err(|error| refused_making(&error).unwrap_or(LocalError::Invalid(error)))?;
+        let request = Request::GenerateVideo {
+            prompt: prompt.to_string(),
+            options: own,
+        };
+        let made = self.making(model, Mode::Video, request, call, &mut |chunk| match chunk {
+            Chunk::Step { step } => on_part(VideoPart::Step {
+                step: small(&step, "step").unwrap_or(0),
+                steps: small(&step, "steps").unwrap_or(0),
+            }),
+            Chunk::Pictures {
+                frames,
+                width,
+                height,
+                pixels,
+            } => on_part(VideoPart::Frames {
+                frames,
+                width,
+                height,
+                rgb: pixels,
+            }),
+            _ => true,
+        })?;
+        match made {
+            None | Some(Response::Video { stopped: true, .. }) => Ok(None),
+            Some(Response::Video { result, .. }) => Ok(Some(MadeVideo {
+                width: small(&result, "width").unwrap_or(0),
+                height: small(&result, "height").unwrap_or(0),
+                frames: small(&result, "frames").unwrap_or(0),
+                fps: small(&result, "fps").unwrap_or(24),
+                seed: small(&result, "seed"),
+                steps: small(&result, "steps"),
+                tokens: result.get("tokens").and_then(Json::as_u64).unwrap_or(0),
+                truncated: result.get("truncated").and_then(Json::as_bool) == Some(true),
+            })),
+            Some(other) => Err(unexpected(model, &other)),
+        }
+    }
+
     fn mode(&self, model: &ModelConf) -> Option<String> {
         self.mode_of(&model.name).map(|mode| mode.name().to_string())
     }
@@ -2184,6 +2353,79 @@ impl LocalEngine for BuiltIn {
     fn resolved(&self, name: &str) -> Option<String> {
         self.resolution(name).map(|resolved| resolved.model)
     }
+}
+
+impl BuiltIn {
+    /// What `request` of a model that makes images or videos answers, `on_chunk` given each part; `None` once that
+    /// returned false: whatever the script did after it is not an error of the call. Within `call`'s deadline and
+    /// [`moqui_ml_proto::IMAGE_TIMEOUT`].
+    fn making(
+        &self,
+        model: &ModelConf,
+        mode: Mode,
+        request: Request,
+        call: &Call<'_>,
+        on_chunk: &mut dyn FnMut(Chunk) -> bool,
+    ) -> Result<Option<Response>, LocalError> {
+        // an older helper cannot read a message that names the mode; one not started yet says so once it is
+        let too_old = || {
+            let why = self.engine.hello().as_ref().and_then(makes_no_images)?;
+            Some(LocalError::NotBuiltIn(format!("model {}: {why}", model.id)))
+        };
+        if let Some(error) = too_old() {
+            return Err(error);
+        }
+        let mut session = self
+            .session(model, mode, Json::Null, call)
+            .map_err(|error| too_old().unwrap_or(error))?;
+        let left = call.deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        session.set_timeout(left.map_or(moqui_ml_proto::IMAGE_TIMEOUT, |left| {
+            left.min(moqui_ml_proto::IMAGE_TIMEOUT)
+        }));
+        let mut refused = false;
+        let mut bound: Option<LocalError> = None;
+        let result = run(&session, &self.stopping, request, call, &mut |chunk| {
+            if refused || bound.is_some() {
+                return false;
+            }
+            if let Err(error) = call.check() {
+                bound = Some(error);
+                return false;
+            }
+            refused = !on_chunk(chunk);
+            !refused
+        });
+        if let Some(error) = bound {
+            return Err(error);
+        }
+        if refused {
+            // the caller stopped it: whatever the script did after that is not an error of the call
+            return Ok(None);
+        }
+        result
+            .map(Some)
+            .map_err(|error| refused_making(error.message()).unwrap_or(error))
+    }
+}
+
+/// The options of `values` that are given.
+fn given<const N: usize>(values: [(&str, Option<u32>); N]) -> Json {
+    let given = values
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value?.into())));
+    Json::Object(given.collect())
+}
+
+/// The whole number `name` of what a script told.
+fn small(told: &Json, name: &str) -> Option<u32> {
+    u32::try_from(told.get(name)?.as_u64()?).ok()
+}
+
+/// The error of `message` when it is a model's own refusal of what was asked.
+fn refused_making(message: &str) -> Option<LocalError> {
+    use moqui_ml_proto::image::{making_refusal, refusal};
+    let why = making_refusal(message).or_else(|| refusal(message))?;
+    Some(LocalError::Invalid(why.to_string()))
 }
 
 /// What a chat model's script says of itself (its `info(model)`), kept per spec.
@@ -2416,6 +2658,18 @@ fn takes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
         format!(
             "the ML helper (version {}, revision {}) is of an older build that takes no images: build it again with this \
              server (./moq build)",
+            hello.version,
+            hello.revision.as_deref().unwrap_or("unknown")
+        )
+    })
+}
+
+/// Why the helper that said `hello` makes no images and no videos: it is of a build before those modes.
+fn makes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
+    (!moqui_ml_proto::message::makes_images(hello.protocol.1)).then(|| {
+        format!(
+            "the ML helper (version {}, revision {}) is of an older build that makes no images or videos: build it again with \
+             this server (./moq build)",
             hello.version,
             hello.revision.as_deref().unwrap_or("unknown")
         )

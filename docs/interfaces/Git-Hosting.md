@@ -233,7 +233,8 @@ repository is looked at: it is checked as no user, against the same records.
 - **Caps, in all.** Requests with no credentials run at most `git-server` `anonymous-max-concurrent` git jobs at once
   (half of `max-concurrent` when it is empty, at least 1: 2 of the default 4), so they cannot hold the whole git pool
   and signed-in users always have workers left. One more is `503` with `Retry-After: 5`. Only a request that is about
-  to be served counts: one that is answered 401, as every signed-in client's first request is, takes no slot.
+  to be served counts: one that is answered 401, as every signed-in client's first request is, takes no slot. The same
+  number of comparisons run at once for an application's visitors ([Refs, compare and merge](#refs-compare-and-merge)).
 - SSH always has a user: the SSH server logs one in before git runs.
 
 The default branch cannot be deleted. Only `refs/heads/`, `refs/tags/` and `refs/for/` can be pushed. Branch rules
@@ -593,9 +594,12 @@ the merge base to head with their line counts, and with `withDiffs` each file's 
 file's hunks hold only that many lines from `diffLineOffset` (counted without the hunks' headers; past the end, the last
 such window), a hunk cut at its start has `skippedLines`, and the file has `diffLineCount` and `diffLineOffset`: a page
 of a large file asks for its part, and the rest of the file's lines are never made into values (`get#GitCommitDiff`
-takes the same two, and gives such a file its hunks in place of `unifiedDiff` and `html`). With `withFiles` false it
+takes the same two, and gives such a file its hunks in place of `unifiedDiff` and `html`; with `withHtml` false it
+gives no `html`, and with `maxDiffBytes` no more `unifiedDiff` text than that in all, the files past it `diffOmitted`). With `withFiles` false it
 answers the commits, ahead and behind alone, which costs neither the trees nor the files' lines: what a list of branches
-needs.
+needs. With `forVisitor` true the comparison is counted as one for a visitor who is not signed in: at most
+`git-server` `anonymous-max-concurrent` of them run at once on a node (counted apart from the clones), and one that finds
+no place within 2 seconds is refused with `GitBusy`, so a page shows without it. `get#MergeRequestDiff` takes it too.
 
 #### Limits of comparisons and the path index
 
@@ -703,6 +707,7 @@ merge request`). Match the start of the error; the text after it may change.
 | `GitHasForks` | `delete#GitRepository` | other repositories were forked from it |
 | `GitRepositoryExists` | `fork#GitRepository` | the new id is in use |
 | `GitNotInNetwork` | `create#MergeRequest`, `get#GitCompare` | the two repositories are not forks of one |
+| `GitBusy` | `get#GitCompare`, `get#MergeRequestDiff` (`forVisitor`) | as many comparisons for visitors as `anonymous-max-concurrent` are running |
 | `GitMergeRequestExists`, `GitNumberTaken` | `create#MergeRequest` | one is open for the source and target; the number given is in use |
 | `GitReviewPushTooLarge`, `GitReviewQuota` | a push to `refs/for/`, `commit#GitFiles` (`asProposal`) | over the caps for a user with no push right |
 | `GitReviewRefusals` | a push to `refs/for/`, `commit#GitFiles` (`asProposal`) | too many of the account's pushes for review and proposals were refused this hour (`review-max-refused`) |

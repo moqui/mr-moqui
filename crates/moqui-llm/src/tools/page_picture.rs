@@ -41,27 +41,42 @@ use crate::screen::ScreenState;
 
 /// The pictures one run may take, of the user's page or the presenter's browser.
 const PER_RUN: u32 = 8;
-/// The runs whose pictures are counted on this node.
+/// The runs whose pictures (and made images) are counted on this node.
 const RUNS_KEPT: usize = 500;
 
 /// How many pictures each run took here.
 static TAKEN: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 
-/// Count a picture of the run, or say that it has had its share.
-pub(super) fn count(run_id: &str) -> Result<(), String> {
-    let mut taken = lock(&TAKEN);
+/// Count one more of the run in `taken`; false when it has had `most`.
+pub(super) fn count_in(taken: &Mutex<Option<HashMap<String, u32>>>, run_id: &str, most: u32) -> bool {
+    let mut taken = lock(taken);
     let runs = taken.get_or_insert_with(HashMap::new);
     if runs.len() >= RUNS_KEPT && !runs.contains_key(run_id) {
         runs.clear();
     }
     let count = runs.entry(run_id.to_string()).or_default();
-    if *count >= PER_RUN {
-        return Err(format!(
-            "This turn has taken {PER_RUN} pictures, the most it may. Work with what they and the page's text say."
-        ));
+    if *count >= most {
+        return false;
     }
     *count += 1;
-    Ok(())
+    true
+}
+
+/// Take back one that [`count_in`] counted: it was not made.
+pub(super) fn count_out(taken: &Mutex<Option<HashMap<String, u32>>>, run_id: &str) {
+    if let Some(count) = lock(taken).as_mut().and_then(|runs| runs.get_mut(run_id)) {
+        *count = count.saturating_sub(1);
+    }
+}
+
+/// Count a picture of the run, or say that it has had its share.
+pub(super) fn count(run_id: &str) -> Result<(), String> {
+    if count_in(&TAKEN, run_id, PER_RUN) {
+        return Ok(());
+    }
+    Err(format!(
+        "This turn has taken {PER_RUN} pictures, the most it may. Work with what they and the page's text say."
+    ))
 }
 
 /// The long side of a picture for the model this run works with, or what to do when that sees none.

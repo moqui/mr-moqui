@@ -125,6 +125,16 @@ pub enum Request {
         options: serde_json::Value,
         images: Vec<Vec<u8>>,
     },
+    /// `image`: `generate_image(model, prompt, {width, height, steps, seed}, onStep)`; each step comes back as a
+    /// [`Chunk::Step`]. The files of the images to edit are the script's `options.images`, as a chat's.
+    GenerateImage {
+        prompt: String,
+        options: serde_json::Value,
+        images: Vec<Vec<u8>>,
+    },
+    /// `video`: `generate_video(model, prompt, {width, height, frames, seed}, onPart)`; each part comes back as a
+    /// [`Chunk::Step`] or [`Chunk::Pictures`].
+    GenerateVideo { prompt: String, options: serde_json::Value },
 }
 
 impl Request {
@@ -137,6 +147,8 @@ impl Request {
             Request::OpenStream { .. } | Request::Push { .. } => &[Mode::Stt, Mode::Vad],
             Request::Voices | Request::Speak { .. } => &[Mode::Tts],
             Request::Info | Request::Generate { .. } => &[Mode::Chat],
+            Request::GenerateImage { .. } => &[Mode::Image],
+            Request::GenerateVideo { .. } => &[Mode::Video],
         }
     }
 
@@ -154,17 +166,28 @@ impl Request {
             Request::Speak { .. } => "speak",
             Request::Info => "info",
             Request::Generate { .. } => "generate",
+            Request::GenerateImage { .. } => "generate_image",
+            Request::GenerateVideo { .. } => "generate_video",
         }
     }
 }
 
-/// A part of a response that streams: a frame of speech, a token.
+/// A part of a response that streams: a frame of speech, a token, a step of an image or a video, a video's frames.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chunk {
     /// `onFrame(pcm24k, timings)`: about 80 ms of 24 kHz speech, and the script's timings (words, visemes) as given.
     Frame { pcm: Vec<f32>, timings: serde_json::Value },
     /// `onToken(token)`: the text of a token, or whatever the script passed (a tool call, logprobs), as given.
     Token { token: serde_json::Value },
+    /// `onStep({step, steps, stage})`: how far an image or a video is, as given.
+    Step { step: serde_json::Value },
+    /// `onPart({pixels, frames, width, height})`: the next frames of a video, their RGB bytes frame by frame.
+    Pictures {
+        pixels: Vec<u8>,
+        frames: u32,
+        width: u32,
+        height: u32,
+    },
 }
 
 /// What a request answers.
@@ -188,6 +211,20 @@ pub enum Response {
     /// `generate` returned its value (the whole text, a finish reason, usage, as the script gives it).
     Generated {
         tokens: usize,
+        stopped: bool,
+        result: serde_json::Value,
+    },
+    /// `generate_image` returned: the RGB bytes row by row (none where it was stopped), and the rest of what it gave (the
+    /// seed, the steps, its times).
+    Image {
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+        stopped: bool,
+        result: serde_json::Value,
+    },
+    /// `generate_video` returned, its frames sent before.
+    Video {
         stopped: bool,
         result: serde_json::Value,
     },

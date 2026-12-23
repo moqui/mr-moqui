@@ -12,15 +12,16 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The drains of long jobs on call recordings, none of which runs on a service worker: the exports (plans/archive/Media.md
+//! The drains of long jobs, none of which runs on a service worker: the exports (plans/archive/Media.md
 //! §2.4; docs/interfaces/Call-Recording.md, Export and playback), which can take as long as their recording and more,
-//! and the transcripts (plans/archive/Machine-Learning.md §2.9), which take each leg's track of a recording
-//! (`transcribe#Recording`) or the sound of a file in Files (`transcribe#File`) through speech to text. Each drain is one
+//! the transcripts (plans/archive/Machine-Learning.md §2.9), which take each leg's track of a recording
+//! (`transcribe#Recording`) or the sound of a file in Files (`transcribe#File`) through speech to text, and the videos a
+//! model makes (`request#Video`; docs/ai/Built-In-Models.md, "Making videos"). Each drain is one
 //! thread of this process, started when a job is asked for (`drain#RecordingExports`, `drain#RecordingTranscripts`,
-//! `drain#FileTranscripts`) and ending when none is waiting; it claims the waiting jobs oldest first (its claim service
+//! `drain#FileTranscripts`, `drain#Videos`) and ending when none is waiting; it claims the waiting jobs oldest first (its claim service
 //! locks the row, so two servers never take the same one) and runs each on a framework thread of its own as its
 //! requester, at most its workers at once (`media@workers` for the exports, as many as there are helpers;
-//! `calls/transcript@workers` for the recordings' transcripts, and as many again for the files'). A job that found its
+//! `calls/transcript@workers` for the recordings' transcripts, and as many again for the files'; one for the videos). A job that found its
 //! resources busy goes back to waiting and the
 //! drain tries again a little later. The same file in a build without the `media` feature, where no export is ever asked
 //! for (export#Recording refuses `notAvailable`) but transcripts are.
@@ -120,6 +121,18 @@ pub(crate) static FILE_TRANSCRIPTS: Kind = Kind {
     drain: Drain::new(),
 };
 
+/// The videos a model makes (VideoServices `claim#Video`, `run#Video`): one at a time, as they are made on one GPU.
+static VIDEOS: Kind = Kind {
+    label: "Video",
+    thread: "moqui-videos",
+    job_thread: "moqui-video",
+    claim: "org.moqui.agent.VideoServices.claim#Video",
+    run: "org.moqui.agent.VideoServices.run#Video",
+    id: "llmVideoId",
+    workers: || 1,
+    drain: Drain::new(),
+};
+
 fn lock(mutex: &Mutex<State>) -> MutexGuard<'_, State> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -145,6 +158,11 @@ fn transcript_workers() -> usize {
 /// Wakes the exports' drain ([`wake_kind`]).
 pub(crate) fn wake(factory: &Arc<ExecutionContextFactory>) {
     wake_kind(&EXPORTS, factory);
+}
+
+/// Wakes the videos' drain ([`wake_kind`]).
+pub(crate) fn wake_videos(factory: &Arc<ExecutionContextFactory>) {
+    wake_kind(&VIDEOS, factory);
 }
 
 /// Wakes the transcripts' drain ([`wake_kind`]).

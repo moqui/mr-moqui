@@ -1,0 +1,179 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Making a video, served by Videos.xml in the qvue render mode: ../request asks for one, and ../videos is read every two seconds
+    while any waits or is being made. A done one plays from ../file, the file in the user's own Files. -->
+<template><div class="m-videos q-pa-sm">
+    <q-banner v-if="provider && !ready" class="m-tonal text-warning q-mb-sm" rounded id="VideosNotReady">
+        {{provider.mayMake ? t('No video can be made now') + ': ' + (provider.errorText || '') : t('Making videos needs the VideoGenerate permission')}}
+    </q-banner>
+    <div class="row q-col-gutter-md">
+        <div class="col-12 col-md-5">
+            <q-input v-model="prompt" type="textarea" outlined autogrow counter maxlength="4000" name="prompt"
+                    :label="t('What the video shows')" :hint="t('The subject, what it does, the setting, the light and how the camera moves')"
+                    @keydown.ctrl.enter="ask"></q-input>
+            <div class="row q-col-gutter-sm q-mt-xs">
+                <div class="col-5"><q-select v-model="size" :options="sizes" emit-value map-options outlined dense :label="t('Size')"></q-select></div>
+                <div class="col-3"><q-select v-model="seconds" :options="lengths" outlined dense :label="t('Seconds')"></q-select></div>
+                <div class="col-4"><q-input v-model="seed" outlined dense clearable name="seed" :label="t('Seed')" :hint="t('Empty: a new one')"
+                        :rules="[(value) => !value || /^\d{1,10}$/.test(value) || t('A whole number')]"></q-input></div>
+            </div>
+            <div class="row items-center q-gutter-sm q-mt-sm">
+                <q-btn unelevated no-caps color="primary" icon="sym_o_movie" :label="t('Make video')" id="VideosMake"
+                        :loading="asking" :disable="!ready || !prompt.trim()" @click="ask"></q-btn>
+                <span v-if="provider && provider.providerLabel" class="text-caption m-muted">{{provider.providerLabel}}</span>
+            </div>
+            <div v-if="error" class="text-negative q-mt-sm" id="VideosError">{{error}}</div>
+            <p class="text-caption m-muted q-mt-md">{{t('A video has no sound and takes from half a minute to some minutes; you can leave this page meanwhile. It is saved to the Videos folder of your Files. Neither the prompt nor the video is checked for what it shows. The file says that an AI model made it.')}}</p>
+        </div>
+        <div class="col-12 col-md-7">
+            <div v-if="unread" class="text-warning q-mb-sm" id="VideosUnread">{{unread}}</div>
+            <div v-if="loaded && !videos.length" class="m-muted" id="VideosNone">{{t('No videos yet')}}</div>
+            <q-card v-for="video in videos" :key="video.llmVideoId" flat bordered class="q-mb-md m-video" :data-state="video.state">
+                <video v-if="video.state === 'done'" :src="fileUrl(video)" :width="video.width" :height="video.height" controls loop muted playsinline
+                        preload="metadata" :aria-label="video.prompt" style="display:block;max-width:100%;height:auto" @error="lost(video)"></video>
+                <q-card-section>
+                    <div>{{video.prompt}}</div>
+                    <div v-if="active(video)" class="q-mt-sm">
+                        <q-linear-progress rounded :value="video.progress" :indeterminate="video.state === 'waiting' || !video.progress"></q-linear-progress>
+                        <div class="text-caption m-muted q-mt-xs">{{video.state === 'waiting' ? t('Waiting for its turn')
+                            : video.progress ? Math.round(video.progress * 100) + ' %' : t('Loading the model')}}</div>
+                    </div>
+                    <div v-else-if="video.state === 'failed'" class="text-negative">{{t('Not made')}}: {{video.errorText}}</div>
+                    <div v-else-if="video.state === 'canceled'" class="m-muted">{{t('Canceled')}}</div>
+                    <div v-if="gone[video.llmVideoId]" class="m-muted">{{t('The file is no longer where it was saved in your Files')}}</div>
+                    <div class="row items-center q-gutter-sm q-mt-xs">
+                        <div class="col text-caption m-muted">{{video.modelName}} · {{video.width}} × {{video.height}} · {{video.seconds}} s<span v-if="video.seed != null"> · {{t('seed')}}
+                            {{video.seed}}</span><span v-if="video.path"> · {{video.path}}</span></div>
+                        <q-btn v-if="active(video)" flat no-caps icon="sym_o_stop" :label="t('Cancel')" class="m-video-cancel" @click="act('cancel', video)"></q-btn>
+                        <template v-else>
+                            <q-btn flat no-caps icon="sym_o_replay" :label="t('Use again')" @click="reuse(video)"></q-btn>
+                            <q-btn v-if="video.state === 'done' && !gone[video.llmVideoId]" flat no-caps icon="sym_o_download" :label="t('Download')" tag="a" :href="fileUrl(video) + '&download=true'"></q-btn>
+                            <q-btn flat round dense icon="sym_o_close" :aria-label="t('Remove from this list')" class="m-video-remove" @click="act('remove', video)">
+                                <q-tooltip>{{t('Remove from this list; the file stays in your Files')}}</q-tooltip></q-btn>
+                        </template>
+                    </div>
+                </q-card-section>
+            </q-card>
+        </div>
+    </div>
+</div></template>
+
+<script>
+const t = (text) => moqui.t(text);
+const EVERY = 2000;
+const SLOWEST = 60000;
+
+module.exports = {
+    name: 'SystemVideos',
+    inject: { mScreen: { default: null } },
+    data() {
+        return { provider: null, prompt: '', size: null, seconds: null, seed: '', asking: false, error: null, videos: [], loaded: false, gone: {}, unread: null };
+    },
+    computed: {
+        base() { return this.mScreen ? this.mScreen.path : this.$root.basePath + '/' + this.$root.currentPathList.join('/'); },
+        ready() { return !!this.provider && this.provider.mayMake && this.provider.available; },
+        sizes() { return ((this.provider && this.provider.sizeList) || []).map(({ width, height }) => ({ value: width + 'x' + height, label: width + ' × ' + height })); },
+        lengths() { return Array.from({ length: (this.provider && this.provider.maxSeconds) || 0 }, (none, at) => at + 1); }
+    },
+    methods: {
+        t,
+        active(video) { return video.state === 'waiting' || video.state === 'making'; },
+        fileUrl(video) { return this.base + '/file?llmVideoId=' + encodeURIComponent(video.llmVideoId); },
+        // a player's error is also a connection's: the file is gone when the server says so
+        async lost(video) {
+            const response = await fetch(this.fileUrl(video), { headers: { Range: 'bytes=0-0' }, credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
+            if (response && response.status === 404) this.gone[video.llmVideoId] = true;
+        },
+        async post(name, fields) {
+            const body = new FormData();
+            for (const [field, value] of Object.entries(fields)) body.set(field, value == null ? '' : String(value));
+            const headers = moqui.sessionToken ? { 'X-CSRF-Token': moqui.sessionToken } : {};
+            if (moqui.sessionToken) body.set('moquiSessionToken', moqui.sessionToken);
+            const response = await fetch(this.base + '/' + name, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body });
+            const json = await response.json().catch(() => null);
+            if (response.ok) return json || {};
+            const text = json && (json.errors || json.message || json.error);
+            throw new Error(text ? String(text) : t('The server answered') + ' ' + response.status);
+        },
+        // the list as it is now, and again while any is being made
+        async read() {
+            clearTimeout(this.timer);
+            const turn = this.turn = (this.turn || 0) + 1;
+            try {
+                const response = await fetch(this.base + '/videos', { credentials: 'same-origin', cache: 'no-store' });
+                if (turn !== this.turn || this.left) return;
+                if (response.status === 401 || response.status === 403) {
+                    this.unread = t('Sign in again to see your videos');
+                    return;
+                }
+                if (!response.ok) throw new Error(t('The server answered') + ' ' + response.status);
+                const list = (await response.json()).videoList;
+                if (turn !== this.turn || this.left) return;
+                Object.assign(this, { videos: list, loaded: true, unread: null, failures: 0 });
+            } catch (err) {
+                if (turn !== this.turn || this.left) return;
+                // a server that is away: asked again, less often each time
+                console.warn('The videos were not read', err);
+                this.failures = (this.failures || 0) + 1;
+                if (this.failures > 2) this.unread = t('Your videos could not be read; trying again');
+                this.timer = setTimeout(() => this.read(), Math.min(EVERY * 2 ** this.failures, SLOWEST));
+                return;
+            }
+            if (this.videos.some(this.active)) this.timer = setTimeout(() => this.read(), EVERY);
+        },
+        async ask() {
+            if (this.asking || !this.ready || !this.prompt.trim()) return;
+            const [width, height] = (this.size || 'x').split('x');
+            Object.assign(this, { asking: true, error: null });
+            try {
+                await this.post('request', { prompt: this.prompt.trim(), width, height, seconds: this.seconds, seed: this.seed });
+                await this.read();
+            } catch (err) {
+                this.error = String((err && err.message) || err);
+            } finally {
+                this.asking = false;
+            }
+        },
+        async act(name, video) {
+            try {
+                await this.post(name, { llmVideoId: video.llmVideoId });
+            } catch (err) {
+                moqui.notifyMessages(null, String((err && err.message) || err));
+            }
+            await this.read();
+        },
+        reuse(video) {
+            this.prompt = video.prompt;
+            this.seed = video.seed == null ? '' : String(video.seed);
+            const size = video.width + 'x' + video.height;
+            if (this.sizes.some((one) => one.value === size)) this.size = size;
+            if (this.lengths.includes(video.seconds)) this.seconds = video.seconds;
+        }
+    },
+    mounted() {
+        moqui.request(this.base + '/provider').then((result) => {
+            this.provider = result.json || {};
+            // the largest that lies, and the longest
+            const lying = (this.provider.sizeList || []).filter((size) => size.width > size.height).pop();
+            if (lying) this.size = lying.width + 'x' + lying.height;
+            this.seconds = this.provider.maxSeconds || null;
+        }, (err) => moqui.handleAjaxError(err));
+        this.read();
+    },
+    beforeUnmount() {
+        this.left = true;
+        clearTimeout(this.timer);
+    }
+};
+</script>

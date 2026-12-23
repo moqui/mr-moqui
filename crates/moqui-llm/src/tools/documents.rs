@@ -331,7 +331,7 @@ impl Recent {
             .into_iter()
             .filter_map(|image| match image {
                 ToolImage::Taken { name, bytes } => Some((name, bytes)),
-                ToolImage::Stored(_) => None,
+                ToolImage::Stored(_) | ToolImage::Made { .. } => None,
             })
             .collect();
         let mut entries = lock(&self.0);

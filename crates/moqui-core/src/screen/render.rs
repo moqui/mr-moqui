@@ -3043,7 +3043,12 @@ fn save_error_parameters() {
     }
 }
 
+/// The request's parameters kept for the session's next request (`save-parameters`), but those of a request another
+/// site started or a page loads as a part ([`web::get_write_refused`]): what those name is not the user's.
 fn save_parameters() {
+    if web::current_request().is_some_and(|request| web::get_write_refused(&request)) {
+        return;
+    }
     for (name, value) in web::parameters() {
         user::session::save_parameter(&name, &moqui_lib::object::to_plain_string(&value));
     }

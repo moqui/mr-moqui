@@ -102,6 +102,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_WIKI_ANY_HTML" userGroupId="ADMIN" userPermissionId="WIKI_ANY_HTML" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0114" userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0120" userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1282" userGroupId="ADMIN" userPermissionId="ImageGenerate" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1283" userGroupId="ADMIN" userPermissionId="VideoGenerate" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0" thruDate="1265184000000"/>
     <!-- handing another user's shared drives, shared mail accounts and report schedules to a new owner (framework
         SecurityTypeData.xml, ReportSetupData.xml): every visitor signs in as john.doe, so a hand-over moves another visitor's

@@ -77,8 +77,9 @@ along with this software (see the LICENSE.md file). If not, see
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#RecordingNotice').parameter('credential', credential || '')
                 .requireNewTransaction(true).call() || {} : {reasonCode: 'notFound'}
+            const errors = out.reasonCode == 'tooManyChanges' ? ec.message.errorsString : null
             ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, recording: out.recording || null})
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, recording: out.recording || null})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -98,8 +99,9 @@ along with this software (see the LICENSE.md file). If not, see
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
             const out = check.valid ? ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#TranscriptNotice').parameter('credential', credential || '')
                 .requireNewTransaction(true).call() || {} : {reasonCode: 'notFound'}
+            const errors = out.reasonCode == 'tooManyChanges' ? ec.message.errorsString : null
             ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, transcript: out.transcript || null, myConsent: out.myConsent || null})
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, transcript: out.transcript || null, myConsent: out.myConsent || null})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

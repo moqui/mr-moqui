@@ -67,7 +67,7 @@ spec({
                 account.create()
             }
             for (const entity of ["moqui.xmpp.XmppRosterItem", "moqui.xmpp.XmppBlockedJid"]) ec.entity.find(entity).condition("userId", A).deleteAll()
-            ec.entity.find("moqui.xmpp.XmppRemoteDomain").condition("remoteDomain", "bad.test").deleteAll()
+            ec.entity.find("moqui.xmpp.XmppRemoteDomain").condition("remoteDomain", "in", ["bad.test", "later.test"]).deleteAll()
         })
         setPolicy(null)
     },
@@ -129,6 +129,47 @@ feature("a blocked JID or domain is refused whoever may write; anyone takes a st
         badDomain.reasonCode == "domainBlocked"
         nobody.reasonCode == "notContact"
         contact.outcome == "accepted"
+    }
+})
+
+feature("a domain an administrator blocks has its people, its subdomains' too, out of the rooms at once; unblocked, they may join again", {
+    when() {
+        const made = sys(() => {
+            ec.user.internalLoginUser("fed.spec.a")
+            return ec.service.sync().name("org.moqui.chat.ChatServices.create#Room").parameters({roomTypeEnumId: "CrtPrivate", roomName: "Fed blocks"}).call()
+        })
+        const id = made.chatRoomId
+        const roomJid = id + "@rooms.moqui.local"
+        const join = (jid) => as(null, "receive#RemoteStanza", {domain: jid.split("@").pop().split("/")[0], from: jid, to: roomJid + "/" + jid[0],
+            stanza: "presence", type: "", chatRoomId: id, roomJid, nick: jid.split("@")[0]})
+        const occupants = () => as(null, "get#RemoteOccupants", {chatRoomId: id}).occupantList.map((occupant) => occupant.jid)
+        const members = () => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: id, userId: null, leftDate: null}).count())
+        const block = (blockedDate) => sys(() => {
+            const row = ec.entity.makeValue("moqui.xmpp.XmppRemoteDomain")
+            row.setFields({remoteDomain: "later.test", blockedDate}, true, null, null)
+            row.createOrUpdate()
+        })
+        owner({chatRoomId: id, federationEnabled: true})
+        const joined = ["una@later.test/pc", "dos@chat.later.test/pc", "tres@other.test/pc"].map((jid) => join(jid).outcome)
+        const before = members()
+        block(ec.user.nowTimestamp)
+        const left = occupants()
+        const membersLeft = members()
+        const refused = join("dos@chat.later.test/pc")
+        const invited = as(A, "invite#RemoteMember", {chatRoomId: id, remoteJid: "una@later.test"})
+        block(null)
+        const again = join("una@later.test/pc")
+        return {joined, before, left, membersLeft, refused, invited, again, membersAgain: members()}
+    },
+    then({joined, before, left, membersLeft, refused, invited, again, membersAgain}) {
+        joined.every((outcome) => outcome == "joined")
+        before == 3
+        left.join() == "tres@other.test/pc"
+        membersLeft == 1
+        refused.reasonCode == "domainBlocked"
+        invited.reasonCode == "domainBlocked"
+        again.outcome == "joined"
+        membersAgain == 2
     }
 })
 
@@ -252,10 +293,17 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const joined = join("guest@remote.test/phone", "Guest")
         const taken = join("other@else.test/pc", "guest")
         const local = join("other@else.test/pc", "fed.spec.a")
+        // a member's name as the room shows it, in another case and spacing, is theirs too
+        const shown = join("other@else.test/pc", "FED a")
         const other = join("other@else.test/pc", "Other")
         const stranger = say("nobody@remote.test/x", "hi", "g0")
         const said = say("guest@remote.test/phone", "Hello room", "g1")
         const stored = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: id, originEnumId: "CeoInbound"}).count())
+        const guestName = sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "guest@remote.test").one()?.displayName)
+        // a person's apps in the room: the ten that joined last
+        for (let app = 0; app < 11; app++) join("apps@else.test/app" + app, "App" + app)
+        const apps = as(null, "get#RemoteOccupants", {chatRoomId: id}).occupantList.filter((occupant) => occupant.jid.startsWith("apps@")).length
+        sys(() => ec.entity.find("moqui.xmpp.XmppRemoteOccupant").condition({chatRoomId: id}).condition("occupantJid", "like", "apps@%").deleteAll())
         const left = join("guest@remote.test/phone", "Guest", "unavailable")
         const occupantsLeft = sys(() => ec.entity.find("moqui.xmpp.XmppRemoteOccupant").condition("chatRoomId", id).count())
         const closedAgain = owner({chatRoomId: id, federationEnabled: false})
@@ -267,15 +315,18 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
             row.update()
         })
         const timed = owner({chatRoomId: id, federationEnabled: true})
-        return {closed, opened, joined, taken, local, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}
+        return {closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}
     },
-    then({closed, opened, joined, taken, local, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}) {
+    then({closed, opened, joined, taken, local, shown, guestName, apps, other, stranger, said, stored, left, occupantsLeft, closedAgain, occupantsClosed, timed}) {
         closed.reasonCode == "notFederated"
         opened.errors == ""
         joined.outcome == "joined"
         joined.occupantList.some((occupant) => occupant.jid == "guest@remote.test/phone" && occupant.nick == "Guest")
         taken.reasonCode == "nickTaken"
         local.reasonCode == "nickTaken"
+        shown.reasonCode == "nickTaken"
+        guestName == "Guest (remote.test)"
+        apps == 10
         other.outcome == "joined"
         stranger.reasonCode == "notOccupant"
         said.outcome == "reflect" && said.nick == "Guest"

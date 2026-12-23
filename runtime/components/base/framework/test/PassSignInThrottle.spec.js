@@ -31,3 +31,24 @@ feature("past ten sign-ins of one user name in ten minutes the next is refused, 
         !free.said.includes("Wait before signing in again")
     }
 })
+
+feature("an IPv6 client is counted by its network, as web protection counts it, and an IPv4 client by its address", {
+    when() {
+        const {clientNetwork} = ec.resource.script("component://framework/service/org/moqui/public/Account.js")
+        const webProtection = "webapp-list/webapp[webroot]/web-protection@client-ipv6-prefix"
+        const count = () => ["2001:db8:1:2::5", "2001:db8:1:2:a:b:c:d", "2001:db8:1:3::5"].map(clientNetwork)
+        const standard = count()
+        const wider = withConf(webProtection, "48", count)
+        return {standard, wider, four: clientNetwork("203.0.113.9"), local: clientNetwork("::1"), none: clientNetwork(null)}
+    },
+    then({standard, wider, four, local, none}) {
+        standard[0] == "2001:db8:1:2:0:0:0:0"
+        standard[1] == standard[0]
+        standard[2] != standard[0]
+        wider[1] == "2001:db8:1:0:0:0:0:0"
+        wider[2] == wider[0]
+        four == "203.0.113.9"
+        local == "0:0:0:0:0:0:0:0"
+        none == ""
+    }
+})

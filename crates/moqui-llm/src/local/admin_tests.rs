@@ -734,7 +734,7 @@ fn try_answers_each_mode_on_the_fake_engine() {
 
 #[test]
 fn a_try_file_is_named_by_a_hash_of_its_user() {
-    let (dotted, underscored) = (try_audio_path("a.b"), try_audio_path("a_b"));
+    let (dotted, underscored) = (try_file_path("a.b", "wav"), try_file_path("a_b", "wav"));
     assert_ne!(dotted, underscored);
     assert!(dotted.starts_with("tmp/ml-try/") && dotted.ends_with(".wav") && dotted.len() == "tmp/ml-try/".len() + 36);
 }

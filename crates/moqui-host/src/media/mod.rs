@@ -290,6 +290,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
     PoolStatusView {
         state: status.state,
         reason: status.reason,
+        tags: hello.takes_tags(),
         helper: hello.helper,
         helper_version: hello.helper_version,
         ffmpeg: hello.ffmpeg,
@@ -699,6 +700,7 @@ fn transcode_params(params: &MediaParams) -> TranscodeParams {
         web_format: None,
         sample_rate: params.sample_rate,
         loudness: params.loudness,
+        tags: params.tags.clone(),
     }
 }
 
@@ -746,8 +748,15 @@ fn web_format(pool: &Pool, wanted: WebFormat) -> WebFormat {
 }
 
 /// The preset checked against the helper: an admin's preset the helper did not accept is not available.
-fn offered(pool: &Pool, preset: &Preset) -> Result<(), JobError> {
+fn offered(pool: &Pool, preset: &Preset, params: &TranscodeParams) -> Result<(), JobError> {
     let hello = pool.hello().unwrap_or_default();
+    // an older helper would leave them out without a word
+    if !params.tags.is_empty() && !hello.takes_tags() {
+        return Err(JobError::NotAvailable(
+            "the media helper is older than this server and puts no tags into a file; build or install it again"
+                .to_string(),
+        ));
+    }
     if matches!(preset, Preset::Admin(_)) && !hello.presets.iter().any(|name| *name == preset.name()) {
         return Err(JobError::NotAvailable(format!(
             "the media helper did not take the preset {}",
@@ -783,7 +792,7 @@ pub fn variant(
             probe_cache::now_ms(),
             || {
                 let pool = plan.pool.clone()?;
-                offered(&pool, preset)?;
+                offered(&pool, preset, params)?;
                 let input = resources::source_input(factory, source, settings.max_input_bytes())?;
                 let job_base = job_base(factory);
                 let (encoded, extension) = jobs_of(&pool, &job_base, &settings, source).transcode(
@@ -905,9 +914,9 @@ pub fn transcode(
     let preset = preset_named(factory, preset)?;
     resources::source_version(factory, source)?;
     let pool = ready_pool(factory, &settings)?;
-    offered(&pool, &preset)?;
-    let format = web_format(&pool, settings.web_format);
     let mut params = transcode_params(params);
+    offered(&pool, &preset, &params)?;
+    let format = web_format(&pool, settings.web_format);
     if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
         params.web_format = Some(format);
     }
