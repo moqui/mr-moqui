@@ -708,7 +708,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   is refused `service-unavailable`. A message or presence to a local user goes to `XmppServices.receive#RemoteStanza`
   (internal, `allow-remote="false"`, as authorization-off work): its `from` must be of the stream's authenticated
   domain; refused for a domain an administrator blocked, a JID or domain the user blocked, and a sender the user's
-  `CHAT_XMPP_REMOTE` does not take (contacts by default: a roster JID or an existing conversation), and dropped without
+  `CHAT_XMPP_REMOTE` does not take (contacts by default: a JID the user added or accepted, never one that only asked, or an existing conversation), and dropped without
   an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event` as the federation
   bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is a
   `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a

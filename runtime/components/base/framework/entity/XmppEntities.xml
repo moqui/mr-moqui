@@ -85,13 +85,17 @@ along with this software (see the LICENSE.md file). If not, see
             of the roster are the members of the user's direct rooms, never rows here. subscription (RFC 6121): none, to (the
             user sees the contact's presence), from (the contact sees the user's) or both. askOut: the user asked to see the
             contact's presence and has no answer yet; askIn: the contact asked to see the user's. A message from a JID the
-            user has here, or with whom the user has a conversation, passes the user's CHAT_XMPP_REMOTE choice of contacts.</description>
+            user has here (not one that only asked, requestOnly), or with whom the user has a conversation, passes the
+            user's CHAT_XMPP_REMOTE choice of contacts.</description>
         <field name="userId" type="id" is-pk="true"/>
         <field name="jid" type="text-medium" is-pk="true"><description>The bare JID, in lower case</description></field>
         <field name="name" type="text-medium"/>
         <field name="subscription" type="text-short"/>
         <field name="askOut" type="text-indicator"/>
         <field name="askIn" type="text-indicator"/>
+        <field name="requestOnly" type="text-indicator"><description>Y while the item holds only the other's request, which
+            the user has not answered: no contact yet. Accepting it, asking back or adding the JID makes it one; declining
+            deletes the item.</description></field>
         <field name="createdDate" type="date-time"/>
     </entity>
 

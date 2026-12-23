@@ -166,6 +166,32 @@ feature("subscriptions follow RFC 6121: presence in only once subscribed, a prob
     }
 })
 
+feature("a request is no contact until the user accepts it: declined it leaves nothing, accepted its sender may write", {
+    when() {
+        const jid = "asker@remote.test"
+        const asked = presence(jid, "subscribe")
+        const pending = item(jid)
+        const before = from(jid, {id: "q1", body: "hello"})
+        as(A, "note#RosterSubscription", {jid, type: "unsubscribed"})
+        const declined = item(jid)
+        presence(jid, "subscribe")
+        as(A, "note#RosterSubscription", {jid, type: "subscribed"})
+        const accepted = from(jid, {id: "q2", body: "hello"})
+        presence("added@remote.test", "subscribe")
+        as(A, "store#RosterItem", {jid: "added@remote.test", name: "Added"})
+        const added = from("added@remote.test", {id: "q3", body: "hello"})
+        return {asked, pending, before, declined, accepted, added}
+    },
+    then({asked, pending, before, declined, accepted, added}) {
+        asked.outcome == "route"
+        pending.requestOnly == "Y"
+        before.reasonCode == "notContact"
+        declined == null
+        accepted.outcome == "accepted"
+        added.outcome == "accepted"
+    }
+})
+
 feature("a receipt marks the delivery it answers as delivered", {
     when() {
         const sent = sys(() => {

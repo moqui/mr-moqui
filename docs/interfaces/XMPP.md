@@ -185,7 +185,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   from its first message) and reflected to every occupant from its nickname; what the room's people write goes to each
   occupant from the writer's name, text and files. Unavailable leaves; closing the room removes its occupants.
 - **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
-  contacts (the default: a JID in their roster, or one they already have a conversation with), anyone, or nobody. Never
+  contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
+  nobody. A request to see the user's presence makes no contact until the user accepts it or adds the JID; at most 200
+  wait for a user, and a declined one is deleted. Never
   a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked (`moqui.xmpp.XmppRemoteDomain`
   with a `blockedDate`; no screen yet). A message not taken is dropped, not answered, so a stranger learns nothing.
 - **Roster and presence** (RFC 6121). Outside JIDs are `moqui.xmpp.XmppRosterItem` rows with their subscription: a

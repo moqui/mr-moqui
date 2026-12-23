@@ -9,8 +9,8 @@
 // remote sends comes in through ingest#Event (as a ChatExternalUser of the bridge, a member from its first message), and
 // what the user writes there, from the web or an XMPP app, goes out through the bridge's delivery to the adapter.
 //
-// Who may write to a user: the user's CHAT_XMPP_REMOTE preference, contacts (the default: a JID in their roster, or one
-// they already have a conversation with), anyone, or nobody; never a JID or domain the user blocked (XEP-0191), nor a
+// Who may write to a user: the user's CHAT_XMPP_REMOTE preference, contacts (the default: a JID the user added or
+// accepted, or one they already have a conversation with; a request the user has not answered is no contact), anyone, or nobody; never a JID or domain the user blocked (XEP-0191), nor a
 // domain an administrator blocked (XmppRemoteDomain). The roster's outside JIDs are XmppRosterItem rows with their
 // RFC 6121 subscription; presence comes in only from a contact the user subscribed to, and goes out to those subscribed
 // to the user.
@@ -42,6 +42,10 @@ const MAX_TEXT = 20000
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
+/** The most contacts of other servers a user keeps. */
+const MAX_CONTACTS = 1000
+/** The most requests of other servers' people kept for a user until they answer. */
+const MAX_REQUESTS = 200
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 function refuse(reasonCode, text) {
@@ -233,7 +237,7 @@ function messageAllowed(userId, localJid, remoteJid) {
   const policy = policyOf(userId)
   if (policy === 'anyone') return true
   if (policy === 'nobody') return false
-  if (one(ROSTER, { userId, jid: bare(remoteJid) })) return true
+  if (isContact(rosterItem(userId, remoteJid))) return true
   const mapping = mappingOf(pairKey(localJid, remoteJid))
   if (!mapping) return false
   const member = one(MEMBER, { chatRoomId: mapping.chatRoomId, userId })
@@ -242,6 +246,20 @@ function messageAllowed(userId, localJid, remoteJid) {
 
 function rosterItem(userId, jid) {
   return one(ROSTER, { userId, jid: bare(jid) })
+}
+
+/** Whether a roster item is a contact: one the user added or accepted, not a request they have not answered. */
+function isContact(item) {
+  return !!item && item.requestOnly !== 'Y'
+}
+
+/** Whether the user's roster has no room for another contact. */
+function rosterFull(userId) {
+  return find(ROSTER).condition('userId', userId).count() - requestCount(userId) >= MAX_CONTACTS
+}
+
+function requestCount(userId) {
+  return find(ROSTER).condition('userId', userId).condition('requestOnly', 'Y').count()
 }
 
 /** Store `fields` on the roster item of `userId` and `jid`, made when there is none. */
@@ -275,7 +293,9 @@ function presenceIn(userId, type, fromJid) {
       if (policyOf(userId) === 'nobody') return { outcome: 'refused', reasonCode: 'notTaken' }
       // already allowed to see the user: answered at once
       if (subscription === 'from' || subscription === 'both') return { outcome: 'reply', reply: 'subscribed', userId }
-      putRosterItem(userId, fromJid, { askIn: 'Y' })
+      if (item) putRosterItem(userId, fromJid, { askIn: 'Y' })
+      else if (requestCount(userId) >= MAX_REQUESTS) return { outcome: 'refused', reasonCode: 'tooManyRequests' }
+      else putRosterItem(userId, fromJid, { askIn: 'Y', requestOnly: 'Y' })
       return { outcome: 'route', userId }
     }
     case 'subscribed':
@@ -288,7 +308,9 @@ function presenceIn(userId, type, fromJid) {
       return { outcome: 'route', userId }
     case 'unsubscribe':
       if (!item) return { outcome: 'refused', reasonCode: 'notContact' }
-      putRosterItem(userId, fromJid, { subscription: subscriptionWith(subscription, 'from', false), askIn: 'N' })
+      // a request taken back leaves nothing
+      if (!isContact(item)) item.delete()
+      else putRosterItem(userId, fromJid, { subscription: subscriptionWith(subscription, 'from', false), askIn: 'N' })
       return { outcome: 'route', userId }
     case 'probe': {
       if (subscription !== 'from' && subscription !== 'both') return { outcome: 'refused', reasonCode: 'notSubscribed' }
@@ -516,8 +538,8 @@ function storeRosterItem(p) {
   const jid = bare(p.jid)
   if (!jid || jid.length > 250 || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
   const existing = rosterItem(ec.user.userId, jid)
-  if (!existing && find(ROSTER).condition('userId', ec.user.userId).count() >= 1000) return refuse('rosterFull', 'The roster is full')
-  putRosterItem(ec.user.userId, jid, { name: blank(p.name) ? null : String(p.name).trim().slice(0, 200) })
+  if (!isContact(existing) && rosterFull(ec.user.userId)) return refuse('rosterFull', 'The roster is full')
+  putRosterItem(ec.user.userId, jid, { name: blank(p.name) ? null : String(p.name).trim().slice(0, 200), requestOnly: 'N' })
   return {}
 }
 
@@ -535,17 +557,19 @@ function noteSubscription(p) {
   const subscription = item ? item.subscription || 'none' : 'none'
   switch (p.type) {
     case 'subscribe':
-      if (!item && find(ROSTER).condition('userId', ec.user.userId).count() >= 1000) return refuse('rosterFull', 'The roster is full')
-      putRosterItem(ec.user.userId, jid, { askOut: 'Y' })
+      if (!isContact(item) && rosterFull(ec.user.userId)) return refuse('rosterFull', 'The roster is full')
+      putRosterItem(ec.user.userId, jid, { askOut: 'Y', requestOnly: 'N' })
       break
     case 'subscribed':
-      putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'from', true), askIn: 'N' })
+      putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'from', true), askIn: 'N', requestOnly: 'N' })
       break
     case 'unsubscribe':
       if (item) putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'to', false), askOut: 'N' })
       break
     case 'unsubscribed':
-      if (item) putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'from', false), askIn: 'N' })
+      // a request declined leaves nothing
+      if (item && !isContact(item)) item.delete()
+      else if (item) putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'from', false), askIn: 'N' })
       break
     default:
       return refuse('badType', 'Not a subscription')
