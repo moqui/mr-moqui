@@ -274,23 +274,55 @@ so a lost row never opens a field. A job that runs as no user sees no limited fi
 
 A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, and changed by nobody. The first time one is
 left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
-is one.
+is one. A definition whose key is none (a data file may have one) is left out with an error in the log, and so is its field.
 
-| Path | What it does with a field the user does not see |
-|---|---|
-| Entity REST, entity services called from a request, an entity resource of Service REST, Tools' data screens and grid, an agent's `data` on an entity | Leaves it out of a record; refuses a write of it as of a name that is no field |
-| Input of a search form | Takes no condition on it, and a bulk change that names it is refused |
-| Export to a file, a load's comparison, an ETL source | Leaves it out. A full backup, and an entity sync, have everything |
-| Approval of an agent's change | Shows that it changes and neither value |
-| Report lookups | Leaves it out. A report dataset with a limited field is refused, as every reader of the report would see it |
-| Data documents, feeds and the search index | Leave a limited field out for everyone, with a warning in the log |
-| The audit log | Leaves the changes of it out of a search, and their values out of a single row |
-| A service's REST answer, `sendJsonResponse`, the data of a static screen | Leaves the whole `customFields` map out of every record in it |
-| A script's own finds and writes, a data file, the SQL screen, System › Audit's raw log (for the instance administrator) | Not limited |
+An API key and an agent act for a user, and see and change what that user does. The permission is asked as the call has it:
+a key or a run from which `CUSTOM_FIELD_ADMIN` is withheld sees a limited field only by the user's groups. Rust code that
+calls a service with parameters another chose, as an agent's tool does, says so with `CallOptions::on_behalf`: an
+entity-auto write then takes only the custom fields the user may change, as one that a request makes itself.
 
-In the last but one the records are plain maps that no longer say their entity, so there is nothing to limit by. A service
-that means to answer the values gives the list of `get#CustomFieldValues`. Only a map is left out: a list or a text under
-that name, as another system's JSON may have, stays.
+#### The ways out
+
+No one place sees every value that leaves the server, so each way out keeps the limit itself, and has a line here with the
+test that a value limited to others does not get out by it, nor a write of one in. All use one record and one value,
+`limited_record` of `moqui_entity::testing::json_fields`, and its `VIEWERS`: a user outside the field's group, a member of
+it, and a general administrator, who gets the value where the member does and writes it no more than the first. What a line
+leaves out for everyone it leaves out for them too. **A new way for records to leave or enter is a new line**:
+`every_way_out_in_the_guide_has_its_test` reads this table.
+
+<!-- ways out -->
+| Way | What it does with a field the user does not see | Test in `crates/` |
+|---|---|---|
+| A form or a list with `auto-fields-custom`, `custom-fields` | Has no such field | `moqui-core/src/screen/tests/custom_fields.rs::a_records_form_has_the_custom_fields_of_its_user`, `moqui-core/src/screen/tests/custom_fields.rs::a_list_has_the_custom_fields_as_columns_find_options_and_choices`, `moqui-core/src/screen/tests/custom_fields.rs::the_widget_shows_a_records_fields_and_a_dialog_that_changes_them` |
+| Entity REST, an entity resource of Service REST, a record in the Tools app | Leaves it out; refuses a write of it as of a name that is no field | `moqui-core/src/service/rest_tests.rs::entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most` |
+| An entity-auto service that a request calls or queues, that a generic tool calls (`generic()`), that a `ServiceJob` names | Refuses a write of it, in a nested record too, and a delete that picks its records by it | `moqui-core/src/service/call_tests.rs::a_write_from_outside_takes_the_custom_fields_the_user_may_change` |
+| The answer of a service by REST | Has no `customFields` map in any record, for everyone | `moqui-core/src/service/rest_tests.rs::service_results_lose_user_account_secrets_and_nulls` |
+| `sendJsonResponse` | Has no `customFields` map in any record, for everyone | `moqui-core/src/screen/tests.rs::script_send_json_response_writes_the_web_slot` |
+| The data of a static screen | Has no `customFields` map in any record, for everyone | `moqui-core/src/screen/tests/statics.rs::actions_answers_the_package_without_the_lists_and_with_plain_values` |
+| The input of a search form | Takes no condition or order on it, nor an order on `customFields`; refuses a bulk change that names it | `moqui-entity/src/entity/custom_fields_tests.rs::a_search_takes_no_condition_or_order_on_a_limited_field` |
+| The data grid | Leaves it out; refuses a sort, a filter and a change of it | `moqui-tools/src/grid_tests.rs::a_row_has_the_custom_fields_the_user_sees` |
+| An export to a file | Leaves it out | `moqui-entity/src/entity/data_writer_tests.rs::an_export_has_the_custom_fields_the_user_sees` |
+| The source, the lookups and the target of an ETL mapping | Leaves it out of a row; refuses a lookup by it or of it, or of `customFields`, and a write of it | `moqui-tools/src/etl/service_tests.rs::a_mapping_reads_and_writes_the_custom_fields_the_user_may` |
+| A data document, its feeds and search index, a report's dataset | Leaves a limited field out for everyone, with a warning in the log; the dataset is refused, as every reader of the report would see it | `moqui-entity/src/entity/custom_fields_tests.rs::a_document_leaves_a_limited_field_out` |
+| A report's lookup | Is not resolved | `moqui-report/src/lookup_tests.rs::a_lookup_refuses_secret_fields_other_keys_and_restricted_entities` |
+| The audit log | Leaves the changes of it out of a search, a list with `customFieldAuditCondition` and a lookup, their values out of a single row, and the old and new values out of a data document | `moqui-entity/src/entity/custom_fields_tests.rs::the_audit_log_shows_no_change_of_a_limited_field` |
+| An agent's `data` on an entity | Leaves it out; refuses a filter and an order on it, or on `customFields` | `moqui-llm/src/tools/core_tests.rs::data_reads_basic_entities_directly_and_refuses_the_rest` |
+| A service an agent calls, its approval card and what is kept of it | The result has no `customFields` map in any record, for everyone; the card and its snapshot not this field; a write of it is refused before it is asked for, and when it runs | `moqui-llm/src/tools/lazy_tests.rs::a_tool_keeps_the_custom_fields_the_user_does_not_see` |
+| The preview of an agent's change, the steps of its plan | Say that it changes and neither value | `moqui-llm/src/approval/preview.rs::a_previewed_custom_field_limited_to_others_is_shown_without_its_values` |
+| Update with AI | Takes no custom field, for everyone | `moqui-llm/src/members_tests.rs::an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write` |
+<!-- end of the ways out -->
+
+Where a map is left out whole, the records are plain maps that no longer say their entity, so there is nothing to limit by.
+A service that means to answer the values gives the list of `get#CustomFieldValues`. Only a map is left out: a list or a
+text under that name, as another system's JSON may have, stays.
+
+Not limited, as whoever has them may read all of the database or decided what is read:
+
+- a script's own finds and writes, and a service's calls of entity-auto services;
+- a data file, a full backup, an entity sync and the copies between a cluster's servers;
+- the SQL screen, the server's shell, and System › Audit's raw log, for the instance administrator;
+- a trace of a request in the Dev AIDE, which has each `customFields` an entity call read or wrote, and the address with the
+  values a user searched for.
 
 ### Who defines a field
 

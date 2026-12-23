@@ -436,6 +436,47 @@ fn a_search_takes_no_condition_or_order_on_a_limited_field() {
     }
 }
 
+/// Each way out of a record's custom fields is a line of the guide's table, with the test that no value of a field limited
+/// to others gets out there, or no write of one gets in: a new way out is a new line, so a new test. Each uses the
+/// fixture's value.
+#[test]
+fn every_way_out_in_the_guide_has_its_test() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let guide = std::fs::read_to_string(root.join("docs/data/Custom-Fields.md")).unwrap();
+    let (_, table) = guide.split_once("<!-- ways out -->").expect("the guide's table");
+    let (table, _) = table.split_once("<!-- end of the ways out -->").expect("its end");
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .filter(|line| line.starts_with('|') && !line.starts_with("|---"))
+        .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
+        .collect();
+    assert!(rows.len() > 15, "{rows:?}");
+    for row in &rows[1..] {
+        let [way, _, tests] = row.as_slice() else {
+            panic!("{row:?} has three columns")
+        };
+        assert!(!tests.is_empty(), "{way} has no test");
+        for test in tests.split(',') {
+            let (path, name) = test
+                .trim()
+                .trim_matches('`')
+                .split_once("::")
+                .unwrap_or_else(|| panic!("{way}: {test} is no crate/file.rs::test"));
+            let source = std::fs::read_to_string(root.join("crates").join(path));
+            let source = source.unwrap_or_else(|error| panic!("{way}: {path}: {error}"));
+            let body = source
+                .split_once(&format!("fn {name}("))
+                .and_then(|(_, after)| after.split("#[test]").next())
+                .unwrap_or_else(|| panic!("{way}: {path} has no test {name}"));
+            let fixture = ["limited_record", "SHUT_VALUE", crate::testing::json_fields::SHUT_VALUE];
+            assert!(
+                fixture.iter().any(|name| body.contains(name)),
+                "{way}: {name} does not use the limited value of the fixture"
+            );
+        }
+    }
+}
+
 /// A key is written into SQL and into a form's script, so a row loaded with anything else is no field.
 #[test]
 fn a_definition_whose_key_is_none_is_left_out() {
