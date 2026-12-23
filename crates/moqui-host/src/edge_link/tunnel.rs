@@ -51,6 +51,7 @@ use std::sync::{Arc, Weak};
 use hyper_util::rt::TokioIo;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::edge::ports::{EdgePort, PortState};
+use moqui_lib::source_guard::{SlotRefused, SourceSlots};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
@@ -375,8 +376,15 @@ pub(crate) struct TunnelPort {
     pub(crate) kind: &'static str,
     pub(crate) bind: SocketAddr,
     pub(crate) route: PortRoute,
-    /// Connections piped at once, shared by the ports of one service.
-    pub(crate) permits: Arc<tokio::sync::Semaphore>,
+    /// Connections piped at once, shared by the ports of one service ([`port_slots`]).
+    pub(crate) slots: SourceSlots,
+}
+
+/// The places of a tunnel port: `total` connections at once, at most a quarter of them (four at least) from one source
+/// (an IPv6 /64 is one), so one address never holds the whole port. A quarter of the usual 256 is as many as web
+/// protection lets one client open by default, and more than the local nodes' own servers take from one address.
+pub(crate) fn port_slots(total: usize) -> SourceSlots {
+    SourceSlots::new(total, (total / 4).max(4))
 }
 
 /// What the edge node's conf tunnel ports are opened with (plans/archive/Runtime-Config.md RC8): [`super::start`] makes it on a
@@ -604,7 +612,7 @@ fn reconcile(
                     kind,
                     bind,
                     route: PortRoute::Pairing(Arc::from(row.paired_node_id.as_str())),
-                    permits: Arc::new(tokio::sync::Semaphore::new(max)),
+                    slots: port_slots(max),
                 };
                 let address = listen(
                     server,
@@ -762,7 +770,7 @@ pub(crate) fn serve_port(
         kind,
         bind,
         route,
-        permits,
+        slots,
     } = port;
     let address = listener.local_addr().unwrap_or(bind);
     let server = Arc::clone(server);
@@ -793,9 +801,16 @@ pub(crate) fn serve_port(
                 tracing::debug!("Edge {kind} tunnel: web protection refused {remote}");
                 continue;
             };
-            let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
-                tracing::warn!("Edge {kind} tunnel: its most at once are open already; {remote} is closed");
-                continue;
+            let slot = match slots.take(remote.ip()) {
+                Ok(slot) => slot,
+                Err(SlotRefused::Full) => {
+                    tracing::warn!("Edge {kind} tunnel: its most at once are open already; {remote} is closed");
+                    continue;
+                }
+                Err(SlotRefused::Source) => {
+                    tracing::debug!("Edge {kind} tunnel: {remote} has its share open already and is closed");
+                    continue;
+                }
             };
             let (server, route, factory) = (Arc::clone(&server), route.clone(), factory.clone());
             let (stop, hold) = (connections.clone(), held.as_ref().map(|held| held.hold_connection()));
@@ -810,7 +825,7 @@ pub(crate) fn serve_port(
                     factory: &factory,
                 };
                 port.connection(stream, remote, Some(stop)).await;
-                drop((permit, admitted));
+                drop((slot, admitted));
             });
         }
         // the port goes before the loop says it has
