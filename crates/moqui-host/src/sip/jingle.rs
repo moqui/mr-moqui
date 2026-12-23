@@ -123,6 +123,15 @@ fn no_sdp() -> LocalMedia {
     LocalMedia::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, None)
 }
 
+impl JingleSignal {
+    /// Whether session `sid` of `from`, by `via`, is this leg's: a session id is its peer's own, so a stanza of another
+    /// one names another session. The peer by its bare JID, as its full one is known only from its answer.
+    pub(super) fn is_of(&self, sid: &str, from: &str, via: &Via) -> bool {
+        let bare = |jid: &str| jids::parse(jid).map(|jid| jid.bare());
+        self.sid == sid && self.via == *via && bare(from).is_some_and(|from| bare(&self.peer) == Some(from))
+    }
+}
+
 impl Engine {
     /// A Jingle stanza (or a JMI message) for one of this server's numbers, from the federation or a bridge's session.
     pub(super) async fn jingle(&mut self, from: &JingleFrom, stanza: Element) {
@@ -140,7 +149,7 @@ impl Engine {
             via.send(&stanza_error(&stanza, "cancel", "service-unavailable", None));
             return;
         };
-        let leg = self.jingle_leg(&jingle.sid);
+        let leg = self.jingle_leg(&jingle.sid, &attr(&stanza, "from"), &via);
         if jingle.action != "session-initiate" && leg.is_none() {
             let mut error = stanza_error(&stanza, "cancel", "item-not-found", None);
             error.append_child(E::new("unknown-session", moqui_xmpp::jingle::ERRORS).build());
@@ -190,11 +199,11 @@ impl Engine {
         }
     }
 
-    /// The leg of session `sid`.
-    fn jingle_leg(&self, sid: &str) -> Option<String> {
+    /// The leg of the session `sid` with `from`, by `via` ([`JingleSignal::is_of`]).
+    fn jingle_leg(&self, sid: &str, from: &str, via: &Via) -> Option<String> {
         self.jingle
             .iter()
-            .find(|(_, signal)| signal.sid == sid)
+            .find(|(_, signal)| signal.is_of(sid, from, via))
             .map(|(leg, _)| leg.clone())
     }
 
@@ -211,11 +220,13 @@ impl Engine {
                 via.send(&Jmi::Proceed { id }.message(&next_id("jmi"), &ours, &from));
             }
             Jmi::Proceed { id } => {
-                let Some(leg) = self.jingle_leg(&id) else { return };
+                let Some(leg) = self.jingle_leg(&id, &from, via) else {
+                    return;
+                };
                 let Some(signal) = self.jingle.get_mut(&leg) else {
                     return;
                 };
-                if signal.begun || signal.via != *via {
+                if signal.begun {
                     return;
                 }
                 let Some(offer) = signal.offer.take() else { return };
@@ -229,7 +240,9 @@ impl Engine {
                 signal.via.send(&iq(&next_id("ji"), &signal.ours, &from, &initiate));
             }
             Jmi::Reject { id } | Jmi::Retract { id } => {
-                let Some(leg) = self.jingle_leg(&id) else { return };
+                let Some(leg) = self.jingle_leg(&id, &from, via) else {
+                    return;
+                };
                 if self.jingle.get(&leg).is_some_and(|signal| signal.begun) {
                     return;
                 }

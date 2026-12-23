@@ -742,7 +742,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the
   stream's authenticated domain, checked by `receive#PhoneCall`), else it is terminated `decline`; the call then meets
-  the same limits as a trunk's (concurrent calls, the route, call handling). Other actions name a session of a leg here
+  the same limits as a trunk's (concurrent calls, the route, call handling). Other actions name a session of a leg here,
+  by its id, the way it came (federation or the bridge) and the bare JID of its peer (`JingleSignal::is_of`),
   or are answered `item-not-found` (`unknown-session`). Its media is str0m's full ICE with DTLS-SRTP on a port of
   `sip-server@rtp-ports`, so only an endpoint that completed ICE with the leg's credentials and the DTLS fingerprint in
   the signalling exchanges audio; the remote candidates come from the gateway's stanzas.
