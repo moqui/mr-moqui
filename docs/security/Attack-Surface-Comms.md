@@ -756,8 +756,10 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   transport and media and never emergency-capable, while the number is still the bridge's and routed to its owner. So a
   person who is no voice administrator names a trunk's host; what holds it: over this server's federation the answer is
   from the authenticated gateway, and over a JID on another server, whose word it only is, the host must be one of
-  `chat@jmp-sip-hosts` or a name under it (`auth.bandwidth.com`, JMP's carrier). The engine reaches such a trunk, and
-  sends its sound, at public addresses only (`moqui_lib::net::internal_address`). It carries its number's calls alone:
+  `chat@jmp-sip-hosts` or a name under it (`auth.bandwidth.com`, JMP's carrier). The engine resolves such a trunk,
+  registers with it, places calls to it and exchanges sound with it at public addresses only
+  (`moqui_lib::net::internal_address`); the later requests of a call go where the other side names, as in any call
+  ("Who is answered", [SIP](#sip)). It carries its number's calls alone:
   calls in from its address are taken on it only when they are to that number, else on an administrator's trunk at the
   address; a number with no trunk never goes out by it; no other number can be set to it; and its address is neither
   known nor free of the block, as an administrator's trunk's is. It never replaces another provider's trunk, nor the host

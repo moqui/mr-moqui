@@ -308,7 +308,8 @@ function applySipAccount(p) {
   const bridge = one(BRIDGE, { chatBridgeId: p.chatBridgeId })
   if (!isJmp(bridge)) return refuse('notJmp', 'Not a JMP bridge')
   const number = String(configOf(bridge).number || '')
-  const row = one(NUMBER, { phoneNumber: number })
+  // held from here, as storeNumber holds it before the trunk: the route checked is the one the trunk is made for
+  const row = find(NUMBER).condition('phoneNumber', number).forUpdate(true).one()
   if (!row) return refuse('noNumber', 'The JMP bridge\'s number is not one of this server\'s')
   if (row.messagingBridgeId !== bridge.chatBridgeId ||
       (!blank(bridge.ownerUserId) && !(row.routeTypeEnumId === 'PnrUser' && row.routeId === bridge.ownerUserId))) {

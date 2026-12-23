@@ -1218,7 +1218,8 @@ function trunkPresets() {
  * trunk an administrator disabled stays disabled.
  */
 function storeJmpTrunk(p) {
-  const number = one(NUMBER, { phoneNumber: p.phoneNumber })
+  // the number, then its trunk, is the order everywhere (storeNumber, deleteNumber)
+  const number = find(NUMBER).condition('phoneNumber', p.phoneNumber).forUpdate(true).one()
   if (!number) return refuse('notFound', 'No such number')
   const current = blank(number.voiceTrunkId) ? null : one(TRUNK, { voiceTrunkId: number.voiceTrunkId })
   if (current && current.providerProfileEnumId !== 'VppJmp') {
@@ -1501,7 +1502,7 @@ function storeNumber(p) {
     if (!['PcbTrunk', 'PcbBridge'].includes(callsBy)) return refuse('badCallsBy', 'A number\'s calls are by its trunk or by its JMP bridge')
     fields.callsByEnumId = callsBy === 'PcbTrunk' ? null : callsBy
   }
-  const row = one(NUMBER, { phoneNumber })
+  const row = find(NUMBER).condition('phoneNumber', phoneNumber).forUpdate(true).one()
   const routeKept = !!row && row.routeTypeEnumId === routeTypeEnumId && (row.routeId || null) === fields.routeId
   const callsByBridge = (fields.callsByEnumId !== undefined ? fields.callsByEnumId : row?.callsByEnumId) === 'PcbBridge'
   const bridgeId = fields.messagingBridgeId !== undefined ? fields.messagingBridgeId : row?.messagingBridgeId
@@ -1543,7 +1544,7 @@ function homeStillNeeded(phoneNumber, nextBridgeId) {
 function deleteNumber(p) {
   const denied = notAdmin()
   if (denied) return denied
-  const row = one(NUMBER, { phoneNumber: p.phoneNumber })
+  const row = blank(p.phoneNumber) ? null : find(NUMBER).condition('phoneNumber', p.phoneNumber).forUpdate(true).one()
   if (!row) return refuse('notFound', 'Number not found')
   const homeRefusal = homeStillNeeded(row.phoneNumber, null)
   if (homeRefusal) return homeRefusal

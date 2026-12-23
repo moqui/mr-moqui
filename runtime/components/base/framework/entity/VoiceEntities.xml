@@ -34,8 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
             other addresses; a provider's credentials never sign a call in. What the SIP engine last reported (the status,
             the error, when) is its VoiceTrunkState, so a report does not rewrite the trunk (D4). A trunk with an
             ownPhoneNumber was set up from that number's own account by its person (a JMP number's SIP account,
-            apply#SipAccount), not by a voice administrator: it carries that number alone, its host is reached at public
-            addresses only, and it goes when the number is routed elsewhere.</description>
+            apply#SipAccount), not by a voice administrator: it carries that number alone, its host is resolved,
+            registered with and called at public addresses only, and it goes when the number is routed elsewhere.</description>
         <field name="voiceTrunkId" type="id" is-pk="true"/>
         <field name="name" type="text-medium"/>
         <field name="host" type="text-medium"/>

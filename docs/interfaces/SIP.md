@@ -279,7 +279,8 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
   trunk, so `reset sip account` needs no copying. System, Voice, Trunks also starts its add dialog from a provider's
   preset (`get#TrunkPresets`; JMP: UDP, plain RTP, registering, port 5008, not emergency-capable).
 - **The number's own trunk** (`VoiceTrunk.ownPhoneNumber`) is what such a command makes. It carries that number alone,
-  so several people's JMP numbers can be at one carrier host, and it is reached at public addresses only. It is removed
+  so several people's JMP numbers can be at one carrier host. The server registers with it, places its calls and exchanges
+  their sound at public addresses only; the later requests of a call go where the other side names, as in any call. It is removed
   when a voice administrator routes the number to someone else or sets it to another trunk; choose a trunk for the number
   then. A JMP trunk an administrator made for the number stays theirs, and takes the new username and password while the
   account is at the same host and port. A number on another provider's trunk keeps it, and the person is told to ask an
