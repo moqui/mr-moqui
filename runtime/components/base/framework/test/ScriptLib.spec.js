@@ -384,9 +384,9 @@ feature("checked reads keep the key, match and empty-set semantics of the script
     }
 })
 
-feature("checked calls refuse an ungranted write and a refused probe restores the caller's error frame", {
+feature("checked calls refuse an ungranted write, a refused probe restores the caller's error frame, and an unchecked call writes", {
     when() {
-        const {call, probe, checkedCall, checkedProbe, checkedOne} = lib()
+        const {call, probe, checkedCall, checkedProbe, checkedOne, uncheckedCall, uncheckedProbe} = lib()
         const userId = "SPEC_SCRIPT_RESTRICTED"
         const username = ec.user.username
         const testId = "SPEC_SCRIPT_PROBE"
@@ -419,8 +419,13 @@ feature("checked calls refuse an ungranted write and a refused probe restores th
             const defaultBlocked = change(probe)
             const errors = ec.message.getErrorsString().trim()
             ec.message.clearErrors()
-            const written = ec.entity.find("moqui.test.TestEntity").condition("testId", testId).disableAuthz().one()
-            return {readRefused, refused, defaultRefused, blocked, defaultBlocked, errors, written: !!written}
+            const stored = () => ec.entity.find("moqui.test.TestEntity").condition("testId", testId).disableAuthz().one()
+            const written = !!stored()
+            // the service's own checked write, as the user, with authorization on again after it
+            uncheckedProbe("create#moqui.test.TestEntity", {testId, testMedium: "made"})
+            uncheckedCall("update#moqui.test.TestEntity", {testId, testMedium: "changed"})
+            const unchecked = {medium: stored()?.testMedium, by: ec.user.userId, off: ec.artifactExecution.authzDisabled()}
+            return {readRefused, refused, defaultRefused, blocked, defaultBlocked, errors, written, unchecked}
         } finally {
             ec.message.clearErrors()
             ec.artifactExecution.disableAuthz()
@@ -431,7 +436,7 @@ feature("checked calls refuse an ungranted write and a refused probe restores th
             if (!disabled) ec.artifactExecution.enableAuthz()
         }
     },
-    then({readRefused, refused, defaultRefused, blocked, defaultBlocked, errors, written}) {
+    then({readRefused, refused, defaultRefused, blocked, defaultBlocked, errors, written, unchecked}) {
         readRefused == true
         refused == true
         defaultRefused == true
@@ -439,5 +444,6 @@ feature("checked calls refuse an ungranted write and a refused probe restores th
         defaultBlocked == true
         errors == "outer"
         written == false
+        unchecked == {medium: "changed", by: "SPEC_SCRIPT_RESTRICTED", off: false}
     }
 })
