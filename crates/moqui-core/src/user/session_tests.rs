@@ -1381,6 +1381,11 @@ fn a_session_moved_on_another_server_ends_here_and_its_sockets_follow() {
     let _entered = ctx.enter();
     let factory = Arc::clone(ctx.factory());
     let (held, _) = signed_in_ada(&factory, &facade);
+    let the_new_id = {
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        guard.session_id()
+    };
     let message = crate::notify::TopicMessage {
         origin_id: "another-server".to_string(),
         message_id: crate::entity::uuid_v4().unwrap(),
@@ -1414,11 +1419,6 @@ fn a_logout_ends_the_session_and_its_attributes() {
 
     login::logout().unwrap();
     let signed_out = guard.session_id();
-    let the_new_id = {
-        let guard = bind(&factory, None, None, false).unwrap();
-        login::login_user("ada", "Secret1!").unwrap();
-        guard.session_id()
-    };
     assert_ne!(signed_out, signed_in);
     assert!(current_username().unwrap().is_none());
     assert_eq!(session_attribute("newAccessToken"), None);
@@ -1833,8 +1833,9 @@ fn a_device_key_and_its_renewals_end_at_the_absolute_limit_of_their_sign_in() {
 }
 
 /// ASVS 7.1.2, the per-account limit: with `session-config@max-per-user` a person's sign-in over it ends that account's
-/// sessions used longest ago, live or only a row, and no other account's; a program's sessions (a key, a password with each
-/// request) are neither counted nor ended, and a password with no web request ends none. Over whole requests:
+/// sessions used longest ago, live or only a row, and no other account's; a session that is not of a browser
+/// (a program's key, a sign-in that is no page's, as a PASS site's server asks for one, an administrator's Login as) is
+/// neither counted nor ended, and none of those ends one, nor does a password with no web request. Over whole requests:
 /// `screen/tests/session_limits.rs`. With none, the default, every session stays.
 #[test]
 fn a_sign_in_over_the_per_account_limit_ends_the_sessions_used_longest_ago() {
@@ -1849,11 +1850,21 @@ fn a_sign_in_over_the_per_account_limit_ends_the_sessions_used_longest_ago() {
         create_user(&facade, "ada", "Secret1!");
         create_user(&facade, "bob", "Secret1!");
         create_login_key(&facade, "program", "ada", None);
-        let sign_in = |user: &str, minutes_ago: i64| {
+        let sign_in_by = |page: bool, user: &str, minutes_ago: i64| {
+            let of_bob = (user == "as ada").then(|| {
+                let guard = bind(&factory, None, None, false).unwrap();
+                login::login_user("bob", "Secret1!").unwrap();
+                guard.session_cookie_header().unwrap()
+            });
             let _request = RequestSessionScope::begin();
-            let guard = bind(&factory, None, None, false).unwrap();
+            note_page(page);
+            let guard = bind(&factory, of_bob.as_deref().map(cookie_value), None, false).unwrap();
             match user {
                 "program" => login::login_user_key(user).unwrap(),
+                // Login as, by an administrator
+                "as ada" => login::internal_login_user("ada").unwrap(),
+                // the last step of a forced password change
+                "ada, new password" => login::internal_login_user("ada").unwrap(),
                 user => login::login_user(user, "Secret1!").unwrap(),
             }
             end_over_max_per_user();
@@ -1864,7 +1875,9 @@ fn a_sign_in_over_the_per_account_limit_ends_the_sessions_used_longest_ago() {
             table.sessions.get_mut(&id).unwrap().last_access = now_millis() - minutes_ago * 60_000;
             id
         };
+        let sign_in = |user: &str, minutes_ago: i64| sign_in_by(true, user, minutes_ago);
         let program = sign_in("program", 40);
+        let site = sign_in_by(false, "ada", 50);
         let bobs = sign_in("bob", 35);
         let oldest = sign_in("ada", 30);
         let newer = sign_in("ada", 10);
@@ -1876,13 +1889,19 @@ fn a_sign_in_over_the_per_account_limit_ends_the_sessions_used_longest_ago() {
         end_over_max_per_user();
         reset_session();
         assert!(open(&oldest) && open(&newer), "it is no browser's");
-        let newest = sign_in("ada", 0);
+        let other_site = sign_in_by(false, "ada", 5);
+        assert!(open(&oldest) && open(&newer), "nor is a program's on no page");
+        let administrator = sign_in("as ada", 45);
+        assert!(open(&oldest) && open(&newer), "nor is it a sign-in of theirs");
+        let newest = sign_in("ada, new password", 0);
         assert_eq!(open(&oldest), !limited);
         assert_eq!(load_session_optional(&facade, &oldest).is_none(), limited);
         assert!(open(&newer) && open(&newest) && open(&program) && open(&bobs));
+        assert!(open(&site) && open(&other_site) && open(&administrator));
         // the login form once more in a session is not another one
         let last = {
             let _request = RequestSessionScope::begin();
+            note_page(true);
             let cookie = format_session_cookie(&newest, false).unwrap();
             let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
             login::login_user("ada", "Secret1!").unwrap();

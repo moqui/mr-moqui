@@ -3200,46 +3200,68 @@ fn max_per_user(factory: &ExecutionContextFactory) -> Option<usize> {
         .filter(|max| *max > 0)
 }
 
-/// Whether a session's user came by a key, an app password or a request header ([`super::login::KEY_LOGIN`],
-/// [`super::login::HEADER_LOGIN`]), or for an app's key ([`super::login::APP_LOGIN`]): a program's or an installed app's,
-/// whose requests may make one each. The list of the account's devices is where those are ended.
-fn by_program(attributes: &BTreeMap<String, Json>) -> bool {
-    [
-        super::login::KEY_LOGIN,
-        super::login::HEADER_LOGIN,
-        super::login::APP_LOGIN,
-    ]
-    .iter()
-    .any(|mark| attributes.contains_key(*mark))
+/// The attribute of a browser's session: the user who signed in to it on a page of this server. It is set in one place, at
+/// the end of that request ([`end_over_max_per_user`]), so [`max_per_user`] counts what a sign-in made, and a session made
+/// in any other way (for a program, an installed app, the server of a PASS site) is none without being listed.
+pub(crate) const BROWSER_OF: &str = "moquiBrowserOf";
+
+/// Whether the session with these attributes is a browser's of `user_id` ([`BROWSER_OF`]).
+fn is_browser_of(attributes: &BTreeMap<String, Json>, user_id: &str) -> bool {
+    attribute_text(attributes.get(BROWSER_OF)).as_deref() == Some(user_id)
 }
 
-/// A person proved who they are in this web request (a password, a second factor's code, an identity provider), which may
-/// make a browser session of theirs: [`end_over_max_per_user`] sees at its end. Nothing outside a web request: a DAV, git
-/// or SSH client's password makes none.
-pub(crate) fn note_person_signed_in() {
+/// Whether a session's user came by a key, an app password or a request header ([`super::login::KEY_LOGIN`],
+/// [`super::login::HEADER_LOGIN`]).
+fn by_program(attributes: &BTreeMap<String, Json>) -> bool {
+    [super::login::KEY_LOGIN, super::login::HEADER_LOGIN]
+        .iter()
+        .any(|mark| attributes.contains_key(*mark))
+}
+
+/// Whether this web request is one of a page, a screen or its transition: not a script servlet's and not the service REST
+/// API's, whose callers are programs.
+pub(crate) fn note_page(page: bool) {
     REQUEST_SESSION.with(|slot| {
         if let Some(request) = slot.borrow_mut().as_mut() {
-            request.signed_in = true;
+            request.page = page;
         }
     });
 }
 
-/// Keep who signed in in this web request, by a browser session its answer keeps, within [`max_per_user`]: their other
-/// browser sessions used longest ago end, as the user would end them in the list of their sessions, until this one makes
-/// the limit. The caller asks it at the end of the request, once it is known whether the session is a browser's or an
-/// app's or program's ([`by_program`]). Sessions another server holds and has not written yet are not seen; the next
-/// sign-in finds them. A failure is logged and the sign-in stands.
+/// A person signed in in this web request (a password, a second factor's code, an identity provider, the end of a forced
+/// password change). On a page ([`note_page`]) that makes a browser session of theirs, which [`end_over_max_per_user`] sees
+/// to at its end. Nothing outside a web request: a DAV, git or SSH client's password makes none.
+pub(crate) fn note_person_signed_in() {
+    note_browser_sign_in(true);
+}
+
+/// The sign-in of this web request is no browser's after all: an installed app's, which goes on by the key it asked for.
+pub(crate) fn note_app_signed_in() {
+    note_browser_sign_in(false);
+}
+
+fn note_browser_sign_in(signed_in: bool) {
+    REQUEST_SESSION.with(|slot| {
+        if let Some(request) = slot.borrow_mut().as_mut() {
+            request.signed_in = signed_in && request.page;
+        }
+    });
+}
+
+/// At the end of a web request in which a person signed in to a browser session its answer keeps: mark it as theirs
+/// ([`BROWSER_OF`]), and keep them within [`max_per_user`]: their other browser sessions used longest ago end, as the user
+/// would end them in the list of their sessions, until this one makes the limit. Any other request changes nothing: Login
+/// as, which signs an administrator in as somebody, ends none of that user's. Sessions another server holds and has not
+/// written yet are not seen; the next sign-in finds them. A failure is logged and the sign-in stands.
 pub(crate) fn end_over_max_per_user() {
     if !REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.signed_in)) {
         return;
     }
-    let (factory, user_id) = with_session(|session| {
-        let browser = session.bound_id.is_some() && !by_program(&session.attributes);
-        (session.factory.clone().filter(|_| browser), session.user_id.clone())
-    });
+    let (factory, user_id) = with_session(|session| (session.factory.clone(), session.user_id.clone()));
     let (Some(factory), Some(user_id)) = (factory, user_id.filter(|id| !id.is_empty())) else {
         return;
     };
+    set_session_attribute(BROWSER_OF, Some(&user_id));
     let user_id = user_id.as_str();
     let Some(max) = max_per_user(&factory) else {
         return;
@@ -3282,7 +3304,7 @@ fn end_oldest_over(
             .and_then(Value::as_str)
             .and_then(|text| parse_attributes(text).ok())
             .unwrap_or_default();
-        if by_program(&attributes) {
+        if !is_browser_of(&attributes, user_id) {
             continue;
         }
         same.extend(moved_from(&attributes));
@@ -3293,7 +3315,7 @@ fn end_oldest_over(
         }
     }
     for (id, live) in &lock_sessions(factory).sessions {
-        if live.retired || by_program(&live.attributes) {
+        if live.retired || !is_browser_of(&live.attributes, user_id) {
             others.remove(id);
         } else if live.columns.user_id.as_deref() == Some(user_id) {
             others.insert(id.clone(), live.last_access);
@@ -3734,7 +3756,9 @@ struct RequestSession {
     held: bool,
     /// How the session stands to the id the request came with ([`bind_request`]).
     standing: Standing,
-    /// A person signed in in this request ([`note_person_signed_in`]).
+    /// It is a page's ([`note_page`]).
+    page: bool,
+    /// A person signed in to a browser's session in this request ([`note_person_signed_in`]).
     signed_in: bool,
 }
 

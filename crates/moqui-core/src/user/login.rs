@@ -77,7 +77,7 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
         Renew::Id => session::renew_id()?,
     }
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
-    for mark in [HEADER_LOGIN, KEY_LOGIN, APP_LOGIN] {
+    for mark in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF] {
         session::set_session_attribute(mark, None);
     }
     session::note_person_signed_in();
@@ -118,11 +118,6 @@ pub fn login_user_with_code_to_come(username: &str, password: &str) -> Result<()
 /// The session attribute that holds the stored hash of the login key that began the session's login. The login goes on
 /// by the session's cookie only while the key is in date ([`key_login_stands`]). A sign-in by a person takes it off.
 pub(crate) const KEY_LOGIN: &str = "moquiKeyLogin";
-
-/// The session attribute of a session an installed app's sign-in made beside the key it asked for (`/rest/login` with
-/// `createLoginKey`): the app goes on by its key, and is a device, not a browser ([`session::end_over_max_per_user`]). A
-/// sign-in by a person in the same session takes it off.
-pub(crate) const APP_LOGIN: &str = "moquiAppLogin";
 
 /// Whether the bound session's login of `user_id` still stands by the key that began it; one no key began does.
 ///
@@ -1105,18 +1100,23 @@ fn internal_login(
             // before the sign-in does not carry it (SEC-WEB-05). A queued worker has no session of its own, and a
             // session the server made for this request was never anyone else's.
             // a scoped key's login is held for its request, never the session's ([`session::hold_for_scoped_key`])
-            if queued || session::session_made_for_request() || session::identity_held() {
+            if queued || session::identity_held() {
                 return Ok(());
             }
             let proved = matches!(credential, Credential::FactorFinish | Credential::Sso);
+            // nobody's session that is somebody's now is a sign-in too, as the end of a forced password change; one that
+            // was another user's is Login as
+            if proved || (before.is_none() && matches!(credential, Credential::Internal)) {
+                session::note_person_signed_in();
+            }
+            if session::session_made_for_request() {
+                return Ok(());
+            }
             if before != user_id {
                 session::rotate_on_password_login()?;
             } else if proved {
                 // its own user proved again who they are: a second factor's code, or an identity provider
                 session::renew_id()?;
-            }
-            if proved {
-                session::note_person_signed_in();
             }
             Ok(())
         });

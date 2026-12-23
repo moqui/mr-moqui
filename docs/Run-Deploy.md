@@ -1188,9 +1188,11 @@ AAL3.
 
 **Several sessions at once** are allowed, with no limit by default: a person has a computer, a phone and a second browser. Each is
 in the account's own list of sessions and devices, where they end it, and an administrator with the right to ends an account's.
-`max-per-user` counts browsers only, and only a sign-in in a browser ends one: an app's sign-in is a device, and a program's
-key or password (with each web request, or of a git, SSH or WebDAV client) makes no session a person holds. A session another server of the cluster made in the last seconds may not be counted until the next
-sign-in. SSH connections and terminals have limits of their own (`ssh-server@max-sessions-per-user`,
+`max-per-user` counts the sessions a person's sign-in on a page of this server made, a visitor's on a PASS site it serves too,
+and only such a sign-in ends one. Not counted are an app's sign-in, which is a device; a program's key or password (with each
+web request, or of a git, SSH or WebDAV client); a sign-in at a REST service, as the server of a PASS site elsewhere asks for
+its visitor; and an administrator's Login as. A session another server of the cluster made in the last seconds may not be
+counted until the next sign-in. SSH connections and terminals have limits of their own (`ssh-server@max-sessions-per-user`,
 `terminal@max-sessions-per-user`).
 
 **With an identity provider**, this server's session and the provider's are two: the limits above end this server's, and the

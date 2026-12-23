@@ -822,8 +822,8 @@
 
             <!-- timeout: minutes without a request before a web session expires, 0 never. absolute-hours: hours after its
                 sign-in at which a session ends however much it is used, and with it the login keys made in it (an installed
-                app's, renewed or not); a fraction is allowed, empty or 0 sets none. max-per-user: the most web sessions one
-                account may have, a sign-in over it ending those used longest ago; empty or 0 sets none. What each is for:
+                app's, renewed or not); a fraction is allowed, empty or 0 sets none. max-per-user: the most browser sessions
+                one account may have, a sign-in over it ending those used longest ago; empty or 0 sets none. What each is for:
                 docs/Run-Deploy.md, Session limits. max: the most web sessions kept in
                 memory; over it the sessions used longest ago are written and dropped, and reload from HttpSession when
                 they come back; 0 keeps every session. flush: eventual, or guarantee to write a changed session before

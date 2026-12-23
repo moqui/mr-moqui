@@ -680,6 +680,7 @@ fn serve_servlet(
     } else {
         parameters
     };
+    user::session::note_page(!matches!(found.servlet.handler, Handler::Script(_)));
     match &found.servlet.handler {
         Handler::Screen => dispatch_request(factory, request, root, parameters, json_list, login_error, flags, None),
         Handler::Fop => {

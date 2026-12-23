@@ -764,7 +764,7 @@ along with this software (see the LICENSE.md file). If not, see
                         not extend it. Empty, the default, or 0: no such limit. No Java counterpart.
                     </xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-per-user" type="xs:string" default=""><xs:annotation><xs:documentation>
-                        Most web sessions one account may have: a sign-in over it ends the account's sessions used longest
+                        Most browser sessions one account may have: a sign-in on a page over it ends those used longest
                         ago. Empty, the default, or 0: no limit. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="flush" type="xs:string" default="eventual"><xs:annotation><xs:documentation>
                         eventual writes a changed session after the response; guarantee writes it before. No Java

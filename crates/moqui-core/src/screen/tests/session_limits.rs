@@ -50,6 +50,56 @@ fn only_another_browsers_sign_in_ends_a_browsers_session() {
     assert_told_once(&flow, browser, "more browsers than an account may use at once");
 }
 
+/// A sign-in that is no page's makes no browser session, whoever sends it: neither a script servlet's, as the PASS
+/// authority's (mr-mantle `script/PassApi.js`), by which a site on another server signs its visitor in and keeps the cookie,
+/// nor a REST resource's. They end no browser's session, and a browser's sign-in ends none of theirs.
+#[test]
+fn a_sign_in_that_is_no_pages_is_no_browsers() {
+    let dir = std::env::temp_dir().join(format!("moqui-session-limits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let servlet = dir.join("Site.js");
+    std::fs::write(
+        &servlet,
+        "({ service(request, response) { response.write(String(ec.user.loginUser('ada', 'Secret1!'))) } })",
+    )
+    .unwrap();
+    let rest = dir.join("site.rest.xml");
+    std::fs::write(
+        &rest,
+        r#"<resource name="site" require-authentication="anonymous-all"><method type="post">
+            <service name="org.moqui.impl.UserServices.login#UserAccount"/></method></resource>"#,
+    )
+    .unwrap();
+    let flow = Flow::open_with(&format!(
+        r#"<moqui-conf><webapp-list><webapp name="webroot"><session-config timeout="60" max-per-user="1"/>
+            <servlet name="MoquiServlet" class="org.moqui.impl.webapp.MoquiServlet"><url-pattern>/*</url-pattern></servlet>
+            <servlet name="Site" location="{}"><url-pattern>/site/*</url-pattern></servlet>
+        </webapp></webapp-list></moqui-conf>"#,
+        servlet.display()
+    ));
+    crate::service::install_rest(&flow.factory, &[rest]);
+    flow.user("ada", "ada@example.com");
+    let sign_in = |path: &str| {
+        let mut session = Session::default();
+        let response = flow.post(path, CREDENTIALS, &mut session);
+        assert_eq!(response.status, 200, "{path}: {}", response.body_text());
+        session
+    };
+    let browser = sign_in("/rest/login");
+    let sites = ["/site/session", "/rest/s1/site"].map(|path| {
+        let site = sign_in(path);
+        assert_eq!(flow.signed_in(&site), "ada", "{path}");
+        assert_eq!(flow.signed_in(&browser), "ada", "{path} ended a browser's");
+        site
+    });
+    let second = sign_in("/rest/login");
+    assert_eq!(flow.signed_in(&browser), "");
+    for signed_in in sites.iter().chain([&second]) {
+        assert_eq!(flow.signed_in(signed_in), "ada");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The browser of `ended` goes on with its cookie: the first answer, to a page's own fetch, gives it another session, whose
 /// sign-in page says why the last one ended, and says it once.
 fn assert_told_once(flow: &Flow, mut ended: Session, why: &str) {
