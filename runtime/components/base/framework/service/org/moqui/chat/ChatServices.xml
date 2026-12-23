@@ -1690,7 +1690,9 @@ along with this software (see the LICENSE.md file). If not, see
             bridge it sends to carries. By
             chatRoomId, or by recordEntityName and recordId for the room bound to that record (room null, and no error,
             when there is none or the user may not read it: a record's Chatter asks so). A member whose preference
-            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others. For an agent's read of a room
+            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others. For a moderator or owner of a room open to other
+            XMPP servers, removedList has the people there a member took out, each {chatActorId, remoteJid, name}, whom
+            XmppServices.invite#RemoteMember lets join again; it is empty for anyone else. For an agent's read of a room
             find#AgentHiddenRooms hides, room has no lastMessageSnippet (agentHidden true).</description>
         <in-parameters>
             <parameter name="chatRoomId"/>
@@ -1702,6 +1704,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="member" type="Map"/>
             <parameter name="access" type="Map"/>
             <parameter name="memberList" type="List"><parameter name="member" type="Map"/></parameter>
+            <parameter name="removedList" type="List"><parameter name="removed" type="Map"/></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const toMillis = (value) => {
@@ -1709,7 +1712,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const number = Number(value)
                 return Number.isNaN(number) ? new Date(String(value)).getTime() : number
             }
-            room = null; member = null; access = null; memberList = []
+            room = null; member = null; access = null; memberList = []; removedList = []
             const byRecord = !chatRoomId
             if (!chatRoomId) {
                 if (!recordEntityName || !recordId) { ec.message.addError(ec.l10n.localize('A chat room is named by chatRoomId, or by recordEntityName and recordId')); return }
@@ -1768,6 +1771,8 @@ along with this software (see the LICENSE.md file). If not, see
                     networkName: actor ? actor.networkName ?? null : null, textMember: actor ? actor.textMember === true : false,
                     phoneNumber: actor && actor.textMember ? actor.phoneNumber ?? null : null}
             })
+            if (out.canModerate && room.federationEnabled && !ec.user.agentId)
+                removedList = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('removedMembers', {chatRoomId: chatRoomId}).removedList
             // its connectors
             const bridgesOut = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomBridges').parameter('chatRoomIdList', [chatRoomId]).call()
             room.bridges = (bridgesOut?.bridgeMap || {})[chatRoomId] || []
