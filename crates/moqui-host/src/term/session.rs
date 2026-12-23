@@ -124,10 +124,16 @@ pub(crate) enum Out {
     Text(String),
     /// Close the socket with this reason.
     Close(String),
-    /// The client now only watches (true), its place taken by another window, or writes again (plans/archive/Terminal-Fancy2.md
-    /// §4.4, D7): what it types is dropped while it watches.
-    Viewer(bool),
+    /// The client only watches from here on, and why (plans/archive/Terminal-Fancy2.md §4.4): its place was taken by
+    /// another window ([`TAKEN`], D7), or its user's share no longer lets them type ([`LOWERED`]). What it types is
+    /// dropped.
+    Watch(&'static str),
 }
+
+/// Why a window that typed watches ([`Out::Watch`]): another window opened the session.
+pub(crate) const TAKEN: &str = "opened elsewhere";
+/// The owner shares it with this window's user to watch only now.
+pub(crate) const LOWERED: &str = "shared to watch";
 
 /// A client's place on a session, from [`Session::attach`].
 pub(crate) struct Attached {
@@ -159,6 +165,11 @@ enum Command {
     /// Let go of every client of `username`: their share was revoked.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     Revoke {
+        username: String,
+    },
+    /// The windows of `username` only watch from here on: their share no longer lets them type.
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+    Watch {
         username: String,
     },
     /// Tell the windows the session's state again (its recording changed).
@@ -492,10 +503,32 @@ impl Session {
         answer.await.map_err(|_| "the session has ended".to_string())?
     }
 
-    /// Share the session with `username`, who may type in it when `write` (§4.4, D3).
+    /// Share the session with `username`, who may type in it when `write` (§4.4, D3). Shared again without it, their
+    /// windows watch from then on.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub fn share(&self, username: &str, write: bool) {
         lock(&self.shares).insert(username.to_string(), write);
+        if !write {
+            self.tell(Command::Watch {
+                username: username.to_string(),
+            });
+        }
+    }
+
+    /// Whether `username` may type in the session now: its owner, and one whose share says so.
+    pub fn may_type(&self, username: &str) -> bool {
+        username == self.username || self.share_of(username) == Some(true)
+    }
+
+    /// Give the session `command` from where nothing waits, however full its queue is.
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+    fn tell(&self, command: Command) {
+        if let Err(mpsc::error::TrySendError::Full(command)) = self.commands.try_send(command) {
+            let commands = self.commands.clone();
+            crate::edge::handle().spawn(async move {
+                let _ = commands.send(command).await;
+            });
+        }
     }
 
     /// Take `username`'s share back: their windows on it are let go. Whether they had one.
@@ -503,7 +536,7 @@ impl Session {
     pub fn unshare(&self, username: &str) -> bool {
         let had = lock(&self.shares).remove(username).is_some();
         if had {
-            let _ = self.commands.try_send(Command::Revoke {
+            self.tell(Command::Revoke {
                 username: username.to_string(),
             });
         }
@@ -535,8 +568,12 @@ impl Session {
         let _ = self.commands.send(Command::Ack { client, count }).await;
     }
 
-    /// The client's input, to the program; false when the program no longer reads.
-    pub async fn write(&self, bytes: Vec<u8>) -> bool {
+    /// The input of a window of `username`, to the program; false when the program no longer reads. Asked at each write
+    /// whether the user may still type, so a share taken back or made one to watch holds from then on.
+    pub async fn write(&self, username: &str, bytes: Vec<u8>) -> bool {
+        if !self.may_type(username) {
+            return true;
+        }
         self.typed.store(true, Ordering::Relaxed);
         #[cfg(feature = "devtools")]
         lock(&self.marks).typed(&bytes);
@@ -1171,6 +1208,21 @@ impl Pump {
         self.settle();
     }
 
+    /// The window that types watches from here on, told `why`; an apps session, with no ring, draws itself for one
+    /// window, so there it is let go.
+    fn step_down(&mut self, why: &'static str) {
+        let Some(mut before) = self.client.take() else {
+            return;
+        };
+        if self.ring.is_some() {
+            before.paused = false;
+            let _ = before.out.try_send(Out::Watch(why));
+            self.observers.push(before);
+        } else {
+            let _ = before.out.try_send(Out::Close(why.to_string()));
+        }
+    }
+
     /// Let every window of `username` go: their share was taken back.
     fn revoke(&mut self, username: &str) {
         if self.client.as_ref().is_some_and(|client| client.username == username) {
@@ -1209,6 +1261,15 @@ impl Pump {
                 }
             }
             Command::Revoke { username } => self.revoke(&username),
+            Command::Watch { username } => {
+                // shared to type again meanwhile, it types on
+                if self.client.as_ref().is_some_and(|client| client.username == username)
+                    && !self.session.may_type(&username)
+                {
+                    self.step_down(LOWERED);
+                    self.settle();
+                }
+            }
             Command::State => self.send_state(),
             Command::Clear => {
                 let modes = self.tracker.modes();
@@ -1406,7 +1467,8 @@ impl Pump {
 
     /// A window joins: one that watches (§4.4) gets the replay and what follows, and changes nothing of the program;
     /// one that types takes the place of the one before, which watches from then on (D7). An apps session, with no ring
-    /// to come back by, has no watchers.
+    /// to come back by, has no watchers. What its user's share allows is asked again here: the owner may have changed
+    /// or taken it back since the window asked to join.
     fn attach(
         &mut self,
         have: Option<u64>,
@@ -1415,7 +1477,12 @@ impl Pump {
         joining: &Joining,
         program: &mut Program,
     ) -> Option<Attached> {
-        if joining.observe && self.ring.is_none() {
+        let owner = joining.username == self.session.username;
+        if !owner && self.session.share_of(&joining.username).is_none() {
+            return None;
+        }
+        let observe = joining.observe || !self.session.may_type(&joining.username);
+        if observe && self.ring.is_none() {
             return None;
         }
         // what is gathered goes to the windows there now; the new one starts after it
@@ -1424,17 +1491,16 @@ impl Pump {
         let (out, receiver) = mpsc::channel(CLIENT_QUEUE);
         let (from, reset, replay) = self.replay(have, joining.max_history);
         let info = self.session.info();
-        let owner = joining.username == self.session.username;
         let attached = serde_json::json!({
             "type": "attached",
             "kind": self.session.kind.as_str(),
             "title": info.title,
             "cwd": info.cwd,
-            "cols": if joining.observe { info.cols } else { cols },
-            "rows": if joining.observe { info.rows } else { rows },
+            "cols": if observe { info.cols } else { cols },
+            "rows": if observe { info.rows } else { rows },
             "from": from,
             "reset": reset,
-            "viewer": joining.observe,
+            "viewer": observe,
             "owner": self.session.username,
         });
         out.try_send(Out::Text(attached.to_string())).ok()?;
@@ -1453,7 +1519,7 @@ impl Pump {
             paused: false,
             visible: true,
         };
-        if joining.observe {
+        if observe {
             // its replay is not held against it: it is let go only when the output after it goes unacknowledged
             let client = Client {
                 acked: self.count,
@@ -1469,16 +1535,7 @@ impl Pump {
                 viewer: true,
             });
         }
-        if let Some(mut before) = self.client.take() {
-            if self.ring.is_some() {
-                before.paused = false;
-                let _ = before.out.try_send(Out::Viewer(true));
-                self.observers.push(before);
-            } else {
-                // an apps session draws itself for one window: the one before is let go
-                let _ = before.out.try_send(Out::Close("opened elsewhere".to_string()));
-            }
-        }
+        self.step_down(TAKEN);
         self.client = Some(client);
         if let Some(client) = self.client.as_mut() {
             client.paused = client.behind() > HIGH_WATER;
