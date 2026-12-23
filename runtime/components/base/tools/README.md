@@ -117,7 +117,8 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   routes). **Integrations** (`System/Integrations/`): Connections and a connection (ConnectionDetail: a
   gateway, a remote system, a mail sign-in provider, a printer), Message types and a type (MessageTypeDetail), System
   messages and a message (SystemMessageDetail). **Mail and protocols** (`System/Protocols/`): what each protocol is doing
-  (Home), Mail relays and a relay (MailRelayDetail), the Mail queue and the Server configuration. The connection screens
+  (Home), Mail relays and a relay (MailRelayDetail), the Mail queue, the Server configuration and the XMPP servers that
+  are blocked (XmppServers). The connection screens
   share `template/ConnectionParts.xml`. A screen's part for the instance administrator (a group's, a job's, a remote's,
   a message type's or a message's record changed directly, a group of any id and type created, a run or a message as it
   is stored, every produced message sent now, the visits by user, the stored translation rows changed directly, the
@@ -138,6 +139,8 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   the confirmation it needs. System Home's Services and ports dialog includes it.
 - **LLM and Agents** (`System/Llm/`): among its screens, Evals (agent evals) and Traces (`Traces.xml`, Monitor › AI
   mounted a second time).
+- **Self Audit** (`System/SelfAudit/`): the system reviewed by a model from what people ask Assist, for holders of `SELF_AUDIT`
+  ([docs/ai/Self-Audit.md](../../../../docs/ai/Self-Audit.md)).
 - **Constitution** (`System/Constitution/`) reads and edits the instance's Constitution, previews its agent prompt
   section and manages the trusted reference origins ([docs/ai/Constitution.md](../../../../docs/ai/Constitution.md)); its
   shared parts are `template/ConstitutionParts.xml`.

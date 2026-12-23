@@ -338,7 +338,7 @@ pub(super) fn check(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Opt
             return Some(refused.to_text());
         }
     }
-    if !planning(ctx) || request.plan_allows.is_some() {
+    if !planning(ctx) || request.plan_allows.is_some() || request.outside_read {
         return None;
     }
     ctx.approvals.plan_refused = true;

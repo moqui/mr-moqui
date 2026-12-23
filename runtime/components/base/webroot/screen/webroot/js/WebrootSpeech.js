@@ -72,9 +72,11 @@
     const browserHas = (kind) => (kind === "transcribe" ? !!(root.SpeechRecognition || root.webkitSpeechRecognition)
         : !!(root.speechSynthesis && root.SpeechSynthesisUtterance));
     // how a kind would be done now: "device", "server", "browser" or null
-    const how = (kind) => deviceHas(kind).then((device) => choose({
-        device, server: settings.server && !refused[kind], assist: kind === "speak" && settings.assistSpeak && !refused.assistSpeak,
-        browser: browserHas(kind), browserAllowed: settings.browserDictation
+    // held: what is said of a private conversation of Assist, whose words go to this device or to Assist's own call, which
+    // keeps them where they may go, and not to the gateway or the browser's vendor
+    const how = (kind, held) => deviceHas(kind).then((device) => choose({
+        device, server: settings.server && !refused[kind] && !held, assist: kind === "speak" && settings.assistSpeak && !refused.assistSpeak,
+        browser: browserHas(kind), browserAllowed: settings.browserDictation && !held
     }));
 
     // ---- audio ----
@@ -207,12 +209,13 @@
     // the model makes them, so a piece is only how far ahead the model reads
     const STREAM_PIECE_CHARS = 1500;
     // the response of the speak call for text: streamed (stream: raw PCM as it is made) or a whole WAV
-    const assistSpeech = (text, voice, language, stream, signal) => {
+    const assistSpeech = (text, voice, language, stream, signal, held) => {
         const form = new root.FormData();
         form.append("text", text);
         if (voice) form.append("voice", voice);
         if (language) form.append("language", language);
         if (stream) form.append("stream", "true");
+        Object.keys(held || {}).forEach((name) => form.append(name, String(held[name])));
         const headers = moqui.sessionToken ? { "X-CSRF-Token": moqui.sessionToken } : {};
         return root.fetch("/assist/speak", { method: "POST", body: form, headers, credentials: "same-origin", signal }).then((response) => {
             if (response.ok) return response;
@@ -230,7 +233,7 @@
         for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
         return samples;
     };
-    const assistSpeak = (text, voice, language) => assistSpeech(text, voice, language, false).then((response) => response.arrayBuffer());
+    const assistSpeak = (text, voice, language, held) => assistSpeech(text, voice, language, false, undefined, held).then((response) => response.arrayBuffer());
     // A response's bytes as they come, as samples in -1..1 to onSamples: 16-bit little-endian, a byte split between two
     // chunks carried to the next. Resolves when the response ends, or its reader (given to onReader) is cancelled.
     const readPcm = (response, onSamples, onReader) => {
@@ -487,7 +490,7 @@
     let speaking = null;
     // Stop what is being read.
     const stop = () => { if (speaking) speaking.stop(); };
-    // Read text aloud ({voice, language}): {via, done (resolves when it ends or stops), stop}. One reading at a time: a new
+    // Read text aloud ({voice, language, held}, as how has held): {via, done (resolves when it ends or stops), stop}. One reading at a time: a new
     // one stops the last.
     const speak = (text, options) => {
         stop();
@@ -505,7 +508,7 @@
         // the audio of piece i as a WAV's bytes
         const make = (via, piece) => (via === "device"
             ? Promise.resolve(host().speak(piece, opts.voice || null)).then((answer) => bytesOf(answer && answer.audio).buffer)
-            : via === "assist" ? assistSpeak(piece, opts.voice || null, opts.language || null)
+            : via === "assist" ? assistSpeak(piece, opts.voice || null, opts.language || null, opts.held)
                 : serverSpeak(piece, opts.voice || null));
         const play = (buffer) => new Promise((resolve, reject) => {
             if (stopped) { resolve(); return; }
@@ -576,7 +579,7 @@
         const askAssist = (piece, schedule, onStop) => {
             const controller = new root.AbortController();
             onStop(() => controller.abort());
-            return assistSpeech(piece, opts.voice || null, opts.language || null, true, controller.signal)
+            return assistSpeech(piece, opts.voice || null, opts.language || null, true, controller.signal, opts.held)
                 .then((response) => readPcm(response, schedule, (reader) => onStop(() => reader.cancel().catch(() => {}))));
         };
         // this device's model, as it makes the audio (the host's speakStream)
@@ -585,7 +588,7 @@
             onStop(() => reading.stop());
             return reading.done;
         };
-        handle.done = how("speak").then((via) => {
+        handle.done = how("speak", opts.held).then((via) => {
             handle.via = via;
             if (!via) throw new Error("No reading aloud is set up here");
             if (via === "browser") return browser();

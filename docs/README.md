@@ -81,6 +81,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | Guide | What it covers |
 |---|---|
 | [Assist.md](ai/Assist.md) | The Assist drawer and its server: the agent runtime, tools, approvals, skills and canvases |
+| [Self-Audit.md](ai/Self-Audit.md) | Self audits: the system reviewed from what people ask Assist, its findings and the reports for the project |
 | [Constitution.md](ai/Constitution.md) | The Constitution: shared guidance for people and agent runs, its sources, editing, prompt section and references |
 | [A2A.md](ai/A2A.md) | The agent-to-agent server and client (A2A 1.0) |
 | [MCP.md](ai/MCP.md) | The MCP tool server for AI agents and coding assistants, and the MCP client |
@@ -114,6 +115,11 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Recent-Auth.md](security/Recent-Auth.md) | Actions that need a sign-in a moment ago: what counts as one, and the check a sensitive action uses |
 | [Incident-Response.md](security/Incident-Response.md) | The runbook for a suspected compromise: what to have ready (who decides, offline copies, alerts outside the server), then contain (`moqui operator seal`, `revoke#AllAccess`), preserve, scope, rotate by what was compromised, recover, notify and learn |
 | [Review-Packet.md](security/Review-Packet.md) | For an outside reviewer of the stored-secret protection: what to read in order (the threat model, the seal, the crypto primitives, field encryption), what to look for, and how to run the tests |
+| [Key-Policy.md](security/Key-Policy.md) | How each key is made, kept, used, replaced and ended, and the inventory of keys, certificates and algorithms with what each may be used for |
+| [Data-Classes.md](security/Data-Classes.md) | The framework's data by how much protection it needs, and what each class gets |
+| [Logs.md](security/Logs.md) | Every log and table of events: what is in it, where it is kept, who reads it and for how long |
+| [External-Systems.md](security/External-Systems.md) | Every pool and outside system: its limit, its timeouts, its tries, and what is left when it is down |
+| [Third-Party-Components.md](security/Third-Party-Components.md) | The dependencies that are the riskiest, why, and what holds each in |
 | [Vaults.md](security/Vaults.md) | Secrets under keys the server does not hold: personal keys and fingerprints, vaults of both locks, members and rotation, deliveries, `moqui vault`, and the vault crypto (formats, wraps, signatures, leases, shares) |
 | [proofs/README.md](security/proofs/README.md) | The framework against OWASP ASVS 5.0.0, requirement by requirement at levels 1 to 3: what it meets by default, what the deployment or the application must meet, what is a gap, and the proofs that show it |
 | [proofs/Certifier-Guide.md](security/proofs/Certifier-Guide.md) | How a builder or a certifier checks a deployment with the proofs: the account and parameters a run takes, the opt-in proofs, reading `proofs.md`, the settings each Configuration row asks for, and what the proofs do not cover |

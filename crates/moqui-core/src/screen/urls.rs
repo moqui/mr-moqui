@@ -165,9 +165,9 @@ impl UrlInstance {
             if !out.is_empty() {
                 out.push('&');
             }
-            out.push_str(&moqui_lib::string::url_encode_if_needed(key));
+            out.push_str(&moqui_lib::string::url_encode(key));
             out.push('=');
-            out.push_str(&moqui_lib::string::url_encode_if_needed(value));
+            out.push_str(&moqui_lib::string::url_encode(value));
         }
         out
     }
@@ -901,12 +901,11 @@ pub fn make_url_by_type(
         "content" => return Err(Error::new("The url-type of content is not yet supported")),
         _ => {
             let plain = script::expand_localized(orig_url)?;
-            UrlInstance {
-                plain: Some(plain),
-                base: web::base_url(),
-                exists: true,
-                read_only: true,
-                ..UrlInstance::default()
+            if runs_script(&plain) {
+                tracing::warn!("A link with url-type {kind} runs script or carries a document, so it goes nowhere");
+                missing_url()
+            } else {
+                plain_url(plain)
             }
         }
     };
@@ -1056,6 +1055,22 @@ pub(super) fn info_is_screen_url(info: &ScreenUrlInfo) -> bool {
 
 fn is_external(url: &str) -> bool {
     url.starts_with("http:") || url.starts_with("https:")
+}
+
+/// Whether a plain URL is one that runs script or carries a document of its own (`javascript:`, `vbscript:`, `data:`),
+/// read as a browser reads it: tabs and line breaks dropped, leading controls and spaces cut, in any case (ASVS 1.2.2).
+/// A `data:image/` one is an image's source, and no browser opens it as a page.
+fn runs_script(url: &str) -> bool {
+    let read: String = url
+        .chars()
+        .skip_while(|ch| *ch <= ' ')
+        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
+        .take("data:image/".len())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    read.starts_with("javascript:")
+        || read.starts_with("vbscript:")
+        || (read.starts_with("data:") && !read.starts_with("data:image/"))
 }
 
 fn plain_url(text: String) -> UrlInstance {

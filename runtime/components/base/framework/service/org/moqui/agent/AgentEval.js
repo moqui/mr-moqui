@@ -73,14 +73,16 @@ function runOutput(run){const r=json(run.resultJson);return r?.text??r?.output??
 // Whether the current user reads the content of run (its user's message, its reply, a judge's reasons): their own run, or
 // with AgentAudit another's, each such read written to AgentAuditLog with why, as get#AgentAuditView and
 // get#LlmCallContent do. AgentAdmin or MONITOR_EVAL alone does not show another user's content (SEC-AI-83).
-// An agent on a model elsewhere reads none of a conversation that keeps to local ones.
+// An agent on a model elsewhere reads none of a conversation that keeps to local ones, and nobody evaluates a private one.
+const standing=run=>run.conversationId?call('org.moqui.agent.AgentAdminServices.check#ConversationClosed',{conversationId:run.conversationId}):{}
 function readsRun(run,why){const me=ec.user.userId;if(!me||!run)return false
- if(run.conversationId&&call('org.moqui.agent.AgentAdminServices.check#ConversationClosed',{conversationId:run.conversationId}).closed)return false
+ const state=standing(run);if(state.closed||state.isPrivate)return false
  if(run.userId!=null&&run.userId===me)return true
  if(!ec.user.hasPermission('AgentAudit'))return false
  create('AgentAuditLog',{auditorUserId:me,targetUserId:run.userId||null,conversationId:run.conversationId||null,agentRunId:run.agentRunId,reason:why,auditDate:now()});return true}
 function runReadable(p){return{readable:readsRun(one('AgentRun',{agentRunId:p.runId}),p.reason||'an agent run in Evals')}}
-function otherUsers(runId){return new Error('Run '+runId+' is another user\'s: its content needs the AgentAudit permission')}
+function otherUsers(runId){const run=one('AgentRun',{agentRunId:runId});if(run&&standing(run).isPrivate)return new Error(ec.l10n.localize('The conversation is private, so it is not evaluated'))
+ return new Error('Run '+runId+' is another user\'s: its content needs the AgentAudit permission')}
 function saveRun(p){need('MONITOR_EVAL');const run=one('AgentRun',{agentRunId:p.runId});if(!run)throw new Error('Run '+p.runId+' is not available')
  if(!readsRun(run,'saved as a dataset item in Evals'))throw otherUsers(run.agentRunId)
  return addItem({datasetId:p.datasetId,inputText:runInput(run.agentRunId),groundTruth:p.groundTruth||(p.useOutput==='Y'?runOutput(run):null),metadataJson:JSON.stringify({agentId:run.agentId,runUserId:run.userId}),sourceRunId:run.agentRunId})}
@@ -203,7 +205,7 @@ function live(p){if(ec.user.userId)need('MONITOR_EVAL_RUN')
     const state=one('AgentScorerAttachState',{attachId:a.attachId})
     const rate=num(a.samplingRate)??1,since=state?.lastScoredDate||a.fromDate||now()
     const runs=Array.from(find('AgentRun',{agentId:a.agentId,statusId:'AgrCompleted'}).condition('endedDate','greater',since).orderBy('endedDate').limit(100).list())
-    for(const run of runs){if(sampled(run.agentRunId,rate)){try{score([s],{runId:run.agentRunId,input:runInput(run.agentRunId),output:runOutput(run)},'AgssLive');count++}catch(err){ec.logger.error('Live score of run '+run.agentRunId+' failed: '+err)}}}
+    for(const run of runs){if(sampled(run.agentRunId,rate)&&!standing(run).isPrivate){try{score([s],{runId:run.agentRunId,input:runInput(run.agentRunId),output:runOutput(run)},'AgssLive');count++}catch(err){ec.logger.error('Live score of run '+run.agentRunId+' failed: '+err)}}}
     // the pass's mark goes on the attach's state, so the attach row (configuration) is not written
     if(runs.length)call('store#'+P+'AgentScorerAttachState',{attachId:a.attachId,lastScoredDate:runs[runs.length-1].endedDate})
     return count}

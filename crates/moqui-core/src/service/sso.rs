@@ -106,7 +106,22 @@ fn logout_user(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    finish("org.moqui.sso.AuthServices.logout#User", logout(parameters, facade))
+    let outcome = logout(parameters, facade);
+    if let (Err(err), true) = (&outcome, asks_for_json()) {
+        tracing::error!("SSO org.moqui.sso.AuthServices.logout#User failed: {}", err.message());
+        crate::web::send_json_error(500, "The sign-out failed");
+        return Ok(BTreeMap::new());
+    }
+    finish("org.moqui.sso.AuthServices.logout#User", outcome)
+}
+
+/// Whether the request asks for a JSON answer, as the shell's sign-out does.
+fn asks_for_json() -> bool {
+    crate::web::current_request().is_some_and(|request| {
+        request
+            .header("accept")
+            .is_some_and(|accept| accept.contains("application/json"))
+    })
 }
 
 /// A failed login, callback, or logout is logged and the browser goes back to `/Login`, or for an app's sign-in to the
@@ -549,7 +564,8 @@ fn sign_in_time(
 
 /// `logout#User`: end the local login, then send the browser to the provider's end-session URL when it has one,
 /// else to a same-origin `returnTo` or `/Login`. The local login ends even when the provider's URL cannot be had,
-/// where Java leaves the user logged in when its pac4j logout throws.
+/// where Java leaves the user logged in when its pac4j logout throws. A request for JSON is answered with that address
+/// as `redirectUrl`: the page that asked learns that the session ended, and goes there itself.
 fn logout(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<(), LibError> {
     let base = base();
     let after = safe_return_to(&param_text(parameters, "returnTo")).unwrap_or_else(|| format!("{base}/Login"));
@@ -577,7 +593,13 @@ fn logout(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result
         set_session_attribute(name, None);
     }
     crate::user::logout().map_err(|err| LibError::new(err.message()))?;
-    crate::web::send_redirect(provider_url.as_deref().unwrap_or(&after));
+    let location = provider_url.as_deref().unwrap_or(&after);
+    if asks_for_json() {
+        let next = [("redirectUrl".to_string(), Value::string(location))];
+        crate::web::send_json_response(Value::Map(next.into_iter().collect()));
+    } else {
+        crate::web::send_redirect(location);
+    }
     Ok(())
 }
 

@@ -44,6 +44,7 @@ mod history;
 mod mode;
 pub(crate) mod page;
 pub(crate) mod pictures;
+mod private;
 pub mod prompts;
 pub(crate) mod read;
 pub(crate) use read::surface_agents;
@@ -122,6 +123,7 @@ pub const CALLS: &[&str] = &[
     "settings",
     "summarize",
     "mode",
+    "private",
     "page",
     "canvasState",
     "canvasAction",
@@ -433,6 +435,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "exportConversation" => history::export(&caller, params),
         "summarize" => write::summarize(&caller, params),
         "mode" => mode::mode(&caller, params),
+        "private" => private::private(&caller, params),
         "page" => page::page(&caller, params),
         "retry" => write::retry(&caller, params),
         "follow" => write::follow(&caller, params),

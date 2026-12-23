@@ -15,7 +15,7 @@
 use tauri::http::{HeaderMap, HeaderValue};
 
 use super::{
-    document_request, forwarded_on_shell, has_script_policy, page_policies, upgraded_page, PAGE_PERMISSIONS_POLICY,
+    document_request, forwarded_on_shell, header_policy, page_policies, upgraded_page, PAGE_PERMISSIONS_POLICY,
 };
 use crate::tests::{fixture, Fixture};
 use crate::{APP_ORIGIN, SHELL_ORIGIN};
@@ -56,14 +56,52 @@ fn a_navigation_is_a_document_and_a_fetch_is_not() {
     assert!(!document_request(&headers(&[])));
 }
 
+/// A policy stays a header only when the hashes the CEF runtime adds to its `script-src` leave the page's own scripts
+/// running: not one with no script policy, nor one whose inline scripts run by `'unsafe-inline'`.
 #[test]
-fn only_a_servers_script_policy_is_kept() {
-    assert!(!has_script_policy("frame-ancestors 'none'; form-action 'self';"));
-    assert!(has_script_policy(
-        "frame-ancestors 'none'; script-src 'self' 'unsafe-eval'"
-    ));
-    assert!(has_script_policy("Default-Src 'self'"));
-    assert!(!has_script_policy(""));
+fn a_servers_policy_is_a_header_only_when_the_runtimes_hashes_leave_it_as_it_is() {
+    assert!(!header_policy("frame-ancestors 'none'; form-action 'self';"));
+    assert!(header_policy("frame-ancestors 'none'; script-src 'self' 'unsafe-eval'"));
+    assert!(header_policy("Default-Src 'self'"));
+    assert!(!header_policy(""));
+    assert!(!header_policy("script-src 'self' 'UNSAFE-INLINE'"));
+    assert!(!header_policy("script-src 'self'; script-src-elem 'self' 'unsafe-inline'"));
+    assert!(!header_policy("default-src 'self' 'unsafe-inline'"));
+    // the script directive decides, not the one it stands in for, nor the styles'
+    assert!(header_policy("default-src 'self' 'unsafe-inline'; script-src 'self'"));
+    assert!(header_policy("script-src 'self'; style-src 'self' 'unsafe-inline'"));
+    // a meta tag would lose the sandbox
+    assert!(header_policy("sandbox allow-scripts; script-src 'unsafe-inline'"));
+}
+
+/// The policy a server ships (MoquiDefaultConf.xml `screen-render`), in an app's window: it is in the page, not the
+/// header, so the runtime's hashes do not end its inline scripts; it comes in the head, so after the scripts the runtime
+/// puts first there; and it names no `connect-src` or `default-src`, so the page's calls to the app
+/// (`http://ipc.localhost`) go on.
+#[test]
+fn the_shipped_policy_reaches_the_page_and_leaves_the_apps_scripts_and_calls_alone() {
+    let conf = include_str!("../../../runtime/components/base/framework/conf/MoquiDefaultConf.xml");
+    let entry = conf
+        .split("<response-header ")
+        .find(|entry| entry.starts_with("type=\"screen-render\" name=\"Content-Security-Policy\""))
+        .unwrap();
+    let shipped = entry.split("value=\"").nth(1).unwrap().split('"').next().unwrap();
+    assert!(!header_policy(shipped), "{shipped}");
+    let policies = page_policies(&[shipped]);
+    for kept in [
+        "object-src 'none'",
+        "base-uri 'none'",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+    ] {
+        assert!(policies[0].contains(kept), "{kept} in {policies:?}");
+    }
+    assert!(!policies[0].contains("connect-src") && !policies[0].contains("default-src"));
+    let page = String::from_utf8(upgraded_page(
+        b"<html><head><script>app()</script></head></html>".to_vec(),
+        &policies,
+    ))
+    .unwrap();
+    assert!(page.starts_with("<html><head><meta http-equiv=\"Content-Security-Policy\""), "{page}");
 }
 
 /// SEC-CLI-105: a server's page in an app window gets `upgrade-insecure-requests` as a meta tag at the start of its

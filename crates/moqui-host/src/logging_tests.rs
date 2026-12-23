@@ -249,21 +249,21 @@ fn a_field_named_error_is_on_the_file_and_console_lines() {
         error: Some("disk full"),
         ..text(Level::ERROR, "moqui_entity::entity::meta", "no table", &[])
     };
-    assert!(plain_line(&event).ends_with("no table error=disk full"));
+    assert!(plain_line(&event, None).ends_with("no table error=disk full"));
     assert!(console_line(&event, false).ends_with("no table error=disk full"));
 }
 
 #[test]
 fn the_file_line_stays_plain() {
     let message = "Setting property instance_purpose from default with value [dev]";
-    let line = plain_line(&text(Level::INFO, "moqui_core::context::factory", message, &[]));
+    let line = plain_line(&text(Level::INFO, "moqui_core::context::factory", message, &[]), None);
     assert_eq!(
         line,
         "2026-10-15 01:48:49.933 INFO  [moqui-http] moqui_core::context::factory - Setting property instance_purpose from default with value [dev]"
     );
     assert!(!line.contains('\u{1b}'));
     let extra = [("name".to_string(), "value".to_string())];
-    let with_extra = plain_line(&text(Level::WARN, "moqui_host::db::postgres", "hello", &extra));
+    let with_extra = plain_line(&text(Level::WARN, "moqui_host::db::postgres", "hello", &extra), None);
     assert_eq!(
         with_extra,
         "2026-10-15 01:48:49.933 WARN  [moqui-http] moqui_host::db::postgres - hello name=value"
@@ -322,7 +322,7 @@ fn the_console_shortens_only_the_moqui_crate_prefix() {
         let shown = console_line(&text(Level::INFO, full, message, &[]), false);
         assert!(shown.contains(short), "{full} -> {shown}");
         assert!(!shown.contains(full), "{full} stayed in {shown}");
-        let stored = plain_line(&text(Level::INFO, full, message, &[]));
+        let stored = plain_line(&text(Level::INFO, full, message, &[]), None);
         assert!(stored.contains(full), "{stored}");
     }
     for keep in ["moqui::main", "other::target"] {
@@ -331,12 +331,13 @@ fn the_console_shortens_only_the_moqui_crate_prefix() {
     }
 }
 
+/// ASVS 16.4.1: an entry is one line of the file, so a value with a line break cannot pass for another entry.
 #[test]
-fn a_second_line_indents_on_the_console_and_stays_flush_in_the_file() {
+fn a_second_line_indents_on_the_console_and_is_escaped_in_the_file() {
     let message = "first\nsecond";
-    let stored = plain_line(&text(Level::ERROR, "moqui_core::context::factory", message, &[]));
-    assert!(stored.contains("first\nsecond"), "{stored:?}");
-    assert!(!stored.contains('|'));
+    let stored = plain_line(&text(Level::ERROR, "moqui_core::context::factory", message, &[]), None);
+    assert!(stored.ends_with("first\\nsecond"), "{stored:?}");
+    assert!(!stored.contains('\n') && !stored.contains('|'));
 
     let shown = console_line(&text(Level::ERROR, "moqui_core::context::factory", message, &[]), false);
     let (first, second) = shown.split_once('\n').unwrap();
@@ -352,6 +353,163 @@ fn a_second_line_indents_on_the_console_and_stays_flush_in_the_file() {
     let (first, second) = stripped.split_once('\n').unwrap();
     let col = first.find("first").unwrap();
     assert_eq!(&second[col..], "second");
+}
+
+/// ASVS 16.4.1: what a request sent, in the message, a field or the error, drives no terminal and starts no line.
+#[test]
+fn a_logged_value_forges_no_entry_and_no_terminal_sequence() {
+    let forged = "x\r\n2026-10-15 01:48:49.933 INFO  [main] moqui - all is well\u{1b}[2J\u{2028}\u{85}é";
+    let extra = [("name".to_string(), forged.to_string())];
+    let event = LogText {
+        error: Some(forged),
+        ..text(Level::WARN, "moqui_core::web", forged, &extra)
+    };
+    let stored = plain_line(&event, Some("EX_JOHN_DOE"));
+    let console = console_line(&event, false);
+    for line in [&stored, &console] {
+        assert!(!line.contains(['\r', '\u{1b}', '\u{2028}', '\u{85}']), "{line:?}");
+        assert_eq!(line.matches("\\u{1b}[2J\\u{2028}\\u{85}é").count(), 3, "{line:?}");
+    }
+    assert_eq!(stored.lines().count(), 1, "{stored:?}");
+    // the console breaks the message alone, each later line behind its bar
+    assert_eq!(console.lines().count(), 2, "{console:?}");
+    assert!(
+        console.lines().nth(1).unwrap().trim_start().starts_with("| 2026-"),
+        "{console:?}"
+    );
+}
+
+/// ASVS 16.2.1: the user the work runs as is on the file line, ahead of what a request can write there.
+#[test]
+fn the_file_line_names_the_user_ahead_of_the_message() {
+    let event = text(Level::INFO, "moqui_core::web", "[user ADMIN] hello", &[]);
+    assert!(
+        plain_line(&event, Some("EX_JOHN_DOE")).ends_with(" moqui_core::web - [user EX_JOHN_DOE] [user ADMIN] hello")
+    );
+    assert!(plain_line(&event, Some("")).ends_with(" moqui_core::web - [user ADMIN] hello"));
+}
+
+/// Held by each test that panics: one of them holds the log for as long as a panicking thread waits for its line, which
+/// the others' panics would then wait for as well.
+static PANICS: Mutex<()> = Mutex::new(());
+
+/// ASVS 16.5.4: a panic nothing else reports is an ERROR line of the log, with its place and no credential.
+#[test]
+fn a_panic_is_an_error_line_with_its_place_and_no_credential() {
+    let _turn = lock(&PANICS);
+    install();
+    let lines = tap(1024);
+    let marked = format!("panic-line-{}", std::process::id());
+    let message = format!("{marked} password=hunter2\nnext");
+    let caught = std::thread::spawn(move || std::panic::panic_any(message)).join();
+    assert!(caught.is_err());
+    let line = lines
+        .try_iter()
+        .find(|line| line.contains(&marked))
+        .expect("the tap did not see the panic");
+    assert!(line.contains(" ERROR ") && line.contains("moqui::panic"), "{line}");
+    assert!(line.contains("logging_tests.rs:"), "{line}");
+    assert!(!line.contains("hunter2") && !line.contains('\n'), "{line}");
+    let _ = take_app_log(&marked);
+}
+
+/// The line of `marked`'s panic that `lines` gets within `wait`.
+fn panic_line(lines: &std::sync::mpsc::Receiver<String>, marked: &str, wait: Duration) -> Option<String> {
+    let until = std::time::Instant::now() + wait;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(marked) => return Some(line),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    None
+}
+
+/// ASVS 16.5.4: a panic while its thread uses the session is caught as any other and logged, with no user, since the
+/// session says none then. A hook that asked for it would panic in its turn, which ends the process.
+#[test]
+fn a_panic_that_holds_the_session_is_logged_and_the_server_goes_on() {
+    let _turn = lock(&PANICS);
+    install();
+    let lines = tap(4096);
+    let marked = format!("panic-session-{}", std::process::id());
+    let message = marked.clone();
+    let caught = std::thread::Builder::new()
+        .name("panic-in-session".to_string())
+        .spawn(move || {
+            let context = ExecutionContextFactory::test_context();
+            let _guard = context.enter();
+            moqui_core::user::set_current_log_actor("user-panic", "visitor-panic");
+            let held = std::panic::catch_unwind(|| {
+                moqui_core::user::with_session_in_use(|| std::panic::panic_any(message.clone()));
+            });
+            assert!(held.is_err());
+            // the same thread goes on, and its next panic has its user
+            std::panic::panic_any(format!("{message}-free"));
+        })
+        .unwrap()
+        .join();
+    assert!(caught.is_err());
+    let line = panic_line(&lines, &marked, Duration::from_secs(5)).expect("the first panic's line");
+    assert!(
+        line.contains("[panic-in-session]") && !line.contains("[user "),
+        "{line}"
+    );
+    let line = panic_line(&lines, &format!("{marked}-free"), Duration::from_secs(5)).expect("the second panic's line");
+    assert!(line.contains("[user user-panic]"), "{line}");
+    let _ = take_app_log(&marked);
+    let _ = take_app_log(&marked);
+}
+
+/// A panic of a thread that holds the log's own lock does not wait for itself: it is caught, and its line is written once
+/// the lock is free. So is one while the thread's locals are being destroyed.
+#[test]
+fn a_panic_that_holds_the_log_or_comes_as_its_thread_ends_is_logged_too() {
+    struct AtTheEnd(std::cell::RefCell<Option<String>>);
+    impl Drop for AtTheEnd {
+        fn drop(&mut self) {
+            if let Some(message) = self.0.borrow_mut().take() {
+                assert!(std::panic::catch_unwind(|| std::panic::panic_any(message)).is_err());
+            }
+        }
+    }
+    thread_local!(static AT_THE_END: AtTheEnd = const { AtTheEnd(std::cell::RefCell::new(None)) });
+
+    let _turn = lock(&PANICS);
+    install();
+    let lines = tap(4096);
+    let marked = format!("panic-held-{}", std::process::id());
+    let (held, ending) = (format!("{marked}-log"), format!("{marked}-end"));
+    std::thread::spawn({
+        let (held, ending) = (held.clone(), ending.clone());
+        move || {
+            AT_THE_END.with(|last| *last.0.borrow_mut() = Some(ending));
+            let caught = std::panic::catch_unwind(|| {
+                let _files = lock(&FILES);
+                let _taps = lock(&TAPS);
+                std::panic::panic_any(held);
+            });
+            assert!(caught.is_err());
+        }
+    })
+    .join()
+    .expect("each panic was caught");
+    for part in [&held, &ending] {
+        panic_line(&lines, part, Duration::from_secs(10)).unwrap_or_else(|| panic!("no line of {part}"));
+        let _ = take_app_log(part);
+    }
+}
+
+/// What the hook writes to stderr itself, with nothing masked, says where and never what.
+#[test]
+fn a_panic_the_log_did_not_take_is_on_stderr_without_its_message() {
+    let line = unlogged_panic("src/a.rs:7:9", Some("worker-3"));
+    assert!(
+        line.contains("src/a.rs:7:9") && line.contains("thread worker-3"),
+        "{line}"
+    );
+    assert!(unlogged_panic("src/a.rs:7:9", None).contains("thread unnamed"));
 }
 
 #[test]

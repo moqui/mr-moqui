@@ -26,6 +26,7 @@ use crate::link::LinkError;
 pub(crate) mod draw;
 mod landing;
 pub mod plan;
+pub mod private;
 pub mod settings;
 pub mod state;
 pub mod tool;
@@ -76,6 +77,9 @@ pub enum Act {
     /// The modes to choose from, and one chosen.
     Modes,
     Mode(String),
+    /// Private ([`private`]): what it does and the choice, and one made.
+    Privacy,
+    Private(bool),
     /// Assist settings: what the user turns off for agents ([`settings`]).
     Settings,
     /// Open a conversation of the user's.
@@ -135,6 +139,8 @@ pub struct Bootstrap {
     pub modes: BTreeMap<String, Vec<String>>,
     /// Who judges in Auto-approve, for each agent that has it.
     pub judges: BTreeMap<String, Judge>,
+    /// What a private conversation with an agent would be.
+    pub privates: BTreeMap<String, private::Private>,
     pub screen_follow: bool,
     pub max_chars: usize,
     pub max_attachments: Option<usize>,
@@ -172,6 +178,12 @@ impl Bootstrap {
                 Some((text(agent, "agentId"), Judge::of(judge)))
             })
             .collect();
+        let privates = state::list(value, "agents")
+            .filter_map(|agent| {
+                let private = agent.get("private").filter(|private| private.is_object())?;
+                Some((text(agent, "agentId"), private::Private::of(private)))
+            })
+            .collect();
         let agent_id = Some(text(value, "defaultAgentId"))
             .filter(|id| !id.is_empty())
             .or_else(|| agents.first().map(|(id, _)| id.clone()))
@@ -194,6 +206,7 @@ impl Bootstrap {
             agents,
             modes,
             judges,
+            privates,
             screen_follow: flag("screenFollow").unwrap_or(true),
             max_chars,
             max_attachments: value["limits"]["maxAttachments"]
@@ -309,6 +322,20 @@ impl Assist {
             .map(|(_, name)| name.as_str())
             .filter(|name| !name.is_empty())
             .unwrap_or("Assist")
+    }
+
+    /// What the server says of this conversation, or of one to come with the agent picked, with the choice made for it.
+    pub fn private(&self) -> private::Private {
+        if !self.thread.conversation_id.is_empty() {
+            return self.thread.private.clone().unwrap_or_default();
+        }
+        let to_come = self
+            .bootstrap
+            .as_ref()
+            .and_then(|boot| boot.privates.get(&self.agent_id));
+        let mut state = to_come.cloned().unwrap_or_default();
+        state.on = self.thread.private_new && state.offered;
+        state
     }
 
     /// Who judges in Auto-approve here.

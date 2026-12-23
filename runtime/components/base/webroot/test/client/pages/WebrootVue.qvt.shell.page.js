@@ -891,6 +891,93 @@ test("shell indicators: set, update, a note, remove, plain text only, and every 
     indicators.clear();
 });
 
+// Runs work with a shell that signs out: what it told, where it went, and what of the user it ended (push, the crypto store, a hook).
+const signingOut = async (scope, work) => {
+    const saved = { scope: moqui.storageScope, request: moqui.request, push: moqui.push, crypto: moqui.crypto };
+    delete globalThis.moquiDesktop;
+    const seen = { told: [], went: [], ended: [] };
+    const hook = () => seen.ended.push("hook");
+    const shell = () => {
+        const vm = makeRoot({}, { userId: "U1" });
+        vm.leaveTo = (url) => seen.went.push(url);
+        vm.$q = { notify: (note) => seen.told.push(note.type) };
+        vm.shell = Object.assign({}, vm.shell, { logoutUrl: "/Login/logout" });
+        return vm;
+    };
+    try {
+        moqui.storageScope = scope;
+        moqui.push = { endHere: async () => { seen.ended.push("push"); } };
+        moqui.crypto = { close: async () => { seen.ended.push("crypto"); } };
+        moqui.beforeLogoutHooks.add(hook);
+        moqui.claimUnsent("U1");
+        await work(seen, shell);
+    } finally {
+        moqui.beforeLogoutHooks.delete(hook);
+        moqui.request = saved.request;
+        moqui.push = saved.push;
+        moqui.crypto = saved.crypto;
+        moqui.removeUnsent();
+        await moqui.draftSeal.forget();
+        [":moqui.drafts.turn", ":moqui.unsent.user"].forEach((key) => localStorage.removeItem(scope + key));
+        moqui.storageScope = saved.scope;
+    }
+};
+
+test("a sign-out ends what the browser has of the user once the server answered, and nothing when it did not", () => signingOut("s6", async (seen, shell) => {
+    const vm = shell();
+    const draft = () => moqui.drafts.get("boss.chat.draft.R1");
+    await moqui.drafts.put("boss.chat.draft.R1", "unsent");
+    // no answer, a refusal of the server, and a sign-out that failed there: still signed in, and all as it was
+    for (const status of [0, 503, 400]) {
+        moqui.request = () => Promise.reject({ ok: false, status });
+        await vm.signOutNow();
+        assert.equal(draft(), "unsent", "status " + status);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R2", "written after " + status), true, "a later draft is kept too");
+        assert.equal(moqui.unsentCount(), 2);
+        assert.deepEqual(seen.ended, [], "push, the crypto store and the hooks go on");
+        assert.deepEqual(seen.went, [], "the page stays");
+    }
+    assert.deepEqual(seen.told, ["negative", "negative", "negative"]);
+    // it answers, though the browser takes itself for offline
+    const asked = [];
+    moqui.request = (url) => { asked.push(url, moqui.unsentCount(), seen.ended.length); return Promise.resolve({ status: 200, json: { redirectUrl: "https://id.example.com/end" } }); };
+    Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
+    try { await vm.signOutNow(); } finally { delete navigator.onLine; }
+    assert.deepEqual(asked, ["/Login/logout", 2, 0], "nothing was ended before the answer");
+    assert.equal(moqui.unsentCount(), 0);
+    assert.deepEqual(seen.ended.slice().sort(), ["crypto", "hook", "push"]);
+    assert.deepEqual(seen.went, ["https://id.example.com/end"]);
+    // a session that had ended by itself is signed out as well
+    moqui.claimUnsent("U1");
+    await moqui.drafts.put("boss.chat.draft.R1", "unsent");
+    moqui.request = () => Promise.reject({ ok: false, status: 401 });
+    await shell().signOutNow();
+    assert.equal(moqui.unsentCount(), 0);
+    assert.equal(seen.went[1], "/");
+}));
+
+test("a second click on Logout waits for the first, whose address it goes to, in a browser with no AbortSignal.timeout too", () => signingOut("s9", async (seen, shell) => {
+    const timeout = AbortSignal.timeout, vm = shell(), asked = [];
+    let answer = null;
+    // the server signs out once: asked again it knows nobody
+    moqui.request = (url, options) => {
+        asked.push(options.signal instanceof AbortSignal);
+        return asked.length === 1 ? new Promise((resolve) => { answer = resolve; }) : Promise.reject({ ok: false, status: 401 });
+    };
+    const click = () => vm.logoutClick({ preventDefault() {}, currentTarget: null });
+    AbortSignal.timeout = undefined;
+    try {
+        const clicks = [click(), click()];
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        answer({ status: 200, json: { redirectUrl: "https://id.example.com/end" } });
+        await Promise.all(clicks);
+        await click();
+    } finally { AbortSignal.timeout = timeout; }
+    assert.deepEqual(asked, [true]);
+    assert.deepEqual(Array.from(new Set(seen.went)), ["https://id.example.com/end"]);
+    assert.deepEqual(seen.told, []);
+}));
+
 test("the server's indicators: set from /shellIndicators, one no longer answered taken off, and read again on a push they name", async () => {
     const indicators = moqui.shellIndicators;
     indicators.clear();

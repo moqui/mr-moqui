@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The self audits: when, by whom, the period, the model, the state, what was found and what it cost. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Audits" default-menu-index="1">
+    <transition name="auditDetail"><default-response url="../AuditDetail"/></transition>
+    <transition name="newAudit"><default-response url="../NewAudit"/></transition>
+    <actions>
+        <entity-find entity-name="moqui.agent.AgentSelfAudit" list="auditList" limit="100"><select-field field-name="selfAuditId,fromDate,thruDate,modelId,statusId,startedByUserId,startedDate,conversationCount,cost,forUpstream"/>
+            <order-by field-name="-startedDate"/></entity-find>
+        <script><![CDATA[
+            const ids = Array.from(auditList).map(row => row.selfAuditId)
+            const counts = {}
+            if (ids.length) for (const row of ec.entity.find('moqui.agent.AgentSelfAuditFinding').condition('selfAuditId', 'in', ids).selectFields('selfAuditId,findingSeqId,weightEnumId').disableAuthz().list()) {
+                const its = counts[row.selfAuditId] = counts[row.selfAuditId] || {SafwHigh: 0, SafwMedium: 0, SafwLow: 0}
+                its[row.weightEnumId]++
+            }
+            const day = value => ec.l10n.format(value, 'yyyy-MM-dd')
+            auditRows = Array.from(auditList).map(row => {
+                const its = counts[row.selfAuditId]
+                return Object.assign(row.getMap(), {period: day(row.fromDate) + ' – ' + day(row.thruDate), found: its ? ec.l10n.localize('High') + ' ' + its.SafwHigh + ' · ' + ec.l10n.localize('Medium') + ' ' + its.SafwMedium + ' · ' + ec.l10n.localize('Low') + ' ' + its.SafwLow : '',
+                    upstreamText: row.forUpstream === 'Y' ? ec.l10n.localize('Yes') : ''})
+            })
+        ]]></script>
+    </actions>
+    <widgets>
+        <label text="A self audit reads what people asked the assistant, what they refused and took back, and says what is wrong with the system: what is missing, what misleads, what breaks. Nothing is sent anywhere by itself." type="p"/>
+        <container style="q-mb-sm"><link url="newAudit" text="New audit" icon="sym_o_add"/></container>
+        <!-- hemp: tools:outline/SelfAudits#ea1hs -->
+        <form-list name="AuditList" list="auditRows" skip-form="true">
+            <field name="startedDate"><default-field title="Started"><link url="auditDetail" text="${ec.l10n.format(startedDate, 'yyyy-MM-dd HH:mm')}" link-type="anchor"><parameter name="selfAuditId"/></link></default-field></field>
+            <field name="period"><default-field><display/></default-field></field>
+            <field name="statusId"><default-field title="State"><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
+            <field name="found"><default-field title="Findings"><display/></default-field></field>
+            <field name="conversationCount"><default-field title="Conversations"><display/></default-field></field>
+            <field name="modelId"><default-field title="Model"><display/></default-field></field>
+            <field name="cost"><default-field><display format="#,##0.0000"/></default-field></field>
+            <field name="upstreamText"><default-field title="For the project"><display/></default-field></field>
+            <field name="startedByUserId"><default-field title="By"><display-entity entity-name="moqui.security.UserAccount" text="${userFullName || username}"/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

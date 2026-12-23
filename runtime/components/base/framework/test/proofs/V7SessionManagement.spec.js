@@ -102,3 +102,19 @@ feature("v5.0.0-7.4.1: a signed-out session's cookies do not sign in again", {
         toSignIn(replayed)
     },
 })
+
+// Read over HTTP: the html shell's link, and the address the Quasar client's account menu is given. That the menu shows it
+// and that it signs out is V14DataProtection's 14.3.1, which signs out through it in a browser.
+// Does not prove: an application's own shell, nor a page opened with no shell around it (a print, a dialog).
+feature("v5.0.0-7.4.4: the signed-in shell shows a sign-out, in the html and the Quasar client", {
+    when() {
+        const { username, password } = account()
+        const s = session()
+        s.formLogin(username, password)
+        return { html: s.get("/apps").text, qvt: s.get("/qapps").text }
+    },
+    then({ html, qvt }) {
+        /<a\b[^>]*href="[^"]*\/Login\/logout"/i.test(html)
+        /"logoutUrl"\s*:\s*"[^"]*\/Login\/logout"/.test(qvt)
+    },
+})

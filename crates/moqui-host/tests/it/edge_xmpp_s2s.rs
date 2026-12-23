@@ -134,7 +134,7 @@ fn error_condition(stanza: &Element) -> String {
 }
 
 #[test]
-fn a_local_node_federates_through_its_edge_node_and_its_stanzas_wait_while_it_is_away() {
+fn a_local_node_federates_through_its_edge_node_which_keeps_what_waits_and_refuses_whom_it_blocks() {
     if !crate::common::own_process() {
         return;
     }
@@ -423,6 +423,37 @@ fn a_local_node_federates_through_its_edge_node_and_its_stanzas_wait_while_it_is
         "{}",
         error_condition(&not_found)
     );
+
+    // the local node's administrator blocks the server: the edge node, told of it, refuses it for that node's domain
+    {
+        let facade = local.server.factory().entity().unwrap();
+        let context = local.server.factory().new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let mut blocked = facade.make_value("moqui.xmpp.XmppRemoteDomain").unwrap();
+        blocked.set("remoteDomain", Value::string("b.example"));
+        blocked.set("blockedDate", Value::I64(moqui_core::user::now_millis()));
+        blocked.create(&facade).unwrap();
+    }
+    let deadline = Instant::now() + WAIT;
+    let mut sent = 0;
+    loop {
+        sent += 1;
+        let id = format!("k{sent}");
+        remote
+            .send(stanza(&format!(
+                "<message xmlns='jabber:client' type='chat' id='{id}' from='friend@b.example/phone' to='edge.s2s.ann@moqui.local'><body>Still there?</body></message>"
+            )))
+            .unwrap();
+        let returned = rt.block_on(next_within(&mut inbox, Duration::from_millis(500), |stanza| {
+            stanza.attr("id") == Some(id.as_str())
+        }));
+        if let Some(returned) = returned {
+            assert_eq!(returned.attr("type"), Some("error"));
+            break;
+        }
+        assert!(Instant::now() < deadline, "the edge node still takes the blocked server's messages");
+    }
 
     dialer.stop();
     remote.stop();

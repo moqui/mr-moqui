@@ -1379,6 +1379,7 @@ fn client_components_are_precompiled() {
             &read("js/WebrootAssistModes.js"),
             &read("js/WebrootAssistAuto.js"),
             &read("js/WebrootAssistWorkers.js"),
+            &read("js/WebrootAssistPrivate.js"),
             &read("js/WebrootPush.js"),
             &read("js/WebrootExt.js"),
             &read("js/WebrootEmoji.js"),

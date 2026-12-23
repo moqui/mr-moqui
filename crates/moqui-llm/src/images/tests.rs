@@ -354,6 +354,7 @@ fn a_tools_picture_is_stored_with_its_result_and_goes_with_the_conversation() {
         crate::retention::Retention {
             run_days: 90,
             conversation_days: 30,
+            private_days: 7,
         },
         jiff::Timestamp::now().as_millisecond() + 40 * 86_400_000,
         Instant::now() + WAIT,

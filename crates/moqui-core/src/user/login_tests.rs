@@ -1801,6 +1801,109 @@ fn a_service_call_with_credentials_puts_the_callers_user_back() {
     assert_eq!(session::current_username().unwrap().as_deref(), Some("ada"));
 }
 
+/// v5.0.0-16.3.1, v5.0.0-16.4.1: each sign-in attempt is one log line with its result, method, second factor, name, account
+/// and address, an unknown name's too, quoted so it forges no line; no credential is in it. A key a program sends with each
+/// request is one line a minute, its refusals each one.
+#[test]
+fn every_sign_in_attempt_is_logged_with_its_method_and_no_credential() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "lola", "Secret1!", |_| {});
+    let lola = text(&load_user(&facade, "lola"), "userId");
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let forged = "eve\nSign-in signed in: name \"lola\"";
+    let key = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+        with_client_ip("192.0.2.77", || {
+            assert!(login_user("lola", "Wrong-Secret9").is_err());
+            assert!(login_user(forged, "Wrong-Secret9").is_err());
+            login_user("lola", "Secret1!").unwrap();
+            let key = get_login_key(None).unwrap();
+            logout().unwrap();
+            for _ in 0..3 {
+                login_user_key(&key).unwrap();
+                logout().unwrap();
+            }
+            for _ in 0..2 {
+                assert!(login_user_key("no-such-key").is_err());
+            }
+            key
+        })
+    });
+    let all = lines.lock().unwrap().clone();
+    let attempts: Vec<&str> = all
+        .iter()
+        .filter(|line| line.contains("message=Sign-in "))
+        .map(String::as_str)
+        .collect();
+    let count = |parts: &[&str]| {
+        attempts
+            .iter()
+            .filter(|line| line.contains("from 192.0.2.77") && parts.iter().all(|part| line.contains(part)))
+            .count()
+    };
+    let named = format!("name \"lola\", user {lola},");
+    assert_eq!(
+        count(&["refused: method password, factor none, name \"lola\", user"]),
+        1,
+        "{attempts:?}"
+    );
+    assert_eq!(
+        count(&["refused: method password", "name \"eve\\nSign-in signed in"]),
+        1,
+        "{attempts:?}"
+    );
+    assert_eq!(
+        count(&["signed in: method password, factor none", &named]),
+        1,
+        "{attempts:?}"
+    );
+    assert_eq!(count(&["signed in: method login key", &named]), 1, "{attempts:?}");
+    assert_eq!(count(&["refused: method login key"]), 2, "{attempts:?}");
+    assert_eq!(attempts.len(), 6, "{attempts:?}");
+    for line in &all {
+        assert!(
+            !line.contains("Secret1!") && !line.contains("Wrong-Secret9") && !line.contains(&key),
+            "{line}"
+        );
+    }
+    session::reset_session();
+}
+
+/// v5.0.0-16.3.1: a login a script asks for with no password (`ec.user.internalLoginUser`) that is refused has its line too:
+/// of an unknown name, a display account and a closed one. One that signs in is no attempt of a person's.
+#[test]
+fn a_refused_internal_login_is_one_line_of_the_log() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "lola", "Secret1!", |_| {});
+    create_user(&facade, "lobby", "Secret1!", |account| {
+        account.set("displayAccount", Value::string("Y"));
+    });
+    create_user(&facade, "gone", "Secret1!", |account| {
+        account.set("disabled", Value::string("Y"));
+    });
+    for (username, wanted) in [("nobody", 1), ("lobby", 1), ("gone", 1), ("lola", 0)] {
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let result = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+            with_client_ip("192.0.2.78", || internal_login_user(username))
+        });
+        assert_eq!(result.is_err(), wanted == 1, "{username}");
+        let lines = lines.lock().unwrap();
+        let line = format!("Sign-in refused: method internal, factor none, name \"{username}\", user");
+        assert_eq!(
+            lines.iter().filter(|text| text.contains(&line)).count(),
+            wanted,
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines.iter().filter(|text| text.contains("Sign-in ")).count(),
+            wanted,
+            "{lines:?}"
+        );
+    }
+    session::reset_session();
+}
+
 fn open_ctx() -> (crate::context::ExecutionContext, EntityFacade) {
     session::reset_session();
     let ctx = ExecutionContextFactory::test_context();

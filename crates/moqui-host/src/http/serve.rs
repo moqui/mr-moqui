@@ -50,6 +50,14 @@ pub(crate) type SiteHost = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 #[cfg(feature = "grpc")]
 pub(crate) type RefusingHost = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Gives an answer the security headers it lacks, for a request over https (or not) to a `Host` and a path
+/// ([`super::security_headers`]).
+pub(crate) type SecurityHeaders = Arc<dyn Fn(bool, &str, &str, &mut Response) + Send + Sync>;
+
+/// Marks an answer that came from a local node down the edge link: that node gave it its own headers, by its own conf.
+#[derive(Clone, Copy)]
+pub(crate) struct FromNode;
+
 /// Whether one of the listener's gRPC services is on now ([`WebApp::grpc_serves`]).
 #[cfg(feature = "grpc")]
 pub(crate) type GrpcServes = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -61,6 +69,8 @@ pub(crate) struct WebApp {
     pub router: Router,
     pub limits: ListenLimits,
     pub guard: Arc<Guard>,
+    /// The security headers of every answer made here, the refusals before the router among them; `None` adds none.
+    pub security_headers: Option<SecurityHeaders>,
     /// On an edge node: the terminate host names, whose requests go down a local node's link.
     pub edge: Option<Arc<crate::edge_link::WebFront>>,
     /// Whether a `Host` is a public-site host, where git requests at a page's URL go to the git handler
@@ -92,6 +102,7 @@ impl WebApp {
             router,
             limits,
             guard,
+            security_headers: None,
             allowed_hosts: None,
             edge: None,
             #[cfg(feature = "git")]
@@ -486,8 +497,16 @@ fn h2_answer(
     };
     #[cfg(feature = "grpc")]
     if let Some(grpc) = grpc_routes(web, &request) {
+        let (host, path) = (raw_host(&request).to_string(), request.uri().path().to_string());
+        let security_headers = web.security_headers.clone();
+        let secured = move |mut response: Response| {
+            if let Some(add) = security_headers {
+                add(true, &host, &path, &mut response);
+            }
+            Ok(response)
+        };
         if let Some(refused) = head_refused(web, &mut request, &peer, (remote.ip(), client)) {
-            return Box::pin(std::future::ready(Ok(crate::grpc_listen::refused(&refused))));
+            return Box::pin(std::future::ready(secured(crate::grpc_listen::refused(&refused))));
         }
         // the PASS authority reads the client's address from these (`crate::pass_authority`), the OTLP receiver tells
         // the guard of a refused key (`crate::monitor::grpc`)
@@ -501,7 +520,7 @@ fn h2_answer(
         request.extensions_mut().insert(caller);
         request.extensions_mut().insert(remote);
         let call = crate::grpc_listen::within_call_timeout(grpc.oneshot(request));
-        return Box::pin(async move { Ok(call.await) });
+        return Box::pin(async move { secured(call.await) });
     }
     Box::pin(serve_request(web, request, &peer))
 }
@@ -637,7 +656,7 @@ pub(crate) fn allowed_hosts_property() -> Option<Arc<Vec<String>>> {
     (!names.is_empty()).then(|| Arc::new(names))
 }
 
-/// The host a request names, as sent: its `Host` header, else its URI's authority (HTTP/2).
+/// The host a request names, as sent: its `Host` header, else its URI's authority (HTTP/2); empty with neither.
 fn raw_host<B>(request: &hyper::Request<B>) -> &str {
     request
         .headers()
@@ -738,8 +757,9 @@ where
         request.extensions_mut().insert(HttpsRequest);
     }
     let limits = &web.limits;
+    let (named_host, path) = (raw_host(&request).to_string(), request.uri().path().to_string());
     // the host a request is for, for the web protection rules of that host (plans/archive/Edge-Node2.md §4.3)
-    let host = crate::guard::request_host(raw_host(&request));
+    let host = crate::guard::request_host(&named_host);
     // a CI token whose answer says it was found good is recorded for web protection, here and on an edge node in front
     let ci_token = crate::guard::ci_credential(request.uri().path(), request.headers());
     let refused = head_refused(web, &mut request, peer, (remote.ip(), client));
@@ -812,18 +832,26 @@ where
     let guard = Arc::clone(&web.guard);
     // the edge node in front reads the marker from this node's answer, and removes it
     let keep_marker = peer.via == moqui_core::web::RequestVia::Edge;
+    let security_headers = web.security_headers.clone();
+    let https = peer.https;
     async move {
-        let Some(call) = call else {
-            return Ok(refused.unwrap_or_else(|| plain(500, "refused")));
+        let mut response = match call {
+            None => refused.unwrap_or_else(|| plain(500, "refused")),
+            Some(call) => {
+                let mut response = match deadline {
+                    Some(deadline) => match tokio::time::timeout(deadline, call).await {
+                        Ok(response) => response,
+                        Err(_) => plain(504, "the request took too long"),
+                    },
+                    None => call.await,
+                };
+                ci_token_answer(&guard, &host, ci_token.as_deref(), &mut response, keep_marker);
+                response
+            }
         };
-        let mut response = match deadline {
-            Some(deadline) => match tokio::time::timeout(deadline, call).await {
-                Ok(response) => response,
-                Err(_) => plain(504, "the request took too long"),
-            },
-            None => call.await,
-        };
-        ci_token_answer(&guard, &host, ci_token.as_deref(), &mut response, keep_marker);
+        if let Some(add) = security_headers.filter(|_| response.extensions().get::<FromNode>().is_none()) {
+            add(https, &named_host, &path, &mut response);
+        }
         Ok(response)
     }
 }

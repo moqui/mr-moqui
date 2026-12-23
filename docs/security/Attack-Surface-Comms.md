@@ -737,7 +737,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   messages are reflected only to the room's remote occupants. One a moderator took out loses every occupant row with the
   removal and is refused until a moderator invites them; a blocked domain's occupants, and its subdomains', are out with
   the block. The block closes the domain's streams both ways and ends its federated calls within 10 seconds on each node
-  (`xmpp/blocks.rs`), refuses new ones, and holds in the script at once. A `from` of one of this server's own domains is
+  (`xmpp/blocks.rs`), refuses new ones, and holds in the script at once; only a holder of `ADMIN_CONNECTION_MANAGE` sets
+  one (`store#XmppBlock`), and the audit log keeps who and when. A `from` of one of this server's own domains is
   refused on any stream and from the edge queue. Stanzas are not logged; a refusal is logged at debug with the domain
   and reason.
 - **A JMP number's JID on another server** (J6, `crates/moqui-xmpp/src/client.rs`, moqui-channels `jmp_client.rs`;
@@ -771,7 +772,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   it is, stanzas are queued and the local node decides as above. Each item names the authenticated domain, and the local
   node's `receive#QueuedStanza` takes only the queue's own call (the edge user, an item with its receipt), from the
   domain the item names, never one of the local node's own or a blocked one. Outbound, `send#QueuedStanza` refuses a
-  stanza not from the sending pairing's domains, so one paired node cannot send as another. The queue's size caps and
+  stanza not from the sending pairing's domains, so one paired node cannot send as another. A paired node's block list
+  (`xmppBlocks`) is refused at the edge node's streams for that node's domains alone (`Blocks::set_each`), so one paired
+  node cannot cut another off from a server; at most 10,000 servers are taken from each. The queue's size caps and
   retention bound what waits for an away node, and stanzas may fill half of a pairing's cap: past it a message is
   returned `resource-constraint`, so mail and other items are not pushed out. 64 stanzas at most wait in memory to be
   queued, the streams unread meanwhile.

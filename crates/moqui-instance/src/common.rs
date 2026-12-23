@@ -97,6 +97,7 @@ const OBSERVED_FIELDS: &[&str] = &[
     "clusterMembers",
     "linkState",
     "linkCheckedDate",
+    "linkMember",
     "imageHash",
     "componentCommits",
     "schemaHash",

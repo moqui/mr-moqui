@@ -50,8 +50,8 @@ unredeemed, so two posts at once make one device. Every refusal gets the same an
 (which slows and blocks an address that guesses) and, when the code was a registration's, leaves a `deviceRefused` row
 in the audit log. Redeeming signs out any user of that browser's session.
 
-The response sets the cookie `moqui.device=<deviceId>.<secret>`: `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` on
-https, lasting until the registration's end date. The secret is 43 random URL-safe characters; only its SHA-256 is kept.
+The response sets the cookie `moqui.device=<deviceId>.<secret>`: `HttpOnly`, `SameSite=Strict`, `Path=/`, on https
+`__Host-moqui.device` with `Secure`, the only name read there, lasting until the registration's end date. The secret is 43 random URL-safe characters; only its SHA-256 is kept.
 No script, service or log sees it.
 
 ## A device's request

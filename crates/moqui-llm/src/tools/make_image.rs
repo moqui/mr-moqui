@@ -77,6 +77,7 @@ impl Default for MakeImage {
         );
         spec.lazy = true;
         spec.goes_out = true;
+        spec.to_model = true;
         // it runs on its own: one image at a time
         spec.may_pause = true;
         Self(spec)

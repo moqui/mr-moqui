@@ -495,6 +495,69 @@ async fn a_block_closes_the_domains_streams_both_ways_and_lifted_lets_it_federat
     assert_eq!((domain.as_str(), body(&stanza).as_str()), ("a.example", "four"));
 }
 
+/// A server for `b.example` and `c.example`, as an edge node with two paired nodes.
+fn shared(net: &Arc<Net>) -> Node {
+    let b = node(net, "b.example", "b", |_| {});
+    b.s2s
+        .set_domains(vec!["b.example".to_string(), "c.example".to_string()]);
+    net.servers
+        .lock()
+        .unwrap()
+        .insert("c.example".to_string(), Arc::downgrade(&b.s2s));
+    b
+}
+
+fn blocked_by(ours: &str) -> [(String, Vec<String>); 1] {
+    [(ours.to_string(), vec!["a.example".to_string()])]
+}
+
+#[tokio::test]
+async fn a_served_domains_own_block_refuses_the_server_for_it_and_not_for_another() {
+    let net = Arc::new(Net::default());
+    let mut a = node(&net, "a.example", "a", |_| {});
+    let mut b = shared(&net);
+    b.s2s.limits.blocks.set_each(blocked_by("b.example"));
+    a.s2s.send(message("alice@a.example", "bob@b.example", "one")).unwrap();
+    let (domain, error) = a.next().await;
+    assert_eq!((domain.as_str(), error.attr("type")), ("b.example", Some("error")));
+    a.s2s.send(message("alice@a.example", "cat@c.example", "two")).unwrap();
+    let (domain, stanza) = b.next().await;
+    assert_eq!((domain.as_str(), body(&stanza).as_str()), ("a.example", "two"));
+    assert!(b
+        .s2s
+        .send(message("bob@b.example", "alice@a.example", "three"))
+        .is_err());
+    b.s2s.send(message("cat@c.example", "alice@a.example", "four")).unwrap();
+    let (domain, stanza) = a.next().await;
+    assert_eq!((domain.as_str(), body(&stanza).as_str()), ("c.example", "four"));
+}
+
+#[tokio::test]
+async fn a_served_domains_own_block_closes_the_streams_used_for_it_alone() {
+    let net = Arc::new(Net::default());
+    let a = node(&net, "a.example", "a", |_| {});
+    let mut b = shared(&net);
+    a.s2s.send(message("alice@a.example", "bob@b.example", "one")).unwrap();
+    b.next().await;
+    a.s2s.send(message("alice@a.example", "cat@c.example", "two")).unwrap();
+    b.next().await;
+    assert_eq!(count_open(&b.s2s), 2, "a stream to each");
+    b.s2s.limits.blocks.set_each(blocked_by("b.example"));
+    for _ in 0..100 {
+        if count_open(&b.s2s) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(count_open(&b.s2s), 1, "the one to b.example closed");
+    let connects = net.connects.lock().unwrap().len();
+    a.s2s
+        .send(message("alice@a.example", "cat@c.example", "three"))
+        .unwrap();
+    assert_eq!(body(&b.next().await.1), "three");
+    assert_eq!(net.connects.lock().unwrap().len(), connects, "on the stream it had");
+}
+
 fn count_open(s2s: &S2s) -> usize {
     s2s.counters.inbound_open.load(Ordering::Relaxed)
 }

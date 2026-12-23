@@ -303,7 +303,13 @@ pub(crate) fn target(
         .manager
         .as_ref()
         .map_or((run, agent), |manager| (&manager.run, &manager.agent));
-    resolve(registry, its_agent, top.tier, local)
+    let found = resolve(registry, its_agent, top.tier, local)?;
+    // what a private conversation would do is told to no endpoint but a local one and the one its user knows of
+    let privacy = quietly(|| crate::private::of_run(facade, &run.run_id)).map_err(|error| error.to_string())?;
+    if privacy.is_some_and(|privacy| !privacy.may_go(&found.0)) {
+        return Err("the conversation is private, and the model that judges is not on this server".to_string());
+    }
+    Ok(found)
 }
 
 /// The model that judges for a conversation of `agent` at the `tier` its user picked, and its reasoning level.

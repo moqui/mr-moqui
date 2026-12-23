@@ -5,6 +5,8 @@
 // hashes). The rules of registering are the server spec DeviceCredential's. No Java counterpart.
 
 const CODE = "secd-evic-ecod-e234-5678"
+// the device's cookie: __Host- over https
+const DEVICE_COOKIE = server.secure ? "__Host-moqui.device" : "moqui.device"
 const REVOKED_SECRET = "sec-device-fixed-secret-of-43-characters-00"
 const refused = (res) => res.status == 403
 let device
@@ -23,12 +25,14 @@ feature("a registration code makes one browser the device, once, with an HttpOnl
         return { redeemed, again: other.post("/Device/redeem", { form: { code: CODE } }) }
     },
     then({ redeemed, again }) {
-        const cookie = redeemed.cookie("moqui.device")
+        const cookie = redeemed.cookie(DEVICE_COOKIE)
         cookie != null && cookie.httpOnly && cookie.sameSite == "Strict" && cookie.path == "/"
         cookie.secure == server.secure
         cookie.value.startsWith("SEC_DEV_1.") && !cookie.value.includes("secd")
         redeemed.status == 302 && String(redeemed.location).endsWith("/apps/AppList")
-        again.cookie("moqui.device") == null
+        again.cookie(DEVICE_COOKIE) == null
+        // what the browser's users left in it goes (chat keys, drafts); a code that made no device removes nothing
+        redeemed.header("Clear-Site-Data") == '"storage"' && again.header("Clear-Site-Data") == null
     },
 })
 
@@ -68,21 +72,21 @@ feature("a forged or revoked device cookie is refused and removed (#name)", {
         { name: "revoked", cookie: "SEC_DEV_REVOKED." + REVOKED_SECRET, text: "registration was revoked" },
     ],
     when({ cookie }) {
-        return { res: session().get("/apps/AppList", { headers: { Cookie: "moqui.device=" + cookie } }) }
+        return { res: session().get("/apps/AppList", { headers: { Cookie: DEVICE_COOKIE + "=" + cookie } }) }
     },
     then({ res, text }) {
         res.status == 403
         res.text.includes(text)
-        res.cookie("moqui.device") != null && res.cookie("moqui.device").maxAge == 0
+        res.cookie(DEVICE_COOKIE) != null && res.cookie(DEVICE_COOKIE).maxAge == 0
         sessionCookie(res) == null
     },
 })
 
 feature("a device's daily new secret reaches its browser on any answer it may keep, a refusal too", {
     when() {
-        const res = session().get("/apps/Terminal", { headers: { Cookie: "moqui.device=SEC_DEV_ROTATE." + REVOKED_SECRET } })
-        const renewed = res.cookie("moqui.device")
-        return { res, renewed, next: renewed && session().get("/apps/AppList", { headers: { Cookie: "moqui.device=" + renewed.value } }) }
+        const res = session().get("/apps/Terminal", { headers: { Cookie: DEVICE_COOKIE + "=SEC_DEV_ROTATE." + REVOKED_SECRET } })
+        const renewed = res.cookie(DEVICE_COOKIE)
+        return { res, renewed, next: renewed && session().get("/apps/AppList", { headers: { Cookie: DEVICE_COOKIE + "=" + renewed.value } }) }
     },
     then({ res, renewed, next }) {
         res.status == 403
@@ -96,13 +100,13 @@ feature("a device's daily new secret reaches its browser on any answer it may ke
 feature("a refused display's page and a page outside its route group are a plain page with nothing of the instance", {
     when() {
         return {
-            revoked: session().get("/apps/AppList", { accept: "html", headers: { Cookie: "moqui.device=SEC_DEV_REVOKED." + REVOKED_SECRET } }),
+            revoked: session().get("/apps/AppList", { accept: "html", headers: { Cookie: DEVICE_COOKIE + "=SEC_DEV_REVOKED." + REVOKED_SECRET } }),
             outside: device.get("/apps/Terminal", { accept: "html" }),
         }
     },
     then({ revoked, outside }) {
         revoked.status == 403 && revoked.text.includes("registration was revoked.")
-        revoked.cookie("moqui.device") != null && revoked.cookie("moqui.device").maxAge == 0
+        revoked.cookie(DEVICE_COOKIE) != null && revoked.cookie(DEVICE_COOKIE).maxAge == 0
         outside.status == 403 && outside.text.includes("This page is not part of this display.")
         const plain = (page) => String(page.header("Content-Type")).startsWith("text/html") && String(page.header("Cache-Control")).includes("no-store")
             && !page.text.includes("SEC_DEV") && !page.text.includes("<script") && !page.text.includes("<link") && page.text.includes('href="/Device"')
