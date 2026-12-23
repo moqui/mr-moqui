@@ -122,12 +122,12 @@ listed under both.
 |  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Gap | none | No patching deadlines, no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
+| A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies); no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | none | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), but a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is still read until the rewrap marks its entity v2 only (`known_gap_des_ciphertext_still_decrypts_through_the_alternates` in `crypto_tests.rs`). Key management has no written policy; the keys are under a sealed root key (13.3.1). Transport is proved. |
-|  | [v5.0.0-11.1.2](V11-Cryptography.md) | Gap | none |  |
+| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | `SecurityDocuments` (part) | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), but a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is still read until the rewrap marks its entity v2 only (`known_gap_des_ciphertext_still_decrypts_through_the_alternates` in `crypto_tests.rs`). The [key policy](../Key-Policy.md) names each key and its life, with no period for the keys outside the keyring; the keys are under a sealed root key (13.3.1). Transport is proved. |
+|  | [v5.0.0-11.1.2](V11-Cryptography.md) | Framework | `SecurityDocuments` |  |
 |  | [v5.0.0-11.2.1](V11-Cryptography.md) | Framework | `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (`tls_tests.rs`) |  |
 |  | [v5.0.0-11.2.2](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.2.3](V11-Cryptography.md) | Gap | none |  |
@@ -136,10 +136,10 @@ listed under both.
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.4.1](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
-|  | [v5.0.0-11.4.3](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.4.3](V11-Cryptography.md) | Framework | `tls_pin_tests.rs` |  |
 |  | [v5.0.0-11.4.4](V11-Cryptography.md) | Framework | `a_production_instance_refuses_a_passphrase_seal_under_the_server_cost` (`seal/tests.rs`) |  |
 |  | [v5.0.0-11.5.1](V11-Cryptography.md) | Framework | `ResetPassword` (spec) |  |
-|  | [v5.0.0-11.6.1](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.6.1](V11-Cryptography.md) | Framework | `signer.rs` |  |
 |  | [v5.0.0-12.1.1](V12-Secure-Communication.md) | Framework | `the_https_listener_speaks_tls_13_and_12_only_preferring_13` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.1.2](V12-Secure-Communication.md) | Framework | `the_https_listener_enables_only_aead_suites_with_forward_secrecy` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.1.3](V12-Secure-Communication.md) | Framework | `a_member_without_the_cluster_certificate_is_refused` (`cluster_edge/tests.rs`) |  |
@@ -211,7 +211,7 @@ listed under both.
 |  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Gap | none |  |
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none | No log inventory (16.1.1). The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
+| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `SecurityDocuments` | The [logs](../Logs.md) are listed with their readers and retention. The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
 |  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `the_file_line_names_the_user_ahead_of_the_message` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_log_lines_stamp_is_its_instant_in_utc` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `log_lines_are_written_only_to_the_named_files` (`logging_tests.rs`) |  |
@@ -304,7 +304,7 @@ map, and the tests named there are regression tests of the control, not filed un
 | LLM02:2025 Sensitive Information Disclosure | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none | The `data` tool never reads an encrypted or `ai-opt-out` field, and secret-named fields only with `secret-fields`; an agent's render shows a placeholder for an opted-out field. The content log is off by default and redacted; conversations and tool results are stored unencrypted. Register: SEC-AI-83 (Medium, Evals shows every user's prompts to an `AgentAdmin`), SEC-AI-91, SEC-AI-94, SEC-AI-98. Regression tests: `AiOptOut` (spec), `data_reads_no_text_of_ai_opt_out_columns_and_entity_fields`, `redaction_takes_secret_keys_and_token_shaped_words`. |
 |  | [v5.0.0-14.1.1](V14-Data-Protection.md) | Application | none |  |
 |  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
-| LLM03:2025 Supply Chain | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Gap | none | The server process loads no model: a model is a remote endpoint, or a file that the ML helper, a process of its own, loads in its sandbox after its download is checked against the catalog's sha256 (to be read in units A20 and A21 of [Security-Review2](../../../plans/Security-Review2.md#units)). Endpoints, remote A2A agents and MCP servers are rows an `AgentAdmin` writes: https unless a private network is allowed, each call held to the row's origin, no redirect. A remote MCP schema is rebuilt from an allowlist. The provider address check reads only an address written in the URL (map). No register entry. |
+| LLM03:2025 Supply Chain | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals for a vulnerable dependency in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies). The server process loads no model: a model is a remote endpoint, or a file that the ML helper, a process of its own, loads in its sandbox after its download is checked against the catalog's sha256 (to be read in units A20 and A21 of [Security-Review2](../../../plans/Security-Review2.md#units)). Endpoints, remote A2A agents and MCP servers are rows an `AgentAdmin` writes: https unless a private network is allowed, each call held to the row's origin, no redirect. A remote MCP schema is rebuilt from an allowlist. The provider address check reads only an address written in the URL (map). No register entry. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 | LLM04:2025 Data and Model Poisoning | none | - | - | No ASVS counterpart, and mr-moqui trains no model. What carries into later prompts: memory (one user's, a confirm card when tool output came last; SEC-AI-93), learned skills (wrapped; a site copy published only by an admin), lessons (the author's until `review#AgentLesson`), eval datasets (SEC-AI-96). Regression tests: `a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrusted`, `a_lesson_is_its_authors_until_an_admin_approves_it_and_never_in_a_prefix`. |
