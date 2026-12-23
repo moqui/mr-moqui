@@ -392,7 +392,8 @@ other key login), which marks the web session; every screen request of a marked 
 fence, and the sockets and streams that check the session cookie outside the screen requests (`/notws`, `/termws`,
 `/agentws`, the agent run events and the upload admission, through `notws::user_of` and
 `moqui_core::user::presenter_mark_of`) refuse a content session, as no user (SEC-AI-103: they ran outside the fence
-under the account's `ALL_USERS` grants, which the view-only check leaves to the fence). The run-as user has no password
+under the account's `ALL_USERS` grants, which the view-only check leaves to the fence). The same function takes no
+session of an account that is disabled for good or past its end date. The run-as user has no password
 and its own groups only view (checked when the profile is stored and when a session starts). The call tab signs in as
 the profile's chat user by a second key; both tabs' web sessions end with the presenter (SEC-AI-108: the call tab's was
 left open). The `browser` tool sends a fixed set of actions to the worker (no DevTools leaves it), refuses an act on a

@@ -70,7 +70,7 @@ The services of `org.moqui.terminal.TerminalServices` are Rust functions in `cra
 
 `confirm#TerminalUser` checks the password (and code) again and answers a ticket bound to the username. A ticket lives 300 seconds and is not used up by a use. `/termws` reads it from the `ticket` query parameter.
 
-`/termws` (`crates/moqui-host/src/termws.rs`) checks `origin_allowed` for `terminal` (403), then takes a verified session cookie or, with no cookie, a `login_key` header (401 without a user). With a `session` id in the query it attaches to that session, found by id and username, and for a command line or a host session it runs `access::check` again. With no session id it runs an apps session for the user (`run_ephemeral`).
+`/termws` (`crates/moqui-host/src/termws.rs`) checks `origin_allowed` for `terminal` (403), then takes a verified session cookie or, with no cookie, a `login_key` header (401 without a user; a refused key counts toward the `auth-failure` ban, as at `/notws`). The account must not be disabled for good or past its end date, at the upgrade and at the check each minute (`notws::user_of`). With a `session` id in the query it attaches to that session, found by id and username, and for a command line or a host session it runs `access::check` again. With no session id it runs an apps session for the user (`run_ephemeral`).
 
 A host session's profile is found by name among the conf's profiles and the user's own (a user preference). `directory`, `resume` and `input` come from the request. `attach <id>` at the prompt works over SSH only and finds the session by id and username.
 
