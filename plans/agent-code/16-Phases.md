@@ -44,7 +44,7 @@ its test, each with the allowed case beside the refusal.
 
 | Phase | Test |
 |---|---|
-| P1 | `thread.create` and `thread.runtime-mode.set` with `full-access` are refused without `AgentCodeHost`, and pass with it (`AgentCodeCommands.spec.js`; the check goes in `crates/moqui-code/src/command/thread.rs` `runtime_mode`, before anything runs a thread, and a thread that already stores the mode is checked again when a run starts) |
+| P1 | A thread that stores `full-access` is refused a run when its owner no longer holds `AgentCodeHost` (storing the mode is refused already: `AgentCodeCommands.spec.js`) |
 | P1 | A harness's approval is decided by the thread's owner alone: another `AgentCodeUse` holder gets not found, and a login key is refused |
 | P1 | A process the process host starts for each driver sees no variable of the server's (a fake driver prints its environment), and its `HOME` is the user's own |
 | P6 | A pairing code is exchanged once, the second exchange is refused; a login key with one `code` grant is refused a method outside it on `/agentws` |
