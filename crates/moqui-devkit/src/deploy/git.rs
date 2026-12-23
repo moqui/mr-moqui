@@ -265,6 +265,7 @@ fn public_addresses(remote: &RemoteUrl) -> Result<Vec<std::net::SocketAddr>, Err
         Err(err) if err.to_string().contains("internal address") => Err(bad(
             "the URL's host is a loopback, private or link-local address".to_string(),
         )),
+        _ if remote.scheme() == RemoteScheme::Ssh => Err(bad(moqui_git::unknown_ssh_host(remote.host()))),
         _ => Err(bad(format!("the URL's host {} was not found", remote.host()))),
     }
 }
@@ -347,7 +348,7 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
             let directory = clone_directory(&runtime, &request.directory, &component_dirs(factory))?;
             std::fs::create_dir_all(&directory).map_err(caught)?;
             let scratch = directory.join(format!(".staging-clone-{stamp}"));
-            let (source, config) = network_allowed(factory, request)?;
+            let (source, config) = network_allowed(factory, request, None)?;
             git_command_with(
                 None,
                 &source,
@@ -600,7 +601,7 @@ fn preview_update_from(
             let request = request_of(&row);
             let branch = text(&row, "branch");
             // the address checked is the one fetched from, not whatever the clone's own config calls origin
-            let (source, config) = network_allowed(factory, &request)?;
+            let (source, config) = network_allowed(factory, &request, Some(&location))?;
             git_command_with(
                 Some(&location),
                 &source,
@@ -1812,10 +1813,11 @@ fn final_location(staged: &Path, name: &str) -> PathBuf {
 /// fetch of the other storages does (`moqui_git::checkout`): refused in sim mode and by the RemoteCall fence. Answers
 /// the request to fetch with, at the repository's address after its redirects ([`resolve_redirects`]), and the
 /// configuration that holds `git` to it: it follows no redirect itself, and on a production instance it is pinned to a
-/// public address of the host ([`address_pins`]).
+/// public address of the host ([`address_pins`]; `clone` is the working clone a later fetch runs in).
 fn network_allowed(
     factory: &ExecutionContextFactory,
     request: &DeployRequest,
+    clone: Option<&Path>,
 ) -> Result<(DeployRequest, Vec<(String, String)>), Error> {
     let redacted = moqui_core::outbound::redacted(&request.url);
     if factory.entity().is_some_and(|facade| facade.sim_active()) {
@@ -1839,7 +1841,10 @@ fn network_allowed(
     })?;
     let mut config = vec![("http.followRedirects".to_string(), "false".to_string())];
     if production {
-        config.extend(address_pins(&remote_of(&source.url)?)?);
+        config.extend(address_pins(&remote_of(&source.url)?, clone)?);
+        // the longest `insteadOf` that matches wins, so the machine's rules for a host or a scheme do not send git away from
+        // the address that was checked; one of theirs for this very address, as long, still does (ASVS 1.3.6)
+        config.push((format!("url.{}.insteadOf", source.url), source.url.clone()));
     }
     Ok((source, config))
 }
@@ -1929,17 +1934,22 @@ fn resolve_redirects(
 /// The `git` configuration that makes a fetch from `url` connect to a public address of its host, the one checked
 /// here, so a name that resolves elsewhere by the time git connects is not followed (SEC-TLS-08): over https curl's
 /// `http.curloptResolve`, over ssh a `core.sshCommand` pinned to the address that checks the host key known for the
-/// name. A host written as an address needs none; one [`public_addresses`] refuses is refused.
-fn address_pins(remote: &RemoteUrl) -> Result<Vec<(String, String)>, Error> {
+/// name, and is the operator's own `ssh` command otherwise (of `clone`'s configuration, when there is one). A host
+/// written as an address needs none; one [`public_addresses`] refuses is refused.
+fn address_pins(remote: &RemoteUrl, clone: Option<&Path>) -> Result<Vec<(String, String)>, Error> {
     let addresses = public_addresses(remote)?;
     match addresses.first() {
-        Some(address) if remote.host().parse::<std::net::IpAddr>().is_err() => pins_to(remote, address.ip()),
+        Some(address) if remote.host().parse::<std::net::IpAddr>().is_err() => pins_to(remote, address.ip(), clone),
         _ => Ok(Vec::new()),
     }
 }
 
 /// The pins of [`address_pins`] at `address`.
-fn pins_to(remote: &RemoteUrl, address: std::net::IpAddr) -> Result<Vec<(String, String)>, Error> {
+fn pins_to(
+    remote: &RemoteUrl,
+    address: std::net::IpAddr,
+    clone: Option<&Path>,
+) -> Result<Vec<(String, String)>, Error> {
     let host = remote.host();
     if remote.is_web() {
         let address = match address {
@@ -1951,7 +1961,9 @@ fn pins_to(remote: &RemoteUrl, address: std::net::IpAddr) -> Result<Vec<(String,
             format!("{host}:{}:{address}", remote.port()),
         )])
     } else {
-        let command = moqui_git::pinned_ssh_command(host, address).map_err(caught)?;
+        let command = moqui_git::operator_ssh(clone)
+            .and_then(|ssh| moqui_git::pinned_ssh_command(&ssh, host, remote.port(), address))
+            .map_err(caught)?;
         Ok(vec![("core.sshCommand".to_string(), command)])
     }
 }
@@ -2034,6 +2046,10 @@ fn git_process_with(
         entries.push((key, format!("Authorization: {basic}")));
     }
     entries.extend(config.iter().cloned());
+    if config.iter().any(|(key, _)| key == "core.sshCommand") {
+        // git takes the environment's command before the configuration's: it is in the pinned one already
+        command.env_remove("GIT_SSH_COMMAND");
+    }
     if !entries.is_empty() {
         command.env("GIT_CONFIG_COUNT", entries.len().to_string());
         for (index, (key, value)) in entries.iter().enumerate() {

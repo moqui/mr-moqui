@@ -240,9 +240,17 @@ instance, a host at a loopback, private or link-local address is refused too. Si
 a fetch, as they stop every fetch. The access token is kept encrypted on the GitRepository and the
 `DeployedComponent` row. A working clone sends the token as an HTTP header and never writes it into the clone's conf.
 
+On a production instance the server looks up the name of an `ssh://` host itself and connects to the address it checked, so an
+alias of `~/.ssh/config`, or a name that only a jump host knows, is refused with that reason: give the host's own name or
+address. The host key is looked up under the name in the `known_hosts` of the server's user (`[host]:port` when the port is
+not 22). The operator's own `ssh` command for git (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`), one with a deploy
+key for example, is kept and gets `-o` options at its end, so it must take OpenSSH's. A `url.<base>.insteadOf` rule of the
+machine's git configuration does not send a fetch elsewhere. The remotes of [git repositories](../interfaces/Git-Hosting.md)
+are fetched the same way.
+
 A working clone follows a redirect of the URL, as a renamed repository has, but each address on the way is checked as the
 first is, and the token is not sent to another host: give the new URL when the repository moved to one. The other two
-storages follow none. Files kept in Git LFS stay as their pointers in every storage.
+storages follow none, and their error says where the URL redirects to, to store that one. Files kept in Git LFS stay as their pointers in every storage.
 
 The services are `preview#ComponentDeploy` (`url`, `branch`, `storage`, `directory`, `username`, `accessToken`),
 `deploy#Component` (`mode` now, restart or restart-now), `discard#ComponentDeploy`, `preview#ComponentUpdate` and

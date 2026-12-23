@@ -100,40 +100,40 @@ fn a_clone_fetch_is_pinned_to_the_checked_address() {
     let v4: std::net::IpAddr = "93.184.216.34".parse().unwrap();
     let v6: std::net::IpAddr = "2606:2800:220:1::1".parse().unwrap();
     assert_eq!(
-        super::pins_to(&remote("https://git.example.com/r.git"), v4).unwrap(),
+        super::pins_to(&remote("https://git.example.com/r.git"), v4, None).unwrap(),
         [(
             "http.curloptResolve".to_string(),
             "git.example.com:443:93.184.216.34".to_string()
         )]
     );
     assert_eq!(
-        super::pins_to(&remote("https://git.example.com:8443/r.git"), v6).unwrap(),
+        super::pins_to(&remote("https://git.example.com:8443/r.git"), v6, None).unwrap(),
         [(
             "http.curloptResolve".to_string(),
             "git.example.com:8443:[2606:2800:220:1::1]".to_string()
         )]
     );
     assert_eq!(
-        super::pins_to(&remote("git@git.example.com:org/r.git"), v4).unwrap(),
+        super::pins_to(&remote("git@git.example.com:org/r.git"), v4, None).unwrap(),
         [(
             "core.sshCommand".to_string(),
-            "ssh -o HostName=93.184.216.34 -o HostKeyAlias=git.example.com -o CheckHostIP=no".to_string()
+            "ssh -o HostName=93.184.216.34 -o 'HostKeyAlias=git.example.com' -o CheckHostIP=no".to_string()
         )]
     );
-    assert!(moqui_git::pinned_ssh_command("x;touch y", v4).is_err());
+    assert!(moqui_git::pinned_ssh_command("ssh", "x;touch y", 22, v4).is_err());
     assert!(super::remote_of("ssh://x;touch/r.git").is_err());
-    assert!(super::address_pins(&remote("https://93.184.216.34/r.git"))
+    assert!(super::address_pins(&remote("https://93.184.216.34/r.git"), None)
         .unwrap()
         .is_empty());
-    assert!(super::address_pins(&remote("https://127.0.0.1/r.git")).is_err());
-    assert!(super::address_pins(&remote("https://user@10.0.0.1/r.git")).is_err());
+    assert!(super::address_pins(&remote("https://127.0.0.1/r.git"), None).is_err());
+    assert!(super::address_pins(&remote("https://user@10.0.0.1/r.git"), None).is_err());
 
     let request = DeployRequest {
         url: "https://git.example.com/r.git".to_string(),
         token: Some("t".to_string()),
         ..DeployRequest::default()
     };
-    let pins = super::pins_to(&remote(&request.url), v4).unwrap();
+    let pins = super::pins_to(&remote(&request.url), v4, None).unwrap();
     let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &pins).unwrap();
     let env: Vec<(String, String)> = command
         .get_envs()
@@ -154,6 +154,58 @@ fn a_clone_fetch_is_pinned_to_the_checked_address() {
             "{name} in {env:?}"
         );
     }
+    // git takes the environment's ssh command before the configuration's, which would leave the pin out
+    let ssh = remote("ssh://git@git.example.com:2222/r.git");
+    let pins = super::pins_to(&ssh, v4, None).unwrap();
+    assert!(pins[0].1.contains("'HostKeyAlias=[git.example.com]:2222'"), "{pins:?}");
+    let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &pins).unwrap();
+    assert!(
+        command
+            .get_envs()
+            .any(|(name, value)| name == "GIT_SSH_COMMAND" && value.is_none()),
+        "{command:?}"
+    );
+}
+
+/// The system `git` of a deploy goes to the address that was checked, not where the machine's `url.<base>.insteadOf`
+/// sends it: the rule for that very address, which the deploy gives it, is the longest. Asked of a real `git`.
+#[test]
+fn a_deploys_git_is_not_sent_elsewhere_by_the_machines_rewrites() {
+    // over ssh, since the check of a web address asks it for its redirects
+    let url = "ssh://git@93.184.216.34/org/r.git";
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
+    let request = DeployRequest {
+        url: url.to_string(),
+        ..DeployRequest::default()
+    };
+    let allowed = network_allowed(context.factory(), &request, None);
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(None));
+    let (source, config) = allowed.unwrap();
+    let machine = std::env::temp_dir().join(format!("moqui-instead-of-{}", std::process::id()));
+    std::fs::write(
+        &machine,
+        "[url \"ssh://git@elsewhere.invalid/\"]\n\tinsteadOf = ssh://git@93.184.216.34/\n",
+    )
+    .unwrap();
+    let asked = |config: &[(String, String)]| {
+        let mut git =
+            super::git_process_with(None, &source, &["ls-remote", "--get-url", &source.url], None, config).unwrap();
+        let output = git
+            .env("GIT_CONFIG_GLOBAL", &machine)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let (without, with) = (asked(&[]), asked(&config));
+    let _ = std::fs::remove_file(&machine);
+    assert_eq!(
+        without, "ssh://git@elsewhere.invalid/org/r.git",
+        "the machine's rule holds"
+    );
+    assert_eq!(with, url);
 }
 
 /// A refusal by the deployer's list names the setting, for the host a deploy names and for the pins of its fetch; a
@@ -170,7 +222,7 @@ fn a_deploy_host_that_is_not_listed_is_refused_by_the_setting_s_name() {
     moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
     let checked = |url: &str| check_url(url).map(|_| ()).map_err(|err| err.to_string());
     let unlisted = checked("https://git.example.com/r.git");
-    let pins = super::address_pins(&remote("git@git.example.com:org/r.git")).map_err(|err| err.to_string());
+    let pins = super::address_pins(&remote("git@git.example.com:org/r.git"), None).map_err(|err| err.to_string());
     let listed = checked("https://93.184.216.34/r.git");
     let by_url = checked("https://me:pw@listed.invalid/org/r.git");
     let above = checked("https://listed.invalid/other/r.git");
@@ -473,7 +525,7 @@ fn a_redirect_is_resolved_before_git_runs_and_the_token_stays_with_its_host() {
     };
     let taken = |seen: &Asked| std::mem::take(&mut *seen.lock().unwrap());
 
-    let (source, config) = network_allowed(context.factory(), &request(renamed)).unwrap();
+    let (source, config) = network_allowed(context.factory(), &request(renamed), None).unwrap();
     assert_eq!(source.url, format!("http://127.0.0.1:{renamed}/new.git"));
     clone(&source, &config, "renamed").unwrap();
     assert!(dir.join("renamed/component.xml").is_file());
@@ -483,7 +535,7 @@ fn a_redirect_is_resolved_before_git_runs_and_the_token_stays_with_its_host() {
         "{seen:?}"
     );
 
-    let (source, config) = network_allowed(context.factory(), &request(away)).unwrap();
+    let (source, config) = network_allowed(context.factory(), &request(away), None).unwrap();
     assert_eq!(source.url, format!("http://127.0.0.1:{other}/new.git"));
     clone(&source, &config, "away").unwrap();
     assert!(dir.join("away/component.xml").is_file());
@@ -500,19 +552,19 @@ fn a_redirect_is_resolved_before_git_runs_and_the_token_stays_with_its_host() {
         url: format!("http://%31%32%37.0.0.1:{renamed}/old.git"),
         ..DeployRequest::default()
     };
-    let (source, _) = network_allowed(context.factory(), &encoded).unwrap();
+    let (source, _) = network_allowed(context.factory(), &encoded, None).unwrap();
     assert_eq!(source.url, format!("http://127.0.0.1:{renamed}/new.git"));
     let direct = DeployRequest {
         url: format!("http://%31%32%37.0.0.1:{renamed}/new.git"),
         ..DeployRequest::default()
     };
-    let (source, _) = network_allowed(context.factory(), &direct).unwrap();
+    let (source, _) = network_allowed(context.factory(), &direct, None).unwrap();
     assert_eq!(source.url, format!("http://127.0.0.1:{renamed}/new.git"));
     let both = DeployRequest {
         url: format!("http://127.0.0.1:{renamed}\\@127.0.0.1:{other}/new.git"),
         ..DeployRequest::default()
     };
-    assert!(network_allowed(context.factory(), &both).is_err());
+    assert!(network_allowed(context.factory(), &both, None).is_err());
     assert_eq!(taken(&other_seen), [], "the other server was asked");
 
     let refuse_other = |url: &str| {
@@ -553,9 +605,9 @@ fn a_working_clone_fetch_is_refused_in_sim_mode() {
         url: "https://someone:secret-token@127.0.0.1:1/site.git".to_string(),
         ..DeployRequest::default()
     };
-    assert!(network_allowed(context.factory(), &request).is_ok());
+    assert!(network_allowed(context.factory(), &request, None).is_ok());
     entity.set_sim_active(true);
-    let refused = network_allowed(context.factory(), &request);
+    let refused = network_allowed(context.factory(), &request, None);
     entity.set_sim_active(false);
     let err = refused.unwrap_err();
     assert!(err.message().contains("sim mode"), "{err}");

@@ -197,6 +197,54 @@ fn git_runs_ssh_for_the_host_that_was_read_or_the_address_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Each refusal of a form a user may well write says what is wrong with it.
+#[test]
+fn a_refusal_says_what_to_write() {
+    for (form, part) in [
+        ("git@example.com@git.example.com:org/r.git", "more than one @"),
+        (
+            "ssh://me@example.com@git.example.com/org/r.git",
+            "user name has a character",
+        ),
+        (
+            "git@git.example.com:org/my repo.git",
+            "white space in it: write a space",
+        ),
+        ("https://git.example.com/org/my repo.git", "%20"),
+        ("https://listed.example\\@other.example/r.git", "a backslash"),
+    ] {
+        let refused = RemoteUrl::parse(form).unwrap_err();
+        assert!(refused.contains(part), "{form}: {refused}");
+    }
+    let encoded = RemoteUrl::parse("ssh://git@git.example.com/org/my%20repo.git").unwrap();
+    assert_eq!(encoded.as_str(), "ssh://git@git.example.com/org/my%20repo.git");
+}
+
+/// Where a redirect leads, as the address to give for the repository: never with a credential.
+#[test]
+fn a_redirect_is_read_as_the_repositorys_new_address() {
+    let read = RemoteUrl::parse("https://me:pw@git.example.com/old.git/").unwrap();
+    assert_eq!(
+        read.info_refs().as_deref(),
+        Some("https://git.example.com/old.git/info/refs?service=git-upload-pack")
+    );
+    for (location, wanted) in [
+        (
+            "/new.git/info/refs?service=git-upload-pack",
+            "https://git.example.com/new.git",
+        ),
+        (
+            "https://you:pw@other.example:8443/r.git/info/refs?service=git-upload-pack",
+            "https://other.example:8443/r.git",
+        ),
+        ("/users/sign_in?token=x#y", "https://git.example.com/users/sign_in"),
+    ] {
+        assert_eq!(read.redirected(location).as_deref(), Some(wanted));
+    }
+    let ssh = RemoteUrl::parse("ssh://git@git.example.com/r.git").unwrap();
+    assert_eq!(ssh.info_refs(), None);
+}
+
 /// git's own protocol has nothing else to be pinned by: its address is written with the one that was checked.
 #[test]
 fn an_address_takes_the_place_of_the_host() {

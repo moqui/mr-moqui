@@ -84,7 +84,9 @@ The kinds of repository behave as they do for `git://` locations:
   pack holds them; a clone copies them into its pack as they are ([Storage](#storage-of-db-repositories)). Large files
   are best kept in [Git LFS](#large-files-git-lfs).
 - **`remote`**: a read-only mirror; it can be cloned and fetched, a push is refused. A fetch of the mirror takes every
-  branch and tag and drops the ones the remote dropped.
+  branch and tag and drops the ones the remote dropped. It follows no redirect: the error says where the `remoteUrl`
+  redirects to, to store that one. An ssh remote is read as a component's is
+  ([Component-Deploy](../tools/Component-Deploy.md#deploying-from-git)).
 
 A repository is created on the Git Repositories tools screen (System, Resources), by
 `mantle.work.GitServices.create#ProjectRepository` from a project's Repositories tab, or as a `GitRepository` row.

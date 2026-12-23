@@ -3723,7 +3723,9 @@ The get tasks take `-t git|current|release|binary` and `-r <repository>`. `--dev
 `runtime/components/dev`. A component with a `Cargo.toml` is linked into the binary on the next build
 ([Native-Components](dev/Native-Components.md)). A new component loads at the next start. System › Components can also
 load it on a running server, with its data, when it has no Rust code
-([Component-Deploy](tools/Component-Deploy.md#loading-a-component)). A component deployed that way is updated, moved aside and removed
+([Component-Deploy](tools/Component-Deploy.md#loading-a-component)). A component or a git mirror that a production server
+fetches over ssh needs a host that the server itself can look up: not an alias of `~/.ssh/config`, nor a name that only a
+jump host knows ([Component-Deploy](tools/Component-Deploy.md#deploying-from-git)). A component deployed that way is updated, moved aside and removed
 only in its own directory under a directory named `components` (`runtime/components/addon/<name>` by default): a conf
 whose `component-dir` is not named `components` (Moqui Java's `runtime/component`) has its deploys and removals refused
 (plans/archive/Security-Review-Low.md SEC-TLS-104).

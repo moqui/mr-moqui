@@ -7,6 +7,8 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
+const INFO_REFS: &str = "/info/refs?service=git-upload-pack";
+
 /// The scheme of a [`RemoteUrl`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteScheme {
@@ -59,11 +61,15 @@ impl RemoteUrl {
     /// second decoding may read otherwise.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
-        if text
-            .chars()
-            .any(|ch| ch == '\\' || ch.is_control() || ch.is_whitespace())
-        {
-            return Err("the URL has a backslash, a control character or white space in it".into());
+        if text.chars().any(|ch| ch == '\\' || ch.is_control()) {
+            return Err("the URL has a backslash or a control character in it".into());
+        }
+        if text.chars().any(char::is_whitespace) {
+            return Err(
+                "the URL has white space in it: write a space in the repository's path as %20, in an https:// or \
+                        ssh:// URL"
+                    .into(),
+            );
         }
         let Some((scheme, rest)) = text.split_once("://") else {
             return Self::parse_scp(text);
@@ -110,6 +116,9 @@ impl RemoteUrl {
         };
         let (host, path) = (&text[host_at..end], &text[end + 1..]);
         let user = text[..host_at].strip_suffix('@');
+        if host.contains('@') {
+            return Err("the URL has more than one @ before its path: a user name with an @ in it is not taken".into());
+        }
         // `https:/host/path` and git's `<helper>::<address>`
         if path.is_empty() || path.starts_with(':') || (user.is_none() && RemoteScheme::of(host).is_some()) {
             return Err(NONE.into());
@@ -169,6 +178,27 @@ impl RemoteUrl {
         crate::net::outbound_refusal(&self.host, self.port, plain.as_deref())
     }
 
+    /// Where a fetch over HTTP asks first, without the address's user: the request a renamed repository's server answers
+    /// with a redirect.
+    pub fn info_refs(&self) -> Option<String> {
+        let mut parsed = url::Url::parse(&self.text).ok().filter(|_| self.is_web())?;
+        let _ = parsed.set_username("");
+        let _ = parsed.set_password(None);
+        Some(format!("{}{INFO_REFS}", parsed.as_str().trim_end_matches('/')))
+    }
+
+    /// The repository's address that `location`, the redirect [`Self::info_refs`] was answered with, stands for; where it
+    /// leads when that is no repository's. Without a user, a query or a fragment.
+    pub fn redirected(&self, location: &str) -> Option<String> {
+        let mut next = url::Url::parse(&self.info_refs()?).ok()?.join(location).ok()?;
+        let _ = next.set_username("");
+        let _ = next.set_password(None);
+        let repository = next.as_str().strip_suffix(INFO_REFS).map(str::to_string);
+        next.set_query(None);
+        next.set_fragment(None);
+        Some(repository.unwrap_or_else(|| next.to_string()))
+    }
+
     /// The text with `address` in place of the host, for a protocol that has no other way to be held to the address
     /// that was checked (`git://`). `None` for the scp form.
     pub fn at_address(&self, address: IpAddr) -> Option<String> {
@@ -210,7 +240,7 @@ fn check_user(user: &str) -> Result<(), String> {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+' | b'~'));
     plain
         .then_some(())
-        .ok_or_else(|| "the URL's user has a character that is not a letter, a digit or one of .-_+~".into())
+        .ok_or_else(|| "the URL's user name has a character that is not a letter, a digit or one of .-_+~".into())
 }
 
 #[cfg(test)]
