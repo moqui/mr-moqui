@@ -1188,6 +1188,10 @@ interface MoquiWebFacade {
     readonly servesFrameworkScreens: boolean;
     /** Rotate the browser session after authentication, preserving its server-side state. */
     rotateSession(): void;
+    /** Start the browser session over, as a logout does: a new session id and token, no user, and none of the session's
+     * attributes, messages or screen history. For a frontend whose sign-in is another server's (a remote PASS
+     * deployment), when its visitor signs out. */
+    renewSession(): void;
     /** Send this response no session: no session or visitor cookie and no session token. A request that came with no
      * session and nobody signed in keeps none and starts no Visit; one that has a session keeps it and is sent nothing
      * new (docs/security/Attack-Surface.md, Pages without a session). */

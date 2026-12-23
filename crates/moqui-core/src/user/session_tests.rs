@@ -1109,6 +1109,33 @@ fn login_key_header_logs_in_and_an_expired_key_does_not() {
     assert_eq!(guard.session_id(), rotated);
 }
 
+/// `ec.web.renewSession()` starts the browser's session over: a new id and token, and nothing of the old one.
+#[test]
+fn a_script_starts_the_session_over() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    let guard = bind(&factory, None, None, false).unwrap();
+    login::login_user("ada", "Secret1!").unwrap();
+    set_session_attribute("passReturnTo", Some("/order"));
+    let (id, token) = (guard.session_id(), csrf_token().unwrap());
+    let cookie = cookie_value(&guard.session_cookie_header().unwrap()).to_string();
+    crate::script::run_actions("<actions><script>ec.web.renewSession()</script></actions>").unwrap();
+    assert_ne!(guard.session_id(), id);
+    assert_ne!(csrf_token().unwrap(), token);
+    assert_eq!(current_username().unwrap(), None);
+    assert_eq!(session_attribute("passReturnTo"), None);
+    let renewed = cookie_value(&guard.session_cookie_header().unwrap()).to_string();
+    set_session_attribute("passReturnTo", Some("/next"));
+    drop(guard);
+    let guard = bind(&factory, Some(&renewed), None, false).unwrap();
+    assert_eq!(session_attribute("passReturnTo").as_deref(), Some("/next"));
+    drop(guard);
+    let guard = bind(&factory, Some(&cookie), None, false).unwrap();
+    assert_ne!(guard.session_id(), id, "the old id is gone");
+}
+
 /// A session a login key began goes on by its cookie while the key is in date, and ends with it; one a person signed in
 /// is not the key's, whatever key a later request brings.
 #[test]
