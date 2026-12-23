@@ -147,7 +147,10 @@ inside a disabled-authorization scope does not ask. An SSO re-authentication is 
 token; `/sso/login` is always a plain sign-in (`webroot/sso.xml`), so a link or another site's navigation does not start
 one. A plain sign-in another site started (`/sso/login`, `/sso/appLogin`) signs nobody in either: it gets a page that names the
 provider and asks, whose button is the start (`asked_first`), since a provider the user is signed in at may answer with no
-question; one from this server's own page, typed in, or opened by an installed app goes straight to the provider. For an OpenID flow the callback then needs an `auth_time` after the request (`prompt=login` is sent); an OAuth 2 flow
+question; one from this server's own page, typed in, or opened by an installed app goes straight to the provider. Over plain
+http a browser may say nothing of who started it (no `Sec-Fetch-Site`, and a site can suppress the `Referer`), and is asked
+(`may_be_another_sites`); the page's button carries what only that session knows (`asked`), once. The two ways a PASS site
+starts one, its own server's sign-in form and a remote site's front channel at the authority (`account/sso`), ask the same way. For an OpenID flow the callback then needs an `auth_time` after the request (`prompt=login` is sent); an OAuth 2 flow
 (`AftOauth`) has no such proof, and its round trip counts as a recent sign-in only when the flow's
 `OauthFlow.reauthPrompts` is Y (`service/sso.rs`). An account with no password and a verified address confirms by a code
 mailed there (`send#ReauthEmailCode`; [Recent sign-in](Recent-Auth.md)).

@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="login" read-only="true" require-session-token="false">
         <parameter name="authFlowId"/>
         <parameter name="returnTo"/>
+        <parameter name="asked"/>
         <actions>
             <set field="reauth" value="false"/>
             <set field="askFirst" value="true"/>
@@ -74,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="appLogin" read-only="true" require-session-token="false">
         <parameter name="authFlowId"/><parameter name="codeChallenge"/><parameter name="codeChallengeMethod"/>
-        <parameter name="state"/><parameter name="redirectUri"/><parameter name="deviceName"/>
+        <parameter name="state"/><parameter name="redirectUri"/><parameter name="deviceName"/><parameter name="asked"/>
         <actions>
             <service-call name="org.moqui.sso.AuthServices.start#AppLogin" in-map="context"/>
         </actions>

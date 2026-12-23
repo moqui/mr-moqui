@@ -666,7 +666,7 @@ pub(super) fn send_ask_page(name: &str, path: &str, fields: &[(&str, String)]) {
     send_page(
         200,
         &localize("Sign in?"),
-        &localize("Another site sent you here to sign in. Go on only if you meant to."),
+        &localize("Another site may have sent you here. Go on only if you meant to sign in."),
         Some(&form),
     );
 }

@@ -246,6 +246,9 @@ fn sso_login(server: SocketAddr, return_to: &str, tamper: bool) -> (String, u16,
     sso_login_with(server, "/sso/login", return_to, tamper, "")
 }
 
+/// What a browser says of an address typed in, or opened by an app.
+const TYPED: (&str, &str) = ("Sec-Fetch-Site", "none");
+
 /// An `extra` of [`sso_login_with`] whose answer comes to another provider's address.
 const ANSWERS_ELSEWHERE: &str = "&answers=elsewhere";
 
@@ -264,7 +267,10 @@ fn sso_login_with(
         &http_request(
             "POST",
             path,
-            &[("Content-Type", "application/x-www-form-urlencoded")],
+            &[
+                ("Content-Type", "application/x-www-form-urlencoded"),
+                ("Sec-Fetch-Site", "same-origin"),
+            ],
             &body,
         ),
     );
@@ -507,6 +513,30 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
         assert!(location(&headers).contains("/authorize?"), "{site}: {headers:?}");
     }
 
+    // over plain http nothing may say who started it: it is asked, and the page's button goes through once, by what the page
+    // gave this browser alone, though the browser still says nothing
+    let silent = |body: &str, cookie: &str| {
+        let form = ("Content-Type", "application/x-www-form-urlencoded");
+        exchange(
+            server,
+            &http_request("POST", "/sso/login", &[form, ("Cookie", cookie)], body),
+        )
+    };
+    let (status, headers, page) = silent("authFlowId=MOCK&returnTo=%2Fqapps", "");
+    assert_eq!((status, location(&headers).as_str()), (200, ""), "{page}");
+    let asked = page
+        .split("name=\"asked\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("what the button sends");
+    let button = format!("authFlowId=MOCK&returnTo=%2Fqapps&asked={asked}");
+    let asking = merge_cookies("", &headers);
+    assert_eq!(silent(&button, "").0, 200, "another browser is asked");
+    let (status, headers, _) = silent(&button, &asking);
+    assert_eq!(status, 302, "the button");
+    assert!(location(&headers).contains("/authorize?"), "{headers:?}");
+    assert_eq!(silent(&button, &asking).0, 200, "once");
+
     // An off-site returnTo is not followed.
     let (cookie, status, headers, _) = sso_login(server, "https://evil.example/steal", false);
     assert_eq!(status, 302);
@@ -577,7 +607,10 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
     );
 
     // a start with no provider round trip gives no code, even in a browser that is signed in already
-    let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
+    let (status, headers, _) = exchange(
+        server,
+        &http_request("GET", &start("org.moqui.desktop:/sso"), &[TYPED], ""),
+    );
     assert_eq!(status, 302, "{headers:?}");
     let unfinished = merge_cookies("", &headers);
     let (status, _, _) = exchange(
@@ -587,7 +620,10 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
     assert_eq!(status, 400, "no callback, no confirmation");
 
     // a callback that fails goes back to the app with the error and its state, not to the web's /Login
-    let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
+    let (status, headers, _) = exchange(
+        server,
+        &http_request("GET", &start("org.moqui.desktop:/sso"), &[TYPED], ""),
+    );
     assert_eq!(status, 302, "{headers:?}");
     let failing = merge_cookies("", &headers);
     let to_idp = location(&headers);
@@ -608,7 +644,10 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
         "org.moqui.desktop:/sso?error=server_error&state=s-1"
     );
 
-    let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
+    let (status, headers, _) = exchange(
+        server,
+        &http_request("GET", &start("org.moqui.desktop:/sso"), &[TYPED], ""),
+    );
     assert_eq!(status, 302, "{headers:?}");
     let cookie = merge_cookies("", &headers);
     let to_idp = location(&headers);

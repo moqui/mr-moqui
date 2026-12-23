@@ -721,6 +721,16 @@ pub fn started_by_another_site(request: &WebRequest) -> bool {
     referer_host.is_empty() || host.is_empty() || !referer_host.eq_ignore_ascii_case(host)
 }
 
+/// Whether another site may have started `request`: [`started_by_another_site`], or nothing says who did over plain http,
+/// where a browser sends no `Sec-Fetch-Site` and a site can keep it from sending a `Referer`. For a start that can ask the
+/// user instead: a client that is not a browser, and an address typed in, look the same.
+pub fn may_be_another_sites(request: &WebRequest) -> bool {
+    let silent = ["sec-fetch-site", "referer"]
+        .iter()
+        .all(|name| request.header(name).is_none_or(|value| value.trim().is_empty()));
+    started_by_another_site(request) || (silent && !request.https)
+}
+
 /// Whether the browser loads `request` as a part of a page, not a page or the page's own fetch: `Sec-Fetch-Dest` is
 /// there and is not `document`, `iframe`, `frame` or `empty` (an image, a script, a style, a font, media, a worker);
 /// from a browser that sends no `Sec-Fetch-Dest`, an `Accept` that names an image, style, media or font type and not

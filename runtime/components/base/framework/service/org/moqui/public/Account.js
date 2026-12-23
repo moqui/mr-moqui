@@ -578,7 +578,8 @@ function startSso(p) {
     ec.service
         .sync()
         .name('org.moqui.sso.AuthServices.login#User')
-        .parameters({ authFlowId: row.authFlowId, returnTo })
+        // the site's page is another site to this server, and so is any that has a handoff of its own: the user is asked
+        .parameters({ authFlowId: row.authFlowId, returnTo, askFirst: true })
         .call()
     return { started: true }
 }

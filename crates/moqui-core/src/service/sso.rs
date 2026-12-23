@@ -63,6 +63,8 @@ use crate::user::session::{session_attribute, set_session_attribute};
 const ACCOUNT: &str = "moqui.security.UserAccount";
 
 const PENDING: &str = "moquiAuthFlowPending";
+/// The session attribute of the button on the page that asks first ([`asked_first`]): what it sends in `asked`.
+const ASKED: &str = "moquiAuthFlowAsked";
 const RETURN_TO: &str = "moquiAuthFlowReturnTo";
 const EXTERNAL_LOGOUT: &str = "moquiAuthFlowExternalLogout";
 const FLOW_ID: &str = "moquiAuthFlowId";
@@ -92,26 +94,36 @@ fn login_user(
 }
 
 /// Whether this start was answered with a page that asks the user first (ASVS 7.6.2): one that another site made the
-/// browser send. A provider the user is signed in at may answer with no question, so it would sign them in here with
-/// nothing they did. The page's button sends the start again, with `fields` of its parameters to `path`, from this
-/// server's own page. A flow that is not there is left to the start, which refuses it.
+/// browser send, or may have: over plain http a browser says nothing of it when that site suppresses the `Referer`. A
+/// provider the user is signed in at may answer with no question, so it would sign them in here with nothing they did.
+/// The page's button sends the start again, with `fields` of its parameters to `path` and, in `asked`, what this session
+/// alone knows. A flow that is not there is left to the start, which refuses it.
 pub(super) fn asked_first(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
     path: &str,
     fields: &[&str],
 ) -> bool {
-    if !crate::web::current_request().is_some_and(|request| crate::web::started_by_another_site(&request)) {
+    let clicked = param_text(parameters, "asked");
+    if !clicked.is_empty() && session_attribute(ASKED).as_deref() == Some(clicked.as_str()) {
+        set_session_attribute(ASKED, None);
+        return false;
+    }
+    if !crate::web::current_request().is_some_and(|request| crate::web::may_be_another_sites(&request)) {
         return false;
     }
     let Ok((flow, _)) = load_flow(facade, &param_text(parameters, "authFlowId")) else {
         return false;
     };
-    let fields: Vec<(&str, String)> = fields
+    // with none the page asks again: it never lets a start through
+    let asked = crate::user::random_string(32).unwrap_or_default();
+    let mut fields: Vec<(&str, String)> = fields
         .iter()
         .map(|name| (*name, param_text(parameters, name)))
         .filter(|(_, value)| !value.is_empty())
         .collect();
+    set_session_attribute(ASKED, Some(&asked));
+    fields.push(("asked", asked));
     super::sso_app::send_ask_page(&field(&flow, "description"), path, &fields);
     true
 }
