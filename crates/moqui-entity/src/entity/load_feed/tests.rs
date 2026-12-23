@@ -27,7 +27,7 @@ use moqui_lib::object::Value;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::feed::{insert_pending, probe_query, Touch, TOUCHES};
+use super::feed::{insert_pending, look_again_now, probe_query, Touch, TOUCHES};
 use super::xml::decode_xml_entities;
 use super::{
     component_data_locations, conf_data_locations, data_directory_locations, data_types_of, eca_rules, error_chain,
@@ -102,7 +102,10 @@ impl DbDriver for EmptyDriver {
 
 struct Script {
     inserts: Mutex<Vec<Vec<Value>>>,
-    missing_feed: bool,
+    /// The `DataFeed` table is not there while set.
+    missing_feed: AtomicBool,
+    /// Questions to the database's catalog.
+    catalog_reads: AtomicUsize,
     /// Entity inserts fail while set, as a duplicate key would.
     fail_inserts: AtomicBool,
     /// Queries of the feed and document definition tables.
@@ -122,7 +125,8 @@ struct Script {
 fn new_script(missing_feed: bool, fail_inserts: bool) -> Arc<Script> {
     Arc::new(Script {
         inserts: Mutex::new(Vec::new()),
-        missing_feed,
+        missing_feed: AtomicBool::new(missing_feed),
+        catalog_reads: AtomicUsize::new(0),
         fail_inserts: AtomicBool::new(fail_inserts),
         definition_reads: AtomicUsize::new(0),
         savepoints: AtomicUsize::new(0),
@@ -177,10 +181,19 @@ impl DbConnection for ScriptConn {
         if let Some(err) = self.deferred.take() {
             return Err(err);
         }
+        let missing_feed = self.script.missing_feed.load(Ordering::SeqCst);
+        if sql.contains("information_schema") {
+            self.script.catalog_reads.fetch_add(1, Ordering::SeqCst);
+            return Ok(if missing_feed {
+                Vec::new()
+            } else {
+                vec![db_row(&[("table_name", "data_feed")])]
+            });
+        }
         if (sql.contains("data_feed") || sql.contains("data_document")) && !sql.contains("data_feed_pending") {
             self.script.definition_reads.fetch_add(1, Ordering::SeqCst);
         }
-        if self.script.missing_feed && sql.contains("data_feed") {
+        if missing_feed && sql.contains("data_feed") {
             let source = std::io::Error::other("relation \"DataFeed\" does not exist");
             return Err(Error::new("postgres query").with_source(source));
         }
@@ -1192,6 +1205,224 @@ fn a_commit_on_another_groups_database_does_not_empty_the_feed_configuration() {
         "the content database is not asked for the definitions"
     );
     assert!(content.inserts.lock().expect("inserts").is_empty());
+}
+
+/// A facade in memory with the data feed on.
+fn feeding(facade: EntityFacade) -> EntityFacade {
+    facade.set_disable_data_feed(false);
+    facade
+}
+
+fn put(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+    let mut value = facade.make_value(entity).unwrap();
+    for (name, text) in fields {
+        value.set(*name, Value::string(*text));
+    }
+    value.create(facade).unwrap();
+}
+
+/// A real-time feed with the document `document` of `primary`, whose one field is `path`.
+fn define_document(facade: &EntityFacade, document: &str, primary: &str, path: &str) {
+    put(
+        facade,
+        "moqui.entity.document.DataDocument",
+        &[("dataDocumentId", document), ("primaryEntityName", primary)],
+    );
+    put(
+        facade,
+        "moqui.entity.document.DataDocumentField",
+        &[
+            ("dataDocumentId", document),
+            ("fieldSeqId", "01"),
+            ("sequenceNum", "1"),
+            ("fieldPath", path),
+        ],
+    );
+    put(
+        facade,
+        "moqui.entity.feed.DataFeed",
+        &[("dataFeedId", document), ("dataFeedTypeEnumId", "DTFDTP_RT_PUSH")],
+    );
+    put(
+        facade,
+        "moqui.entity.feed.DataFeedDocument",
+        &[("dataFeedId", document), ("dataDocumentId", document)],
+    );
+}
+
+/// The records with a pending row, sorted.
+fn pending_records(facade: &EntityFacade) -> Vec<String> {
+    let rows = facade
+        .find("moqui.entity.feed.DataFeedPending")
+        .unwrap()
+        .list()
+        .unwrap();
+    let mut keys: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.get("primaryKey").map(moqui_lib::object::to_plain_string))
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// What `run` logs on this thread.
+fn logged(run: impl FnOnce()) -> Vec<String> {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(crate::testing::LogSubscriber(Arc::clone(&lines)), run);
+    let lines = lines.lock().expect("lines");
+    lines.clone()
+}
+
+/// A frame of a datasource at REPEATABLE READ reads the definitions as they were when it began. One that committed
+/// after a definition was written elsewhere kept those as the current configuration, and no later write was fed.
+#[test]
+fn a_frame_that_reads_one_snapshot_does_not_keep_old_feed_definitions() {
+    let facade = feeding(crate::testing::open_snapshot_reads());
+    let entity = "moqui.basic.EnumerationType";
+    let tx = facade.transactions_for(entity).unwrap();
+    tx.begin(None).unwrap();
+    put(&facade, entity, &[("enumTypeId", "SNAP1")]);
+    let other = facade.clone();
+    std::thread::spawn(move || define_document(&other, "SNAPDOC", "moqui.basic.EnumerationType", "enumTypeId"))
+        .join()
+        .unwrap();
+    tx.commit().unwrap();
+    for id in ["SNAP2", "SNAP3"] {
+        tx.begin(None).unwrap();
+        put(&facade, entity, &[("enumTypeId", id)]);
+        tx.commit().unwrap();
+    }
+    put(&facade, entity, &[("enumTypeId", "SNAP4")]);
+    assert_eq!(
+        pending_records(&facade),
+        ["SNAP1", "SNAP2", "SNAP3", "SNAP4"],
+        "the frame's own write, committed after the definition, and the later ones"
+    );
+}
+
+/// A component can move the definitions to another group, in a database of its own, while `DataFeedPending` stays:
+/// they are read where they are.
+#[test]
+fn definitions_in_another_groups_database_are_read_there() {
+    let (dir, _guard) = temp_dir();
+    let moved: String = [
+        ("DataFeed", "moqui.entity.feed"),
+        ("DataFeedDocument", "moqui.entity.feed"),
+        ("DataDocument", "moqui.entity.document"),
+        ("DataDocumentField", "moqui.entity.document"),
+        ("DataDocumentCondition", "moqui.entity.document"),
+    ]
+    .iter()
+    .map(|(name, package)| format!(r#"<extend-entity entity-name="{name}" package="{package}" group="logging"/>"#))
+    .collect();
+    std::fs::write(dir.join("Moved.xml"), format!("<entities>{moved}</entities>")).unwrap();
+    let facade = feeding(crate::testing::open_groups_with_components(
+        "logging",
+        std::slice::from_ref(&dir),
+    ));
+    let entity = "moqui.basic.EnumerationType";
+    define_document(&facade, "MOVEDDOC", entity, "enumTypeId");
+    let tx = facade.transactions_for(entity).unwrap();
+    tx.begin(None).unwrap();
+    put(&facade, entity, &[("enumTypeId", "MOVED1")]);
+    tx.commit().unwrap();
+    put(&facade, entity, &[("enumTypeId", "MOVED2")]);
+    assert_eq!(pending_records(&facade), ["MOVED1", "MOVED2"]);
+}
+
+/// A definition table that is not there is no configuration with no documents: it is warned about once for the
+/// definitions as they are, and the next commit looks for it again, by one question to the catalog and no failed read,
+/// but not every commit of a second.
+#[test]
+fn a_missing_definition_table_is_warned_about_and_looked_for_again() {
+    let script = new_script(true, false);
+    let facade = open_with(Arc::new(ScriptDriver {
+        script: Arc::clone(&script),
+    }));
+    let foo_in_transaction = |id: &str| {
+        facade.begin("moqui.test.Foo", None).unwrap();
+        create_foo(&facade, id).unwrap();
+        facade.commit("moqui.test.Foo").unwrap();
+    };
+    let warned = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|line| line.contains("moqui.entity.feed.DataFeed") && line.contains("no table"))
+            .count()
+    };
+    let first = logged(|| foo_in_transaction("F1"));
+    assert_eq!(warned(&first), 1, "{first:?}");
+    let reads = script.definition_reads.load(Ordering::SeqCst);
+    let asked = script.catalog_reads.load(Ordering::SeqCst);
+    let later = logged(|| {
+        foo_in_transaction("F2");
+        create_foo(&facade, "F2b").unwrap();
+        assert_eq!(
+            script.catalog_reads.load(Ordering::SeqCst),
+            asked,
+            "looked for a moment ago"
+        );
+        look_again_now(&facade);
+        foo_in_transaction("F3");
+        foo_in_transaction("F3b");
+    });
+    assert_eq!(warned(&later), 0, "{later:?}");
+    assert_eq!(script.definition_reads.load(Ordering::SeqCst), reads);
+    assert_eq!(script.catalog_reads.load(Ordering::SeqCst), asked + 1);
+    assert!(script.inserts.lock().expect("inserts").is_empty());
+
+    // made by another process, which moves no generation here
+    script.missing_feed.store(false, Ordering::SeqCst);
+    look_again_now(&facade);
+    foo_in_transaction("F4");
+    create_foo(&facade, "F5").unwrap();
+    assert_eq!(script.inserts.lock().expect("inserts").len(), 2);
+    let asked = script.catalog_reads.load(Ordering::SeqCst);
+    foo_in_transaction("F6");
+    assert_eq!(script.catalog_reads.load(Ordering::SeqCst), asked, "found, it is kept");
+}
+
+/// A write in the content group's own database is fed once it is committed, when only the values kept at the write can
+/// key it: one made before a document of its entity was defined, and committed after, is named in a warning. One made
+/// with the feed switched off (a load's `disableDataFeed`) was not to be fed, and is not warned about.
+#[test]
+fn a_content_write_older_than_its_document_is_warned_about_unless_the_feed_was_off() {
+    let facade = feeding(crate::testing::open_groups("content"));
+    let resource = "moqui.resource.DbResource";
+    let tx = facade.transactions_for(resource).unwrap();
+    // the configuration is known, with no document of the entity
+    tx.begin(None).unwrap();
+    put(&facade, resource, &[("resourceId", "R0")]);
+    tx.commit().unwrap();
+
+    let define = |document: &'static str| {
+        let other = facade.clone();
+        std::thread::spawn(move || define_document(&other, document, "moqui.resource.DbResource", "filename"))
+            .join()
+            .unwrap();
+    };
+    let warned = |lines: &[String], document: &str| {
+        lines
+            .iter()
+            .any(|line| line.contains(resource) && line.contains(document) && line.contains("IndexDataFeedDocuments"))
+    };
+    tx.begin(None).unwrap();
+    put(&facade, resource, &[("resourceId", "R1"), ("filename", "one")]);
+    define("RESDOC");
+    let lines = logged(|| tx.commit().unwrap());
+    assert!(warned(&lines, "RESDOC"), "{lines:?}");
+
+    tx.begin(None).unwrap();
+    let off = crate::entity::WriteSwitches {
+        disable_data_feed: true,
+        ..crate::entity::WriteSwitches::default()
+    }
+    .enter();
+    put(&facade, resource, &[("resourceId", "R2"), ("filename", "two")]);
+    drop(off);
+    let lines = logged(|| tx.commit().unwrap());
+    assert!(!lines.iter().any(|line| line.contains(resource)), "{lines:?}");
+    assert!(pending_records(&facade).is_empty());
 }
 
 /// As Java's `loadEecaRulesAll`: a rule's entity is kept by its full name, a rule for an entity that is not defined is

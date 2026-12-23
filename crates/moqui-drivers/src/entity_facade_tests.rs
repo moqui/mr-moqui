@@ -1044,6 +1044,59 @@ fn the_content_group_has_its_own_database_in_one_transaction() {
         ],
         "the related file's write"
     );
+
+    // The feed of a content commit runs after it, on a connection with no frame: one that waits for a lock ends within
+    // the transaction's timeout, and the log says how its documents are indexed.
+    let mut holder = driver.connect_postgres().unwrap();
+    holder.begin().unwrap();
+    holder
+        .execute("LOCK TABLE data_feed_pending IN ACCESS EXCLUSIVE MODE", &[])
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        holder.rollback().unwrap();
+    });
+    let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let started = std::time::Instant::now();
+    tracing::subscriber::with_default(moqui_core::testing::LogSubscriber(Arc::clone(&lines)), || {
+        content
+            .run(TransactionAttribute::UseOrBegin, Some(Duration::from_secs(1)), || {
+                put(
+                    "moqui.resource.DbResource",
+                    &[("resourceId", "LOCKED"), ("filename", "locked")],
+                );
+                Ok::<_, moqui_lib::error::Error>(())
+            })
+            .unwrap();
+    });
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(2500), "the content commit took {took:?}");
+    let lines = lines.lock().unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("moqui.resource.DbResource") && line.contains("IndexDataFeedDocuments")),
+        "{lines:?}"
+    );
+    release.join().unwrap();
+    assert!(found("moqui.resource.DbResource", "resourceId", "LOCKED"));
+
+    // A definition table that was not there when the definitions were read is found by the next commit a second later,
+    // though another session made it, which moves nothing here.
+    let mut conn = driver.connect_postgres().unwrap();
+    conn.execute("ALTER TABLE data_feed RENAME TO data_feed_away", &[])
+        .unwrap();
+    put("moqui.entity.document.DataDocument", &[("dataDocumentId", "OTHER_DOC")]);
+    let before = pending().len();
+    main.run(TransactionAttribute::UseOrBegin, None, || write("AWAY"))
+        .unwrap();
+    assert_eq!(pending().len(), before);
+    conn.execute("ALTER TABLE data_feed_away RENAME TO data_feed", &[])
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    main.run(TransactionAttribute::UseOrBegin, None, || write("BACK"))
+        .unwrap();
+    assert_eq!(pending().len(), before + 2, "both documents of the write");
 }
 
 fn stream_ids(facade: &moqui_core::entity::EntityFacade) -> Vec<String> {
