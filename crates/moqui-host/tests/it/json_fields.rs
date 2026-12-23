@@ -271,6 +271,11 @@ const BULK: &str = r#"(() => {
         "a mistyped map, then a field": () => find().condition(mistyped).condition("testMedium", "bulk"),
         "a condition of a mistyped map": () => find().condition(factory.makeCondition({testMedum: "x", "customFields.no-key": 1}, "equals", "and"))
     }, ENTITY, "testMedum", "customFields.no-key");
+    for (const [change, run] of Object.entries(changes)) {
+        let error = "";
+        try { run(find().condition(factory.makeCondition({testMedum: "x"})).condition("testMedium", "bulk").condition(factory.makeCondition({testMedum: "y"}))); } catch (e) { error = String(e); }
+        if (error.split("testMedum").length !== 2) throw new Error(`${change} names a field once: ${error}`);
+    }
     eachChange({"a view's map": () => ec.entity.find("moqui.test.TestCustomView").condition({testMedum: "bulk"})}, "testMedum");
     eachChange({"a list": () => find().condition([{testMedium: "bulk"}])}, ENTITY, "every row");
     if (find().condition(mistyped).count() !== 3 || find().condition(mistyped).list().length !== 3 || !find().condition(mistyped).one()) {

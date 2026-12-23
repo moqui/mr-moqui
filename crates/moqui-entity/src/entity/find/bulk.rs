@@ -268,7 +268,11 @@ impl EntityFind {
             for condition in &self.conditions {
                 condition.visit_fields(&mut |field| {
                     // a member's own field, and SQL, are not names of the entity
-                    if field.entity_alias.is_none() && field.expr.is_none() && !entity.can_read(&field.name) {
+                    if field.entity_alias.is_none()
+                        && field.expr.is_none()
+                        && !entity.can_read(&field.name)
+                        && !unknown.contains(&field.name)
+                    {
                         unknown.push(field.name.clone());
                     }
                 });
