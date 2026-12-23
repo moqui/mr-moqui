@@ -1461,6 +1461,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // digest; the markdown's links to them point at the files (Knowledge reads _attachments/<name>)
                 const TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}
                 const ONE_MAX = 2 * 1024 * 1024, ALL_MAX = 10 * 1024 * 1024, COUNT_MAX = 20
+                const scans = !!ec.factory.getConfValue('resource-facade/malware-scan@address')
                 keptImages = []
                 let total = 0
                 for (const image of Array.from(images || [])) {
@@ -1473,6 +1474,9 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!bytes.length || bytes.length > ONE_MAX || total + bytes.length > ALL_MAX) continue
                     total += bytes.length
                     const filename = 'capture-' + ec.resource.digestText(url).slice(0, 16) + '.' + extension
+                    // one the malware scan refuses, when the server has a scanner, stays a link
+                    if (scans && ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({content: bytes, fileName: filename,
+                            place: 'an image of a page kept in the wiki'}).call()?.message) continue
                     if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes})
                     markdown = String(markdown).split('](' + url + ')').join('](_attachments/' + filename + ')')
                 }
