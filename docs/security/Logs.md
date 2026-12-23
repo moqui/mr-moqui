@@ -40,6 +40,9 @@ The security events that have a line of their own in the server log, and so in `
 | `moqui.monitor.audit`, WARN, and INFO for incidents, recovery and accounts | What an administrator changes while the server runs: a runtime setting set, extended, reverted or expired, a listener, a reload of the conf or an edit of its file, a component deployed or removed; an incident opened, viewed or changed; a recovery and its decision; a login key made for another account; an agent's account changed | Who, what, and the value before and after where there is one | None |
 | `moqui.report.audit`, INFO | A report run or exported, and a report's definition, schedule or alert rule changed, paused, given to another owner or delivered | Who, which, format and rows | None |
 
+Each password tried on a shared link (`open#PublicShare`) is a line of the log too, with the share's id: `Shared link
+<resourceShareId>: password wrong`, `right`, or `not checked, too many tries`; a link takes 10 tries in ten minutes.
+
 The counters `moqui.security.events`, `.signin_failures`, `.decrypts` (reads of encrypted fields) and `.refusals` have
 no such limit, and the shipped `security-*` alert rules watch the first three; a rule tells no one until a copy of it names a contact
 ([Security alerts](Incident-Response.md)).
