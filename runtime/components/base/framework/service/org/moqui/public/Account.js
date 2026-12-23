@@ -147,7 +147,8 @@ function accountNamed(field, email) {
     )[0] || null
 }
 function beginRegistration(p) {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.emailAddress || ''))
+    // the length first (RFC 5321's longest address): the pattern's work grows with the square of it
+    if (String(p.emailAddress || '').length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.emailAddress || ''))
         fail('Unprocessable', ec.l10n.localize('A valid email address is required'))
     const email = p.emailAddress.trim().toLowerCase(),
         template = ec.factory.getConfValue('pass-authority@verification-template')

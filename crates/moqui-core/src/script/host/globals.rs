@@ -86,7 +86,7 @@ const GLOBALS_JS: &str = concat!(
         "isSafeSinglePathSegment", "isSameOriginRedirect", "lastPathSegment", "reportSaveLocationProblem"]) web[name] = hidden[name];
     for (const name of ["encodeForXmlAttribute", "base64UrlEncode", "base64UrlDecode", "base64Encode", "base64Decode",
         "cleanHtml", "cleanChatHtml", "cleanMarkdown", "regexTest", "regexMask",
-        "urlEncodeIfNeeded"]) string[name] = hidden[name];
+        "stripTags", "stripStyleScript", "urlEncodeIfNeeded"]) string[name] = hidden[name];
     // the checks Security.eecas.xml runs, a global of a whole runtime (`oxide::engine`) as the helpers are
     helpers.UserSecurityChecks = {
         assertPrivilegedGroupMembership: hidden.assertPrivilegedGroupMembership,
@@ -369,6 +369,22 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             leaf,
             regex_mask
+        ),
+        method!(
+            "StringUtilities",
+            "stripTags",
+            [OptNullableText, OptNullableText],
+            None,
+            leaf,
+            strip_tags
+        ),
+        method!(
+            "StringUtilities",
+            "stripStyleScript",
+            [OptNullableText, OptNullableText],
+            None,
+            leaf,
+            strip_style_script
         ),
         method!(
             "StringUtilities",
@@ -1227,6 +1243,62 @@ fn regex_mask(call: &mut Call<'_>) -> Result<Ret, HostError> {
         out.push_str(&text[last..found.start()]);
         out.extend(std::iter::repeat_n(mask, found.as_str().chars().count()));
         last = found.end();
+    }
+    out.push_str(&text[last..]);
+    Ok(out.into())
+}
+
+/// `StringUtilities.stripTags(text, replacement)`: `text` with each `<...>` replaced (by nothing by default), as
+/// `/<[^>]*>/g` does but in linear time: a script's own pattern reads on to the end of the text from every `<` that is
+/// never closed. What is left is text to show or search, not cleaned HTML.
+fn strip_tags(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = call.opt_text(0).unwrap_or_default();
+    let replacement = call.opt_text(1).unwrap_or_default();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some((before, tag)) = rest.split_once('<') {
+        let Some((_, after)) = tag.split_once('>') else {
+            break;
+        };
+        out.push_str(before);
+        out.push_str(&replacement);
+        rest = after;
+    }
+    out.push_str(rest);
+    Ok(out.into())
+}
+
+/// `StringUtilities.stripStyleScript(text, replacement)`: `text` with each closed `<style>` and `<script>` element
+/// replaced, its content too, in linear time.
+fn strip_style_script(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = call.opt_text(0).unwrap_or_default();
+    let replacement = call.opt_text(1).unwrap_or_default();
+    // the same byte positions as `text`
+    let lower = text.to_ascii_lowercase();
+    // each element with its end tag, until no more end tags of it follow
+    let mut elements = vec![("<style", "</style>"), ("<script", "</script>")];
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (at, _) in lower.match_indices('<') {
+        if at < last {
+            continue;
+        }
+        let Some(index) = elements.iter().position(|(open, _)| lower[at..].starts_with(open)) else {
+            continue;
+        };
+        let (open, close) = elements[index];
+        let content = at + open.len();
+        let end = lower[content..].find('>').and_then(|tag_end| {
+            let from = content + tag_end + 1;
+            lower[from..].find(close).map(|found| from + found + close.len())
+        });
+        let Some(end) = end else {
+            elements.remove(index);
+            continue;
+        };
+        out.push_str(&text[last..at]);
+        out.push_str(&replacement);
+        last = end;
     }
     out.push_str(&text[last..]);
     Ok(out.into())

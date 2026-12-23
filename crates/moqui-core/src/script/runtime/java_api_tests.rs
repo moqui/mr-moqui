@@ -578,6 +578,9 @@ fn utility_classes_have_javas_statics() {
             && StringUtilities.findFirstNumber("order 123 of 9") === "123" && StringUtilities.getRandomString(12).length === 12
             && StringUtilities.pathStringToList("/a/b/c", 1).join() === "b,c"
             && StringUtilities.decodeFromXml("a &lt;b&gt; &amp; c") === "a <b> & c"
+            && StringUtilities.stripTags("<p>Hi <b>you</b></p>") === "Hi you"
+            && StringUtilities.stripTags("<p>a</p><p>$1 > 2</p>", " ") === " a  $1 > 2 " && StringUtilities.stripTags(null) === ""
+            && StringUtilities.stripStyleScript("a<STYLE type=x>p {}</style>b<script>c > d</script>é<p>", " ") === "a b é<p>"
             && StringUtilities.escapeElasticQueryString("a:b") === "a\\:b""#,
     );
     holds(

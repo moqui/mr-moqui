@@ -2139,6 +2139,10 @@ interface MoquiStringUtilities {
     regexTest(pattern: string, text: string | null, ignoreCase?: boolean | null): boolean;
     /** Text with each character of each match of pattern replaced by mask's first character (`*` by default), matched as regexTest matches. */
     regexMask(pattern: string, text: string | null, mask?: string | null, ignoreCase?: boolean | null): string;
+    /** Text with each `<...>` replaced (by nothing by default), in linear time: text to show or search, not cleaned HTML. */
+    stripTags(text: string | null, replacement?: string | null): string;
+    /** Text with each closed `<style>` and `<script>` element replaced, its content too, in linear time. */
+    stripStyleScript(text: string | null, replacement?: string | null): string;
     urlEncodeIfNeeded(text: string | null): string;
     encodeAsciiFilename(filename: string | null): string;
     /** A formatter of a mask (`#` digit, `U`/`L` letter, `A` letter or digit, `?` letter, `H` hex, `*` any), or null for no mask. */

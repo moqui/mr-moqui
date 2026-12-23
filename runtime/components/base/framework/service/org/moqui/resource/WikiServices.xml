@@ -2407,7 +2407,7 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 document.pageName = pageName;
                 const heading = String(document.content || "").match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m) || String(document.content || "").match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-                document.title = heading ? heading[1].replace(/<[^>]+>/g, "").trim() : pageName;
+                document.title = heading ? StringUtilities.stripTags(heading[1]).trim() : pageName;
                 if (there) try {
                     const change = ec.resource.getLastChange(pageLocation);
                     document.updatedDate = change?.date ?? null;
@@ -3011,7 +3011,7 @@ along with this software (see the LICENSE.md file). If not, see
                 let body = String(text || '')
                 if (isHtml) {
                     for (const match of body.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi))
-                        add(match[1] ?? match[2], match[3].replace(/<[^>]+>/g, ''))
+                        add(match[1] ?? match[2], StringUtilities.stripTags(match[3]))
                 } else {
                     // not in a fenced code block or a code span
                     const kept = []

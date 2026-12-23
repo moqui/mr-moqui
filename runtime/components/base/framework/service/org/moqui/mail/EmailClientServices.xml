@@ -2036,7 +2036,7 @@ along with this software (see the LICENSE.md file). If not, see
             const unsubscribeOf = (headers) => {
                 const value = headerValue(headers, 'List-Unsubscribe')
                 if (!value) return null
-                const addresses = (value.match(/<[^>]+>/g) || []).map((entry) => entry.slice(1, -1).trim())
+                const addresses = (value.slice(0, 4000).match(/<[^>]+>/g) || []).map((entry) => entry.slice(1, -1).trim())
                 const https = addresses.find((address) => /^https:\/\//i.test(address))
                 const web = https || addresses.find((address) => /^http:\/\//i.test(address))
                 const mailto = addresses.find((address) => /^mailto:/i.test(address))
@@ -3574,7 +3574,7 @@ along with this software (see the LICENSE.md file). If not, see
             draftStamp = null
             statusId = null
             const stampOf = (value) => value == null || value === '' ? null : (typeof value === 'object' && typeof value.getTime === 'function' ? value.getTime() : Number(value))
-            const textOf = (html) => html ? String(html).replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
+            const textOf = (html) => html ? StringUtilities.stripTags(StringUtilities.stripStyleScript(String(html), ' '), ' ')
                     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
                     .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim() : ''
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()
@@ -4867,7 +4867,7 @@ along with this software (see the LICENSE.md file). If not, see
             for (const identity of ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', accountId).list())
                 if (identity.emailAddress) own.add(String(identity.emailAddress).toLowerCase())
             const now = ec.user.nowTimestamp
-            const textOf = (html) => html ? String(html).replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
+            const textOf = (html) => html ? StringUtilities.stripTags(StringUtilities.stripStyleScript(String(html), ' '), ' ')
                     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
                     .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim() : ''
             const escape = (text) => String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -5899,8 +5899,8 @@ along with this software (see the LICENSE.md file). If not, see
                         ec.entity.find('moqui.security.UserAccount').condition(cf.makeCondition('emailAddress', 'equals', address, false, true)).count() > 0
                 return internalOf[address]
             }
-            const textOf = (html) => html ? String(html).replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>/gi, '\n')
-                    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            const textOf = (html) => html ? StringUtilities.stripTags(StringUtilities.stripStyleScript(String(html), ' ').replace(/<br\s*\/?>/gi, '\n')
+                    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')).replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
                     .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() : ''
 
             const replied = new Set()
