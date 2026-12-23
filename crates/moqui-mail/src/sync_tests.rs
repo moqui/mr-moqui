@@ -2684,6 +2684,28 @@ fn an_idle_worker_syncs_new_inbox_mail_and_stops() {
     assert!(super::idle::worker_accounts(ctx.factory()).is_empty());
 }
 
+/// The sender of a message is its one address, with the name beside it: a comma in the name, an address in quotes and an
+/// address literal are read as they are written.
+#[test]
+fn the_sender_is_an_address_and_a_name() {
+    for (from, address, name) in [
+        ("Carol <carol@example.com>", "carol@example.com", "Carol"),
+        (
+            "\"Doe, Jane\" <jane.doe+list@example.com>",
+            "jane.doe+list@example.com",
+            "Doe, Jane",
+        ),
+        ("dave@[IPv6:2001:db8::1]", "dave@[IPv6:2001:db8::1]", ""),
+    ] {
+        let raw = format!("From: {from}\r\nTo: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n");
+        let parsed = super::store::parse_message(raw.as_bytes()).unwrap();
+        assert_eq!(
+            (parsed.from_address.as_str(), parsed.from_name.as_str()),
+            (address, name)
+        );
+    }
+}
+
 /// The parse of a message: Message-ID, threading headers, addresses, the bodies and the snippet.
 #[test]
 fn parse_message_reads_headers_bodies_and_files() {

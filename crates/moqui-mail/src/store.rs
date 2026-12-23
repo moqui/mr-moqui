@@ -194,18 +194,50 @@ pub(super) fn parse_message(raw: &[u8]) -> Result<Parsed, String> {
     })
 }
 
-/// The address and name of the first mailbox of the `From` field, each empty when absent.
+/// The address and name of the first mailbox of the `From` field, each empty when absent. What stands for the address
+/// and is not one ([`one_address`]) is kept as the name when there is none, so the message still shows it and nothing
+/// takes it for an address to answer.
 fn first_from(message: &Message<'_>) -> (String, String) {
-    message
-        .from()
-        .and_then(|list| list.first())
-        .map(|addr| {
-            (
-                addr.address().unwrap_or_default().to_string(),
-                addr.name().unwrap_or_default().to_string(),
-            )
-        })
-        .unwrap_or_default()
+    let Some(from) = message.from().and_then(|list| list.first()) else {
+        return Default::default();
+    };
+    let address = from.address().unwrap_or_default().trim();
+    let name = from.name().unwrap_or_default();
+    match (one_address(address), name.is_empty()) {
+        (true, _) => (address.to_string(), name.to_string()),
+        (false, true) => (String::new(), address.to_string()),
+        (false, false) => (String::new(), name.to_string()),
+    }
+}
+
+/// Whether `text` is one mail address: something before and after a single `@` (or a bare local name, as a machine's own
+/// mail has), with no space, control character or character that separates or encloses addresses outside a quoted local
+/// part. A domain may be an address literal (`[IPv6:...]`).
+fn one_address(text: &str) -> bool {
+    let (mut quoted, mut escaped, mut at) = (false, false, None);
+    for (index, ch) in text.char_indices() {
+        if ch.is_control() {
+            return false;
+        }
+        if quoted {
+            match ch {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match ch {
+            '"' if at.is_none() => quoted = true,
+            '@' if at.is_none() => at = Some(index),
+            ':' if at.is_some_and(|at| text[at..].starts_with("@[")) => {}
+            '@' | '"' | ',' | ';' | ':' | '<' | '>' | '(' | ')' | '\\' => return false,
+            _ if ch.is_whitespace() => return false,
+            _ => {}
+        }
+    }
+    !quoted && !text.is_empty() && at.is_none_or(|at| at > 0 && at + 1 < text.len())
 }
 
 /// The `From` address [`parse_message`] keeps of `raw`, read from its header block alone; empty when there is none.
