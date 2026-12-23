@@ -16,9 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Record">
     <parameter name="testId"/>
+    <!-- this and store#Record are the guide's example (docs/data/Custom-Fields.md, "The values of a record") -->
     <transition name="storeFields">
-        <service-call name="org.moqui.customfieldtest.CustomFieldTestServices.store#Record"
-                in-map="{testId, values:ec.web.parameters, screenPath:'customFieldsTest/Record', lastUpdatedStamp}"/>
+        <service-call name="org.moqui.customfieldtest.CustomFieldTestServices.store#Record" in-map="{testId, values: ec.web.parameters}"/>
         <default-response url="."><parameter name="testId"/></default-response>
     </transition>
     <actions><if condition="testId"><entity-find-one entity-name="moqui.test.TestCustomLocked" value-field="record"/></if></actions>

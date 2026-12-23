@@ -78,7 +78,8 @@ pub(crate) struct AutoFields {
     entity_name: String,
     /// `edit`, `display` or `find-display`; empty for the form's own default.
     field_type: String,
-    /// The screen the fields are chosen for, a path under the apps root; empty for the one rendered.
+    /// The screen the fields are chosen for, a path under the apps root, expanded for each render; empty for the one
+    /// rendered.
     screen_path: String,
     /// The transition that finds the users and parties of a drop-down.
     options_transition: String,
@@ -151,10 +152,18 @@ pub(super) fn merged(
     make: &dyn Fn(&MNode) -> Result<FormInstance, Error>,
 ) -> Result<Option<Arc<FormInstance>>, Error> {
     let mut shown = Vec::new();
+    // the screen the fields of a form of one record are chosen for, which its transition is told
+    let mut screen = None;
     for auto in &form.custom_fields {
-        match shown_fields(auto, path) {
-            Ok(fields) if fields.shown.is_empty() => {}
-            Ok(fields) => shown.push((auto, fields)),
+        let found = auto
+            .path(path)
+            .and_then(|path| Ok((shown_fields(auto, path.as_deref())?, path)));
+        match found {
+            Ok((fields, _)) if fields.shown.is_empty() => {}
+            Ok((fields, path)) => {
+                screen = screen.or(path);
+                shown.push((auto, fields));
+            }
             Err(err) => tracing::error!("Form {} has no custom fields of {}: {err}", form.name, auto.entity_name),
         }
     }
@@ -167,8 +176,12 @@ pub(super) fn merged(
         }
     }
     let node = form.node()?;
+    let mut inputs = Vec::new();
     for (auto, fields) in &shown {
-        add_fields(&node, auto, fields);
+        inputs.extend(add_fields(&node, auto, fields));
+    }
+    if !inputs.is_empty() {
+        add_read_values(&node, inputs, screen.as_deref());
     }
     let made = Arc::new(make(&node)?);
     if form.list {
@@ -226,6 +239,25 @@ impl MergedLists {
     }
 }
 
+impl AutoFields {
+    /// Whether every field is text, whoever may change it.
+    fn shows_text(&self) -> bool {
+        self.field_type.contains("display")
+    }
+
+    /// The screen the fields are chosen for: the element's own, else the one rendered.
+    fn path(&self, rendered: Option<&str>) -> Result<Option<String>, Error> {
+        let own = script::expand(&self.screen_path)?;
+        let own = own.trim().trim_matches('/');
+        Ok(Some(own)
+            // an expression with no value is `null` in the text
+            .filter(|path| !matches!(*path, "" | "null" | "undefined"))
+            .or(rendered)
+            .map(str::to_string))
+    }
+}
+
+/// The fields of `auto` on the screen at `path`, or on any when there is none.
 fn shown_fields(auto: &AutoFields, path: Option<&str>) -> Result<ShownFields, Error> {
     let facade = super::saved_finds::facade()?;
     let full_name = facade.with_entity(&auto.entity_name, |entity, _, _| Ok(entity.full_name.clone()))?;
@@ -234,11 +266,6 @@ fn shown_fields(auto: &AutoFields, path: Option<&str>) -> Result<ShownFields, Er
             defined: Arc::default(),
             shown: Vec::new(),
         });
-    };
-    let path = if auto.screen_path.is_empty() {
-        path
-    } else {
-        Some(auto.screen_path.as_str())
     };
     let access = custom_field_access(&facade, &full_name);
     let shown = defined
@@ -253,13 +280,47 @@ fn shown_fields(auto: &AutoFields, path: Option<&str>) -> Result<ShownFields, Er
     Ok(ShownFields { defined, shown })
 }
 
-/// Add the fields the form does not have of its own.
-fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) {
+/// What a form with inputs of custom fields posts beside them: the values it was opened with, and its screen.
+const READ_FIELD: &str = "customFieldsRead";
+const SCREEN_FIELD: &str = "customFieldsScreen";
+
+/// Add the hidden fields that tell `store#CustomFieldValues` what each input started from, so it keeps what someone else
+/// changed meanwhile, and the screen of the form, for the fields it asks for. A form of a new record has the screen alone.
+fn add_read_values(form: &MNode, inputs: Vec<(String, Option<Value>)>, screen: Option<&str>) {
+    let hidden = |name: &str, value: &str| {
+        let field = form.append("field");
+        field.set_attribute("name", name);
+        let widget = field.append("default-field").append("hidden");
+        widget.set_attribute("default-value", value);
+        add_to_layout(form, "", name, 1, &mut None);
+    };
+    if let Some(screen) = screen.filter(|path| !path.is_empty()) {
+        hidden(SCREEN_FIELD, &template_literal(screen));
+    }
+    if Record::of(form).is_new() {
+        return;
+    }
+    let read = inputs
+        .into_iter()
+        .map(|(key, value)| {
+            let value = value.map_or(serde_json::Value::Null, |value| moqui_lib::json::to_json(&value));
+            (key, value)
+        })
+        .collect();
+    // nothing in it is run as a template, or taken for markup by a check of what is posted
+    let text = serde_json::Value::Object(read).to_string();
+    hidden(READ_FIELD, &text.replace('$', "\\u0024").replace('<', "\\u003c"));
+}
+
+/// Add the fields the form does not have of its own, and answer those it lets the user change, each with the value its
+/// record has.
+fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Vec<(String, Option<Value>)> {
     let is_list = form.has_name("form-list");
     let record = if is_list { None } else { Some(Record::of(form)) };
     let mut after = auto.after.clone();
     let mut columns: Vec<String> = Vec::new();
     let mut line = None;
+    let mut inputs = Vec::new();
     // the form's own columns, which it may leave to its fields
     let own_columns = is_list.then(|| super::form::list_column_fields(form, None));
     for (field, may_change) in fields.iter() {
@@ -272,7 +333,12 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) {
         }
         let made = match &record {
             Some(record) => match single_field(auto, field, may_change, record) {
-                Some(made) => made,
+                Some(made) => {
+                    if may_change && !auto.shows_text() {
+                        inputs.push((field.key.clone(), record.value_of(field)));
+                    }
+                    made
+                }
                 None => continue,
             },
             None => list_field(auto, field),
@@ -290,6 +356,7 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) {
     if let Some(own_columns) = own_columns {
         add_columns(form, &auto.after, &own_columns, &columns);
     }
+    inputs
 }
 
 fn insert_after(form: &MNode, after: &str, field: MNode) {
@@ -392,7 +459,7 @@ fn sub_field(node: &MNode, name: &str, field: &CustomField) -> MNode {
 
 /// The field on a form of one record; `None` for one that is for another type of record.
 fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record: &Record) -> Option<MNode> {
-    let edit = may_change && !auto.field_type.contains("display");
+    let edit = may_change && !auto.shows_text();
     // the types it is for: the form's own type field shows and hides it, else the record's type decides
     let mut when = None;
     if let Some(type_field) = field
@@ -412,10 +479,13 @@ fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record
         add_display(auto, &node, &sub, field, Some(record));
         return Some(node);
     }
-    add_input(&sub, auto, field, record);
+    // a field made required after the record was made, which has no value of it, is not asked for with every other change
+    let required =
+        field.required && (record.is_new() || record.value_of(field).is_some() || !record.has_type_of(field));
+    add_input(&sub, auto, field, record, required);
     if let Some(type_field) = when {
         let types = field.record_types.join(",");
-        let conditions: &[&str] = if field.required {
+        let conditions: &[&str] = if required {
             &["visible-when", "require-when"]
         } else {
             &["visible-when"]
@@ -425,13 +495,13 @@ fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record
             condition.set_attribute("field", type_field);
             condition.set_attribute("value", types.clone());
         }
-    } else if field.required {
+    } else if required {
         sub.set_attribute("required", "true");
     }
     Some(node)
 }
 
-fn add_input(sub: &MNode, auto: &AutoFields, field: &CustomField, record: &Record) {
+fn add_input(sub: &MNode, auto: &AutoFields, field: &CustomField, record: &Record, required: bool) {
     // the default is for a new record: one that has no value is not given it by being opened
     let default = field
         .default_value
@@ -462,16 +532,12 @@ fn add_input(sub: &MNode, auto: &AutoFields, field: &CustomField, record: &Recor
             let drop = sub.append("drop-down");
             drop.set_attribute(
                 "allow-empty",
-                if field.required && default.is_none() {
-                    "false"
-                } else {
-                    "true"
-                },
+                if required && default.is_none() { "false" } else { "true" },
             );
             if field.field_type == CustomFieldType::Choices {
                 drop.set_attribute("allow-multiple", "true");
             }
-            if field.required {
+            if required {
                 // the user chooses: the first option is not the value of a record that has none
                 drop.set_attribute("required-manual-select", "true");
             }
@@ -780,7 +846,7 @@ pub(super) fn has_custom_fields(
         after: String::new(),
         per_row: 1,
     };
-    let fields = shown_fields(&auto, Some(active))?;
+    let fields = shown_fields(&auto, auto.path(Some(active))?.as_deref())?;
     let found = fields
         .iter()
         .any(|(field, may)| (may || !may_change) && record.has_type_of(field));

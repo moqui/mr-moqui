@@ -133,18 +133,24 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Checks values against the definitions and stores them in the record, leaving its other custom fields as
             they are. It does not check the record: the service that calls it has. Each value that is not accepted is an error
             of its field, and then nothing is stored. A field the user may not see is unknown to them. Call it after the
-            record's own fields are stored, as the record's type says which fields it has.</description>
+            record's own fields are stored, as the record's type says which fields it has. The record is locked until the
+            transaction ends, so no save undoes another: a value that still is what the form was opened with is left as it is
+            now, and one that someone else changed meanwhile to something else is refused by its label.</description>
         <in-parameters>
             <parameter name="entityName" required="true"/>
             <parameter name="primaryKey" type="Map" required="true"/>
             <parameter name="values" type="Map"><description>What a form posts, such as customFields.weight, or a map of keys
-                under customFields. Any other name is left alone, so a service may pass all of its parameters. An empty value
-                removes the key.</description></parameter>
-            <parameter name="screenPath"><description>The screen the values were given on: a required field of another one is
-                not asked for.</description></parameter>
-            <parameter name="isCreate" type="Boolean" default="false"><description>The record is new: a required field must be
-                given, and one that is not given gets its default value.</description></parameter>
-            <parameter name="lastUpdatedStamp" type="Timestamp"/>
+                under customFields; with none it is an error of the caller. An empty value removes the key. A form with custom
+                fields also posts customFieldsRead, the JSON text of the {key: value} it was opened with, and
+                customFieldsScreen, its screen. Any other name is left alone, so a service may pass all that was
+                posted.</description></parameter>
+            <parameter name="screenPath"><description>The screen the values were given on, in place of the posted
+                customFieldsScreen: a required field of another one is not asked for.</description></parameter>
+            <parameter name="isCreate" type="Boolean" default="false"><description>The record is new: a required field that the
+                user may change must be given, and one that is not given gets its default value.</description></parameter>
+            <parameter name="lastUpdatedStamp" type="Timestamp"><description>The version of the record the values were made
+                from, for a caller with no customFieldsRead: nothing is stored when it has another now. A service that stored
+                the record's own fields before leaves it out, as it has changed the version itself.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="changedNames" type="List"><description>The names of the fields whose value

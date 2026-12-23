@@ -29,11 +29,12 @@ const ODD_LABEL: &str = "Odd ${1 + 1} {{2 + 2}} <b>";
 
 const SCREEN: &str = r#"<screen require-authentication="false">
     <parameter name="testId"/>
+    <parameter name="at"/>
     <transition name="people"><default-response type="none"/></transition>
     <actions>
         <entity-find-one entity-name="moqui.test.TestCustomLocked" value-field="record"><field-map field-name="testId"/></entity-find-one>
         <!-- a row as a find that selects the keys has it, and one with the whole field, as a service has it -->
-        <script>rows = [{testId: 'R1', testMedium: 'M1', 'customFields.weight': '9.5', 'customFields.severity': 'old', 'customFields.shut': 'ada only',
+        <script>rows = [{testId: 'R1', testMedium: 'M1', 'customFields.weight': '9.5', 'customFields.severity': 'old', 'customFields.shut': 'value-for-few',
                 'customFields.tags': '["t1","t2"]'},
             {testId: 'R2', testMedium: 'M2', customFields: {weight: '10', severity: 'low', tags: ['t2'], paid: 'Y', shut: null}}]</script>
     </actions>
@@ -42,7 +43,7 @@ const SCREEN: &str = r#"<screen require-authentication="false">
             <form-single name="Edit" map="record">
                 <field name="testId"><default-field><hidden/></default-field></field>
                 <field name="testTypeEnumId"><default-field title="Kind"><drop-down><option key="KA" text="Kind A"/><option key="KB" text="Kind B"/></drop-down></default-field></field>
-                <auto-fields-custom entity-name="moqui.test.TestCustomLocked" options-transition="people"/>
+                <auto-fields-custom entity-name="moqui.test.TestCustomLocked" options-transition="people" screen-path="${at}"/>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 <field-layout><field-row><field-ref name="testId"/><field-ref name="testTypeEnumId"/></field-row><field-ref name="submitButton"/></field-layout>
             </form-single>
@@ -95,12 +96,20 @@ impl Site {
         let world = World::open("");
         world.user("ada", Some("KEEPERS"));
         world.user("bob", None);
+        // in no group of a field, with the permission to administer them all
+        world.user("cam", Some("FIELD_ADMIN"));
+        let mut permission = world.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+        permission.set("userGroupPermissionId", text("FIELD_ADMIN"));
+        permission.set("userGroupId", text("FIELD_ADMIN"));
+        permission.set("userPermissionId", text("CUSTOM_FIELD_ADMIN"));
+        permission.set("fromDate", super::stamp());
+        permission.create(&world.facade).unwrap();
         define(&world.facade);
         let records = [
             (
                 "R1",
                 "KA",
-                r#"{"weight":"9.5","severity":"old","notes":"for A","shut":"ada only","keeper":"bob"}"#,
+                r#"{"weight":"9.5","severity":"old","notes":"for A","shut":"value-for-few","keeper":"bob"}"#,
             ),
             ("R2", "KB", r#"{"weight":"10","severity":"low","due":"2026-03-04"}"#),
             ("R3", "KB", "{}"),
@@ -303,13 +312,20 @@ fn a_records_form_has_the_custom_fields_of_its_user() {
     );
     // seen and not changed
     assert!(
-        edit.contains(">ada only</span>") && !edit.contains("name=\"customFields.shut\""),
+        edit.contains(">value-for-few</span>") && !edit.contains("name=\"customFields.shut\""),
         "{edit}"
     );
+    // what each input started from is posted with it
+    let read = part(edit, "Edit_customFieldsRead", ">").replace("&quot;", "\"");
+    assert!(
+        read.contains(r#""weight":"9.5""#) && read.contains(r#""due":null"#) && !read.contains("shut"),
+        "{read}"
+    );
+    assert!(!edit.contains("customFieldsScreen"), "{edit}");
     let show = part(&html, "Show", "</form>");
     assert_eq!(keys(show), all, "{show}");
     assert!(
-        show.contains(">Old one</span>") && !show.contains("name=\"customFields."),
+        show.contains(">Old one</span>") && !show.contains("name=\"customFields"),
         "{show}"
     );
 
@@ -328,12 +344,33 @@ fn a_records_form_has_the_custom_fields_of_its_user() {
         "{html}"
     );
     assert!(!html.contains("Shut"), "{html}");
+    // an administrator of the fields sees it, and does not change it
+    let html = site.get("cam", "html", &[("testId", "R1")]);
+    let edit = part(&html, "Edit", "</form>");
+    assert_eq!(keys(edit), all, "{edit}");
+    assert!(
+        edit.contains(">value-for-few</span>") && !edit.contains("name=\"customFields.shut\""),
+        "{edit}"
+    );
 
     // a new record has the defaults, and a record without a value is not given one by being opened
     let html = site.get("ada", "html", &[("testId", "none")]);
     assert!(html.contains("<option value=\"low\" selected>Low</option>"), "{html}");
-    let html = site.get("ada", "html", &[("testId", "R3")]);
+    assert!(!html.contains("customFieldsRead"), "{html}");
+    // nor asked for a required one, but by the type field that would make it so; and the element may name the screen
+    let html = site.get("ada", "html", &[("testId", "R3"), ("at", "other/Screen")]);
     assert!(!html.contains("<option value=\"low\" selected>"), "{html}");
+    let edit = part(&html, "Edit", "</form>");
+    let weight = part(edit, "Edit_customFields.weight", "</div>");
+    assert!(
+        !weight.contains(" required") && edit.contains("data-require-when="),
+        "{edit}"
+    );
+    assert!(
+        keys(edit).contains(&"elsewhere") && edit.contains("name=\"customFieldsScreen\""),
+        "{edit}"
+    );
+    assert!(edit.contains("value=\"other/Screen\""), "{edit}");
 
     let qvt = site.get("ada", "qvt", &[("testId", "R1")]);
     assert!(
@@ -343,6 +380,7 @@ fn a_records_form_has_the_custom_fields_of_its_user() {
     );
     super::qvt::assert_compiles(&["custom fields".to_string()], &[qvt]);
     let tui = site.get("ada", "tui", &[("testId", "R1")]);
+    assert!(tui.contains("customFieldsRead"), "{tui}");
     assert!(
         tui.contains(r#""requireWhen":{"field":"testTypeEnumId","value":"KA"},"t":"field","title":"Notes""#)
             && tui.contains(r#""title":"Odd ${1 + 1} {{2 + 2}} <b>""#),
@@ -363,13 +401,19 @@ fn a_list_has_the_custom_fields_as_columns_find_options_and_choices() {
     assert_eq!(
         site.get("ada", "csv", &found_by).trim_start_matches('\u{FEFF}'),
         "Record,Weight,Severity,Shut,Tags,Paid,Medium\n\
-         R1,9.5,Old one,ada only,\"Tag one, Tag two\",,M1\n\
+         R1,9.5,Old one,value-for-few,\"Tag one, Tag two\",,M1\n\
          R2,10,Low,,Tag two,Yes,M2\n"
     );
-    assert_eq!(
-        site.get("bob", "csv", &list).lines().next(),
-        Some("\u{FEFF}Record,Weight,Severity,Tags,Paid,Medium")
-    );
+    // whoever's columns were kept before: an administrator's are not another's
+    for (name, has) in [("bob", false), ("cam", true), ("bob", false), ("ada", true)] {
+        let page = site.get(name, "csv", &list);
+        let shut = if has { "Shut," } else { "" };
+        assert_eq!(
+            page.lines().next(),
+            Some(format!("\u{FEFF}Record,Weight,Severity,{shut}Tags,Paid,Medium").as_str())
+        );
+        assert_eq!(page.contains("value-for-few"), has, "{name}: {page}");
+    }
     // the list is kept for its fields, and a new definition is there at once
     let late = [
         ("customFieldId", "late"),
@@ -402,7 +446,7 @@ fn a_list_has_the_custom_fields_as_columns_find_options_and_choices() {
     );
     let html = site.get("bob", "html", &list);
     assert!(
-        !html.contains("customFields.shut") && !html.contains("ada only"),
+        !html.contains("customFields.shut") && !html.contains("value-for-few"),
         "{html}"
     );
 
@@ -504,7 +548,7 @@ fn the_widget_shows_a_records_fields_and_a_dialog_that_changes_them() {
         define(facade);
         let mut record = facade.make_value(ENTITY).unwrap();
         record.set("testId", text("R4"));
-        let values = r#"{"page":"https://example.com/a","shut":"ada only"}"#;
+        let values = r#"{"page":"https://example.com/a","shut":"value-for-few"}"#;
         record.set(
             "customFields",
             moqui_lib::json::from_json(&serde_json::from_str(values).unwrap()),
@@ -528,16 +572,17 @@ fn the_widget_shows_a_records_fields_and_a_dialog_that_changes_them() {
         "{form}"
     );
     assert_eq!(form.matches("name=\"lastUpdatedStamp\"").count(), 1, "{form}");
+    assert_eq!(form.matches("name=\"customFieldsRead\"").count(), 1, "{form}");
 
     let qvt = site.get("bob", "qvt", &[("testId", "R4")]);
     assert!(
-        qvt.contains("<m-container-dialog id=\"ExtraEdit\"") && !qvt.contains("Shut") && !qvt.contains("ada only"),
+        qvt.contains("<m-container-dialog id=\"ExtraEdit\"") && !qvt.contains("Shut") && !qvt.contains("value-for-few"),
         "{qvt}"
     );
     super::qvt::assert_compiles(&["custom fields widget".to_string()], &[qvt]);
     let tui = site.get("ada", "tui", &[("testId", "R4")]);
     assert!(
-        tui.contains(r#""title":"Shut","w":{"kind":"display","text":"ada only"}"#) && tui.contains("ExtraForm"),
+        tui.contains(r#""title":"Shut","w":{"kind":"display","text":"value-for-few"}"#) && tui.contains("ExtraForm"),
         "{tui}"
     );
 
@@ -550,7 +595,8 @@ fn the_widget_shows_a_records_fields_and_a_dialog_that_changes_them() {
     assert!(none.contains("after") && !none.contains("Extra"), "{none}");
 }
 
-/// Of a field limited to a group that may not change it, its members get the value and no Edit, and others nothing.
+/// Of a field limited to a group that may not change it, its members and an administrator of the fields get the value and
+/// no Edit, and others nothing.
 #[test]
 fn the_widget_is_nothing_with_no_field_to_show_and_has_no_edit_with_none_to_change() {
     let site = Site::of("limits", WIDGET, |facade| {
@@ -571,11 +617,13 @@ fn the_widget_is_nothing_with_no_field_to_show_and_has_no_edit_with_none_to_chan
         row(facade, "moqui.entity.CustomFieldUserGroup", &keepers);
     });
     let record = [("testId", "R1")];
-    let html = site.get("ada", "html", &record);
-    assert!(
-        html.contains(">ada only</span>") && !html.contains("ExtraEdit"),
-        "{html}"
-    );
+    for name in ["ada", "cam"] {
+        let html = site.get(name, "html", &record);
+        assert!(
+            html.contains(">value-for-few</span>") && !html.contains("ExtraEdit"),
+            "{name}: {html}"
+        );
+    }
     assert_eq!(
         site.get("bob", "html", &record).replace(char::is_whitespace, ""),
         "<span>before</span><span>after</span>"

@@ -15,9 +15,10 @@
 //! The `ec.entity` functions over the custom fields defined for an entity (docs/data/Custom-Fields.md, Definitions).
 //!
 //! ```text
-//! ec.entity.getCustomFields(entityName) -> the fields the current user sees, ended ones too, in the order they are
-//!     shown: [{customFieldId, name, key, label, help, type, required, defaultValue, minValue, maxValue, maxLength,
-//!     showInList, isFilter, isIndexed, typeFieldName, recordTypes, screens, options, mayChange, ended, record}]
+//! ec.entity.getCustomFields(entityName, all) -> the fields the current user sees, or with `all` every one, ended ones
+//!     too, in the order they are shown: [{customFieldId, name, key, label, help, type, required, defaultValue, minValue,
+//!     maxValue, maxLength, showInList, isFilter, isIndexed, typeFieldName, recordTypes, screens, options, maySee,
+//!     mayChange, ended, record}]
 //! ec.entity.getCustomFieldEntityNames() -> the entities that have customFields, no views
 //! ec.entity.customFieldAuditCondition(entityName) -> the condition that leaves the changes of the fields the user does
 //!     not see out of a find of EntityAuditLog; null when they see them all
@@ -29,7 +30,8 @@ use super::entities::lib;
 use super::{entity_facade, method, Call, HostError, Method, Ret};
 use crate::entity::custom_fields::{audit_condition, custom_field_access, custom_fields, CustomField};
 
-pub(super) static GET_CUSTOM_FIELDS: Method = method!("ec.entity", "getCustomFields", [Text], get_custom_fields);
+pub(super) static GET_CUSTOM_FIELDS: Method =
+    method!("ec.entity", "getCustomFields", [Text, OptBool], get_custom_fields);
 pub(super) static ENTITY_NAMES: Method =
     method!("ec.entity", "getCustomFieldEntityNames", [], custom_field_entity_names);
 pub(super) static AUDIT_CONDITION: Method = method!(
@@ -46,6 +48,7 @@ fn custom_field_entity_names(_call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn get_custom_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
+    let all = call.bool(1).unwrap_or(false);
     let facade = entity_facade()?;
     let full_name = facade
         .with_entity(&name, |entity, _, _| Ok(entity.full_name.clone()))
@@ -57,13 +60,16 @@ fn get_custom_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let list = defined
         .fields
         .iter()
-        .filter(|field| access.may_see(&field.key))
-        .map(|field| Value::Map(field_map(field, access.may_change(&field.key))))
+        .filter(|field| all || access.may_see(&field.key))
+        .map(|field| {
+            let (may_see, may_change) = (access.may_see(&field.key), access.may_change(&field.key));
+            Value::Map(field_map(field, may_see, may_change))
+        })
         .collect();
     Ok(Ret::Value(Value::List(list)))
 }
 
-fn field_map(field: &CustomField, may_change: bool) -> ValueMap {
+fn field_map(field: &CustomField, may_see: bool, may_change: bool) -> ValueMap {
     let text = |value: &Option<String>| value.as_ref().map_or(Value::Null, Value::string);
     let texts = |values: &[String]| Value::List(values.iter().map(Value::string).collect());
     let options = field.options.iter().map(|option| {
@@ -116,6 +122,7 @@ fn field_map(field: &CustomField, may_change: bool) -> ValueMap {
         ("recordTypes", texts(&field.record_types)),
         ("screens", texts(&field.screens)),
         ("options", Value::List(options.collect())),
+        ("maySee", Value::Bool(may_see)),
         ("mayChange", Value::Bool(may_change)),
         ("ended", Value::Bool(field.ended())),
         ("record", record),

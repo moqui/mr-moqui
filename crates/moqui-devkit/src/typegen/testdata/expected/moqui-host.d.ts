@@ -669,6 +669,8 @@ interface MoquiCustomField {
     recordTypes: string[];
     screens: string[];
     options: { value: string; label: string; ended: boolean }[];
+    /** False only for one that `all` adds. */
+    maySee: boolean;
     mayChange: boolean;
     ended: boolean;
     record: { entityName: string; text: string } | null;
@@ -712,7 +714,7 @@ interface MoquiEntityFacade {
      */
     addJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** MR Moqui: the custom fields defined for an entity that the user sees, in the order they are shown. */
-    getCustomFields(entityName: string): MoquiCustomField[];
+    getCustomFields(entityName: string, all?: boolean): MoquiCustomField[];
     /** MR Moqui: the entities that have `customFields`, no views: what a custom field may be of. */
     getCustomFieldEntityNames(): string[];
     /**

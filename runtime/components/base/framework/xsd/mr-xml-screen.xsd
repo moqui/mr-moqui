@@ -1649,7 +1649,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="read-only" type="xs:string"><xs:annotation><xs:documentation>true, or an expression in ${} that is:
             no Edit button, such as ${!canUpdate}.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="screen-path" type="xs:string"><xs:annotation><xs:documentation>The screen the fields are chosen for,
-            as auto-fields-custom has it.</xs:documentation></xs:annotation></xs:attribute>
+            expanded, as auto-fields-custom has it.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="options-transition" type="xs:string"><xs:annotation><xs:documentation>The transition that finds the
             users and parties of a field, as auto-fields-custom has it.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="title" type="xs:string" default="Custom fields"><xs:annotation><xs:documentation>The dialog's

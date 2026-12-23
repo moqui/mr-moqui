@@ -41,6 +41,29 @@ function attempt(name, parameters) {
     }
 }
 const define = fields => attempt(SERVICES + "store#CustomField", Object.assign({entityName: ENTITY, screens: [HERE]}, fields))
+// Who calls the value services, which do not check the record, as "<file>#<service or transition>", each with its check: that
+// the user may see the record, or change it, before the call.
+const CALLERS = {
+    "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#store#Record": "the record is there (a test's service)",
+    "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records"
+}
+const VALUE_SERVICES = "component://framework/service/org/moqui/impl/CustomField"
+// Every place in `reference` and below it that names a value service, with the service around it.
+function callersIn(reference, found) {
+    for (const entry of reference.getDirectoryEntries()) {
+        if (entry.isDirectory()) { callersIn(entry, found); continue }
+        if (!/\.(xml|js)$/.test(entry.getFileName())) continue
+        const text = entry.getText() || ""
+        if (!text.includes("#CustomFieldValues")) continue
+        const location = String(entry.getLocation())
+        if (location.startsWith(VALUE_SERVICES)) continue
+        for (const match of text.matchAll(/(get|store)#CustomFieldValues/g)) {
+            const around = [...text.slice(0, match.index).matchAll(/<service [^>]*?verb="(\w+)"[^>]*?noun="(\w+)"/g)].pop()
+            found.add(`${location}#${around ? around[1] + "#" + around[2] : match[0]}`)
+        }
+    }
+    return found
+}
 const ids = {}
 const make = (name, fields) => {
     const made = define(fields)
@@ -61,6 +84,12 @@ function waitForIndexes(count) {
     const until = Date.now() + 5000
     while (dueIndexes() !== count && Date.now() < until) sleep(20)
     return dueIndexes()
+}
+// what a form of these fields posts that was opened now: the values, with what they started from
+const opened = (testId, entityName) => {
+    const {customFields} = sys(() => ec.entity.find(entityName).condition("testId", testId).one())
+    return values => Object.assign(Object.fromEntries(Object.entries(Object.assign({}, customFields, values)).map(([key, value]) => ["customFields." + key, value])),
+        {customFieldsRead: JSON.stringify(customFields)})
 }
 const asUser = (username, run) => {
     logout(); login(username, PASSWORD)
@@ -125,18 +154,25 @@ feature("values are checked by field, and nothing is stored while one is refused
         const bad = save("CF1", {"customFields.weight": "0.1", "customFields.howSevere": "none", "customFields.tags": ["red", "green"],
             "customFields.seen": "soon", "customFields.due": "2025-12-31", "customFields.link": "javascript:alert(1)", "customFields.owner": "nobody.here",
             "customFields.typed": "too long", "customFields.nothing": "x", testMedium: "left alone"}).fields
+        const odd = [{"customFields.typed": {a: 1}}, {"customFields.weight": "0.1234567890123456789012345678901"}, {"customFields.due": "2026"}]
+            .map(values => Object.values(save("CF1", values).fields).length)
         const untouched = record("CF1").customFields
-        const good = save("CF1", {"customFields.weight": "2.50", customFields: {howSevere: "V.H", tags: "red,blue"}, "customFields.due": "2026-12-31",
-            "customFields.seen": "2026-12-31T10:00:00+02:00", "customFields.owner": "cf.manager", "customFields.typed": "abc"})
+        const noValues = save("CF1", null).errors
+        // eight digits are a day, and a person is found by username
+        const good = save("CF1", {"customFields.weight": "2.50", customFields: {howSevere: "V.H", tags: "red,blue"}, "customFields.due": "20261231",
+            "customFields.seen": "2026-12-31T10:00:00+02:00", "customFields.owner": "john.doe", "customFields.typed": "abc"})
+        const {owner} = record("CF1").customFields
         const again = save("CF1", {"customFields.weight": "2.5", "customFields.tags": "", "customFields.owner": null})
-        return {bad, untouched, good, again, now: record("CF1").customFields, emptied: save("CF1", {"customFields.weight": ""}).fields,
+        return {bad, odd, noValues, untouched, good, isOwner: owner === ec.user.userId, again, now: record("CF1").customFields, emptied: save("CF1", {"customFields.weight": ""}).fields,
             fields: shown("CF1"), other: save("CF2", {"customFields.typed": "abc"}).fields}
     },
-    then({bad, untouched, good, again, now, emptied, fields, other}) {
+    then({bad, odd, noValues, untouched, good, isOwner, again, now, emptied, fields, other}) {
         Object.keys(bad).map(name => name.substring(13)).sort().join() == "due,howSevere,link,nothing,owner,seen,tags,typed,weight"
         bad["customFields.due"] == "At least 2026-01-01"
+        odd.join() == "1,1,1"
+        noValues.includes("has no values")
         untouched == null
-        good.errors == "" && good.changedNames.length == 7
+        good.errors == "" && good.changedNames.length == 7 && isOwner
         again.changedNames.sort().join() == "customFields.owner,customFields.tags"
         Object.keys(now).sort().map(key => now[key]).join() == "2026-12-31,V.H,2026-12-31T08:00:00.000Z,abc,2.5"
         emptied["customFields.weight"].includes("required")
@@ -171,22 +207,59 @@ feature("a list finds and sorts by a custom field as its type, and shows a list 
         save("CF2", {"customFields.weight": 10})
         const list = parameters => sys(() => ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").renderMode("csv")
             .render("apps/customFieldsTest/Record", parameters, null).output).replace("\uFEFF", "").trim().split("\n").join(" ")
-        // the custom-fields widget posts the record's key and stamp with its fields: a second form of the same record is refused
-        const lastUpdatedStamp = String(Number(record("CF2").lastUpdatedStamp))
-        const widget = ["https://a.example", "https://b.example"].map(link => sys(() => ec.screen.makeTest().baseScreenPath("apps/customFieldsTest")
-            .render("Record/storeFields", {testId: "CF2", lastUpdatedStamp, "customFields.link": link}, "post").errorMessages.join()))
-        const {link} = record("CF2").customFields
-        save("CF2", {"customFields.link": null})
-        return {posted, widget, link, all: list({orderByField: "-customFields.weight"}),
+        // the custom-fields widget posts the record's key and stamp, its fields and what they started from: of two forms opened
+        // at once the second keeps what the first saved, and is refused what both changed
+        const page = String(sys(() => ec.screen.makeTest().baseScreenPath("apps/customFieldsTest").render("Record", {testId: "CF2"}, null).output))
+        const [, read] = /name="customFieldsRead"[^>]*value="([^"]*)"/.exec(page) || []
+        const both = {testId: "CF2", lastUpdatedStamp: String(Number(record("CF2").lastUpdatedStamp)), customFieldsRead: String(read).replace(/&quot;/g, '"'),
+            customFieldsScreen: HERE}
+        const widget = [{link: "https://a.example", typed: ""}, {link: "", everywhere: 7}, {link: "https://b.example"}].map(values =>
+            sys(() => ec.screen.makeTest().baseScreenPath("apps/customFieldsTest").render("Record/storeFields", Object.assign({}, both,
+                Object.fromEntries(Object.entries(values).map(([key, value]) => ["customFields." + key, value]))), "post").errorMessages.join()))
+        const {link, everywhere} = record("CF2").customFields
+        save("CF2", {"customFields.link": null, "customFields.everywhere": null})
+        return {posted, widget, link: link + everywhere, all: list({orderByField: "-customFields.weight"}),
             least: list({"customFields.weight_from": "9.5"}), tagged: list({"customFields.tags": "blue"})}
     },
     then({posted, widget, link, all, least, tagged}) {
-        widget[0] == "" && widget[1] != "" && link == "https://a.example"
+        widget[0] == "" && widget[1] == "" && link == "https://a.example7"
+        widget[2].includes("Not saved, as this changed meanwhile: Link (") && widget[2].includes("https://a.example")
         posted[0] == "" && posted[1].join() == "red,blue"
         posted[2] == "" && posted[3] == "" && posted[4] == null
         all == 'Record,Weight,Tags CF2,10, CF1,2.5,"Red, Blue"'
         least == "Record,Weight,Tags CF2,10,"
         tagged == 'Record,Weight,Tags CF1,2.5,"Red, Blue"'
+    }
+})
+
+feature("two people who change one record at once keep each other's changes, on an entity without a lock", {
+    when() {
+        const entityName = "moqui.test.TestCustom"
+        for (const [name, fields] of [["note", {label: "Note", maxLength: 9}], ["size", {label: "Size", fieldTypeEnumId: "CftInteger", isRequired: "Y"}]]) {
+            make("custom " + name, Object.assign({entityName, screens: [], fieldKey: name, fieldTypeEnumId: "CftText"}, fields))
+        }
+        sys(() => ec.entity.makeValue(entityName).setAll({testId: "CFS", customFields: {note: "old", "size:number-integer": 1}}).create())
+        const [first, second] = [opened("CFS", entityName), opened("CFS", entityName)]
+        const now = () => sys(() => ec.entity.find(entityName).condition("testId", "CFS").one())
+        const stamp = now().lastUpdatedStamp
+        const store = (values, more) => save("CFS", values, Object.assign({entityName}, more))
+        const errors = [store(first({note: "first"})).errors, store(second({size: 2})).errors, store(second({note: "second"})).fields["customFields.note"]]
+        const after = now().customFields
+        // a caller with no form says which version it read
+        const stamped = [store({"customFields.note": "x"}, {lastUpdatedStamp: stamp}).errors, store({"customFields.note": "kept"}, {lastUpdatedStamp: now().lastUpdatedStamp}).errors]
+        // a rule made stricter since is not asked of what the user left alone
+        const later = opened("CFS", entityName)
+        define({customFieldId: ids["custom note"], screens: null, maxLength: 2})
+        const strict = [store(later({size: 3})).errors, store({"customFields.note": "kept"}).errors, store(later({note: "longer"})).errors]
+        return {errors, after, stamped, strict, last: now().customFields}
+    },
+    then({errors, after, stamped, strict, last}) {
+        errors[0] == "" && errors[1] == ""
+        /^Not saved, as this changed meanwhile: Note \(.*first.*\)$/.test(errors[2])
+        after.note == "first" && String(after.size) == "2"
+        stamped[0].startsWith("Someone else changed this record") && stamped[1] == ""
+        strict[0] == "" && strict[1] == "" && strict[2].includes("At most 2 characters")
+        last.note == "kept" && String(last.size) == "3"
     }
 })
 
@@ -264,6 +337,24 @@ feature("a manager of one app defines fields of its screens alone, and limits on
         !admin.sees && "customFields.private" in admin.set
         admin.defined.groupsText == "Testers" && admin.defined.mayEdit
         record("CF1").customFields.private == "mine"
+    }
+})
+
+feature("each caller of the value services is listed with its check of the record", {
+    when() {
+        const found = new Set()
+        for (const name of Object.keys(ec.factory.getComponentBaseLocations())) {
+            // a screen's call is refused; a component's tests are its own, but for those of this one
+            for (const part of ["service", "script", "template"].concat(name === "tools" ? ["test/service"] : [])) {
+                const top = ec.resource.getLocationReference(`component://${name}/${part}`)
+                if (top.getExists() && top.isDirectory()) callersIn(top, found)
+            }
+        }
+        return {unlisted: [...found].filter(caller => !Object.hasOwn(CALLERS, caller)).join(", "), read: found.size}
+    },
+    then({unlisted, read}) {
+        unlisted == ""
+        read >= 2
     }
 })
 

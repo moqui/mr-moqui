@@ -472,24 +472,24 @@ function indexDefinition(p) {
 const compareValues = (type, a, b) => (NUMBERS.includes(type) ? toDecimal(a).compare(toDecimal(b))
     : type === "CftDateTime" ? toMillis(a) - toMillis(b) : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)
 
-// A date is midnight UTC
+// A date is midnight UTC. Digits alone are milliseconds, but for eight of them, which a person types for a day; fewer
+// than nine would be a moment of the first days of 1970, which nobody means.
+const MILLIS = /^-?\d{9,}$/
 const dateText = value => {
-    const text = value instanceof Date ? String(value.getTime()) : String(value).trim()
-    const date = /^-?\d{9,}$/.test(text) ? text : ec.l10n.parseDate(text, /^\d{4}-\d\d-\d\d$/.test(text) ? "yyyy-MM-dd" : null)
+    const text = value instanceof Date ? String(value.getTime()) : String(value).trim().replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3")
+    if (/^-?\d{1,8}$/.test(text) && !(value instanceof Date)) return null
+    const date = /^-?\d+$/.test(text) ? text : ec.l10n.parseDate(text, /^\d{4}-\d\d-\d\d$/.test(text) ? "yyyy-MM-dd" : null)
     return date == null ? null : ec.l10n.format(date, "yyyy-MM-dd", null, "UTC")
 }
 
-// A given value of a field, as it is stored: {value}, or {error} to say why not. `now` is the stored value, which an
-// option or a record that ended since may stay as.
-function checkValue(field, given, now) {
-    const {type} = field
+// How many digits a number is written with, without the zeros around them.
+const digitCount = text => text.replace(/\D/g, "").replace(/^0+|0+$/g, "").length
+
+// A given value in the form its type is stored in, whatever the field asks of it: {value}, or {error} when it is none.
+function valueOfType(type, given) {
     const wrong = message => ({error: message})
-    if (type === "CftChoices") {
-        const values = unique((typeof given === "string" ? given.split(",") : list(given)).map(textOrNull))
-        const kept = new Set(list(now))
-        const other = values.find(value => !kept.has(value) && !field.options.some(option => option.value === value && !option.ended))
-        return other ? wrong(say("${value} is not one of the options", {value: other})) : {value: values}
-    }
+    if (given !== null && typeof given === "object" && String(given).startsWith("[object ")) return wrong(localize("Give a value, not a map"))
+    if (type === "CftChoices") return {value: unique((typeof given === "string" ? given.split(",") : list(given)).map(textOrNull))}
     if (given !== null && typeof given === "object" && list(given).length > 1) return wrong(localize("Give one value"))
     const one = Array.isArray(given) ? given[0] : given
     const text = String(one ?? "").trim()
@@ -498,41 +498,60 @@ function checkValue(field, given, now) {
         if (one === false || /^(n|no|false)$/i.test(text)) return {value: "N"}
         return wrong(localize("Choose Yes or No"))
     }
-    if (type === "CftChoice") {
-        if (text === now || field.options.some(option => option.value === text && !option.ended)) return {value: text}
-        return wrong(say("${value} is not one of the options", {value: text}))
-    }
-    if (type === "CftUser" || type === "CftParty") {
-        if (text === now) return {value: text}
-        const record = type === "CftUser" ? {entityName: "moqui.security.UserAccount"} : field.record
-        const key = record && ec.entity.getEntityDefinition(record.entityName)?.getPkFieldNames()[0]
-        if (!key) return wrong(localize("This server has no records of this type"))
-        const row = find(record.entityName).condition(key, text).one()
-        if (!row || row.disabled === "Y") return wrong(say(type === "CftUser" ? "There is no user ${id}" : "There is no party ${id}", {id: text}))
-        return {value: text}
-    }
-    if (TEXTS.includes(type)) {
-        const max = field.maxLength ?? MAX_LENGTH[type]
-        if (text.length > max) return wrong(say("At most ${max} characters", {max}))
-        if (type === "CftLink" && !/^(https?:\/\/|mailto:)[^\s<>"']+$/i.test(text)) {
-            return wrong(localize("Give a link that starts with http://, https:// or mailto:"))
-        }
-        return {value: text}
-    }
-    let value
     if (NUMBERS.includes(type)) {
         const number = typeof one === "string" ? ec.l10n.parseNumber(text, null) : toDecimal(one)
         if (number == null) return wrong(localize("Give a number"))
-        if (type === "CftInteger" && !number.eq(number.setScale(0, "DOWN"))) return wrong(localize("Give a whole number"))
-        if (type === "CftInteger" && number.abs().compare(WHOLE_MAX) > 0) return wrong(localize("The number is too large"))
-        value = type === "CftInteger" ? number.setScale(0, "DOWN").toString() : number.toString()
-    } else if (type === "CftDate") {
-        value = dateText(one)
-        if (value == null) return wrong(localize("Give a date"))
-    } else {
-        const at = one instanceof Date ? one : /^-?\d+$/.test(text) ? text : ec.l10n.parseTimestamp(text, null)
-        if (at == null || toMillis(at) == null) return wrong(localize("Give a date and time"))
-        value = new Date(toMillis(at)).toISOString()
+        if (type === "CftDecimal") {
+            // a number is never rounded: one with more digits than a decimal keeps is refused
+            if (typeof one === "string" && !/e/i.test(text) && digitCount(text) > digitCount(number.toString())) return wrong(localize("Give a number of at most 28 digits"))
+            return {value: number.toString()}
+        }
+        if (!number.eq(number.setScale(0, "DOWN"))) return wrong(localize("Give a whole number"))
+        if (number.abs().compare(WHOLE_MAX) > 0) return wrong(localize("The number is too large"))
+        return {value: number.setScale(0, "DOWN").toString()}
+    }
+    if (type === "CftDate") {
+        const value = dateText(one)
+        return value == null ? wrong(localize("Give a date")) : {value}
+    }
+    if (type === "CftDateTime") {
+        const at = one instanceof Date || MILLIS.test(text) ? one : /^-?\d+$/.test(text) && typeof one === "string" ? null : ec.l10n.parseTimestamp(text, null)
+        return at == null || toMillis(at) == null ? wrong(localize("Give a date and time")) : {value: new Date(toMillis(at)).toISOString()}
+    }
+    return {value: text}
+}
+
+// A given value of a field, as it is stored: {value}, or {error} to say why not. `now` is the stored value, which an
+// option or a record that ended since may stay as.
+function checkValue(field, given, now) {
+    const {type} = field
+    const wrong = message => ({error: message})
+    const {value, error} = valueOfType(type, given)
+    if (error) return wrong(error)
+    if (LISTS.includes(type)) {
+        const kept = new Set(list(type === "CftChoice" && now != null ? [now] : now))
+        const other = list(type === "CftChoice" ? [value] : value)
+            .find(one => !kept.has(one) && !field.options.some(option => option.value === one && !option.ended))
+        return other === undefined ? {value} : wrong(say("${value} is not one of the options", {value: other}))
+    }
+    if (type === "CftUser" || type === "CftParty") {
+        if (value === now) return {value}
+        const record = type === "CftUser" ? {entityName: "moqui.security.UserAccount"} : field.record
+        const key = record && ec.entity.getEntityDefinition(record.entityName)?.getPkFieldNames()[0]
+        if (!key) return wrong(localize("This server has no records of this type"))
+        // a person types a username, where the form does not find users
+        const row = find(record.entityName).condition(key, value).one()
+            || (type === "CftUser" ? find(record.entityName).condition("username", value).one() : null)
+        if (!row || row.disabled === "Y") return wrong(say(type === "CftUser" ? "There is no user ${id}" : "There is no party ${id}", {id: value}))
+        return {value: String(row[key])}
+    }
+    if (TEXTS.includes(type)) {
+        const max = field.maxLength ?? MAX_LENGTH[type]
+        if (value.length > max) return wrong(say("At most ${max} characters", {max}))
+        if (type === "CftLink" && !/^(https?:\/\/|mailto:)[^\s<>"']+$/i.test(value)) {
+            return wrong(localize("Give a link that starts with http://, https:// or mailto:"))
+        }
+        return {value}
     }
     if (field.minValue != null && compareValues(type, value, field.minValue) < 0) return wrong(say("At least ${value}", {value: valueText({type}, field.minValue)}))
     if (field.maxValue != null && compareValues(type, value, field.maxValue) > 0) return wrong(say("At most ${value}", {value: valueText({type}, field.maxValue)}))
@@ -562,9 +581,10 @@ function valueText(field, value) {
     }
 }
 
-// The definitions for a record: on the screen, and of its type.
-function fieldsFor(entityName, screenPath, record) {
-    return Array.from(ec.entity.getCustomFields(entityName)).map(field => Object.assign({}, field, {
+// The definitions for a record: on the screen, and of its type. `all` adds those the user does not see (maySee false), for
+// what a service does without telling.
+function fieldsFor(entityName, screenPath, record, all = false) {
+    return Array.from(ec.entity.getCustomFields(entityName, all)).map(field => Object.assign({}, field, {
         here: !blank(screenPath) && field.screens.length ? field.screens.includes(screenPath) : true,
         ofType: !field.typeFieldName || !field.recordTypes.length || field.recordTypes.includes(record?.[field.typeFieldName])
     }))
@@ -593,15 +613,65 @@ function getValues(p) {
     return {fieldList}
 }
 
+// What a form was opened with, {key: value}: it posts the text of it as customFieldsRead. Null when nothing says.
+function readValues(values) {
+    const given = values.customFieldsRead
+    if (blank(given)) return null
+    try {
+        const read = typeof given === "string" ? JSON.parse(given) : given
+        if (read && typeof read === "object" && !Array.isArray(read)) return read
+    } catch (error) { /* no JSON */ }
+    throw new Error("customFieldsRead is not the JSON text of a map of values by key")
+}
+
+// Whether a posted value is the stored one: line ends, spaces around a text and the order of a list are a form's own, and
+// so is a moment without the seconds that a form does not show.
+function isSame(type, posted, stored) {
+    const none = value => value == null || value === "" || (Array.isArray(value) && !value.length)
+    if (none(posted) || none(stored)) return none(posted) && none(stored)
+    const plain = value => String(value).replace(/\r\n?/g, "\n").trim()
+    if (type === "CftChoices") return JSON.stringify([...list(posted)].sort()) === JSON.stringify([...list(stored)].sort())
+    if (type === "CftDateTime") {
+        const [a, b] = [posted, stored].map(plain)
+        return a === b || a === b.slice(0, 19) + ".000Z" || a === b.slice(0, 16) + ":00.000Z"
+    }
+    return plain(posted) === plain(stored)
+}
+
+// The value a field has now, which someone gave it meanwhile, in the words of the record pages: who and when, if the audit
+// log says.
+function changedText(entityName, record, field, now) {
+    const value = valueText(field, now) || "–"
+    const keys = Object.values(record.getPrimaryKeys()).map(String)
+    const query = find("moqui.entity.EntityAuditLog", {changedEntityName: entityName, changedFieldName: field.name, pkPrimaryValue: keys[0]})
+    if (keys.length > 1) query.condition("pkSecondaryValue", keys[1])
+    const change = keys.length > 2 ? null : query.orderBy("-changedDate").limit(1).list()[0]
+    const user = change?.changedByUserId ? find("moqui.security.UserAccount", {userId: change.changedByUserId}).one() : null
+    if (!user) return say("changed to ${value}", {value})
+    const [today, day] = [ec.user.nowTimestamp, change.changedDate].map(at => ec.l10n.format(at, "yyyy-MM-dd HH:mm"))
+    return say("${name} set ${value} at ${time}", {name: user.userFullName || user.username, value,
+        time: day.slice(0, 10) === today.slice(0, 10) ? day.slice(11) : day})
+}
+
 const defaultOf = field => (field.defaultValue == null ? null : field.type === "CftChoices" ? field.defaultValue.split(",") : field.defaultValue)
 
 function storeValues(p) {
     const definition = entityOf(p.entityName)
     if (!definition) throw new Error(`${p.entityName} has no custom fields`)
+    // most likely a service that passes on a parameter it does not declare: nothing would be stored, and nobody told
+    if (p.values == null) throw new Error("store#CustomFieldValues has no values: declare a Map parameter for them, and pass it what the form posted")
     const entityName = definition.fullEntityName
-    const record = recordOf(entityName, p.primaryKey)
+    // two saves at once: the second waits here, then sees what the first wrote
+    const record = find(entityName, p.primaryKey).forUpdate(true).one()
     if (!record) throw new Error(`${entityName} ${JSON.stringify(p.primaryKey)} not found`)
     const refuseValue = (name, message) => ec.message.addValidationError(null, name, SERVICES + "store#CustomFieldValues", message)
+    const read = readValues(p.values)
+    // a form says what each field started from; for another caller the record is one version
+    if (!read && p.lastUpdatedStamp != null && toMillis(p.lastUpdatedStamp) !== toMillis(record.lastUpdatedStamp)) {
+        ec.message.addError(localize("Someone else changed this record since you opened it. Open it again and make your change"))
+        return {changedNames: []}
+    }
+    const screenPath = textOrNull(p.screenPath) || textOrNull(p.values.customFieldsScreen)
 
     // what a form posts, and a map of keys; any other name is the caller's own
     const given = new Map()
@@ -617,7 +687,7 @@ function storeValues(p) {
             else if (suffix === "op" && !names.has(PREFIX + widgetKey)) given.set(widgetKey, null)
         }
     }
-    const fields = new Map(fieldsFor(entityName, p.screenPath, record).map(field => [field.key, field]))
+    const fields = new Map(fieldsFor(entityName, screenPath, record).map(field => [field.key, field]))
     const values = record.customFields || {}
     const patch = {}
     for (const [key, raw] of given) {
@@ -625,9 +695,20 @@ function storeValues(p) {
         const name = PREFIX + key
         const now = values[key] ?? null
         const empty = raw == null || (typeof raw === "object" && !(raw instanceof Date) && raw.length === 0) || String(raw).trim() === ""
+        const wanted = empty || !field ? null : valueOfType(field.type, raw).value ?? raw
+        const start = read && Object.hasOwn(read, key) ? read[key] : undefined
+        // what the user left as the form showed it is not theirs to change, nor to be refused: another may have changed it,
+        // or what the field asks
+        if (field && start !== undefined && isSame(field.type, wanted, start)) continue
         if (!field || !field.mayChange) {
             // one the user may not change says the same as one that is not there
             refuseValue(name, say("There is no custom field ${key} that you may change", {key}))
+        } else if (isSame(field.type, wanted, now)) {
+            // it is so already; only a new record must have what it requires
+            if (p.isCreate && empty && field.required) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
+        } else if (start !== undefined && !sameValue(start, now)) {
+            refuseValue(name, say("Not saved, as this changed meanwhile: ${changes}",
+                {changes: `${localize(field.label)} (${changedText(entityName, record, field, now)})`}))
         } else if (field.ended || !field.ofType) {
             // a form that was open since then posts it: its value may stay or go
             if (!empty) refuseValue(name, field.ended ? localize("This field has ended") : localize("This field is not for this type of record"))
@@ -642,25 +723,25 @@ function storeValues(p) {
         }
     }
     if (p.isCreate) {
-        for (const field of fields.values()) {
+        // a default is set for a field the user does not see too, without telling
+        for (const field of fieldsFor(entityName, screenPath, record, true)) {
             if (given.has(field.key) || field.ended || !field.ofType || !field.here) continue
             if (field.defaultValue != null) {
                 const checked = checkValue(field, defaultOf(field))
-                // an option or a user that ended since the default was set
+                // else an option or a user that ended since the default was set
                 if (!checked.error) patch[field.typedKey] = checked.value
-                else if (!field.required) continue
             }
-            if (field.required && patch[field.typedKey] == null) refuseValue(field.name, say("${label} is required", {label: localize(field.label)}))
+            // only what the user may give is asked for
+            if (field.required && field.mayChange && patch[field.typedKey] == null) refuseValue(field.name, say("${label} is required", {label: localize(field.label)}))
         }
     }
     if (ec.message.hasError()) return {changedNames: []}
     const changedNames = Object.keys(patch).filter(typed => !sameValue(patch[typed], values[typed.split(":")[0]]))
     if (!changedNames.length) return {changedNames: []}
     const changed = Object.fromEntries(changedNames.map(typed => [typed, patch[typed]]))
-    const update = Object.assign({}, record.getPrimaryKeys(), {customFields: changed})
-    if (p.lastUpdatedStamp != null) update.lastUpdatedStamp = p.lastUpdatedStamp
-    ec.service.sync().name("update#" + entityName).parameters(update).call()
-    return {changedNames: changedNames.map(typed => PREFIX + typed.split(":")[0])}
+    ec.service.sync().name("update#" + entityName).parameters(Object.assign({}, record.getPrimaryKeys(), {customFields: changed})).call()
+    if (ec.message.hasError()) return {changedNames: []}
+    return {changedNames: changedNames.map(typed => typed.split(":")[0]).filter(key => fields.has(key)).map(key => PREFIX + key)}
 }
 
 const sameValue = (a, b) => (Array.isArray(a) ? JSON.stringify(a) === JSON.stringify(list(b)) : String(a ?? "") === String(b ?? ""))

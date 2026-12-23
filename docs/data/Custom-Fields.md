@@ -327,20 +327,47 @@ it comes back. One the database does not make is logged, and finds work without 
 ### The values of a record
 
 Two `internal` services read and store a record's values by the definitions. **Neither checks the record: the service that
-calls them has**, so [only a service may call them](../logic/Services.md#a-service-that-only-services-call).
+calls them has**, so [only a service may call them](../logic/Services.md#a-service-that-only-services-call). `CALLERS`
+in the spec `CustomFields` of tools lists each that does, with its check: a new one is a line there.
+
+The transition passes on all that the form posted, as a service gets only the parameters it declares:
 
 ```xml
-<!-- in a service that has checked that the user may change the task -->
-<service-call name="org.moqui.impl.CustomFieldServices.store#CustomFieldValues" out-map="context"
-        in-map="{entityName: 'mantle.work.effort.WorkEffort', primaryKey: {workEffortId}, values: parameters, screenPath}"/>
+<transition name="updateTask">
+    <service-call name="shop.TaskServices.update#Task" in-map="{workEffortId, values: ec.web.parameters}"/>
+    <default-response url="."/>
+</transition>
+```
+
+```xml
+<service verb="update" noun="Task">
+    <in-parameters>
+        <parameter name="workEffortId" required="true"/>
+        <parameter name="values" type="Map"/>
+    </in-parameters>
+    <actions>
+        <!-- first the check that the user may change this task, then the task's own fields -->
+        <service-call name="org.moqui.impl.CustomFieldServices.store#CustomFieldValues"
+                in-map="{entityName: 'mantle.work.effort.WorkEffort', primaryKey: {workEffortId}, values}"/>
+    </actions>
+</service>
 ```
 
 - **`store#CustomFieldValues`** takes from `values` what a form posts (`customFields.weight`) and a map `customFields`, and
-  leaves any other name alone, so a service may pass all of its parameters. It stores the values that are given and answers
-  the `changedNames`. An empty value removes the key. When one is refused, each has its error, on its field, and nothing is
-  stored. A field the user may not change has the error of one that is not there.
-- `isCreate` is for a new record: a required field of the `screenPath` must be given, and a field that is not given gets its
-  default. Without it a required field may be left out, but not emptied.
+  leaves any other name alone. It stores the values that are given and answers the `changedNames`. An empty value removes the
+  key. When one is refused, each has its error, on its field, and nothing is stored. A field the user may not change has the
+  error of one that is not there. No `values` at all is an error of the caller. Of a date, eight digits alone are a day
+  (`20261231`) and fewer are refused.
+- **Two people at once.** A form posts what each field started from (`customFieldsRead`), so a field its user left alone keeps
+  what someone else gave it meanwhile, and one that both changed is refused with who changed it to what. This holds for any
+  entity, with `optimistic-lock` or not. A caller without a form passes the `lastUpdatedStamp` it read instead, which refuses
+  the whole save when the record has another now. **Compare the stamp once**: a service that stores the record's own fields
+  first compares it before that, and leaves it out here, as its own write has changed it.
+- **What is required.** With `isCreate`, for a new record, a required field of the screen that the user may change must be
+  given; a field that is not given gets its default, one the user does not see too, without telling. For an existing record a
+  required field may be left out, as one made required later has no value yet, but not emptied. A value that is left as it is
+  is not checked again, so a rule made stricter later never blocks a form.
+- The screen is the one the form was on (`customFieldsScreen`, which a form posts); `screenPath` says another.
 - Call it after the record's own fields are stored: the record's type says which fields it has.
 - **`get#CustomFieldValues`** answers `fieldList`: `name`, `key`, `label`, `help`, `type`, `required`, `mayChange`, `value`,
   `text` (the value as shown) and `options`, of the fields the user sees. Give this in a service's answer, as an answer that
@@ -369,15 +396,17 @@ named `customFields.<key>`. A field that ended is left out, and one the form has
 | Attribute | |
 |---|---|
 | `field-type` | `edit` (the default): an input for each field the user may change, text for the others. `display`: text only. A list always shows text, and has no find options with `display` |
-| `screen-path` | The screen the fields are chosen for, when it is not the one rendered: a dialog's, or a tab's |
+| `screen-path` | The screen the fields are chosen for, a path below the apps root (`Projects/WorkItems/WorkItemDetail`), when it is not the one rendered: a dialog's, or a tab's. It is expanded, so a screen that several apps show takes it from its context |
 | `options-transition` | Answers the options of a user or party field as [dynamic-options](../dev/Practices-App-Dev.md) takes them, given `term`, `customFieldId` and `type` (`CftUser`, `CftParty`), and checks what the user may search. Without it the field takes an ID |
 | `after` | The form's field the new ones follow; the one before the element when left out. In a `field-layout` they go below that field's line, or where `fields-not-referenced` is |
 | `per-row` | How many of them share a line of the `field-layout`, 1 by default and up to 4 |
 
 - **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. An empty or
-  null map is a new record, which gets the defaults; opening a record that has no value gives it none. A field for some
-  types of record shows and is required by the form's own type field when that is an input, else by the record's type. The
-  transition's service passes its parameters to `store#CustomFieldValues`, as [above](#the-values-of-a-record).
+  null map is a new record, which gets the defaults; opening a record that has no value gives it none, and does not ask for
+  it. A field for some types of record shows and is required by the form's own type field when that is an input, else by the
+  record's type. The form also posts what its fields started from and the screen they were chosen for, in two hidden fields,
+  so the transition passes all of `ec.web.parameters` on to its service, as [above](#the-values-of-a-record), and one of a
+  shared screen need not know where it is shown.
 - **In a `form-list`** the fields marked `showInList` are columns and those marked `isFilter` are find options; the user can
   choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
   compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with
@@ -394,8 +423,8 @@ Edit button that opens the form for them:
 It stands for a section with those two forms, so every render mode draws it, and it takes `screen-path` and
 `options-transition` as `auto-fields-custom` does. It is nothing when the record is null or has no field to show, and has no
 Edit button without a `transition`, when it is `read-only`, or for a user who may change none of the fields. The form posts
-the record's key, its `lastUpdatedStamp` and the fields; the transition's service checks the record, whatever the widget
-shows, and refuses a record that someone changed meanwhile when it passes the stamp on.
+the record's key, its `lastUpdatedStamp`, the fields and what they started from; the transition's service checks the record,
+whatever the widget shows.
 
 A label, a help text and an option are shown as written: nothing in them is run. The fields are added for each render, as
 who sees them is the user's; a form that gets none is the one its screen has, and costs what it did. In the qvt mode such a
