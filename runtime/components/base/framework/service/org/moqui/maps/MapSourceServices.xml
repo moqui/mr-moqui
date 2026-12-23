@@ -108,7 +108,8 @@ along with this software (see the LICENSE.md file). If not, see
             notes). Answers a sanitized GeoJSON FeatureCollection (geojson, unless summaryOnly) with featureCount,
             rejectedCount, bounds and crs; a file that cannot be an overlay is valid false with reasonCode (FORMAT_UNKNOWN,
             NOT_FOUND, NOT_READ, NOT_TEXT, TOO_LARGE, NOT_PARSED, NOT_FORMAT, CRS_UNSUPPORTED, TOO_MANY_FEATURES,
-            NO_FEATURES) and reason. Writes nothing. It reads whatever location it is given, so no group is granted it:
+            NO_FEATURES, and BUSY for a file of a MiB or more that got no turn: two are read at once, of different users) and
+            reason. Writes nothing. It reads whatever location it is given, so no group is granted it:
             the overlay services (MapOverlays.js) call it after their own check of the caller's drive access.</description>
         <in-parameters>
             <parameter name="location"/>

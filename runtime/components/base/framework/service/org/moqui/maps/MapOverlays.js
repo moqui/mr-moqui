@@ -905,7 +905,7 @@ function overlayContent(p, memo) {
     if (!reading.valid)
         return {
             ok: false,
-            status: 422,
+            status: text(reading.reasonCode) === "BUSY" ? 503 : 422,
             reasonCode: text(reading.reasonCode) || "NOT_READ",
             reason: text(reading.reason) || L("The overlay's file cannot be drawn")
         }
