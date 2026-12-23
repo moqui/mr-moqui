@@ -2384,8 +2384,10 @@ fn run_entity(
 }
 
 /// `EntityAutoServiceRunner.deleteEntity`: every primary key field is needed, and `*` in one or more of them deletes
-/// each record that matches the other fields given. Java deletes only the named records, not nested ones: deleting
-/// children after the parent would break their foreign keys, and before it would delete rows the caller never named.
+/// each record that matches the other fields given; it is refused when names the entity does not have are all that is
+/// given beside the `*`, as a mistyped name would take every record. Java deletes only the named records, not nested
+/// ones: deleting children after the parent would break their foreign keys, and before it would delete rows the caller
+/// never named.
 fn delete_entity(
     facade: &EntityFacade,
     noun: &str,
@@ -2408,13 +2410,26 @@ fn delete_entity(
             Ok(entity.fields.iter().map(|field| field.name.clone()).collect::<Vec<_>>())
         })?;
         let mut find = facade.find(noun)?;
-        for field in fields {
-            if wildcard(&field) {
+        let mut narrowed = false;
+        for field in &fields {
+            if wildcard(field) {
                 continue;
             }
-            if let Some(value) = parameters.get(&field).filter(|value| !is_empty(value)) {
-                find = find.eq(&field, value.clone());
+            if let Some(value) = parameters.get(field).filter(|value| !is_empty(value)) {
+                find = find.eq(field, value.clone());
+                narrowed = true;
             }
+        }
+        let unknown: Vec<&str> = parameters
+            .iter()
+            .filter(|(name, value)| !is_empty(value) && !reserved(name) && !fields.contains(name))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if !narrowed && !unknown.is_empty() {
+            return Err(LibError::new(format!(
+                "{noun} does not have {}: nothing given narrows which records to delete",
+                unknown.join(", ")
+            )));
         }
         for row in find.list()?.iter() {
             row.delete(facade)?;

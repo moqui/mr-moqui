@@ -581,14 +581,22 @@ full key as `condition(field, value)`, never in the key's map.
 A key of a `type="json"` field is a name wherever a field is one here: `customFields.severity`, or with the type it
 compares as `customFields.weight:number-decimal` ([Custom-Fields.md](../data/Custom-Fields.md#reading-one-key)). A value
 that selected it holds it as `customFields.weight`. In a map of conditions a name of the field that is not a key is left
-out as any unknown name is, and so is the field itself, a map no condition compares; alone (`condition("customFields", ...)`)
-either is an error.
+out as any unknown name is; alone it is an error. The field itself is a map no condition compares, so a value for it is an
+error either way; the context (`condition(ec.context)`) and a search form's input leave it out.
+
+A name in a map (`condition({...})`) that is not a field of the entity is left out by a read: `one()`, `list()`, `count()`
+and the rest. **A bulk change refuses it**: `deleteAll`, `updateAll` and `purge`, and `entity-delete-by-condition`, throw an
+error that names the entity and the names before a row is read, as a mistyped name would take every row. The context and a
+search form's input hold names of their own, so theirs say nothing; a bulk change by one of those is refused when none of
+the entity's fields is in it and the find has no other condition. `find(entity).deleteAll()`, with no condition asked for,
+takes every row. An entity-auto `delete#` with `*` in its key goes by the fields given, and is refused when names the
+entity does not have are all that is given beside the key.
 
 | Member | |
 |---|---|
 | `condition(field, value)` | The field equals the value; a null value is `IS NULL`. Replaces an earlier `condition(field, value)` or map entry for the field |
 | `condition(field, operator, value)` | A comparison; the operators are [below](#conditions). An unknown one is an error |
-| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it); beside the whole primary key, `one()` leaves out the entries on other fields |
+| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it), a name that is no field left out by a read and refused by a bulk change; beside the whole primary key, `one()` leaves out the entries on other fields |
 | `condition(condition)` | A condition of the factory; null is skipped |
 | `conditionToField(field, operator, toField)` | One field against another |
 | `conditionDate(fromField, thruField, moment)` | Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it |
@@ -1465,8 +1473,9 @@ that does not carry over.
 - **Entity values.** `==` on two values is identity; use `equals`. `update()` writes only the fields that changed since
   the value was read or last written.
 - **Finds.** A find can run more than once. `fetchSize` and `maxRows` are accepted and not used; `resultSetConcurrency`
-  is accepted and an iterator is read only. Operators are names, not enum constants. The data loader's `useTryInsert`
-  is accepted and not used.
+  is accepted and an iterator is read only. `deleteAll`, `updateAll` and `purge` refuse a name in a `condition(map)` that
+  the entity does not have, which Java leaves out there as in a read. Operators are names, not enum constants. The data
+  loader's `useTryInsert` is accepted and not used.
 - **`ec.web`** exists outside a web request, with null and empty reads, where Java's `ec.web` is null. Test
   `ec.web.request`, not `ec.web`, to tell whether there is a request.
 - **`ec.context`.** A name reads and writes as a property, and a context name wins over a method of the same name, so

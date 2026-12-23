@@ -24,7 +24,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
-use crate::json_field::JSON_JAVA_TYPE;
+use crate::json_field::{compared_whole, JSON_JAVA_TYPE};
 
 use super::ident::quote_ident;
 use super::json::{json_negation, JsonColumn};
@@ -617,10 +617,7 @@ impl Column {
     /// An error for a json field as a whole, a map: a condition compares one key of it.
     fn comparable(&self) -> Result<(), Error> {
         if self.json.is_none() && self.java_type.as_deref() == Some(JSON_JAVA_TYPE) {
-            return Err(Error::new(format!(
-                "{} is a json field: a condition compares one key of it, as customFields.severity",
-                self.sql
-            )));
+            return Err(compared_whole(&self.sql));
         }
         Ok(())
     }

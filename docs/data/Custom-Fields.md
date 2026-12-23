@@ -63,8 +63,16 @@ name is the same in a condition (JavaScript, a map of conditions, `econdition`),
 
 A given value that is not of the type is an error. A name of the field that is not a key (`customFields.a-b`) is an error
 as a condition of its own; in a map of conditions, an order and a selection it is left out, as any name that is not a field
-is. The field itself is a map, which no condition compares: a condition on it is an error, other than whether it is null,
-and a map of conditions or a find by the context's names leaves it out. The rules of the comparisons:
+is. The field itself is a map, which no condition compares: a value for it is an error in a condition and in a map of
+conditions alike, for a read and a change, other than null, which asks whether the row has no values. Compare its keys,
+`{"customFields.severity": "low"}`. A find by the context's names, or by a search form's input, leaves the field out, as
+the context has whatever a service or a form put there.
+
+A bulk change (`deleteAll`, `updateAll`, `purge`, `entity-delete-by-condition`) is refused, before it reads a row, when
+a map given as its condition names a field or key the entity does not have, or when the context or the input had a value
+for the field itself: it would take more rows than was asked ([JS-Core-API](../dev/JS-Core-API.md#entityfind)).
+
+The rules of the comparisons:
 
 - **Null.** A row without the key is in no comparison and in no negation of one, as a null column is: `not-equals` finds
   only rows that have another value, and so does a search form's `_not`. `is-null` finds the row.

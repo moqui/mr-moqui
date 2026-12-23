@@ -322,6 +322,14 @@ pub fn key_name(field: &str, key: &str) -> String {
     format!("{field}.{key}")
 }
 
+/// The error for a condition on the json field `field` as a whole, by whatever name the caller shows.
+#[must_use]
+pub fn compared_whole(field: &str) -> Error {
+    Error::new(format!(
+        "{field} is a json field: a condition compares one key of it, as customFields.severity"
+    ))
+}
+
 /// A whole number as stored; `None` past 2^53.
 fn whole(number: i64) -> Option<Value> {
     (-WHOLE_MAX..=WHOLE_MAX).contains(&number).then_some(Value::I64(number))

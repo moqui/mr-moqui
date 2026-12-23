@@ -92,6 +92,20 @@ pub struct EntityFind {
     pub(super) generic_input: bool,
     /// Set by [`Self::nearest`]: the find reads the rows nearest to a vector, nearest first.
     nearest: Option<NearestQuery>,
+    /// What the maps the conditions were read from have that is no condition.
+    pub(super) left_out: LeftOut,
+}
+
+/// What the maps a find's conditions were read from have that is no condition of it. A read goes on without them; a bulk
+/// update or delete, which would take more rows than its caller meant, refuses (bulk.rs).
+#[derive(Clone, Debug, Default)]
+pub(super) struct LeftOut {
+    /// Names of a caller's map that the entity does not have ([`EntityFind::leave_out_names`]).
+    pub(super) names: Vec<String>,
+    /// Conditions were read from the context or a search form's input ([`EntityFind::read_input`]).
+    pub(super) input: bool,
+    /// A json field that input has a value for.
+    pub(super) json: Option<String>,
 }
 
 /// A condition of a find that Java keeps in its `simpleAndMap` ([`EntityFind::simple`]).
@@ -138,6 +152,7 @@ impl EntityFind {
             simple: Vec::new(),
             generic_input: false,
             nearest: None,
+            left_out: LeftOut::default(),
         }
     }
 
@@ -266,6 +281,26 @@ impl EntityFind {
     /// note on `one()`).
     pub fn condition_from_map(mut self, condition: Condition) -> Self {
         self.push_simple(condition, true);
+        self
+    }
+
+    /// A map given as the find's condition names `names`, which the entity does not have: neither fields nor keys of a
+    /// json one. A read goes on without them, as a map may carry more than the conditions. A bulk update or delete
+    /// refuses: with a mistyped name it would take every row.
+    #[must_use]
+    pub fn leave_out_names(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.left_out.names.extend(names);
+        self
+    }
+
+    /// The conditions are what the context or a search form's input has for the entity's fields. That holds whatever a
+    /// request or a script put there, so a name the entity does not have says nothing; a bulk update or delete refuses
+    /// when no condition at all is left to narrow it, or when the input has a value for the json field `json`, which no
+    /// condition compares as a whole.
+    #[must_use]
+    pub fn read_input(mut self, json: Option<String>) -> Self {
+        self.left_out.input = true;
+        self.left_out.json = self.left_out.json.or(json);
         self
     }
 

@@ -79,7 +79,8 @@ impl EntityFind {
             .filter(|name| !name.is_empty())
             .map(str::to_string)
             .collect();
-        let fields = self.search_fields(input, defaults)?;
+        let (fields, json) = self.search_fields(input, defaults)?;
+        self = self.read_input(json.into_iter().find(|field| !skip.contains(field)));
         // The input is a request's (plans/archive/Security-Review-Medium.md SEC-DAT-01): a password field takes no condition or
         // order from it, whose row count or order would read the stored hash a prefix at a time; an encrypted field takes
         // no order, no condition on a generic find (its entity named by the request, `generic_input`), and only an
@@ -206,14 +207,27 @@ impl EntityFind {
     }
 
     /// The entity's fields, and the keys of its json fields the parameters name. A json field as a whole is not
-    /// searched, and a name that is not a key of one is like any unknown parameter.
+    /// searched, and a name that is not a key of one is like any unknown parameter. Beside them, the json fields the
+    /// parameters have a value for as a whole.
     fn search_fields(
         &self,
         input: &BTreeMap<String, Value>,
         defaults: &BTreeMap<String, Value>,
-    ) -> Result<Vec<SearchField>, Error> {
+    ) -> Result<(Vec<SearchField>, Vec<String>), Error> {
         let mut fields = self.entity_search_fields()?;
-        fields.retain(|field| field.java_type != JSON_JAVA_TYPE);
+        let given = |name: &str| {
+            [input, defaults]
+                .iter()
+                .any(|map| map.get(name).is_some_and(|value| !is_empty(value)))
+        };
+        let mut whole = Vec::new();
+        fields.retain(|field| {
+            let json = field.java_type == JSON_JAVA_TYPE;
+            if json && given(&field.name) {
+                whole.push(field.name.clone());
+            }
+            !json
+        });
         let names: BTreeSet<&str> = input
             .keys()
             .chain(defaults.keys())
@@ -222,7 +236,7 @@ impl EntityFind {
             .map(|name| name.split('_').next().unwrap_or_default())
             .collect();
         if names.is_empty() {
-            return Ok(fields);
+            return Ok((fields, whole));
         }
         self.facade.with_entity(self.entity_name(), |entity, _, _| {
             fields.extend(names.into_iter().filter_map(|name| {
@@ -233,7 +247,7 @@ impl EntityFind {
                     aggregate: false,
                 })
             }));
-            Ok(fields)
+            Ok((fields, whole))
         })
     }
 

@@ -128,6 +128,29 @@ fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDri
     )
     .unwrap();
     moqui_core::script::run_script(SCRIPT).unwrap_or_else(|err| panic!("{err}"));
+    moqui_core::script::run_script(BULK).unwrap_or_else(|err| panic!("{err}"));
+    for (condition, named) in [
+        (r#"<econdition field-name="customFields"/>"#, "customFields.severity"),
+        (
+            r#"<econditions><econdition field-name="customFields" from="{severity: 'high'}"/></econditions>"#,
+            "customFields.severity",
+        ),
+        (
+            r#"<econdition-object field="{testMedium: 'bulk', customFields: {severity: 'high'}}"/>"#,
+            "customFields.severity",
+        ),
+        (r#"<econdition-object field="context"/>"#, "customFields.severity"),
+        (r#"<econdition-object field="{testMedum: 'bulk'}"/>"#, "testMedum"),
+    ] {
+        let delete = format!(
+            r#"<actions><set field="testMedium" value="bulk"/><set field="customFields" from="{{severity: 'high'}}"/>
+            <entity-delete-by-condition entity-name="moqui.test.TestCustom">
+                <econdition field-name="testMedium" value="bulk"/>{condition}</entity-delete-by-condition></actions>"#
+        );
+        let refused = moqui_core::script::run_actions(&delete).unwrap_err().to_string();
+        assert!(refused.contains(named), "{condition}: {refused}");
+    }
+
     let made = || {
         let sql = "SELECT COUNT(*) AS indexes FROM pg_class WHERE relkind = 'i' AND relname LIKE 'jk_oncommit%'";
         let rows = driver.connect().unwrap().query(sql, &[]).unwrap();
@@ -189,6 +212,94 @@ const INDEX_ON_COMMIT: &str = r#"(() => {
     if (ec.message.hasError()) throw new Error(ec.message.errorsString)
 })()"#;
 
+/// What a map has that is no condition never widens a bulk change: a value for the json field itself is refused where
+/// the caller wrote the map, for a read too; a name the entity does not have, or a value the context or a request put in
+/// the input, by the bulk change alone.
+#[cfg(all(unix, feature = "embedded-postgres"))]
+const BULK: &str = r#"(() => {
+    const ENTITY = "moqui.test.TestCustom";
+    const LOW = {severity: "low"};
+    const map = () => ({testMedium: "bulk", customFields: LOW});
+    const find = () => ec.entity.find(ENTITY);
+    const rows = () => find().condition("testMedium", "bulk").orderBy("testId").list();
+    for (const [testId, severity] of [["BK1", "low"], ["BK2", "high"], ["BK3", "high"]]) {
+        ec.entity.makeValue(ENTITY).setAll({testId, testMedium: "bulk", customFields: {severity}}).create();
+    }
+    const count = find().count();
+    const changes = {
+        deleteAll: (made) => made.deleteAll(),
+        updateAll: (made) => made.updateAll({testMedium: "changed"}),
+        purge: (made) => made.purge()
+    };
+    const refused = (what, body, ...names) => {
+        let error = null;
+        try { body(); } catch (e) { error = String(e); }
+        if (!error || !names.every((name) => error.includes(name))) throw new Error(`${what}: ${error}`);
+    };
+    const eachChange = (makes, ...names) => {
+        for (const [from, make] of Object.entries(makes)) {
+            for (const [change, run] of Object.entries(changes)) refused(`${change} by ${from}`, () => run(make()), ...names);
+        }
+    };
+    const wildcard = (parameters) => {
+        ec.service.sync().name(`delete#${ENTITY}`).parameters({testId: "*", ...parameters}).call();
+        const errors = ec.message.errorsString;
+        ec.message.clearErrors();
+        throw new Error(errors);
+    };
+    const factory = ec.entity.conditionFactory;
+
+    // names the entity does not have, a name that is no key of the json field among them
+    const mistyped = {testMedium: "bulk", testMedum: "bulk", "customFields.no-key": "x"};
+    eachChange({
+        "a mistyped map": () => find().condition(mistyped),
+        "a mistyped map, then a field": () => find().condition(mistyped).condition("testMedium", "bulk"),
+        "a condition of a mistyped map": () => find().condition(factory.makeCondition({testMedum: "x", "customFields.no-key": 1}, "equals", "and"))
+    }, ENTITY, "testMedum", "customFields.no-key");
+    eachChange({"a view's map": () => ec.entity.find("moqui.test.TestCustomView").condition({testMedum: "bulk"})}, "testMedum");
+    eachChange({"a list": () => find().condition([{testMedium: "bulk"}])}, ENTITY, "every row");
+    if (find().condition(mistyped).count() !== 3 || find().condition(mistyped).list().length !== 3 || !find().condition(mistyped).one()) {
+        throw new Error("a read drops the names");
+    }
+    refused("delete# by a mistyped name", () => wildcard({testMedum: "bulk"}), "testMedum");
+    // the context and a request's input have names of their own: refused only when nothing of them is a condition
+    ec.context.testMedum = "bulk";
+    delete ec.context.customFields;
+    delete ec.context.testMedium;
+    eachChange({
+        "an empty context": () => find().condition(ec.context),
+        "a search form": () => find().searchFormMap({testMedum: "bulk", pageIndex: 0}, null, "", "", false)
+    }, ENTITY, "every row");
+    if (find().condition(ec.context).count() !== count) throw new Error("a read by a context with none of the fields");
+    if (rows().length !== 3 || find().count() !== count) throw new Error(`${rows().length} rows, ${find().count()} of ${count}`);
+
+    ec.context.testMedium = "bulk";
+    if (find().condition(ec.context).updateAll({customFields: {seen: "Y"}}) !== 3) throw new Error("updateAll by the context");
+    ec.context.customFields = LOW;
+    const makes = {
+        map: () => find().condition(map()),
+        "the field alone in a map": () => find().condition({customFields: LOW}),
+        context: () => find().condition(ec.context),
+        "a field's value": () => find().condition("customFields", LOW),
+        "a condition of a map": () => find().condition(factory.makeCondition(map(), "equals", "and")),
+        "a list of maps": () => find().condition(factory.makeCondition([map()], "and", "equals", "and")),
+        "a search form": () => find().searchFormMap({testMedium: "bulk", customFields: LOW}, null, "", "", false),
+        "a search form's defaults": () => find().searchFormMap({}, map(), "", "", false)
+    };
+    const byKey = "customFields.severity";
+    eachChange(makes, byKey);
+    for (const read of ["list", "one", "count"]) refused(`${read} by map`, () => makes.map()[read](), byKey);
+    refused("one by an auto-field-map", () => ec.entity.findOneXml(ENTITY, 0, map(), null, null), byKey);
+    if (makes["a search form"]().count() !== 3 || makes.context().count() !== 3) throw new Error("a read by the context goes on");
+    refused("delete# with a wildcard", () => wildcard(map()), byKey);
+    if (rows().length !== 3 || find().count() !== count) throw new Error(`${rows().length} rows, ${find().count()} of ${count}`);
+    // by a key each takes its own row
+    const low = () => find().condition({testMedium: "bulk", "customFields.severity": "low"});
+    if (low().updateAll({customFields: {severity: "less"}}) !== 1) throw new Error("updateAll by a key");
+    if (find().condition({testMedium: "bulk", "customFields.severity": "less"}).deleteAll() !== 1) throw new Error("deleteAll by a key");
+    if (rows().length !== 2) throw new Error(`${rows().length} rows left`);
+})()"#;
+
 const SCRIPT: &str = r#"(() => {
     const ENTITY = "moqui.test.TestCustom";
     const text = (map) => JSON.stringify(Object.fromEntries(Object.entries(map || {}).sort(([a], [b]) => a < b ? -1 : 1)));
@@ -222,8 +333,8 @@ const SCRIPT: &str = r#"(() => {
     let refused = false;
     try { js().condition("customFields.a' OR 1=1 --", "x").list(); } catch (e) { refused = true; }
     equal(refused, true, "a hostile key");
-    // the names a map or the context has include the field itself, which no condition compares
-    equal(ids(js().condition({customFields: {severity: "low"}, testId: "JS2"})), "JS2", "the field in a map");
+    // the field itself is null or not, and nothing else
+    equal(ids(js().condition({customFields: null, testId: "JS3"})), "JS3", "no custom fields, in a map");
 
     // a key named with its type is stored in the type's one form, a script's date-time among them
     const now = ec.user.nowTimestamp;
@@ -240,9 +351,8 @@ const SCRIPT: &str = r#"(() => {
     ec.context.testMedium = "found";
     ec.context.customFields = {severity: "not compared"};
     ec.entity.makeValue(ENTITY).setAll({testId: "TS2", testMedium: "found", customFields: {severity: "high", note: "kept"}}).create();
-    for (const names of [ec.context, {testMedium: "found", customFields: {severity: "not compared"}}]) {
-        equal(ec.entity.findOneXml(ENTITY, 0, names, null, null).testId, "TS2", "found by its names");
-    }
+    equal(ec.entity.findOneXml(ENTITY, 0, ec.context, null, null).testId, "TS2", "found by the context's names");
+    equal(ec.entity.find(ENTITY).condition(ec.context).one().testId, "TS2", "and by a condition of them");
     // a rule run before the write sets keys of the value: the others stay, on a value read and on one made
     const ruled = () => ec.entity.find(ENTITY).condition("testId", "TS2").one();
     ruled().set("testMedium", "ruled").update();
