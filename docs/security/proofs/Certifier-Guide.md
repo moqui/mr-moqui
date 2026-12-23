@@ -83,6 +83,7 @@ The Configuration rows, and what each asks of you. The row in the matrix names t
 | --- | --- |
 | 4.4.1, 12.2.1 | the HTTPS listener (a certificate in `runtime/cert`, or ACME) or a TLS proxy, `webapp-list/webapp[webroot]@https-enabled`, and no published plain-http port but a redirect |
 | 12.2.2 | a publicly trusted certificate: ACME on System › Certificates, or the operator's own |
+| 11.7.1 | a host that encrypts memory, a confidential virtual machine or the firmware's setting ([Run-Deploy](../../Run-Deploy.md#memory-encryption)); no proof reads it |
 | 13.4.1 | deploy from `./moq archive` or the binary, not a checkout |
 | 2.4.1, 6.3.1 | `webapp-list/webapp[webroot]/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits and bans |
 | 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render` under the webroot webapp) |
