@@ -38,4 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="requires" ref="story/ConnectSystems#ac2ac"/>
         <link type="requires" ref="story/AdministerSignIn#azg0w"/>
     </requirement>
+    <requirement id="r5tbn">
+        <text>A field that is limited to groups is shown to nobody else, in any screen, list, export or history, and an
+            administrator outside those groups is somebody else.</text>
+        <link type="requires" ref="story/ConfigureInstance#ak3vx"/>
+    </requirement>
 </requirements>

@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- A field users add to an entity with custom-fields="true" (docs/data/Custom-Fields.md, Definitions). Its values are
         in the record's customFields. Written only by org.moqui.impl.CustomFieldServices and data files. -->
-    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <!-- hemp: framework:data-statement/FormsAndPrint#dcf4k -->
     <entity entity-name="CustomField" package="moqui.entity" use="configuration" optimistic-lock="true"
             short-alias="customFieldDefinitions">
         <field name="customFieldId" type="id" is-pk="true"/>

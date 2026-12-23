@@ -29,6 +29,14 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="adkp9" actors="framework:Administrator">
         <action>changes the colors, fonts and logos of a theme, and checks that its text can be read</action>
     </activity>
+    <activity id="ak3vx" actors="framework:Administrator">
+        <action>adds a field of the business's own to a record: what it holds, the screens that show it and who sees
+            it</action>
+    </activity>
+    <activity id="ah8cy" actors="framework:Administrator">
+        <condition>When a field is no longer used</condition>
+        <action>ends it, and brings it back with its values when it was still needed</action>
+    </activity>
     <break/>
     <activity id="a9v82" actors="framework:Administrator">
         <action>changes a configuration file after reviewing what the change does</action>

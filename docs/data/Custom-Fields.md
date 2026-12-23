@@ -291,7 +291,7 @@ that name, as another system's JSON may have, stays.
 
 ### Who defines a field
 
-`org.moqui.impl.CustomFieldServices` makes and changes definitions:
+`org.moqui.impl.CustomFieldServices` makes and changes definitions, as System › Settings › Custom fields does:
 
 | Service | |
 |---|---|
@@ -310,7 +310,10 @@ that name, as another system's JSON may have, stays.
   <shell-providers><custom-field-screens name="shop.fields" service="shop.SettingServices.get#ManagedScreens"/></shell-providers>
   ```
 
+  A holder of `CUSTOM_FIELD_ADMIN` chooses from what the providers answer them, so a provider answers them its screens too.
   A save asks again, for the screens the field has and the ones it is given: an app cannot take over another app's field.
+  The app shows the screen among its own settings
+  ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)).
 
 What stays as it is made: the entity and the key always, the type once a record has the key. An option left out of the list
 goes when no record has it and ends when one does. A label, a help text, an option and a default may not have `${` in them, as

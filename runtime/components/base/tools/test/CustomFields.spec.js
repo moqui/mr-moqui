@@ -282,3 +282,24 @@ feature("only a service calls the value services, whoever asks", {
         typed == "abc"
     }
 })
+
+feature("the dialog of the Custom fields screen stores options by line and groups, and offers what the field has", {
+    when() {
+        const field = () => attempt(SERVICES + "find#CustomField", {customFieldId: ids.severity}).fieldList[0]
+        const dialog = ec.screen.makeTest().baseScreenPath("apps/system/Settings/CustomFields/EditField")
+        const {revision} = field()
+        const post = label => dialog.render("storeField", {customFieldId: ids.severity, revision, label, fieldTypeEnumId: "CftChoice", defaultValue: "low",
+            optionText: "low = Low\r\nMiddling\r\n", screens: HERE, limitToGroups: "Y", seeGroups: "ADMIN", changeGroups: "CUSTOM_FIELD_TEST"}, "post").errorMessages.join()
+        const saves = [post("Severity"), post("Late")]
+        const choices = dialog.render("choices", {customFieldId: ids.severity, entityName: ENTITY, choice: "screens"}, null).output
+        return {saves, now: field(), choices: JSON.parse(choices)}
+    },
+    then({saves, now, choices}) {
+        saves[0] == "" && saves[1].includes("changed this field")
+        now.label == "Severity" && now.isRequired == "N"
+        now.options.filter(option => !option.ended).map(option => `${option.optionValue}=${option.label}`).join() == "low=Low,middling=Middling"
+        now.userGroups.map(group => group.userGroupId + group.mayChange).sort().join() == "ADMINN,CUSTOM_FIELD_TESTY"
+        // no app names the test screen to an administrator, and the field keeps it
+        now.screens.join() == HERE && choices.map(choice => choice.value).join() == HERE
+    }
+})

@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Definitions ========== -->
 
-    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <!-- hemp: tools:process/DefineCustomField -->
     <service verb="find" noun="CustomField">
         <description>The custom fields the user may define, and what a new one may be made of. A holder of CUSTOM_FIELD_ADMIN
             gets every field. Anyone else gets the fields on the screens they manage (get#ManagedScreens of their apps), to
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/CustomFields.js').execute('findDefinitions', context))</script></actions>
     </service>
-    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <!-- hemp: tools:process/DefineCustomField -->
     <service verb="store" noun="CustomField">
         <description>Makes a custom field (no customFieldId) or changes one. A holder of CUSTOM_FIELD_ADMIN may define any;
             anyone else only a field whose screens, those it has and those it is given, are all screens they manage. The
@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="customFieldId"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/CustomFields.js').execute('storeDefinition', context))</script></actions>
     </service>
-    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <!-- hemp: tools:process/DefineCustomField -->
     <service verb="end" noun="CustomField">
         <description>Ends a custom field: forms, lists and find options leave it out, and the values stay. With restore, brings
             back one that ended. For whoever may change the field (store#CustomField).</description>
@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Values ========== -->
 
-    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <!-- hemp: framework:process/StoreCustomFieldValues -->
     <service verb="get" noun="CustomFieldValues" internal="true">
         <description>The custom fields of a record that the user sees, with their values. It does not check the record: the
             service that calls it has.</description>
@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/CustomFields.js').execute('getValues', context))</script></actions>
     </service>
-    <!-- hemp: framework:data-statement/FormsAndPrint -->
+    <!-- hemp: framework:process/StoreCustomFieldValues -->
     <service verb="store" noun="CustomFieldValues" internal="true">
         <description>Checks values against the definitions and stores them in the record, leaving its other custom fields as
             they are. It does not check the record: the service that calls it has. Each value that is not accepted is an error
