@@ -146,9 +146,19 @@ pub(crate) fn stored_password_matches(
 
 /// Run `work` as the user `user_id`, with authorization on: in a context of its own, entered on this thread, so it
 /// shares the caller's transaction but not the caller's user, authorization or messages. None when there is no
-/// context or the user is not found. For deciding what another user may see or do (the chat record rule, the
-/// approvals a merge request counts).
+/// context, the user is not found, or their account is closed ([`user_account_closed`]: disabled for good or past its
+/// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
+/// another user may see or do (the chat record rule, the approvals a merge request counts).
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, false, work)
+}
+
+/// [`as_user`] for a closed account too: only for what its user held, asked to hand over what they left.
+pub fn as_user_even_closed<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, true, work)
+}
+
+fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> Option<T> {
     use crate::context::ExecutionContext;
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
@@ -159,6 +169,7 @@ pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
             .and_then(|find| find.eq("userId", moqui_lib::object::Value::string(user_id)).one())
     };
     let username = match account {
+        Ok(Some(account)) if !even_closed && login::account_closed(&account, login::now_millis()) => None,
         Ok(Some(account)) => account
             .get("username")
             .map(moqui_lib::object::to_plain_string)

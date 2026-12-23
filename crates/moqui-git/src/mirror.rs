@@ -580,8 +580,8 @@ fn credential_owner(row: &EntityValue) -> Option<String> {
 }
 
 /// Why a mirror's credential is not to be used now: the user who gave it (`credentialUserId`) no longer has [`RIGHT`]
-/// on the repository, decided as that user. Not for a mirror stored with authorization disabled (the application's,
-/// `storedAuthzDisabled`) or with no user.
+/// on the repository, decided as that user, or their account is closed. Not for a mirror stored with authorization
+/// disabled (the application's, `storedAuthzDisabled`) or with no user.
 fn creator_without_right(row: &EntityValue, repository_id: &str) -> Option<String> {
     if text(row.get("storedAuthzDisabled")).as_deref() == Some("Y") {
         return None;
@@ -589,9 +589,14 @@ fn creator_without_right(row: &EntityValue, repository_id: &str) -> Option<Strin
     let creator = credential_owner(row)?;
     let may = moqui_core::user::as_user(&creator, || crate::server::permitted(repository_id, RIGHT)).unwrap_or(false);
     (!may).then(|| {
+        let why = if moqui_core::user::user_account_closed(&creator).unwrap_or(false) {
+            "has no open account".to_string()
+        } else {
+            format!("no longer administers repository {repository_id}")
+        };
         format!(
-            "paused: {creator}, who gave the mirror's credential, no longer administers repository {repository_id}; \
-             an administrator gives the credential again and enables it"
+            "paused: {creator}, who gave the mirror's credential, {why}; an administrator gives the credential again \
+             and enables it"
         )
     })
 }
