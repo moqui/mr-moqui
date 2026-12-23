@@ -96,7 +96,7 @@ impl Withheld {
 /// - The async and queued work of the context carries it (in its agent origin, or an origin of its own,
 ///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login. A
 ///   context the caller makes itself (a parallel tool call) is narrowed by setting the same origin on it, with the
-///   narrowing, after its login.
+///   narrowing, after its login, and the scope of `ec.artifactExecution.runAsLogin` is so too.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
     ExecutionContext::with_current(|ec| narrow_context(ec, withheld));
 }

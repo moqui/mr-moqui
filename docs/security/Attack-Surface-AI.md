@@ -172,7 +172,8 @@ writes (each on a context of its own, logged in as the user with authorization o
 `AgentOrigin` carries it; a stored call whose `agentWithheld` does not read is refused and its job paused), and runs
 started or messages queued from such a run for the same user (`AgentRun.narrowUserId`). MCP, A2A, chat and job runs of
 their own are not narrowed, by design. What drops a session's narrowing (a login as another user, a logout, a device
-sign-in) is not reached from an agent step. A tool turned off is left out of a new conversation's list and refused when
+sign-in) is not reached from an agent step, and work a service does as another user in a `runAsLogin` scope stays
+narrowed. A tool turned off is left out of a new conversation's list and refused when
 called, including a waiting call the user then approves.
 
 `discover` lists artifact names, paths and the artifact groups that would grant them, to the signed-in user's agent,
