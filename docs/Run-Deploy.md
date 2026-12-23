@@ -1612,7 +1612,10 @@ The server terminates HTTPS itself, so a proxy is optional. A proxy or load bala
   address with `trusted-proxies` empty is listed under Needs attention.
 - `webapp-list/webapp[webroot]@trusted-proxies` lists the proxies' address ranges (`10.0.0.0/8`, `fd00::/8`, or single addresses). Only
   those peers are believed for `X-Forwarded-Proto` and the client address header. The client address is then the
-  rightmost address that is not a trusted proxy.
+  rightmost address that is not a trusted proxy, whether a proxy replaces the header, extends its line or adds a line of
+  its own (several lines are one list in their order). When there is no address at that place (`unknown`, say, or text
+  that is not ASCII), the request counts as the client `0.0.0.0`, never as the proxy or this machine: all such requests
+  share one client's limits, and the log says so at most once a minute.
 - `webapp-list/webapp[webroot]@client-ip-header` names the header: `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` or
   `CloudFront-Viewer-Address`.
 - Each trusted proxy must set or replace `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` (or append its

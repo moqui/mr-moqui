@@ -805,7 +805,7 @@ fn repeated_headers_join_and_cookies_join_as_pairs() {
     headers.append(axum::http::header::COOKIE, "moqui.session=abc".parse().unwrap());
     headers.append("x-forwarded-for", "10.0.0.1".parse().unwrap());
     headers.append("x-forwarded-for", "10.0.0.2".parse().unwrap());
-    let map = header_map(&headers);
+    let map = header_map(&headers, "");
     assert_eq!(map.get("cookie").map(String::as_str), Some("a=1; moqui.session=abc"));
     assert_eq!(
         map.get("x-forwarded-for").map(String::as_str),

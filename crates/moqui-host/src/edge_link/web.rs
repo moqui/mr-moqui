@@ -80,19 +80,9 @@ const HOP_BY_HOP: [&str; 9] = [
     "upgrade",
 ];
 
-/// The headers that name a client, a protocol or a host for a proxy: never passed on from a client, and never believed
-/// on the down connection except the edge node's own.
-const FORWARDING: [&str; 9] = [
-    "forwarded",
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-port",
-    "x-forwarded-proto",
-    "x-real-ip",
-    CLIENT_HEADER,
-    PROTO_HEADER,
-    TUNNEL_HEADER,
-];
+/// The edge node's own headers that name a client, a protocol or a tunnel: as the ones any proxy sets
+/// (`web::address::FORWARDING_HEADERS`) never passed on from a client, and these alone believed on the down connection.
+const FORWARDING: [&str; 3] = [CLIENT_HEADER, PROTO_HEADER, TUNNEL_HEADER];
 
 /// Remove the hop-by-hop headers, with the ones `Connection` names.
 pub(crate) fn strip_hop_by_hop(headers: &mut HeaderMap) {
@@ -114,7 +104,10 @@ pub(crate) fn strip_hop_by_hop(headers: &mut HeaderMap) {
 
 /// Remove the forwarding headers, and `client_ip_header`, the one the web protection reads a proxy's client from.
 pub(crate) fn strip_forwarding(headers: &mut HeaderMap, client_ip_header: &str) {
-    for name in FORWARDING {
+    for name in FORWARDING
+        .into_iter()
+        .chain(moqui_core::web::address::FORWARDING_HEADERS)
+    {
         headers.remove(name);
     }
     if !client_ip_header.is_empty() {

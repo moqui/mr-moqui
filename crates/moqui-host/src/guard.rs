@@ -568,11 +568,8 @@ impl Guard {
     /// The client of a request from `peer` with `headers`.
     pub(crate) fn client_of(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         let conf = self.conf();
-        let header = conf.addressing.header();
-        let value = (!header.is_empty())
-            .then(|| headers.get(header).and_then(|value| value.to_str().ok()))
-            .flatten();
-        conf.addressing.resolve(peer, value)
+        let named = crate::http::client_header(headers, &conf.addressing);
+        conf.addressing.resolve(peer, named.as_deref())
     }
 
     /// The rules and rate limits for a request from `client` (through `peer`) to `host` (its `Host`, as

@@ -1392,7 +1392,7 @@ async fn dispatch_screen(
         .unwrap_or_default();
     // which listener it came over, for the listener services' lockout guard (plans/archive/Runtime-Config.md §3.6)
     web.listener = parts.extensions.get::<OnListener>().map(|on| on.name.to_string());
-    web.headers = header_map(&parts.headers);
+    web.headers = header_map(&parts.headers, state.guard.conf().addressing().header());
     web.query = moqui_core::web::form_pairs(parts.uri.query().unwrap_or(""));
     web.raw_query = parts.uri.query().map(str::to_string);
     // The limit is `webapp-list/webapp[webroot]/web-protection/requests@max-body` (10 MiB), or `webapp-list/webapp[webroot]/web-protection/requests@max-upload` for a multipart body, and it stops the read.
@@ -1986,11 +1986,25 @@ pub(crate) fn forwarded(
     addressing: &moqui_core::web::address::ClientAddressing,
     name: &str,
 ) -> Option<String> {
-    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    let client = (!addressing.header().is_empty())
-        .then(|| header(addressing.header()))
-        .flatten();
-    addressing.forwarded_value(peer, client, header(name))
+    addressing.forwarded_value(
+        peer,
+        client_header(headers, addressing).as_deref(),
+        forwarding_header(headers, name).as_deref(),
+    )
+}
+
+/// A forwarding header, all its lines as one list (`web::address::header_list`); `None` only when there is none.
+pub(crate) fn forwarding_header(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    moqui_core::web::address::header_list(headers.get_all(name).iter().map(|value| value.as_bytes()))
+}
+
+/// The conf's `client-ip-header` of a request, as [`forwarding_header`]; `None` with none configured.
+pub(crate) fn client_header(
+    headers: &axum::http::HeaderMap,
+    addressing: &moqui_core::web::address::ClientAddressing,
+) -> Option<String> {
+    let name = addressing.header();
+    (!name.is_empty()).then(|| forwarding_header(headers, name)).flatten()
 }
 
 /// Whether credentials may be taken over a request's transport: the listener's TLS, a believed proxy's
@@ -2008,11 +2022,8 @@ pub(crate) fn secure_transport(
     }
     let peer = peer.to_canonical();
     if addressing.believes(peer) {
-        let named = headers
-            .get(addressing.header())
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.trim().is_empty());
-        return named.is_some_and(|named| addressing.resolve(peer, Some(named)).is_loopback());
+        let named = client_header(headers, addressing).filter(|value| !value.trim().is_empty());
+        return named.is_some_and(|named| addressing.resolve(peer, Some(&named)).is_loopback());
     }
     peer.is_loopback()
 }
@@ -2036,9 +2047,15 @@ pub(crate) fn secure_request(
     secure_transport(over_tls, &parts.headers, peer, addressing)
 }
 
-pub(crate) fn header_map(headers: &axum::http::HeaderMap) -> BTreeMap<String, String> {
+/// The headers of a request by lowercase name, repeated ones joined; one that is not ASCII is left out, but a forwarding
+/// header (`client_ip_header`, the conf's, is one) is always there when it was sent ([`forwarding_header`]).
+pub(crate) fn header_map(headers: &axum::http::HeaderMap, client_ip_header: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for name in headers.keys() {
+        if moqui_core::web::address::is_forwarding(name.as_str(), client_ip_header) {
+            map.extend(forwarding_header(headers, name.as_str()).map(|value| (name.as_str().to_string(), value)));
+            continue;
+        }
         let values: Vec<&str> = headers
             .get_all(name)
             .iter()

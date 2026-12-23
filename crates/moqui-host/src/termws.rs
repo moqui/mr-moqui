@@ -89,7 +89,10 @@ impl FromRequestParts<Arc<HttpState>> for UpgradeFacts {
         let listener = parts.extensions.get::<OnListener>().map(|on| on.name);
         Ok(Self(
             Facts::of(peer, via, https, addressing.header(), client_ip, |name| {
-                headers.get(name).and_then(|value| value.to_str().ok())
+                let value = headers.get(name)?;
+                // a forwarding header that is not ASCII is still there: the request came through a proxy
+                let forwarding = moqui_core::web::address::is_forwarding(name, addressing.header());
+                value.to_str().ok().or_else(|| forwarding.then_some("?"))
             }),
             listener,
         ))

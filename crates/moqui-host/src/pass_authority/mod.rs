@@ -216,11 +216,8 @@ impl Authority {
             return Some(peer);
         };
         let addressing = factory.extension(moqui_core::web::address::ClientAddressing::of_factory);
-        let named = Some(addressing.header())
-            .filter(|header| !header.is_empty())
-            .and_then(|header| request.metadata().get(header))
-            .and_then(|value| value.to_str().ok());
-        Some(addressing.resolve(peer, named))
+        let named = crate::http::client_header(request.metadata().as_ref(), &addressing);
+        Some(addressing.resolve(peer, named.as_deref()))
     }
 
     /// A direct client checked on the request pool before anything else runs, as `Client::Checked`; refused, and

@@ -23,6 +23,7 @@
 use std::net::IpAddr;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::web::address::FORWARDING_HEADERS;
 use moqui_core::web::origin::{request_site, SiteOrigin};
 use moqui_core::web::RequestVia;
 
@@ -33,15 +34,6 @@ pub(crate) const COMMAND_PERMISSION: &str = "SSH_SHELL";
 /// The permission of host sessions.
 pub(crate) const HOST_PERMISSION: &str = "TERMINAL_HOST";
 const REMOTE_REAUTH_MINUTES: usize = 60;
-/// The headers a proxy in front sets: a request with one did not come straight from this machine.
-const FORWARDING: [&str; 6] = [
-    "forwarded",
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-    "x-forwarded-port",
-    "x-real-ip",
-];
 
 /// Where a request came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +93,8 @@ impl Facts {
         client_ip: String,
         header: impl Fn(&str) -> Option<&'a str>,
     ) -> Self {
-        let forwarded = FORWARDING.iter().any(|name| header(name).is_some())
+        // a header a proxy in front sets: the request did not come straight from this machine
+        let forwarded = FORWARDING_HEADERS.iter().any(|name| header(name).is_some())
             || (!client_header.is_empty() && header(&client_header.to_ascii_lowercase()).is_some());
         Self {
             peer,
