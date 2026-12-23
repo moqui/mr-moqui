@@ -132,7 +132,7 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
 | `repositoryId` | The first segment of the location |
 | `repositoryKind` | `db`, `local`, or `remote` (below) |
 | `branch` | The branch read and written; `main` when empty |
-| `localPath` | The bare repository of a `local` or `remote` kind; relative to the runtime directory unless absolute; `runtime/git/<repositoryId>` when empty |
+| `localPath` | The bare repository of a `local` or `remote` kind: a name under `runtime/git`, or an absolute path under a root `git-server@repository-roots` lists; `runtime/git/<repositoryId>` when empty. Set by a holder of `GIT_REPOSITORY_ADMIN` |
 | `remoteUrl` | Fetched from by `remote`; the default source of `import#GitRepository` |
 | `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty |
 | `fetchIntervalMinutes` | For `remote`: how often the fetch job fetches it; never when empty |

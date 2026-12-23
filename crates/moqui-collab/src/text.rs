@@ -42,7 +42,7 @@ use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
+use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact};
 
 use super::{call_internal, flag, text as field, user_name, Event, Joined, Refusal, ACCESS_RECHECK, ACCESS_STALE};
 
@@ -455,16 +455,12 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refus
         roots: &[TEXT_NAME],
         nested: crate::nesting::Nested::None,
     };
-    crate::nesting::Nesting::default()
+    let mut nesting = crate::nesting::Nesting::default();
+    nesting
         .check(&room.doc, shape, update)
-        .map(drop)
+        .and_then(|checked| nesting.apply(&room.doc, checked))
         .map_err(|(status, why)| Refusal::new(status, why))?;
     let size = update.len();
-    let update = Update::decode_v1(update).map_err(|err| Refusal::new(400, format!("not a Yjs update: {err}")))?;
-    room.doc
-        .transact_mut()
-        .apply_update(update)
-        .map_err(|err| Refusal::new(400, format!("the update was not applied: {err}")))?;
     room.state_bytes = room.state_bytes.saturating_add(size);
     TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
     Ok(())

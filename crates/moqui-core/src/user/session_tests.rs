@@ -919,6 +919,77 @@ fn every_sign_in_moves_a_brought_session_to_a_new_id() {
     assert_eq!(made.session_id(), id);
 }
 
+/// Two sign-ins sent on one session (a second click of the button): the first moves it to a new id, and the second,
+/// bound to it before that, starts a session of its own with what it signed in, nothing of the replaced one's.
+#[test]
+fn a_second_sign_in_of_a_replaced_session_starts_its_own() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    let first = bind(&factory, None, None, false).unwrap();
+    let brought = first.session_id();
+    set_session_attribute("basket", Some("three apples"));
+    drop(first);
+    let cookie = format_session_cookie(&brought, false).unwrap();
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let moved = {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        assert_eq!(session_attribute("basket").as_deref(), Some("three apples"));
+        first_click.session_id()
+    };
+    login::login_user("ada", "Secret1!").unwrap();
+    let own = second_click.session_id();
+    assert!(own != moved && own != brought, "a session of its own");
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    assert_eq!(session_attribute("basket"), None);
+    assert!(login::recent_auth(60_000));
+    drop(second_click);
+
+    flush_dirty(&factory).unwrap();
+    for id in [&moved, &own] {
+        assert_eq!(text(&load_session(&facade, id), "userId"), "ada");
+    }
+    let again = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert!(![&brought, &moved, &own].contains(&&again.session_id()));
+    assert!(current_username().unwrap().is_none(), "the replaced id signs nobody in");
+}
+
+/// The id a sign-in replaced is known for a while, so a request sent before its browser had the new cookie is told from
+/// one with an unknown session; one that signs in has a session to send again.
+#[test]
+fn a_request_by_a_replaced_id_is_known_for_a_while() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    let guard = bind(&factory, None, None, false).unwrap();
+    let cookie = guard.session_cookie_header().unwrap();
+    let brought = guard.session_id();
+    login::login_user("ada", "Secret1!").unwrap();
+    let signed_in = guard.session_cookie_header().unwrap();
+    drop(guard);
+    let by_replaced_id = |cookie: &str| {
+        let _scope = RequestSessionScope::begin();
+        let _guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        came_by_replaced_id()
+    };
+    assert!(by_replaced_id(&cookie));
+    assert!(!by_replaced_id(&signed_in));
+    {
+        let _scope = RequestSessionScope::begin();
+        let _guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        assert!(!came_by_replaced_id());
+    }
+    lock_sessions(&factory).sessions.get_mut(&brought).unwrap().replaced_at = Some(now_millis() - REPLACED_MILLIS - 1);
+    assert!(!by_replaced_id(&cookie), "later it is an unknown session");
+}
+
 /// SEC-WEB-06: a logout ends the session with its attributes; the request goes on with a new empty one of no user and
 /// no visit, and the old id names nothing.
 #[test]
