@@ -77,8 +77,18 @@ pub fn blocked(server: &Server, ip: IpAddr) -> bool {
 /// Count a failed sign-in from `ip`; true when the source is now blocked.
 pub fn note_failure(server: &Server, ip: IpAddr) -> bool {
     let failure = moqui_lib::sync::lock(&server.guard).failure(ip, Instant::now());
+    now_blocked(ip, failure)
+}
+
+/// Count a sign-in from `ip` that was started and given up unfinished; true when the source is now blocked.
+pub fn note_unfinished(server: &Server, ip: IpAddr) -> bool {
+    let failure = moqui_lib::sync::lock(&server.guard).unfinished(ip, Instant::now());
+    now_blocked(ip, failure)
+}
+
+fn now_blocked(ip: IpAddr, failure: Failure) -> bool {
     if failure == Failure::Blocked {
-        tracing::warn!("XMPP: {ip} is blocked for a while after failed sign-ins");
+        tracing::warn!("XMPP: {ip} is blocked for a while after failed or unfinished sign-ins");
     }
     matches!(failure, Failure::Blocked | Failure::StillBlocked)
 }
@@ -331,6 +341,10 @@ async fn run(server: Arc<Server>, mut session: Session, mut link: Link) {
     }
     if let Some(receiver) = rx {
         session.give_receiver(receiver);
+    }
+    // the connection went in the middle of a sign-in, which the server's own stop is not held against
+    if session.auth.under_way() && !*stop.borrow() {
+        note_unfinished(&server, session.peer);
     }
     if !session.is_closed() && session.detach() {
         wait_detached(server, session).await;

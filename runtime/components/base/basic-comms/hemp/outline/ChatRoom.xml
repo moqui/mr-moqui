@@ -25,6 +25,13 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/TalkInRooms#ay3n4"/>
             <link type="designs" ref="framework:story/Chat#aq6g2"/>
         </element>
+        <element id="erib4" kind="button" label="Invite back">
+            <shows>under the members, to the room's owner and moderators: the people of other XMPP servers who were taken out</shows>
+            <interaction>Invite back chosen for one of them</interaction>
+            <response>they are sent an invitation and may join again; the join is theirs</response>
+            <link type="designs" ref="story/TalkInRooms#apxld"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#inviteBack:any"/>
+        </element>
         <element id="ebknu" kind="table" label="Media, Files, Voice, Links, Pinned, Search in the room">
             <shows>what was sent, by kind, and the messages that hold searched words; in an encrypted room only what
                 this device can read</shows>

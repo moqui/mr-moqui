@@ -544,8 +544,9 @@ function endedKeyCount(endedKeys, endedGrants) {
 }
 
 // End the account's login keys, all or the one credentialId (its stored hash): with the MCP OAuth grant the one belongs to
-// and every key of it, so its client cannot refresh, and with the keys a renewal of it replaced, still in their grace.
-function endLoginKeys(userId, credentialId) {
+// and every key of it, so its client cannot refresh, and with the keys a renewal of it replaced, still in their grace. All
+// but keptKey, when it is given.
+function endLoginKeys(userId, credentialId, keptKey = null) {
     const given = credentialId ? one(LOGIN_KEY, {loginKey: credentialId}) : null
     const grants = endMcpGrants(
         {userId},
@@ -560,7 +561,7 @@ function endLoginKeys(userId, credentialId) {
         const description = row.description || ""
         const isMeant = !credentialId || meant.has(row.loginKey) || marks.has(description) ||
             (description.startsWith(renewedMark) && meant.has(description.slice(renewedMark.length)))
-        if (!isMeant) continue
+        if (!isMeant || (keptKey && row.loginKey === keptKey)) continue
         meant.add(row.loginKey)
         if ((ms(row.thruDate) ?? Infinity) <= nowMs()) continue
         row.set("thruDate", ec.user.nowTimestamp)
@@ -714,6 +715,20 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
 
 // The kinds the account's own "sign out everywhere and end my keys and app passwords" ends.
 const ownAccessKinds = ["sessions", "loginKeys", "appPasswords"]
+
+// What a password change ends with it when asked to, or always after a reset password or by an administrator
+// (UserServices update#Password): the account's login keys (device keys, access tokens and MCP clients' grants) and app
+// passwords, as ownAccessKinds; SSH keys and phones are left. The device key the change itself is made with stays: it is
+// that app's session. In the caller's transaction, and an error is the caller's, so a change that promised this ends
+// nothing by halves. The number ended.
+function endKeysOnPasswordChange(userId, reason) {
+    const keptKey = ec.user.loginKeyKind === "device" && ec.user.userId === userId ? ec.user.loginKeyId : null
+    const loginKeys = endLoginKeys(userId, null, keptKey)
+    const appPasswords = endCredential(userId, "appPasswords", null)
+    if (loginKeys + appPasswords)
+        accessEvidence(userId, "access", `loginKeys: ${loginKeys}, appPasswords: ${appPasswords}`, reason)
+    return loginKeys + appPasswords
+}
 
 // revoke#OwnAccess: the caller's own account, signed out everywhere (every session on every server, this one at its next
 // request through hasLoggedOut) with its login keys (access tokens, device and sign-in keys) and app passwords ended
@@ -964,6 +979,7 @@ const operations = {
     grantWindow,
     heldBeyond,
     clientSummary,
+    endKeysOnPasswordChange,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown identity operation " + op)
         return operations[op](parameters)

@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="Call">
         <description>Join a call: one ringing for the user is answered; a group call of a room the user is a member of
-            is joined with a new leg. A removed participant cannot come back. An end-to-end encrypted call is joined only
+            is joined with a new leg. A removed user cannot come back. An end-to-end encrypted call is joined only
             by a browser that can take part, as for answer#Call.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
@@ -456,7 +456,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="check" noun="CallLinkToken" authenticate="anonymous-all">
         <description>The token check of the /call/&lt;token&gt; route (the token-route in basic-comms MoquiConf): valid when the
-            token names a link that is not revoked or expired. routeContext is what the guest page may show: the link's
+            token names a link that is not revoked or expired and whose owner's account is open (not disabled for good or
+            past its end date). routeContext is what the guest page may show: the link's
             name, its owner's name, the policy, whether it has video, and whether its meeting is being recorded (recording:
             state and ackRequired, the notice before joining). Nothing else is read for a bad token.</description>
         <in-parameters>
@@ -474,7 +475,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="join" noun="AsGuest" authenticate="anonymous-all">
         <description>A guest opens a call link with their name: the link's meeting (started when none is going) gets them as a
             participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
-            people in the call and the link's owner hear of it). credential is for the guest's page only: it sends it in the
+            people in the call and the link's owner hear of it). Once a guest was removed from the meeting or not let in,
+            every guest who joins it later waits in the lobby, whatever the policy. credential is for the guest's page only: it sends it in the
             first frame of its call socket (/callws), never in a URL; it lasts 4 hours. Refused with callFull while 50 guests
             are waiting or in the call (an open leg), and with tooManyJoins past calls@guest-joins-per-minute joins by the link
             in the last minute.</description>
@@ -573,8 +575,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="remove" noun="Participant">
-        <description>The host (or the link's owner) removes someone from the call: their legs close and they cannot come
-            back (a guest's credential ends).</description>
+        <description>The host (or the link's owner) removes someone from the call: their legs close, and a user cannot come
+            back. A guest's credential ends, and the call's later guests wait to be let in (join#AsGuest).</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callParticipantId" required="true"/>

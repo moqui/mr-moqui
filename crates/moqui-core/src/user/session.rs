@@ -2176,7 +2176,10 @@ pub struct Identity {
     csrf_token: Option<String>,
     authz: AuthzCache,
     pre_authc: Option<Json>,
+    pre_authc_username: Option<Json>,
     factor_required: Option<Json>,
+    /// The key that began the session's login (`login.rs`), which a local login by another key leaves as it was.
+    key_login: Option<Json>,
     /// The recent sign-in stamps (`login.rs`), so a local login does not take or drop the session user's.
     last_auth: Option<Json>,
     last_strong_auth: Option<Json>,
@@ -2200,8 +2203,10 @@ pub fn identity() -> Identity {
         time_zone: session.time_zone.clone(),
         csrf_token: session.csrf_token.clone(),
         authz: session.authz.clone(),
-        pre_authc: session.attributes.get(super::login::PRE_AUTHC_USERNAME).cloned(),
-        factor_required: session.attributes.get(super::login::AUTHC_FACTOR_REQUIRED).cloned(),
+        pre_authc: session.attributes.get(super::pre_authc::PRE_AUTHC).cloned(),
+        pre_authc_username: session.attributes.get(super::pre_authc::PRE_AUTHC_USERNAME).cloned(),
+        factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
+        key_login: session.attributes.get(super::login::KEY_LOGIN).cloned(),
         last_auth: session.attributes.get(super::login::LAST_AUTH).cloned(),
         last_strong_auth: session.attributes.get(super::login::LAST_STRONG_AUTH).cloned(),
         reauth_password: session.attributes.get(super::login::REAUTH_PASSWORD).cloned(),
@@ -2234,8 +2239,10 @@ pub fn restore_identity(identity: &Identity) {
         mark_column(session, Column::Locale);
         mark_column(session, Column::TimeZone);
         for (key, value) in [
-            (super::login::PRE_AUTHC_USERNAME, &identity.pre_authc),
-            (super::login::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
+            (super::pre_authc::PRE_AUTHC, &identity.pre_authc),
+            (super::pre_authc::PRE_AUTHC_USERNAME, &identity.pre_authc_username),
+            (super::pre_authc::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
+            (super::login::KEY_LOGIN, &identity.key_login),
             (super::login::LAST_AUTH, &identity.last_auth),
             (super::login::LAST_STRONG_AUTH, &identity.last_strong_auth),
             (super::login::REAUTH_PASSWORD, &identity.reauth_password),
@@ -2619,6 +2626,12 @@ fn refresh_from_account() -> Result<(), Error> {
     // a logout elsewhere, or an account disabled for good or past its end date (impl-admin F4, F6): the login ends here
     if logged_out || super::login::account_closed(&account, now_millis()) {
         clear_login();
+        return Ok(());
+    }
+    // a login a key began ends with that key
+    if !super::login::key_login_stands(&user_id)? {
+        clear_login();
+        set_session_attribute(super::login::KEY_LOGIN, None);
         return Ok(());
     }
     let text = |name: &str| {

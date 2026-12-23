@@ -73,6 +73,7 @@ const IDENTITY_ADMIN_ENTITY_KEYS: &[&str] = &[
     "artifactgroups",
     "userauthcfactor",
     "userpasswordhistory",
+    "userresetpassword",
     // an account's own sign-in credentials, made through UserServices' key, app password and device services (which ask
     // whose account it is and what it holds, heldBeyond): a generic write could plant one on another account
     // (plans/archive/Security-Review-Medium.md SEC-ADM-81)
@@ -748,6 +749,7 @@ mod tests {
             ("userauthcfactor", true, false),
             ("moqui.security.UserAuthcFactor", true, false),
             ("moqui.security.UserPasswordHistory", true, false),
+            ("moqui.security.UserResetPassword", true, false),
             ("moqui.security.UserSshKey", true, false),
             ("UserAppPassword", true, false),
             ("moqui.security.DeviceCredential", true, false),

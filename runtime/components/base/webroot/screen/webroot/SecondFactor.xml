@@ -23,7 +23,6 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="verifyUserAuthcFactor" method="post">
         <actions>
-            <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
             <set field="validateOut" from="null"/>
             <service-call name="org.moqui.impl.UserServices.validate#ExternalUserAuthcCode"
                     in-map="{code:code}" out-map="validateOut"/>
@@ -39,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
 
 
     <pre-actions><script>
-        if (ec.user.userId || !ec.web.sessionAttributes.moquiAuthcFactorRequired) { sri.sendRedirectAndStopRender('/') }
+        if (ec.user.userId || !ec.user.preAuthenticated('signIn')) { sri.sendRedirectAndStopRender('/') }
     </script></pre-actions>
 
     <actions>

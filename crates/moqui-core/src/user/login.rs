@@ -23,6 +23,7 @@ use moqui_lib::object::{basic_convert, Value};
 
 use super::password::{self, hash_password};
 use super::policy::{self, password_acceptable};
+use super::pre_authc::{self, Proof, AUTHC_FACTOR_REQUIRED, EXPIRED_CREDENTIALS, PASSWORD_CHANGE_REQUIRED};
 use super::session;
 use super::signin_core::{self, Credential};
 use crate::context::{Error, ExecutionContext};
@@ -53,14 +54,10 @@ fn scope_allows(row: &EntityValue, scope: Option<&str>) -> bool {
 }
 const USER_LOGIN_HISTORY: &str = "moqui.security.UserLoginHistory";
 const PASSWORD_HISTORY: &str = "moqui.security.UserPasswordHistory";
-const INVALID_LOGIN: &str = signin_core::REFUSAL;
+const RESET_PASSWORD: &str = "moqui.security.UserResetPassword";
+pub(super) const INVALID_LOGIN: &str = signin_core::REFUSAL;
 const WEEK_MILLIS: i64 = 7 * 24 * 60 * 60 * 1000;
 const HOUR_MILLIS: f64 = 60.0 * 60.0 * 1000.0;
-/// Session attributes of a login that passed the password and is not finished, the names Java uses.
-pub(crate) const PRE_AUTHC_USERNAME: &str = "moquiPreAuthcUsername";
-pub(crate) const AUTHC_FACTOR_REQUIRED: &str = "moquiAuthcFactorRequired";
-const PASSWORD_CHANGE_REQUIRED: &str = "moquiPasswordChangeRequired";
-const EXPIRED_CREDENTIALS: &str = "moquiExpiredCredentials";
 
 /// Check the password and, on success, set the in-memory user.
 ///
@@ -68,7 +65,7 @@ const EXPIRED_CREDENTIALS: &str = "moquiExpiredCredentials";
 /// A bound web session rotates its id only after this password check succeeds.
 ///
 /// A user who needs a second factor is not logged in. The password was right, so the session
-/// rotates and remembers the user in `moquiPreAuthcUsername` with `moquiAuthcFactorRequired`,
+/// rotates and keeps what it proved ([`pre_authc`]) with `moquiAuthcFactorRequired`,
 /// and this returns `Ok` with no current user, as Java's `loginUser` returns false without an
 /// error. The code then comes through `validate#ExternalUserAuthcCode` and [`internal_login_user`].
 pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
@@ -77,7 +74,24 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
     }
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
     session::set_session_attribute(HEADER_LOGIN, None);
+    session::set_session_attribute(KEY_LOGIN, None);
     Ok(())
+}
+
+/// The session attribute that holds the stored hash of the login key that began the session's login. The login goes on
+/// by the session's cookie only while the key is in date ([`key_login_stands`]). A sign-in by a person takes it off.
+pub(crate) const KEY_LOGIN: &str = "moquiKeyLogin";
+
+/// Whether the bound session's login of `user_id` still stands by the key that began it; one no key began does.
+///
+/// # Errors
+///
+/// Returns a storage error when the key cannot be read.
+pub(super) fn key_login_stands(user_id: &str) -> Result<bool, Error> {
+    match session::session_attribute(KEY_LOGIN).filter(|hashed| !hashed.is_empty()) {
+        Some(hashed) => Ok(login_key_user_by_hash(&hashed)?.as_deref() == Some(user_id)),
+        None => Ok(true),
+    }
 }
 
 /// The session attribute that marks a session whose user came by a request header (Basic, `api_key`, `login_key`,
@@ -125,7 +139,7 @@ impl Drop for LocalLogin {
 fn password_login(username: &str, password: &str) -> Result<bool, Error> {
     // A blank form tried no password, so it is not a failure web protection counts.
     if username.is_empty() || password.is_empty() {
-        clear_pre_authc();
+        pre_authc::clear();
         return Err(Error::new(INVALID_LOGIN));
     }
     noting_invalid(check_password_login(username, password))
@@ -148,7 +162,7 @@ fn noting_invalid<T>(result: Result<T, Error>) -> Result<T, Error> {
 }
 
 fn check_password_login(username: &str, password: &str) -> Result<bool, Error> {
-    clear_pre_authc();
+    pre_authc::clear();
     if username.is_empty() || password.is_empty() {
         return Err(Error::new(INVALID_LOGIN));
     }
@@ -220,28 +234,29 @@ fn gate_once(facade: &EntityFacade, account: &EntityValue, now: i64) -> Result<O
 }
 
 /// The old password of a password change (`update#Password`, `ec.user.checkOldPassword`), behind the gate of a password
-/// login ([`gate_password`]): true when it is the account's current password, or its reset password while that is in
-/// date (`password/@email-expire-hours`). Every refusal is the same false, whether the account is unknown (`user_id`
-/// empty or not found), locked, terminated or the password wrong, and takes as long; a wrong password counts as a
-/// failed login, and each refusal is noted for the web protection (SEC-WEB-02, SEC-ADM-02).
+/// login ([`gate_password`]): [`Proof::Password`] for the account's current password, [`Proof::ResetPassword`] for a reset
+/// password while that is in date (`password/@email-expire-hours`). Every refusal is the same `None`, whether the account
+/// is unknown (`user_id` empty or not found), locked, terminated, not allowed from this address (`ipAllowed`) or the
+/// password wrong, and takes as long; a wrong password counts as a failed login, and each refusal is noted for the web
+/// protection (SEC-WEB-02, SEC-ADM-02).
 ///
 /// # Errors
 ///
 /// Returns a storage error when the account cannot be read or the failure cannot be counted.
-pub fn check_old_password(user_id: &str, old_password: &str) -> Result<bool, Error> {
-    let checked = match old_password_ok(user_id, old_password) {
-        Err(err) if err.message() == INVALID_LOGIN => Ok(false),
+pub fn check_old_password(user_id: &str, old_password: &str) -> Result<Option<Proof>, Error> {
+    let checked = match old_password_proof(user_id, old_password) {
+        Err(err) if err.message() == INVALID_LOGIN => Ok(None),
         other => other,
     };
-    if matches!(checked, Ok(false)) {
+    if matches!(checked, Ok(None)) {
         crate::web::note_auth_failure();
     }
     checked
 }
 
-fn old_password_ok(user_id: &str, old_password: &str) -> Result<bool, Error> {
+fn old_password_proof(user_id: &str, old_password: &str) -> Result<Option<Proof>, Error> {
     if old_password.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let _authz = without_authz();
     let facade = entity_facade()?;
@@ -252,14 +267,23 @@ fn old_password_ok(user_id: &str, old_password: &str) -> Result<bool, Error> {
         }
         find_user_id(&facade, user_id)
     })?;
+    // refused before the compare, as a sign-in from this address is ([`check_password_login`])
+    if let Err(err) = check_ip_allowed(&account, &client_ip(), Address::Required) {
+        password::burn_verify(old_password);
+        save_history(&text_field(&account, "userId"), false);
+        return Err(err);
+    }
     if legacy_hash(&account) {
         password::burn_verify(old_password);
     }
-    if password_ok(&account, old_password)? || reset_password_ok(&account, old_password, now)? {
-        return Ok(true);
+    if password_ok(&account, old_password)? {
+        return Ok(Some(Proof::Password));
+    }
+    if reset_password_ok(&facade, &account, old_password, now)? {
+        return Ok(Some(Proof::ResetPassword));
     }
     increment_failed(&facade, &text_field(&account, "userId"))?;
-    Ok(false)
+    Ok(None)
 }
 
 /// Count a failed login of `user_id` (`increment#UserAccountFailedLogins`, `ec.user.countFailedLogin`), as a wrong
@@ -426,17 +450,23 @@ fn update_factor(
     Ok(updated > 0)
 }
 
-/// Whether `plain` is the account's reset password (`reset#Password`, always argon2) and that is still in date; a
-/// reset password with no set date is ended.
-fn reset_password_ok(account: &EntityValue, plain: &str, now: i64) -> Result<bool, Error> {
-    let reset = text_field(account, "resetPassword");
-    let Some(set_at) = field_millis(account, "resetPasswordSetDate") else {
-        return Ok(false);
-    };
-    if reset.is_empty() || now > set_at.saturating_add(policy::email_expire_hours().saturating_mul(3_600_000)) {
-        return Ok(false);
+/// Whether `plain` is a reset password of the account (`reset#Password`, always argon2) still in date: the last one
+/// mailed, or one mailed before it (`UserResetPassword`), each for its own time. One with no set date is ended.
+fn reset_password_ok(facade: &EntityFacade, account: &EntityValue, plain: &str, now: i64) -> Result<bool, Error> {
+    let life = policy::email_expire_hours().saturating_mul(3_600_000);
+    let earlier = facade
+        .find(RESET_PASSWORD)?
+        .eq("userId", Value::string(text_field(account, "userId")))
+        .list()?;
+    let last = [(account, "resetPasswordSetDate")];
+    for (row, date) in last.into_iter().chain(earlier.iter().map(|row| (row, "fromDate"))) {
+        let hash = text_field(row, "resetPassword");
+        let in_date = field_millis(row, date).is_some_and(|set_at| now <= set_at.saturating_add(life));
+        if in_date && !hash.is_empty() && password::passwords_match(plain, &hash, "argon2", "", false)? {
+            return Ok(true);
+        }
     }
-    password::passwords_match(plain, &reset, "argon2", "", false)
+    Ok(false)
 }
 
 /// What [`authenticate`] ended with.
@@ -467,12 +497,11 @@ fn authenticate(
         }
         return Err(Error::new(INVALID_LOGIN));
     }
-    post_password(account, now)?;
+    post_password(account, now, Credential::Password)?;
     let user_id = text_field(account, "userId");
     if !user_id.is_empty() && super::factor::second_factor_required(&user_id)? {
-        rehash_legacy(facade, account, password)?;
-        let account_username = text_field(account, "username");
-        session::set_session_attribute(PRE_AUTHC_USERNAME, Some(&account_username));
+        let stored = rehash_legacy(facade, account, password)?;
+        pre_authc::note(account, &stored, Proof::SignIn)?;
         session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
         return Ok(Checked::SecondFactor);
     }
@@ -769,15 +798,8 @@ impl Drop for LoginCheck {
     }
 }
 
-/// Every login starts by forgetting an earlier pre-authenticated user, so a finished login does
-/// not leave the second-factor state of another attempt behind.
-fn clear_pre_authc() {
-    session::set_session_attribute(PRE_AUTHC_USERNAME, None);
-    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, None);
-}
-
 /// Authorization is off while the login code reads and writes the user tables.
-fn without_authz() -> Option<crate::context::AuthzGuard> {
+pub(super) fn without_authz() -> Option<crate::context::AuthzGuard> {
     ExecutionContext::with_current(|ctx| ctx.disable_authz())
 }
 
@@ -803,7 +825,7 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
     // verified the code. It is a sign-in (note_recent_auth); other internal logins (jobs, a verified callback) are not.
     let finishes_factor = !username.is_empty()
         && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
-        && session::session_attribute(PRE_AUTHC_USERNAME).as_deref() == Some(username);
+        && pre_authc::pre_authenticated(pre_authc::Step::SignIn)?.is_some_and(|waiting| waiting.username == username);
     // the password step of a sign-in this finishes checked the address; a job's or a run-as login has none
     let credential = if finishes_factor {
         Credential::FactorFinish
@@ -924,7 +946,7 @@ fn internal_login(
     }
     // a scoped key's login under its hold touches no second factor the session waits for
     if !session::identity_held() {
-        clear_pre_authc();
+        pre_authc::clear();
     }
     let _authz = without_authz();
     let facade = match entity_facade() {
@@ -951,9 +973,12 @@ fn internal_login(
     }
     let user_id = Some(text_field(&account, "userId")).filter(|id| !id.is_empty());
     let before = session::current_user_id().ok().flatten();
-    let result = post_password(&account, now)
+    let result = post_password(&account, now, credential)
         .and_then(|()| finish_login(&facade, &account, None, false, person, address, credential))
         .and_then(|()| {
+            if person && !session::identity_held() {
+                session::set_session_attribute(KEY_LOGIN, None);
+            }
             // A bound web session that now holds another user moves to a new id, whatever signed the user in (the
             // code of a second factor, a forced password change, a key, an identity provider), so an id planted
             // before the sign-in does not carry it (SEC-WEB-05). A queued worker has no session of its own, and a
@@ -1049,6 +1074,38 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
     .then_some(user_id))
 }
 
+/// The user of an app password by its id, as [`login_key_user_by_hash`] is of a login key: none once it is revoked, its
+/// device's key has ended or its account may not sign in. Nothing is logged in, written or changed.
+///
+/// # Errors
+/// Returns a storage error when the credential cannot be checked.
+pub fn app_password_user(app_password_id: &str) -> Result<Option<String>, Error> {
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(row) = facade
+        .find(USER_APP_PASSWORD)?
+        .eq("appPasswordId", Value::string(app_password_id))
+        .one()?
+        .filter(|row| field_millis(row, "revokedDate").is_none())
+    else {
+        return Ok(None);
+    };
+    let user_id = text_field(&row, "userId");
+    if user_id.is_empty() || !device_key_live(&facade, &row)? {
+        return Ok(None);
+    }
+    let Some(account) = find_user_id(&facade, &user_id)? else {
+        return Ok(None);
+    };
+    let admitted = signin_core::admit(
+        &account,
+        Credential::AppPassword,
+        now_millis(),
+        policy::disable_minutes(),
+    );
+    Ok(admitted.is_ok().then_some(user_id))
+}
+
 /// The user a request's own credentials name, checked before its body is read, without logging in, writing history
 /// or changing a session: the `api_key` or `login_key` header ([`login_key_user_by_hash`]), else `Authorization:
 /// Basic` with an app password (one made for `scope`, or any when none is given) or, when `account_password`, the
@@ -1114,7 +1171,8 @@ pub fn credential_user(
         return Ok(None);
     };
     let user_id = text_field(&account, "userId");
-    Ok(check_old_password(&user_id, &secret)?.then_some(user_id))
+    // as a sign-in, which takes no reset password
+    Ok((check_old_password(&user_id, &secret)? == Some(Proof::Password)).then_some(user_id))
 }
 
 /// The kind of `UserLoginKey` a login by key used (`ec.user.loginKeyKind`), read from its row: what an application
@@ -1219,6 +1277,9 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     // cookie or token from it, so a later request by cookie is not the account's. Held only for the login itself, after
     // the key's own checks; a login that fails puts the session's identity back
     let held = !key_scope.is_empty() && session_user.is_none() && session::hold_for_scoped_key();
+    // the key began the session's login when the session had no login of this user, or one a key began
+    let began = session::current_user_id()?.as_deref() != Some(user_id.as_str())
+        || session::session_attribute(KEY_LOGIN).is_some();
     if let Err(err) = recorded_login(&text_field(&account, "username"), false, Credential::Key) {
         if held {
             session::release_scoped_hold();
@@ -1227,6 +1288,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     }
     if held {
         session::note_scoped_login();
+    } else if began && key_scope.is_empty() {
+        session::set_session_attribute(KEY_LOGIN, Some(&hashed));
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
@@ -2614,7 +2677,12 @@ fn update_password_fields(facade: &EntityFacade, account: &EntityValue, hashed: 
     if !disabled_for_good(account) {
         fields.push(("disabled", Value::string("N")));
     }
-    update_user(facade, &text_field(account, "userId"), &fields)
+    let user_id = text_field(account, "userId");
+    facade
+        .find(RESET_PASSWORD)?
+        .eq("userId", Value::string(&user_id))
+        .delete_all()?;
+    update_user(facade, &user_id, &fields)
 }
 
 pub(crate) fn entity_facade() -> Result<EntityFacade, Error> {
@@ -2688,42 +2756,47 @@ fn gate_account(facade: &EntityFacade, account: &EntityValue, now: i64, credenti
 
 /// A password that must change fails the login and remembers the user, so the change-password
 /// form can name them, as Java's `internalLoginToken` does.
-fn post_password(account: &EntityValue, now: i64) -> Result<(), Error> {
+fn post_password(account: &EntityValue, now: i64, credential: Credential) -> Result<(), Error> {
+    let waits_for_change = |flag: &str| {
+        let proof = match credential {
+            Credential::Password | Credential::FactorFinish => Proof::Password,
+            _ => Proof::Credential,
+        };
+        pre_authc::note(account, &text_field(account, "currentPassword"), proof)?;
+        session::set_session_attribute(flag, Some("true"));
+        Ok::<(), Error>(())
+    };
     if text_field(account, "requirePasswordChange") == "Y" {
-        pre_authc(account, PASSWORD_CHANGE_REQUIRED);
+        waits_for_change(PASSWORD_CHANGE_REQUIRED)?;
         return Err(Error::new(
             "Authenticate failed because the account requires a password change",
         ));
     }
     if password_expired(account, now) {
-        pre_authc(account, EXPIRED_CREDENTIALS);
+        waits_for_change(EXPIRED_CREDENTIALS)?;
         return Err(Error::new("Authenticate failed because the password must be changed"));
     }
     Ok(())
 }
 
-fn pre_authc(account: &EntityValue, flag: &str) {
-    session::set_session_attribute(PRE_AUTHC_USERNAME, Some(&text_field(account, "username")));
-    session::set_session_attribute(flag, Some("true"));
-}
-
 /// A legacy stored hash becomes argon2, and an argon2 one under the conf's cost one at it, once the password has been
-/// checked against it.
-fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> Result<(), Error> {
+/// checked against it. The hash stored now.
+fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> Result<String, Error> {
     if !stale_hash(account) {
-        return Ok(());
+        return Ok(text_field(account, "currentPassword"));
     }
     let hashed = hash_password(plain)?;
     update_user(
         facade,
         &text_field(account, "userId"),
         &[
-            ("currentPassword", Value::string(hashed)),
+            ("currentPassword", Value::string(&hashed)),
             ("passwordHashType", Value::string("argon2")),
             ("passwordSalt", Value::string("")),
             ("passwordBase64", Value::string("N")),
         ],
-    )
+    )?;
+    Ok(hashed)
 }
 
 /// The login of `account`. `person`: a person signs in interactively (a password, the code of a second factor, an SSH
@@ -2857,7 +2930,7 @@ pub(super) fn client_ip() -> String {
 
 /// Whether a login must give the client's address for `ipAllowed` ([`check_ip_allowed`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Address {
+pub(super) enum Address {
     /// A credential's sign-in (a password, a key, an app password, an SSH key, an identity provider): with no address
     /// an identity held to `ipAllowed` is refused, so a path that binds none fails closed (Sealed-Secrets §3.6).
     Required,
@@ -2871,7 +2944,7 @@ enum Address {
 /// and a login with no credential ([`Address::IfGiven`]) is not checked. A refusal is the invalid login error, and the
 /// address and the account only in the server's log, so the answer tells the client neither that its credential was
 /// right nor which address the server took for it (SEC-WEB-90).
-fn check_ip_allowed(account: &EntityValue, client_ip: &str, address: Address) -> Result<(), Error> {
+pub(super) fn check_ip_allowed(account: &EntityValue, client_ip: &str, address: Address) -> Result<(), Error> {
     if client_ip.is_empty() && address == Address::IfGiven {
         return Ok(());
     }
@@ -3073,7 +3146,7 @@ fn find_username_cached(facade: &EntityFacade, username: &str) -> Result<Option<
     super::canonical::find_account(facade, username, true)
 }
 
-fn find_user_id(facade: &EntityFacade, user_id: &str) -> Result<Option<EntityValue>, Error> {
+pub(super) fn find_user_id(facade: &EntityFacade, user_id: &str) -> Result<Option<EntityValue>, Error> {
     Ok(facade.find(USER_ACCOUNT)?.eq("userId", Value::string(user_id)).one()?)
 }
 
@@ -3208,7 +3281,7 @@ fn row_i64(row: &DbRow, name: &str) -> i64 {
     row.get(name).and_then(value_i64).unwrap_or(0)
 }
 
-fn text_field(value: &EntityValue, name: &str) -> String {
+pub(super) fn text_field(value: &EntityValue, name: &str) -> String {
     value.get(name).and_then(Value::as_str).unwrap_or("").to_string()
 }
 

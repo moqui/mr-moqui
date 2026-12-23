@@ -301,23 +301,11 @@ pub(crate) fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -
         .and_then(|row| text_of(&row, "roleEnumId")))
 }
 
-/// Whether a current member of the room is external: an outside user ([`moqui_core::user::is_external_user`]) or an
-/// external actor of a chat bridge (a member with no userId), whom the agent's replies would reach on their network. A
-/// person on another XMPP server is a member from joining a federated room, before they write.
+/// Whether people from outside the organization are in the room or get what is said in it, whom the agent's replies would
+/// reach: an outside user or actor is a member, or the room is linked to a group of another network
+/// ([`moqui_core::service::chat_outside_rooms`], the one rule).
 pub(crate) fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
-    let members = facade
-        .find(MEMBER)?
-        .eq("chatRoomId", Value::string(room_id))
-        .disable_authz()
-        .list()?;
-    let external = members
-        .iter()
-        .filter(|row| text_of(row, "leftDate").is_none())
-        .any(|row| match text_of(row, "userId") {
-            Some(user_id) => moqui_core::user::is_external_user(&user_id),
-            None => true,
-        });
-    Ok(external)
+    Ok(!moqui_core::service::chat_outside_rooms(facade, &[room_id.to_string()])?.is_empty())
 }
 
 /// Whether `user_id` is the chat user of an agent (a member of rooms, a remote member's MCP caller too): it never

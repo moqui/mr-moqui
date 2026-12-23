@@ -372,6 +372,11 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
     explicit.set_header("api_key", "current-key");
     explicit.set_header("authorization", basic("other"));
     statuses.push(serve_at(&world.factory, explicit, &root).status);
+    // With no explicit credential the existing cookie is still the browser's normal authority, while the key that began
+    // its session is in date.
+    let mut ambient = request("GET", path);
+    ambient.session_cookie = Some(cookie.clone());
+    statuses.push(serve_at(&world.factory, ambient.clone(), &root).status);
     world
         .facade
         .find("moqui.security.UserLoginKey")
@@ -392,13 +397,10 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
     anonymous.set_header("login_key", "revoked-key");
     let response = serve_at(&world.factory, anonymous, &root);
     assert_eq!(response.status, 405, "{}", response.body_text());
-    // With no explicit credential the existing cookie is still the browser's normal authority.
-    let mut ambient = request("GET", path);
-    ambient.session_cookie = Some(cookie);
     statuses.push(serve_at(&world.factory, ambient, &root).status);
     assert_eq!(
         statuses,
-        [200, 401, 401, 200, 401, 200],
+        [200, 401, 401, 200, 200, 401, 401],
         "valid write: {}",
         valid.body_text()
     );
@@ -459,6 +461,34 @@ fn anonymous_entity_rest_is_401_and_a_user_without_an_allow_is_403() {
     denied.set_header("authorization", basic("plain"));
     let response = serve_at(&world.factory, denied, &root);
     assert_eq!(response.status, 403, "{}", response.body_text());
+}
+
+/// `authUsername` and `authPassword` sign in the request whose body carries them, a form's or a JSON one.
+#[test]
+fn a_request_signs_in_by_the_credentials_of_its_body() {
+    let world = World::open(authz_conf());
+    world.load_service_rest();
+    world.user("admin", Some("ADMIN"));
+    world.allow_entity("ADMIN");
+    world.enumeration_type();
+    let root = webroot().to_string_lossy().into_owned();
+    for (media, body) in [
+        (
+            "application/json",
+            r#"{"authUsername":"admin","authPassword":"secret"}"#,
+        ),
+        (
+            "application/x-www-form-urlencoded",
+            "authUsername=admin&authPassword=secret",
+        ),
+    ] {
+        let mut read = request("POST", "/rest/s1/moqui/basic/enumTypes");
+        read.set_header("x-http-method-override", "GET");
+        read.set_header("content-type", media);
+        read.body = body.as_bytes().to_vec();
+        let response = serve_at(&world.factory, read, &root);
+        assert_eq!(response.status, 200, "{media}: {}", response.body_text());
+    }
 }
 
 /// As Java's `effectiveRequestMethod`, `X-HTTP-Method-Override` on a POST is the method for `/rest/s1` too, and the

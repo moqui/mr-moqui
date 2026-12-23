@@ -2534,6 +2534,16 @@ fn the_automatic_reply_goes_once_to_each_sender_it_is_for() {
     };
     received("O1", "ada@math.example.org", "EfkInbox", &[]);
     received("O2", "ADA@math.example.org", "EfkInbox", &[]);
+    // the name of the one sender has a comma of its own
+    received(
+        "O15",
+        "jane@math.example.org",
+        "EfkInbox",
+        &[(
+            "headersString",
+            text("From: \"Doe, Jane\" <jane@math.example.org>\nTo: alice@home.example.net"),
+        )],
+    );
     received("O3", "dave@acme.example.com", "EfkInbox", &[]);
     received("O4", "bob@example.com", "EfkInbox", &[]);
     received(
@@ -2615,20 +2625,23 @@ fn the_automatic_reply_goes_once_to_each_sender_it_is_for() {
     // the mail answered is not marked answered, and the reply is not in its thread
     assert_eq!(message_field(&facade, "O1", "isAnswered"), "");
 
+    assert_eq!(out_number(&reply(&["O15"]), "sentCount"), 1);
+    assert_eq!(sink.sent()[3].to, ["jane@math.example.org"]);
+
     // once per sender in its days; a new automatic reply goes to everyone again
     received("O12", "ada@math.example.org", "EfkInbox", &[]);
     assert_eq!(out_number(&reply(&["O12"]), "sentCount"), 0);
     store();
     assert_eq!(out_number(&reply(&["O12"]), "sentCount"), 1);
-    assert_eq!(sink.sent().len(), 4);
+    assert_eq!(sink.sent().len(), 5);
 
-    // SEC-MAIL-05: at most 30 replies an hour from the account, however many senders write: 4 sent above, 26 more now
+    // SEC-MAIL-05: at most 30 replies an hour from the account, however many senders write: 5 sent above, 25 more now
     let many: Vec<String> = (1..=30).map(|n| format!("H{n}")).collect();
     for (n, id) in many.iter().enumerate() {
         received(id, &format!("writer{n}@many.example.org"), "EfkInbox", &[]);
     }
     let ids: Vec<&str> = many.iter().map(String::as_str).collect();
-    assert_eq!(out_number(&reply(&ids), "sentCount"), 26);
+    assert_eq!(out_number(&reply(&ids), "sentCount"), 25);
     assert_eq!(sink.sent().len(), 30);
 
     // off: nothing

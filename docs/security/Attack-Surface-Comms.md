@@ -66,7 +66,10 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
 ## Call links
 
 `/call/<token>` is a call link's guest page. Its token is 32 random characters; only its hash is stored. The token is
-refused once the link is revoked or expired. The page's transitions are `joinGuest`, `guestState`, `iceServers`,
+refused once the link is revoked or expired, and while its owner's account is disabled for good or past its end date; a
+guest's credential then works nowhere either. After a guest was removed from a meeting or turned away, each later guest of
+it waits in the lobby whatever the link's policy (`Calls.js` `straightIn`); nothing tells one guest from another, so the
+same person may ask again under any name. The page's transitions are `joinGuest`, `guestState`, `iceServers`,
 `recordingState`, `ackRecording`, `withdrawRecording`, `ackTranscript`, `withdrawTranscript`, `boardFile`,
 `uploadBoardFile` and `leaveGuest`, all
 without the session token. `joinGuest` takes a name of up to 60 characters and gives a 40-character credential that
@@ -614,7 +617,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   accounts loaded before the form was kept whose names give one form have one JID, and none of them signs in over XMPP.
   A new account of a name whose form another has is refused (`UserAccountCanonicalUsername`).
 - **Failures** are counted per source address (moqui-lib `source_guard.rs`, as the SIP engine counts failed digests):
-  5 in 10 minutes block the address for an hour, a /64 for IPv6; the account is never locked. The counter is in memory
+  5 in 10 minutes block the address for an hour, a /64 for IPv6; the account is never locked. A SCRAM exchange started and
+  not finished counts apart, 50 in 10 minutes (`SourceGuard::unfinished`). The counter is in memory
   in each node's process (`Server.guard`): it is not shared between nodes, not kept across a restart, and not the web sign-in's.
   Over WebSocket the
   address is the HTTP listener's `ClientAddr` (the client a trusted proxy names), the value web protection uses. Over
@@ -741,7 +745,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the
   stream's authenticated domain, checked by `receive#PhoneCall`), else it is terminated `decline`; the call then meets
-  the same limits as a trunk's (concurrent calls, the route, call handling). Other actions name a session of a leg here
+  the same limits as a trunk's (concurrent calls, the route, call handling). Other actions name a session of a leg here,
+  by its id, the way it came (federation or the bridge) and the bare JID of its peer (`JingleSignal::is_of`),
   or are answered `item-not-found` (`unknown-session`). Its media is str0m's full ICE with DTLS-SRTP on a port of
   `sip-server@rtp-ports`, so only an endpoint that completed ICE with the leg's credentials and the DTLS fingerprint in
   the signalling exchanges audio; the remote candidates come from the gateway's stanzas.
@@ -841,6 +846,9 @@ webhook has no signature: its proof is a secret in the URL's query.
   stored by `store#BridgeMedia`, with a type from a fixed list (else `application/octet-stream`) and a name with no
   path part. `transportVerified` is honored only under the context mark of that bridge. A puppet link to a local user is provenance, never authority. Its messages fetch no link
   previews, reach a room's agents only under the room's `agentsReadExternal`, and never start the framework's agents.
+  A room linked to another network's room or group counts as one with people from outside from the link on, before one of
+  them writes (`moqui_core::service::chat::outside_rooms`, one rule for `find#AgentHiddenRooms`, the chat agents, remote
+  members and a call's assistant).
 - **Output.** A room's messages go only to the networks an administrator mapped it to; a link to an external room grants
   no rights. Delivery rows keep no message text. Two other entities do: a refused queued webhook is kept whole in
   `ChatBridgeWebhookRefused.requestJson` for 30 days (the body, the headers but cookie and authorization, the
