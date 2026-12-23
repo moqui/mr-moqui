@@ -713,6 +713,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         label: label.clone(),
         // The user logged in over HTTP, so this session has no login dialog to check an address for.
         client_ip: String::new(),
+        via_edge: false,
         admission: crate::term::Admission::Take,
         redraw: None,
         listener: crate::term::Origin::of(listener),

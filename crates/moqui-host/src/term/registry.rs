@@ -203,6 +203,7 @@ impl Registry {
             size: size_in,
             label: format!("browser terminal {id} of {username}"),
             client_ip: String::new(),
+            via_edge: false,
             // the client holds the place it was opened with, and gives it back when it ends
             admission: Admission::Held(slot),
             redraw: Some(Arc::clone(&redraw)),
@@ -286,6 +287,7 @@ impl Registry {
             size: size_in,
             label: format!("browser command line {} of {}: apps", spec.id, spec.username),
             client_ip: String::new(),
+            via_edge: false,
             admission: Admission::Counted,
             redraw: Some(Arc::clone(&redraw)),
             listener: origin.clone(),

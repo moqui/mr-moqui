@@ -377,6 +377,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
             false,
             HostLink::weak(Weak::clone(&start.factory))
                 .from_address(start.client_ip.clone())
+                .through_edge(start.via_edge)
                 .over_listener(start.listener.clone()),
             name.clone(),
         ),

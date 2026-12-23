@@ -2809,21 +2809,41 @@ fn finish_login(
 thread_local! {
     /// The address of a login outside an HTTP request (SSH, the terminal client's dialog): [`with_client_ip`].
     static LOGIN_CLIENT_IP: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Whether that address is one an edge node named ([`with_edge_client_ip`]).
+    static LOGIN_VIA_EDGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Run `work` with `client_ip` as the address a login in it checks `ipAllowed` against, for a login with no HTTP
 /// request (an SSH password, the terminal client's login dialog). A request's own address comes first.
 pub fn with_client_ip<T>(client_ip: &str, work: impl FnOnce() -> T) -> T {
-    let before = LOGIN_CLIENT_IP.with(|slot| slot.replace(Some(client_ip.to_string())));
-    struct Restore(Option<String>);
+    with_client(client_ip, false, work)
+}
+
+/// [`with_client_ip`] for a client whose connection came through an edge node, which named the address: never this
+/// machine ([`super::initial_admin_local`]).
+pub fn with_edge_client_ip<T>(client_ip: &str, work: impl FnOnce() -> T) -> T {
+    with_client(client_ip, true, work)
+}
+
+fn with_client<T>(client_ip: &str, via_edge: bool, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<String>, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
             let before = self.0.take();
             LOGIN_CLIENT_IP.with(|slot| *slot.borrow_mut() = before);
+            LOGIN_VIA_EDGE.with(|slot| slot.set(self.1));
         }
     }
-    let _restore = Restore(before);
+    let _restore = Restore(
+        LOGIN_CLIENT_IP.with(|slot| slot.replace(Some(client_ip.to_string()))),
+        LOGIN_VIA_EDGE.with(|slot| slot.replace(via_edge)),
+    );
     work()
+}
+
+/// Whether the work's client came through an edge node, with no request ([`with_edge_client_ip`]).
+pub(super) fn client_via_edge() -> bool {
+    LOGIN_VIA_EDGE.with(std::cell::Cell::get)
 }
 
 /// The request's address, else the one [`with_client_ip`] gave, else empty.

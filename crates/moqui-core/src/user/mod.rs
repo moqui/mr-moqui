@@ -67,6 +67,7 @@ pub use login::{
     login_app_password, login_external_user, login_key_user_by_hash, login_ssh_key_user, login_user, login_user_key,
     login_verified_app_password, logout, logout_anonymous_only, logout_local, looks_like_app_password,
     new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
+    with_edge_client_ip,
 };
 pub use login::{
     apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,

@@ -443,3 +443,15 @@ fn call_instance_command_does_not_deploy_unsigned() {
     let signed = super::services::manager::body(CommandKind::DeployComponent, &parameters(Some("sha256=00"))).unwrap();
     assert!(matches!(signed, Body::DeployComponent(deploy) if deploy.signature == "sha256=00"));
 }
+
+#[test]
+fn a_pairing_request_fits_a_pairing_connection() {
+    use prost::Message as _;
+    let request = super::proto::PairRequest {
+        link_version: super::LINK_VERSION,
+        secret: "x".repeat(256),
+        bundle_key: vec![0; 32],
+        binary_version: env!("CARGO_PKG_VERSION").to_string(),
+    };
+    assert!(request.encoded_len() < crate::link::PAIRING_MAX_MESSAGE / 16);
+}

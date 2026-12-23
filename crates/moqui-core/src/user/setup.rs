@@ -64,7 +64,8 @@ fn in_process_only() -> bool {
 /// Whether the current caller is on this machine. A request: a loopback peer that reached the listener itself (or the
 /// Desktop app's node in process), with no proxy's forwarding header, so a reverse proxy on the same host does not make
 /// every client local. With no request (the terminal's dialog over SSH, server code): the address
-/// [`super::with_client_ip`] gave is loopback, or there is none (work in this process). With `initial-admin-local`
+/// [`super::with_client_ip`] gave is loopback, or there is none (work in this process); never a client an edge node
+/// named ([`super::with_edge_client_ip`]), as a request that came through one is not. With `initial-admin-local`
 /// `in-process`, only a request made in the server's process and work with no address count.
 pub fn initial_admin_local() -> bool {
     let in_process = in_process_only();
@@ -74,7 +75,7 @@ pub fn initial_admin_local() -> bool {
             &crate::web::client_addressing().header().to_ascii_lowercase(),
             in_process,
         ),
-        None => no_request_is_local(&super::login::client_ip(), in_process),
+        None => !super::login::client_via_edge() && no_request_is_local(&super::login::client_ip(), in_process),
     }
 }
 

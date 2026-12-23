@@ -42,6 +42,10 @@ pub use identity::new_key;
 pub(crate) use identity::Identity;
 pub(crate) use moqui_lib::reconnect::jitter;
 
+/// The largest gRPC message the accepting end takes on a check or pairing connection, whose caller is not known yet: a
+/// code or token, a key and a Hello, a few hundred bytes. A link of a pinned key takes its link's own limit.
+pub(crate) const PAIRING_MAX_MESSAGE: usize = 64 * 1024;
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

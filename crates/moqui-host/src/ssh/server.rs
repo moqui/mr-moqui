@@ -1055,6 +1055,7 @@ impl Connection {
                 size: pty.size.subscribe(),
                 label: format!("SSH apps from {}", self.peer),
                 client_ip: self.peer.ip().to_string(),
+                via_edge: self.via_edge,
                 admission: crate::term::Admission::Take,
                 redraw: None,
                 listener: crate::term::Origin::of(Some(moqui_core::listeners::SSH_SWITCH.name)),

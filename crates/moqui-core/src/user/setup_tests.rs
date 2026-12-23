@@ -119,6 +119,20 @@ fn the_setup_secret_is_this_servers_and_no_other() {
     });
 }
 
+/// A client whose connection came through an edge node gives the setup secret; the work after it is this machine's again.
+#[test]
+fn a_client_through_an_edge_node_sets_up_with_the_secret() {
+    let ctx = crate::context::ExecutionContextFactory::test_context();
+    let _entered = ctx.enter();
+    let expected = secret(ctx.factory()).0.clone();
+    super::super::with_edge_client_ip("203.0.113.5", || {
+        assert!(!initial_admin_local());
+        assert!(initial_admin_allowed(&expected));
+    });
+    assert!(initial_admin_local());
+    assert!(super::super::with_client_ip("127.0.0.1", initial_admin_local));
+}
+
 /// SEC-CLI-101: a setup secret the starter set (the Desktop app for its sidecar, through the environment name of
 /// `initial-admin-secret`) is the server's, and none other passes.
 #[test]

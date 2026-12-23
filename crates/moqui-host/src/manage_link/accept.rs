@@ -643,11 +643,17 @@ impl ManagerServer {
         lifetime: Option<Duration>,
         mut listener: watch::Receiver<bool>,
     ) {
+        // a pairing connection's caller is not known yet
+        let largest = if lifetime.is_some() {
+            crate::link::PAIRING_MAX_MESSAGE
+        } else {
+            MAX_MESSAGE
+        };
         let service = ManagerGrpc::new(Service {
             server: Arc::clone(&self),
             conn: Arc::clone(&conn),
         })
-        .max_decoding_message_size(MAX_MESSAGE)
+        .max_decoding_message_size(largest)
         .max_encoding_message_size(MAX_MESSAGE);
         let mut builder = hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
         builder

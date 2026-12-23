@@ -233,6 +233,8 @@ pub struct InProcess {
     /// The client's address (the SSH peer, the browser terminal's request), which a login checks `ipAllowed`
     /// against; with none, an account held to one is refused, as for any credential's sign-in.
     client_ip: Arc<Mutex<String>>,
+    /// The client came through an edge node's tunnel, which named that address.
+    via_edge: Arc<std::sync::atomic::AtomicBool>,
     /// The origin, transition gate and read fence of each render (plans/archive/LLM-A2A-Assist.md 4.7): a person's terminal,
     /// unless the owner of the link says otherwise (`agent-apps`, an agent's screen session).
     options: Arc<Mutex<RenderOptions>>,
@@ -396,6 +398,7 @@ impl HostLink {
             user: Arc::new(Mutex::new(None)),
             user_id: Arc::new(Mutex::new(None)),
             client_ip: Arc::new(Mutex::new(String::new())),
+            via_edge: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             options: Arc::new(Mutex::new(RenderOptions {
                 origin: RenderOrigin::Terminal,
                 ..RenderOptions::default()
@@ -473,6 +476,15 @@ impl HostLink {
         self
     }
 
+    /// Whether the client came through an edge node's tunnel, so its address is never this machine's.
+    #[must_use]
+    pub fn through_edge(self, via_edge: bool) -> Self {
+        self.transport
+            .via_edge
+            .store(via_edge, std::sync::atomic::Ordering::Release);
+        self
+    }
+
     /// A link already logged in as `username`: `moqui tui --user` on a dev instance, and the tests.
     pub fn as_user(factory: &Arc<ExecutionContextFactory>, username: impl Into<String>) -> Self {
         Self::weak_as_user(Arc::downgrade(factory), username)
@@ -509,12 +521,17 @@ impl InProcess {
     {
         let factory = self.factory()?;
         let client_ip = lock(&self.client_ip).clone();
+        let via_edge = self.via_edge.load(std::sync::atomic::Ordering::Acquire);
         let listener = self.listener.get();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
-                moqui_core::user::with_client_ip(&client_ip, work)
+                if via_edge {
+                    moqui_core::user::with_edge_client_ip(&client_ip, work)
+                } else {
+                    moqui_core::user::with_client_ip(&client_ip, work)
+                }
             })
             .map_err(link_error)?;
         match rx.recv() {

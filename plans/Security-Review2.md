@@ -8,7 +8,7 @@
 >
 > The reading of the anonymous surface (pass P1, the release gate) was done the same day, in three
 > waves: fifteen readers by component, then nine by an attacker's route. What they rated highest is
-> fixed; 28 Medium, 62 Low and 22 Info are open. Of the 590 entries 495 were read whole or traced by both; the other 95
+> fixed; 26 Medium, 62 Low and 22 Info are open. Of the 590 entries 495 were read whole or traced by both; the other 95
 > were only sampled in at least one reading. The final pin and the check of every entry come just before the release.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
@@ -631,7 +631,7 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-22, besides the units and passes [Coverage](#coverage) shows as
 left:
 
-- **The open findings of the anonymous surface**: 28 Medium, being fixed, and 62 Low and 22 Info, for the
+- **The open findings of the anonymous surface**: 26 Medium, being fixed, and 62 Low and 22 Info, for the
   owner to pick from. With them, what the readers found wrong in the maps (each report's "Map corrections").
 - **Untested change:** SEC-COM-225 was made from reading alone; a person checks a JMP number's texts and calls before the
   release.
@@ -660,7 +660,7 @@ left:
 ## Counts
 
 As of 2026-12-22; filled at the close with a second table of both reviews together. The 16 from the scripted runs and
-SEC-COM-225 are fixed; the other 112 are open. The hardening listed under the table of findings has no numbers and is
+SEC-COM-225 are fixed; the other 110 are open. The hardening listed under the table of findings has no numbers and is
 not counted.
 
 | Area | Critical | High | Medium | Low | Info | All |
@@ -712,11 +712,11 @@ are the owner's to pick from. Fixes are made from reading, with no test that rep
 | SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, open (F15-5) |
 | SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
 | SEC-CLU-202 | `moqui-host/src/lan/mod.rs` | Any TLS client can ask for the link key's certificate, which names the product | Info | reported, open (F10-7) |
-| SEC-CLU-203 | `moqui-host/src/manage_link/accept.rs`, `edge_link/accept.rs` | A pairing or check connection may send messages of the link's full size (4 and 16 MiB), decoded before the call is refused. The manager's is on the default HTTPS port. Round 1 rated this class Low (SEC-TLS-17, SEC-AI-88); Medium here, as it needs no credential | Medium | confirmed in code, its cost not measured; open (F15-1) |
+| SEC-CLU-203 | `moqui-host/src/manage_link/accept.rs`, `edge_link/accept.rs` | A pairing or check connection may send messages of the link's full size (4 and 16 MiB), decoded before the call is refused. The manager's is on the default HTTPS port. Round 1 rated this class Low (SEC-TLS-17, SEC-AI-88); Medium here, as it needs no credential | Medium | confirmed in code, fixed 2026-12-22: 64 KiB a message until the caller is known (F15-1) |
 | SEC-CLU-204 | `moqui-host/src/manage_link/accept.rs` `serve_up` | The manager link has no limit on refused up connections | Low | reported, open (F15-2, S5 E044-1) |
 | SEC-CLU-205 | `moqui-host/src/manage_link/accept.rs` `pair_allowed` | The manager's Pair limit counts exact addresses in a table with no bound | Low | reported, open (F15-3, S5 E044-1) |
 | SEC-CLU-206 | `moqui-host/src/manage_link/accept.rs` `admit_address` | The manager forgets each instance's last address when it restarts | Info | reported, open (F15-4) |
-| SEC-CLU-207 | `moqui-host/src/ssh/server.rs`, `moqui-core/src/user/setup.rs` `initial_admin_local` | Over an edge node's SSH tunnel, first-administrator setup takes a loopback address the edge node names as this machine, and asks no setup secret. Needs SSH open through the tunnel and no account yet. The reader rated it Low; Medium here for what it gives | Medium | confirmed, open (S5 E029-2) |
+| SEC-CLU-207 | `moqui-host/src/ssh/server.rs`, `moqui-core/src/user/setup.rs` `initial_admin_local` | Over an edge node's SSH tunnel, first-administrator setup takes a loopback address the edge node names as this machine, and asks no setup secret. Needs SSH open through the tunnel and no account yet. The reader rated it Low; Medium here for what it gives | Medium | confirmed, fixed 2026-12-22: a client through an edge node gives the setup secret (S5 E029-2) |
 | SEC-CLU-208 | `moqui-host/src/edge_link/tunnel.rs` | An edge node's tunnel ports have no share for each source | Low | reported, open (S5 E042-1) |
 | SEC-CLU-209 | `moqui-host/src/edge_link/accept.rs`, `hosts.rs` | A refused pairing attempt reloads the edge node's host table | Low | reported, open (S5 E043-1) |
 | SEC-CLU-210 | `moqui-host/src/edge_link/accept.rs` | The edge link's Probe answers anyone | Info | reported, open (S5 E043-3) |

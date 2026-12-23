@@ -2401,10 +2401,15 @@ fn same_token(expected: &[u8], token: &[u8]) -> bool {
             == 0
 }
 
-/// The edge node's [`Link`] service for one connection, with the link's message limits.
+/// The edge node's [`Link`] service for one connection, with the link's message limits; a check or pairing connection,
+/// whose caller is not known yet, sends small messages only.
 fn link_server(service: LinkService) -> LinkServer<LinkService> {
+    let largest = match service.mode {
+        Mode::Pairing { .. } => crate::link::PAIRING_MAX_MESSAGE,
+        _ => super::MAX_MESSAGE,
+    };
     LinkServer::new(service)
-        .max_decoding_message_size(super::MAX_MESSAGE)
+        .max_decoding_message_size(largest)
         .max_encoding_message_size(super::MAX_MESSAGE)
 }
 

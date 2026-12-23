@@ -305,6 +305,8 @@ pub(crate) struct Start {
     /// The client's address, which a login in the dialog checks `ipAllowed` against; with none, an account held to one is
     /// refused.
     pub client_ip: String,
+    /// The client came through an edge node's tunnel, which named that address: never this machine.
+    pub via_edge: bool,
     /// The session's place in [`Sessions`].
     pub admission: Admission,
     /// Notified when a client attaches again to a kept session: the session writes its whole screen again.
@@ -346,6 +348,7 @@ impl Start {
             size: self.size.clone(),
             label: self.label.clone(),
             client_ip: self.client_ip.clone(),
+            via_edge: self.via_edge,
             admission: match self.admission {
                 Admission::Counted => Admission::Counted,
                 Admission::Take | Admission::Held(_) => Admission::Take,
