@@ -1575,8 +1575,8 @@ along with this software (see the LICENSE.md file). If not, see
             versions: every file under the base space is replayed oldest version first into the new storage (one commit
             each on git, each with its own author and date and a note naming where it came from), and the WikiPage,
             WikiPageHistory, user, alias and category rows follow with the new version names (copy#WikiPageRows);
-            without it each page is written once with its current text (clone#WikiPage). The space's members are
-            copied, and the cloning user is an admin of the new space.</description>
+            without it each page is written once with its current text (clone#WikiPage). A page the user may not view is
+            left out, with the pages under it when copyHistory is on. The space's members are copied, and the cloning user is an admin of the new space.</description>
         <in-parameters>
             <parameter name="baseWikiSpaceId" required="true"/>
             <parameter name="wikiSpaceId" required="true">
@@ -1674,15 +1674,23 @@ along with this software (see the LICENSE.md file). If not, see
                         allowAdmin:'Y', allowView:'Y', allowUpdate:'Y', receiveNotifications:'N'}"/></if>
 
             <if condition="copyHistory"><then>
-                <!-- every file under the base space, oldest version first, then the page records with the new version names -->
+                <!-- the pages the user may not view stay out, with those under them -->
+                <script><![CDATA[
+                    hiddenPaths = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId)
+                            .condition('restrictView', 'Y').list()).filter((row) => row.pagePath && !ec.service.sync()
+                            .name('org.moqui.resource.WikiServices.get#WikiPageAccess').parameters({wikiPageId: row.wikiPageId}).call().canView)
+                            .map((row) => String(row.pagePath))
+                ]]></script>
+                <!-- every other file under the base space, oldest version first, then the page records with the new version names -->
                 <service-call name="org.moqui.resource.WikiServices.copy#WikiPageFiles" out-map="copyOut"
                         in-map="{sourceLocation:baseWikiSpace.rootPageLocation, targetLocation:rootPageLocation, withHistory:true,
-                            originNote:'Cloned from ' + baseWikiSpaceId, skipNames:(copyAttachments ? [] : ['_attachments'])}"/>
+                            originNote:'Cloned from ' + baseWikiSpaceId, skipNames:(copyAttachments ? [] : ['_attachments']), skipPages:hiddenPaths}"/>
                 <if condition="ec.message.hasError()"><return/></if>
                 <set field="versionCount" from="copyOut.versionCount"/>
                 <script><![CDATA[
                     const versionMaps = copyOut.versionMaps || {}
                     const basePages = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId).list())
+                            .filter((row) => !hiddenPaths.some((path) => row.pagePath === path || String(row.pagePath || '').startsWith(path + '/')))
                     const newIds = {}
                     const made = []
                     // each page's rows with the new version names (copy#WikiPageRows), with its aliases, as the new space has none
@@ -2432,7 +2440,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- WikiSpace and WikiPage are moqui.* entities, which entity filters never apply to, so the services check the wiki's
         own rules (R21, R28): a space with restrictView Y is seen through a WikiSpaceUser row with allowView (or
         allowAdmin) Y, a page with restrictView Y through a WikiPageUser row with allowView Y; restrictUpdate and allowUpdate
-        likewise for writes, which a space's administrators may make to what they may view. The ADMIN group sees and
+        likewise for writes, which a space's administrators may make to what they may view. A chat room's space follows the
+        room's rights, and a page's own restriction there too. The ADMIN group sees and
         writes everything, a mirror takes no writes, and internal work with no user and authorization disabled sees and
         writes everything else. -->
 
@@ -2500,6 +2509,10 @@ along with this software (see the LICENSE.md file). If not, see
                     canAdmin = true
                     return
                 }
+                const pageUser = page && userId ? ec.entity.find('moqui.resource.wiki.WikiPageUser').condition({wikiPageId: page.wikiPageId, userId: userId}).one() : null
+                const adminGroup = !!userId && (current ? ec.user.isInGroup('ADMIN') : ec.entity.find('moqui.security.UserGroupMember')
+                        .condition({userGroupId: 'ADMIN', userId: userId})
+                        .condition(ec.entity.conditionFactory.makeConditionDate('fromDate', 'thruDate', null)).count() > 0)
                 const room = ec.entity.find('moqui.chat.ChatRoom').condition('wikiSpaceId',wikiSpaceId).one()
                 if (room) {
                     const call = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
@@ -2507,19 +2520,17 @@ along with this software (see the LICENSE.md file). If not, see
                     const internal = authzOff && current && ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
                     const rights = userId && (internal ? call.disableAuthz() : call).call()
                     // a room's boards are seen by whoever may read the room (a public or record room's readers too) and
-                    // changed by its members who may post
+                    // changed by its members who may post; a page's own restriction holds there as in any space
                     const member = !!rights?.isMember && !rights.member?.leftDate
-                    canView = member || !!rights?.canRead
+                    canView = (member || !!rights?.canRead) && (!page || page.restrictView !== 'Y' || adminGroup || pageUser?.allowView === 'Y')
                     readOnly = !!room.archivedDate
-                    canUpdate = member && !!rights.canPost && !readOnly
+                    const moderator = member && !!rights.canModerate
+                    canUpdate = canView && member && !!rights.canPost && !readOnly &&
+                            (!page || page.restrictUpdate !== 'Y' || adminGroup || moderator || pageUser?.allowUpdate === 'Y')
                     canAdmin = canUpdate && !!rights.canModerate
                     return
                 }
                 const spaceUser = userId ? ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition({wikiSpaceId: wikiSpaceId, userId: userId}).one() : null
-                const pageUser = page && userId ? ec.entity.find('moqui.resource.wiki.WikiPageUser').condition({wikiPageId: page.wikiPageId, userId: userId}).one() : null
-                const adminGroup = !!userId && (current ? ec.user.isInGroup('ADMIN') : ec.entity.find('moqui.security.UserGroupMember')
-                        .condition({userGroupId: 'ADMIN', userId: userId})
-                        .condition(ec.entity.conditionFactory.makeConditionDate('fromDate', 'thruDate', null)).count() > 0)
                 canView = adminGroup || ((space.restrictView !== 'Y' || spaceUser?.allowView === 'Y' || spaceUser?.allowAdmin === 'Y') &&
                         (!page || page.restrictView !== 'Y' || pageUser?.allowView === 'Y'))
                 canAdmin = spaceUser?.allowAdmin === 'Y' || adminGroup
@@ -2605,7 +2616,8 @@ along with this software (see the LICENSE.md file). If not, see
             WikiPage rows keep their ids, so their history, categories, users, comments and reviews stay with them (a
             replay renames their version names to the copy's); a WikiPageHistory row records the move, a WikiPageAlias
             at the old path keeps links to it working (keepAlias), and the moved pages' own links are read again from
-            their new place. The user must be able to update the page and the target space. The root page of a space
+            their new place. The user must be able to update the page, the pages below
+            it and the target space. The root page of a space
             is not moved.</description>
         <in-parameters>
             <parameter name="wikiPageId"/>
@@ -2729,6 +2741,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (under(toWikiSpaceId, toPath).some((row) => !(toWikiSpaceId === fromSpaceId && (row.pagePath === fromPath || String(row.pagePath).startsWith(fromPath + '/')))))
                     return fail('There is a page named ${name} there already', {name: toPageName})
                 const moved = under(fromSpaceId, fromPath).sort((left, right) => String(left.pagePath).length - String(right.pagePath).length)
+                // the pages below come along, so the user may view and change them too (one with no restriction is as the space)
+                if (moved.some((row) => row.wikiPageId !== page.wikiPageId && (row.restrictView === 'Y' || row.restrictUpdate === 'Y') &&
+                        !access({wikiPageId: row.wikiPageId}).canUpdate))
+                    return fail('A page below this one is restricted: only those who may change it move them together')
 
                 // the files: moved on the same storage, else replayed with their history and then removed
                 const storeOf = (location) => location.startsWith('git://') ? 'git://' + location.slice(6).split('/')[0] : location.split('://')[0]
@@ -2838,6 +2854,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="withHistory" type="Boolean" default="true"/>
             <parameter name="originNote"><description>Where the copy comes from, as "Moved from SPACE/path"</description></parameter>
             <parameter name="skipNames" type="List"><description>Directory names to leave out, as _attachments</description></parameter>
+            <parameter name="skipPages" type="List"><description>Pages to leave out with everything under them, by their paths
+                under the source page</description></parameter>
             <parameter name="pageOnly" type="Boolean" default="false"><description>Only the page and its _attachments
                 directory, not the pages under it (clone#WikiPage copies those one by one)</description></parameter>
         </in-parameters>
@@ -2854,6 +2872,8 @@ along with this software (see the LICENSE.md file). If not, see
             fileCount = 0
             failureList = []
             const skip = new Set(Array.from(skipNames || []).map(String))
+            const skipPage = new Set(Array.from(skipPages || []).map(String))
+            const nameOf = skipPage.size ? ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').namer() : null
             const sourceRef = ec.resource.getLocationReference(sourceLocation)
             if (!sourceRef.exists || !sourceRef.isFile()) { ec.message.addError(`No page at ${sourceLocation}`); return }
             if (ec.resource.getLocationReference(targetLocation).exists) { ec.message.addError(`There is a file at ${targetLocation} already`); return }
@@ -2867,6 +2887,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (name === '.gitkeep' || skip.has(name)) continue
                     if (pageOnly && depth === 0 && name !== '_attachments') continue
                     const rel = base ? `${base}/${name}` : name
+                    // a page is its file and the directory of its name
+                    if (nameOf && skipPage.has((base ? base + '/' : '') + (entry.isDirectory() ? name : nameOf(name)))) continue
                     if (entry.isDirectory()) walk(entry.location, `${target}/${name}`, rel, depth + 1)
                     else files.push({source: entry.location, target: `${target}/${name}`, rel: rel})
                 }
