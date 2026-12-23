@@ -1269,7 +1269,7 @@ along with this software (see the LICENSE.md file). If not, see
             linkKey names the owner's place for the record, which an app resolves to a route; never a path.</description>
         <field name="auditProjectionId" type="id" is-pk="true"/>
         <field name="changedEntityName" type="text-medium"/>
-        <field name="changedFieldName" type="text-short"/>
+        <field name="changedFieldName" type="text-medium"/>
         <field name="category" type="text-short"><description>access, identity, signIn, configuration, connection,
             operation, transfer or backup.</description></field>
         <field name="description" type="text-medium"/>

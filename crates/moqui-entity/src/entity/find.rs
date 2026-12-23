@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use moqui_db::sql::{
     count_view, count_with, select_nearest, select_view_with, select_with, select_with_head, Condition,
-    ConditionValues, FieldRef, LimitOffset, Lock, Nearest, OrderBy, SelectOptions, NEAREST_SCORE,
+    ConditionValues, LimitOffset, Lock, Nearest, OrderBy, SelectOptions, NEAREST_SCORE,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, Value};
@@ -28,7 +28,7 @@ use super::cache::{self, FindLookup};
 use super::exec::{after_statement, query_tx};
 use super::facade::EntityFacade;
 use super::field_rw;
-use super::params::{entity_columns, map_row, view_columns};
+use super::params::{is_selected, keep_selected, known_names, map_row, selected_columns, view_columns};
 use super::sim_view;
 use super::value::{EntityArtifact, EntityList, EntityValue};
 use super::vector_field::{nearest_settings, query_nearest, NearestInput, NearestQuery, NEAREST_LIMIT, NEAREST_MOST};
@@ -417,7 +417,7 @@ impl EntityFind {
                 Ok(fields
                     .split(',')
                     .map(str::trim)
-                    .filter(|name| !name.is_empty() && entity.has_field(name))
+                    .filter(|name| !name.is_empty() && entity.can_read(name).unwrap_or(false))
                     .map(str::to_string)
                     .collect())
             })
@@ -1052,12 +1052,7 @@ impl EntityFind {
             .facade
             .with_read_group(&self.entity_name, false, |entity, dialect, model, tx| {
                 let (condition, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.clone())?;
-                let select_fields: Vec<String> = self
-                    .select_fields
-                    .iter()
-                    .filter(|name| entity.has_field(name))
-                    .cloned()
-                    .collect();
+                let select_fields = known_names(entity, &self.select_fields)?;
                 // as a list find: a field a blind check compares, and the key an encrypted field is bound to
                 let mut hidden: Vec<String> = Vec::new();
                 if !select_fields.is_empty() {
@@ -1070,13 +1065,7 @@ impl EntityFind {
                     hidden.extend(field_rw::key_names_for(entity, &with_checked));
                 }
                 let all: Vec<String> = select_fields.iter().chain(hidden.iter()).cloned().collect();
-                let wanted = |name: &str| all.is_empty() || all.iter().any(|field| field == name);
-                let fields: Vec<FieldRef> = entity
-                    .fields
-                    .iter()
-                    .filter(|field| wanted(&field.name))
-                    .map(|field| FieldRef::new(&field.name))
-                    .collect();
+                let (fields, columns) = selected_columns(entity, model, &all)?;
                 let statement = select_nearest(
                     entity,
                     dialect,
@@ -1091,8 +1080,6 @@ impl EntityFind {
                         limit,
                     },
                 )?;
-                let mut columns = entity_columns(entity, model);
-                columns.retain(|(name, _)| wanted(name));
                 Ok(ReadPlan {
                     sql: statement.sql,
                     params: statement.params,
@@ -1165,19 +1152,7 @@ impl EntityFind {
                         entry.field.name, entity.full_name
                     )));
                 }
-                // Java's `selectField` skips a name that is not a field of the entity.
-                let select_fields: Vec<String> = self
-                    .select_fields
-                    .iter()
-                    .filter(|name| {
-                        let known = entity.has_field(name);
-                        if !known {
-                            tracing::warn!("{} has no field {name}, not selecting it", entity.full_name);
-                        }
-                        known
-                    })
-                    .cloned()
-                    .collect();
+                let select_fields = known_names(entity, &self.select_fields)?;
                 // An encrypted field selected is read with the primary key its v2 value is bound to, which the find
                 // drops again after the decrypt (plans/archive/Sealed-Secrets.md §3.2). A distinct or aggregate find would
                 // count rows apart by that key, so it cannot read an encrypted field.
@@ -1218,17 +1193,17 @@ impl EntityFind {
                     fields: select_fields.clone(),
                     shadows: shadows.clone(),
                 };
-                let wanted = |name: &str| select_fields.is_empty() || select_fields.iter().any(|field| field == name);
                 // Java's `orderBy` skips a name that is not a field of the entity, such as a default
                 // order a screen names for a column its entity does not have.
-                let order: Vec<OrderBy> = self
-                    .order
-                    .iter()
-                    .filter(|entry| entry.field.entity_alias.is_some() || entity.has_field(&entry.field.name))
-                    .filter(|entry| !self.form_order_only || select_fields.contains(&entry.field.name))
-                    .cloned()
-                    .collect();
-                let (statement, mut columns) = if entity.is_view {
+                let mut order: Vec<OrderBy> = Vec::with_capacity(self.order.len());
+                for entry in &self.order {
+                    if (entry.field.entity_alias.is_some() || entity.can_read(&entry.field.name)?)
+                        && (!self.form_order_only || is_selected(entity, &select_fields, &entry.field.name)?)
+                    {
+                        order.push(entry.clone());
+                    }
+                }
+                let (statement, columns) = if entity.is_view {
                     let statement = if count_only {
                         count_view(entity, model, dialect, &FindValues, condition.as_ref(), &options)?
                     } else {
@@ -1243,12 +1218,19 @@ impl EntityFind {
                             &options,
                         )?
                     };
-                    (statement, view_columns(entity))
+                    let columns = if count_only {
+                        Vec::new()
+                    } else {
+                        let mut columns = view_columns(entity);
+                        keep_selected(entity, &select_fields, &mut columns)?;
+                        columns
+                    };
+                    (statement, columns)
                 } else if count_only {
                     (count_with(entity, dialect, condition.as_ref(), &options)?, Vec::new())
                 } else if select_fields.is_empty() && !options.distinct {
                     // Every field: the columns and the select list are the entity's, rendered once.
-                    let shape = super::sql_cache::read_shape(&self.facade, entity, dialect);
+                    let shape = super::sql_cache::read_shape(&self.facade, entity, dialect)?;
                     let statement = match lone_pk_equals(entity, condition.as_ref(), &order, page, &options) {
                         Some(pk) => moqui_db::sql::Statement {
                             sql: shape
@@ -1281,20 +1263,10 @@ impl EntityFind {
                         tx: tx.clone(),
                     });
                 } else {
-                    let fields: Vec<FieldRef> = entity
-                        .fields
-                        .iter()
-                        .filter(|field| wanted(&field.name))
-                        .map(|field| FieldRef::new(&field.name))
-                        .collect();
+                    let (fields, columns) = selected_columns(entity, model, &select_fields)?;
                     let statement = select_with(entity, dialect, &fields, condition.as_ref(), &order, page, &options)?;
-                    (statement, entity_columns(entity, model))
+                    (statement, columns)
                 };
-                if count_only {
-                    columns.clear();
-                } else {
-                    columns.retain(|(name, _)| wanted(name));
-                }
                 Ok(ReadPlan {
                     sql: statement.sql,
                     params: statement.params,

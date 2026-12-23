@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::BufRead;
 
+use moqui_db::json_field;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -176,7 +177,11 @@ fn json_record_in(
             continue;
         }
         match value {
-            Json::Object(_) | Json::Array(_) => nested_values.push((key, value)),
+            Json::Object(_) | Json::Array(_)
+                if shape.fields.get(key.as_str()).map(String::as_str) != Some(json_field::JSON_TYPE) =>
+            {
+                nested_values.push((key, value));
+            }
             _ => {
                 if !shape.fields.contains_key(key.as_str()) {
                     tracing::warn!(entity = %shape.full_name, field = %key, "json field is not on the entity");
@@ -295,7 +300,28 @@ fn json_field_value(field_type: &str, value: &Json) -> Result<Option<Value>, Err
         Json::Bool(flag) => Ok(Some(Value::Bool(*flag))),
         // The text as written: `convert_fields` converts it by the field type, so no digits are lost to `f64`.
         Json::Number(text) => Ok(Some(Value::string(text))),
-        Json::Array(_) | Json::Object(_) => Ok(None),
+        // a json field: the other types' are records, read before
+        Json::Array(_) | Json::Object(_) => Ok(Some(json_document(value))),
+    }
+}
+
+/// The value of a json field as it is written, a number with all its digits.
+fn json_document(value: &Json) -> Value {
+    match value {
+        Json::Null => Value::Null,
+        Json::Bool(flag) => Value::Bool(*flag),
+        Json::Number(text) => text
+            .parse()
+            .map(Value::I64)
+            .unwrap_or_else(|_| moqui_lib::object::basic_convert(&Value::string(text), "BigDecimal").value),
+        Json::String(text) => Value::string(text),
+        Json::Array(items) => Value::List(items.iter().map(json_document).collect()),
+        Json::Object(pairs) => Value::Map(
+            pairs
+                .iter()
+                .map(|(name, value)| (name.clone(), json_document(value)))
+                .collect(),
+        ),
     }
 }
 

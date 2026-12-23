@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="EntityAuditLog" package="moqui.entity" use="logging" cache="never" create-only="true">
         <field name="auditHistorySeqId" type="id" is-pk="true"/>
         <field name="changedEntityName" type="text-medium"/>
-        <field name="changedFieldName" type="text-short"/>
+        <!-- of a json field, one of its keys: customFields.severity -->
+        <field name="changedFieldName" type="text-medium"/>
         <field name="pkPrimaryValue" type="text-medium"/>
         <field name="pkSecondaryValue" type="text-medium"/>
         <field name="pkRestCombinedValue" type="text-medium"/>

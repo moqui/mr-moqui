@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use moqui_db::json_field;
 use moqui_db::model::EntityDefinition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -120,7 +121,7 @@ impl EntityFacade {
                     } else {
                         fields
                     };
-                    let values = convert_fields(entity, owned, Some(|| stamp.clone()));
+                    let values = convert_fields(entity, owned, Some(|| stamp.clone()))?;
                     pk_values(entity, &values)?;
                     fk::enforce(self, entity_name, &values, &mut stack)?;
                     checked.push(values);
@@ -206,19 +207,33 @@ impl EntityFacade {
 }
 
 /// [`EntityFacade::normalize_values`] of `entity`: each field converted to its type, a field the entity does not have
-/// left out, and with `stamp` (a create) a missing `lastUpdatedStamp` set to what it gives.
+/// left out, and with `stamp` (a create) a missing `lastUpdatedStamp` set to what it gives. A json field is a map of
+/// values in their stored form ([`moqui_db::json_field::document`]); a create's has no null key.
+///
+/// # Errors
+///
+/// Returns an error for a json field given a key or a value it does not hold.
 pub(super) fn convert_fields(
     entity: &EntityDefinition,
     mut values: FieldMap,
     stamp: Option<impl FnOnce() -> Value>,
-) -> FieldMap {
+) -> Result<FieldMap, Error> {
     // Converted in place: the map is usually all fields of the entity, so it is not built again.
     let mut known = 0;
+    let mut empty_json = false;
     for field in &entity.fields {
         let Some(value) = values.get_mut(field.name.as_str()) else {
             continue;
         };
         known += 1;
+        if field.is_json() {
+            *value = json_field::document(&field.name, value)?;
+            if stamp.is_some() {
+                *value = json_field::merge(None, value);
+                empty_json |= value.is_null();
+            }
+            continue;
+        }
         let java = field.java_type.as_str();
         // Text is a script's or a caller's, so a timestamp without an offset is in the session time zone.
         if !moqui_lib::object::is_java_type(value, java) {
@@ -227,6 +242,10 @@ pub(super) fn convert_fields(
     }
     if known != values.len() {
         values.retain(|name, _| entity.field(name).is_some());
+    }
+    if empty_json {
+        // a json field given no key is one not given: an upsert leaves the row's
+        values.retain(|name, value| !value.is_null() || !entity.field(name).is_some_and(|field| field.is_json()));
     }
     if let Some(stamp) = stamp {
         // A trusted loader can pass an explicit null for unknown history. Request binding omits
@@ -256,7 +275,7 @@ pub(super) fn convert_fields(
             }
         }
     }
-    values
+    Ok(values)
 }
 
 #[cfg(test)]

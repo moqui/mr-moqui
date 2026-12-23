@@ -60,7 +60,11 @@ struct ReadShapes {
 }
 
 /// The shape of `entity`, a plain entity, built on its first find.
-pub(crate) fn read_shape(facade: &EntityFacade, entity: &EntityDefinition, dialect: &Dialect) -> Arc<ReadShape> {
+pub(crate) fn read_shape(
+    facade: &EntityFacade,
+    entity: &EntityDefinition,
+    dialect: &Dialect,
+) -> Result<Arc<ReadShape>, Error> {
     let known = facade.with_slot_read(ReadShapes::default, |shapes| {
         shapes
             .by_entity
@@ -69,7 +73,7 @@ pub(crate) fn read_shape(facade: &EntityFacade, entity: &EntityDefinition, diale
             .cloned()
     });
     if let Some(shape) = known {
-        return shape;
+        return Ok(shape);
     }
     let columns: Arc<[(Arc<str>, String)]> = entity
         .fields
@@ -83,13 +87,13 @@ pub(crate) fn read_shape(facade: &EntityFacade, entity: &EntityDefinition, diale
         full_name: Arc::from(entity.full_name.as_str()),
         columns,
         names: names.into(),
-        head: moqui_db::sql::select_head(entity, dialect, &[]),
+        head: moqui_db::sql::select_head(entity, dialect, &[])?,
         select_pk: OnceLock::new(),
     });
     facade.with_slot(ReadShapes::default, |shapes| {
         shapes.by_entity.insert(entity.full_name.clone(), Arc::clone(&shape));
     });
-    shape
+    Ok(shape)
 }
 
 impl ReadShape {

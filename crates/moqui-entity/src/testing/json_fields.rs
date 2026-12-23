@@ -1,0 +1,763 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The checks of `type="json"` fields (docs/data/Custom-Fields.md) on a real database, one set for all: the embedded
+//! Postgres, MySQL and MariaDB (`moqui-host`'s `json_fields` tests) and the browser's SQLite (`moqui-browser`). The
+//! entities are `moqui.test.TestCustom` and `TestCustomLocked`, whose tables the caller makes with [`ENTITIES`].
+
+use std::sync::{Arc, Barrier, Mutex};
+
+use moqui_lib::object::{basic_convert, to_plain_string, Value, ValueMap};
+
+use crate::entity::cache::condition_matches;
+use crate::entity::{Condition, EntityFacade, EntityValue};
+
+pub const CUSTOM: &str = "moqui.test.TestCustom";
+pub const LOCKED: &str = "moqui.test.TestCustomLocked";
+const VIEW: &str = "moqui.test.TestCustomView";
+const COUNT: &str = "moqui.test.TestCustomCount";
+const AUDIT: &str = "moqui.entity.EntityAuditLog";
+/// The entities whose tables the checks need.
+pub const ENTITIES: [&str; 4] = [CUSTOM, LOCKED, AUDIT, "moqui.entity.SequenceValueItem"];
+
+/// Names no find, write or index takes as a key.
+pub const HOSTILE: [&str; 12] = [
+    "customFields.",
+    "customFields.Severity",
+    "customFields.sev_x",
+    "customFields.a.b",
+    "customFields.a b",
+    "customFields.a'",
+    "customFields.a') = '' OR 1=1 --",
+    "customFields.a\"; DROP TABLE TEST_CUSTOM; --",
+    "customFields.$[*]",
+    "customFields.severity:text",
+    "customFields.severity:number-decimal) OR (1=1",
+    "customFields.a12345678901234567890123456789012345678901234567890123456789x",
+];
+
+fn text(value: &str) -> Value {
+    Value::string(value)
+}
+
+fn as_type(value: &str, java_type: &str) -> Value {
+    basic_convert(&text(value), java_type).value
+}
+
+fn decimal(value: &str) -> Value {
+    as_type(value, "BigDecimal")
+}
+
+fn list(items: &[&str]) -> Value {
+    Value::List(items.iter().map(|item| text(item)).collect())
+}
+
+fn map(entries: &[(&str, Value)]) -> Value {
+    Value::Map(
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone()))
+            .collect::<ValueMap>(),
+    )
+}
+
+fn value_of(facade: &EntityFacade, entity: &str, id: &str, fields: Option<Value>) -> EntityValue {
+    let mut value = facade.make_value(entity).unwrap();
+    value.set("testId", text(id));
+    if let Some(fields) = fields {
+        value.set("customFields", fields);
+    }
+    value
+}
+
+fn read(facade: &EntityFacade, entity: &str, id: &str) -> EntityValue {
+    facade
+        .find(entity)
+        .unwrap()
+        .eq("testId", text(id))
+        .one()
+        .unwrap()
+        .unwrap()
+}
+
+/// The document of the stored row.
+fn document(facade: &EntityFacade, entity: &str, id: &str) -> Value {
+    read(facade, entity, id)
+        .get("customFields")
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn ids(rows: &crate::entity::EntityList) -> Vec<String> {
+    rows.iter()
+        .map(|row| row.get("testId").map(to_plain_string).unwrap_or_default())
+        .collect()
+}
+
+fn found(facade: &EntityFacade, entity: &str, condition: Condition) -> String {
+    ids(&facade
+        .find(entity)
+        .unwrap()
+        .condition(condition)
+        .order_by("testId", false)
+        .list()
+        .unwrap())
+    .concat()
+}
+
+/// The audit rows of `id`, oldest first: `field: old > new`.
+fn audits(facade: &EntityFacade, id: &str) -> Vec<String> {
+    let rows = facade
+        .find(AUDIT)
+        .unwrap()
+        .eq("pkPrimaryValue", text(id))
+        .order_by("auditHistorySeqId", false)
+        .list()
+        .unwrap();
+    let cell = |row: &EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+    rows.iter()
+        .map(|row| {
+            format!(
+                "{}: {} > {}",
+                cell(row, "changedFieldName"),
+                cell(row, "oldValueText"),
+                cell(row, "newValueText")
+            )
+        })
+        .collect()
+}
+
+/// Rows `A` to `F`, one with no custom field, and what each find of them answers. Each condition is also judged on the
+/// rows in memory, as the entity cache and a transaction's held rows are: the answers are the same.
+pub fn check_finds(facade: &EntityFacade) {
+    let stamp = |value: &str| as_type(value, "Timestamp");
+    let long = "long ".repeat(80);
+    let odd = "a'b\"c\\d%_[é";
+    let rows = [
+        (
+            "A",
+            Some(map(&[
+                ("severity", text("high")),
+                ("weight", decimal("5.50")),
+                ("count", Value::I32(3)),
+                ("tags", list(&["red", "green"])),
+                ("due", as_type("2026-12-20", "Date")),
+                ("at", stamp("2026-12-20T10:00:00.5Z")),
+                ("done", Value::Bool(true)),
+            ])),
+        ),
+        (
+            "B",
+            Some(map(&[
+                ("severity", text("low")),
+                ("weight", decimal("10")),
+                ("count", Value::I64(12)),
+                ("tags", text("red")),
+                ("due", text("2026-12-05")),
+                ("none", Value::Null),
+                ("empty", text("")),
+            ])),
+        ),
+        (
+            "C",
+            Some(map(&[
+                ("severity", text("High")),
+                ("weight", text("abc")),
+                ("count", Value::I64(-2)),
+            ])),
+        ),
+        ("D", None),
+        (
+            "E",
+            Some(map(&[
+                ("severity", text(odd)),
+                ("weight", decimal("0.1")),
+                ("tags", list(&["blue", odd])),
+                ("note", text(&long)),
+            ])),
+        ),
+        (
+            "F",
+            Some(map(&[
+                ("severity", text("high")),
+                ("weight", decimal("-7.25")),
+                ("at", stamp("2026-12-20T09:59:59.999Z")),
+                ("done", Value::Bool(false)),
+            ])),
+        ),
+    ];
+    for (id, fields) in rows {
+        value_of(facade, CUSTOM, id, fields).create(facade).unwrap();
+    }
+    // stored in one form, a key without a value not at all
+    assert_eq!(
+        document(facade, CUSTOM, "A"),
+        map(&[
+            ("severity", text("high")),
+            ("weight", text("5.5")),
+            ("count", Value::I64(3)),
+            ("tags", list(&["red", "green"])),
+            ("due", text("2026-12-20")),
+            ("at", text("2026-12-20T10:00:00.500Z")),
+            ("done", text("Y")),
+        ])
+    );
+    let Value::Map(second) = document(facade, CUSTOM, "B") else {
+        panic!("a map")
+    };
+    assert!(
+        !second.contains_key("none") && !second.contains_key("empty"),
+        "{second:?}"
+    );
+    assert_eq!(document(facade, CUSTOM, "D"), Value::Null);
+
+    let severity = "customFields.severity";
+    let weight = "customFields.weight:number-decimal";
+    let count = "customFields.count:number-integer";
+    let tags = "customFields.tags";
+    let checks = [
+        (Condition::equals(severity, text("high")), "AF"),
+        (Condition::equals(severity, text(odd)), "E"),
+        (Condition::equals(severity, text("' OR '1'='1")), ""),
+        (Condition::equals(severity, text("{\"a\": 1}")), ""),
+        (Condition::not_equals(severity, text("high")), "BCE"),
+        (Condition::ignore_case(Condition::equals(severity, text("HIGH"))), "ACF"),
+        (Condition::is_in(severity, vec![text("low"), text("High")]), "BC"),
+        (Condition::not_in(severity, vec![text("low"), text("High")]), "AEF"),
+        (Condition::is_null(severity), "D"),
+        (Condition::is_not_null(severity), "ABCEF"),
+        (Condition::is_null("customFields.none"), "ABCDEF"),
+        (Condition::equals(severity, Value::Null), "D"),
+        // a row without the value is neither equal nor not, as in SQL
+        (Condition::negate(Condition::equals(severity, text("high"))), "BCE"),
+        (Condition::negate(Condition::is_in(tags, vec![text("green")])), "BE"),
+        (Condition::negate(Condition::not_equals(severity, text("high"))), "AF"),
+        (Condition::negate(Condition::begins(severity, text("hi"))), "BCE"),
+        (
+            Condition::negate(Condition::or(vec![
+                Condition::equals(severity, text("low")),
+                Condition::greater(weight, decimal("0")),
+            ])),
+            "F",
+        ),
+        (Condition::contains(severity, text("%_")), "E"),
+        (Condition::begins(severity, text("hi")), "AF"),
+        (Condition::ignore_case(Condition::begins(severity, text("HI"))), "ACF"),
+        (Condition::like(severity, text("%g%")), "ACF"),
+        // upper and lower case sort as the database's collation has them
+        (Condition::less(severity, text("i")), "ACEF"),
+        (Condition::greater_equal(severity, text("i")), "B"),
+        // a long text is compared whole
+        (Condition::equals("customFields.note", text(&long)), "E"),
+        (Condition::equals("customFields.note", text(&long[..398])), ""),
+        // a list has each of its values, a single value itself
+        (Condition::equals(tags, text("red")), "AB"),
+        (Condition::equals(tags, text(odd)), "E"),
+        (Condition::not_equals(tags, text("red")), "E"),
+        (Condition::is_in(tags, vec![text("green"), text("blue")]), "AE"),
+        (Condition::not_in(tags, vec![text("green"), text("blue")]), "B"),
+        (Condition::equals(tags, text("[")), ""),
+        // numbers by amount, and text that is not one as no value
+        (Condition::equals(weight, decimal("5.500")), "A"),
+        (Condition::equals(weight, text("10.0")), "B"),
+        (Condition::greater(weight, decimal("5.5")), "B"),
+        (Condition::less(weight, decimal("5.5")), "EF"),
+        (Condition::between(weight, decimal("0.1"), decimal("9.99")), "AE"),
+        (Condition::not_between(weight, decimal("0.1"), decimal("9.99")), "BF"),
+        (Condition::not_equals(weight, decimal("10")), "AEF"),
+        (Condition::is_null(weight), "CD"),
+        (Condition::equals(count, Value::I64(12)), "B"),
+        (Condition::equals("customFields.count", text("12")), "B"),
+        (Condition::greater(count, Value::I64(3)), "B"),
+        (Condition::less(count, Value::I64(3)), "C"),
+        // dates and date-times sort as their text
+        (Condition::greater("customFields.due:date", text("2026-12-05")), "A"),
+        (
+            Condition::less_equal("customFields.due:date", as_type("2026-12-05", "Date")),
+            "B",
+        ),
+        (
+            Condition::less("customFields.at:date-time", stamp("2026-12-20T10:00:00Z")),
+            "F",
+        ),
+        (
+            Condition::greater_equal("customFields.at:date-time", stamp("2026-12-20T10:00:00.5Z")),
+            "A",
+        ),
+        (Condition::equals("customFields.done", Value::Bool(true)), "A"),
+        (Condition::equals("customFields.done", text("N")), "F"),
+        (
+            Condition::or(vec![
+                Condition::equals(severity, text("low")),
+                Condition::and(vec![
+                    Condition::equals(tags, text("red")),
+                    Condition::greater(weight, decimal("5")),
+                ]),
+            ]),
+            "AB",
+        ),
+    ];
+    let all = facade.find(CUSTOM).unwrap().order_by("testId", false).list().unwrap();
+    for (condition, expected) in checks {
+        assert_eq!(found(facade, CUSTOM, condition.clone()), expected, "{condition:?}");
+        assert_eq!(
+            found(facade, VIEW, condition.clone()),
+            expected,
+            "in a view {condition:?}"
+        );
+        let memory: String = all
+            .iter()
+            .filter(|row| condition_matches(&condition, row.fields()))
+            .map(|row| to_plain_string(row.get("testId").unwrap()))
+            .collect();
+        assert_eq!(memory, expected, "in memory {condition:?}");
+        let counted = facade
+            .find(CUSTOM)
+            .unwrap()
+            .condition(condition.clone())
+            .count()
+            .unwrap();
+        assert_eq!(counted, i64::try_from(expected.len()).unwrap(), "count {condition:?}");
+    }
+
+    // MySQL and MariaDB have no `NULLS LAST`: the rows without a value come first there, as for any field
+    let nulls_last = facade
+        .with_entity(CUSTOM, |_, dialect, _| Ok(!dialect.never_nulls))
+        .unwrap();
+    let ordered = |entity: &str, order: &str| {
+        let mut find = facade.find(entity).unwrap();
+        for part in order.split(',') {
+            find = find.order_by_text(part);
+        }
+        ids(&find.list().unwrap()).concat()
+    };
+    for (order, expected, nulls_first) in [
+        ("customFields.weight:number-decimal,testId", "FEABCD", "CDFEAB"),
+        ("-customFields.weight:number-decimal,testId", "BAEFCD", "BAEFCD"),
+        ("customFields.done,-testId", "FAEDCB", "EDCBFA"),
+        ("customFields.at:date-time,testId", "FABCDE", "BCDEFA"),
+        ("-customFields.count:number-integer,testId", "BACDEF", "BACDEF"),
+    ] {
+        let expected = if nulls_last { expected } else { nulls_first };
+        assert_eq!(ordered(CUSTOM, order), expected, "{order}");
+        assert_eq!(ordered(VIEW, order), expected, "in a view {order}");
+    }
+    assert_eq!(ordered(VIEW, "-weight,testId"), "BAEFCD");
+
+    // the keys a find selects, in their types
+    let selected = facade
+        .find(CUSTOM)
+        .unwrap()
+        .eq("testId", text("A"))
+        .select_field("testId")
+        .select_field("customFields.severity")
+        .select_field("customFields.weight:number-decimal")
+        .select_field("customFields.none")
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.get("customFields.severity"), Some(&text("high")));
+    assert_eq!(selected.get("customFields.weight"), Some(&decimal("5.5")));
+    assert!(selected.get("customFields.none").is_none_or(Value::is_null));
+    let viewed = facade
+        .find(VIEW)
+        .unwrap()
+        .eq("weight", decimal("5.5"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(viewed.get("severity"), Some(&text("high")));
+    assert_eq!(viewed.get("weight"), Some(&decimal("5.5")));
+    assert_eq!(viewed.get("customFields"), Some(&document(facade, CUSTOM, "A")));
+
+    let counts = facade.find(COUNT).unwrap().order_by_text("severity").list().unwrap();
+    let mut counts: Vec<String> = counts
+        .iter()
+        .map(|row| {
+            let cell = |name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+            let total = match row.get("weightTotal") {
+                Some(value) if !value.is_null() => match basic_convert(value, "BigDecimal").value {
+                    Value::Decimal(total) => total.normalize().to_string(),
+                    other => panic!("{other:?}"),
+                },
+                _ => String::new(),
+            };
+            format!("{} {} {total}", cell("severity"), cell("testCount"))
+        })
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(
+        counts,
+        [" 1 ", "High 1 ", &format!("{odd} 1 0.1"), "high 2 -1.75", "low 1 10"]
+    );
+}
+
+/// A name that is not a key is refused before any SQL, wherever a caller gives one.
+pub fn check_hostile_names(facade: &EntityFacade) {
+    let before = facade.find(CUSTOM).unwrap().count().unwrap();
+    for name in HOSTILE {
+        let find = || facade.find(CUSTOM).unwrap();
+        find().condition(Condition::equals(name, text("x"))).list().unwrap_err();
+        find()
+            .condition(Condition::equals(name, text("x")))
+            .count()
+            .unwrap_err();
+        find().order_by(name, false).list().unwrap_err();
+        find().select_field(name).list().unwrap_err();
+        facade.add_json_key_index(CUSTOM, name).unwrap_err();
+        facade.drop_json_key_index(CUSTOM, name).unwrap_err();
+        let key = name.trim_start_matches("customFields.");
+        if !key.starts_with("severity") {
+            value_of(facade, CUSTOM, "HOSTILE", Some(map(&[(key, text("x"))])))
+                .create(facade)
+                .unwrap_err();
+            value_of(facade, CUSTOM, "A", Some(map(&[(key, Value::Null)])))
+                .update(facade)
+                .unwrap_err();
+        }
+    }
+    // nor a value no key holds
+    for value in [map(&[("a", Value::I64(1))]), Value::I64(1 << 54), Value::Bytes(vec![1])] {
+        value_of(facade, CUSTOM, "HOSTILE", Some(map(&[("bad", value)])))
+            .create(facade)
+            .unwrap_err();
+    }
+    assert_eq!(facade.find(CUSTOM).unwrap().count().unwrap(), before);
+}
+
+/// An update changes the keys of its map and no other, in and out of a transaction's held writes, and each changed key
+/// has its audit row.
+pub fn check_writes(facade: &EntityFacade) {
+    value_of(
+        facade,
+        CUSTOM,
+        "W1",
+        Some(map(&[("a", text("1")), ("b", text("2")), ("c", list(&["x", "y"]))])),
+    )
+    .create(facade)
+    .unwrap();
+    let value = value_of(
+        facade,
+        CUSTOM,
+        "W1",
+        Some(map(&[
+            ("a", text("9")),
+            ("b", Value::Null),
+            ("d", decimal("1.10")),
+            ("gone", Value::Null),
+        ])),
+    );
+    value.update(facade).unwrap();
+    let left = map(&[("a", text("9")), ("c", list(&["x", "y"])), ("d", text("1.1"))]);
+    assert_eq!(document(facade, CUSTOM, "W1"), left);
+    assert_eq!(
+        audits(facade, "W1"),
+        [
+            "customFields.a:  > 1",
+            "customFields.b:  > 2",
+            "customFields.c:  > [\"x\",\"y\"]",
+            "customFields.a: 1 > 9",
+            "customFields.b: 2 > ",
+            "customFields.d:  > 1.1",
+        ]
+    );
+    // the same again changes nothing, and has no audit row
+    value.update(facade).unwrap();
+    assert_eq!(audits(facade, "W1").len(), 6);
+    // the longest key and a long text
+    let (key, long) = ("k".repeat(moqui_db::json_field::KEY_MAX), "long ".repeat(2000));
+    value_of(facade, CUSTOM, "W5", Some(map(&[(&key, text(&long))])))
+        .create(facade)
+        .unwrap();
+    assert_eq!(document(facade, CUSTOM, "W5"), map(&[(&key, text(&long))]));
+    assert!(audits(facade, "W5")[0].starts_with(&format!("customFields.{key}:  > long long")));
+
+    // a value that was read: a map set on it is merged, and the value holds the document
+    let mut value = read(facade, CUSTOM, "W1");
+    value.set("customFields", map(&[("a", Value::Null), ("e", text("new"))]));
+    value.update(facade).unwrap();
+    let left = map(&[("c", list(&["x", "y"])), ("d", text("1.1")), ("e", text("new"))]);
+    assert_eq!(document(facade, CUSTOM, "W1"), left);
+    // a null or empty map changes no key
+    for nothing in [Value::Null, map(&[])] {
+        value_of(facade, CUSTOM, "W1", Some(nothing.clone()))
+            .update(facade)
+            .unwrap();
+        value_of(facade, CUSTOM, "W1", Some(nothing))
+            .create_or_update(facade)
+            .unwrap();
+        assert_eq!(document(facade, CUSTOM, "W1"), left);
+    }
+    // an update of another field leaves the document
+    let mut other = value_of(facade, CUSTOM, "W1", None);
+    other.set("testMedium", text("other"));
+    other.update(facade).unwrap();
+    assert_eq!(document(facade, CUSTOM, "W1"), left);
+
+    // create-or-update: of a row that is there a merge, of one that is not a create without the null keys
+    value_of(
+        facade,
+        CUSTOM,
+        "W1",
+        Some(map(&[("c", Value::Null), ("e", text("newer"))])),
+    )
+    .create_or_update(facade)
+    .unwrap();
+    assert_eq!(
+        document(facade, CUSTOM, "W1"),
+        map(&[("d", text("1.1")), ("e", text("newer"))])
+    );
+    value_of(facade, CUSTOM, "W2", Some(map(&[("a", text("1")), ("b", Value::Null)])))
+        .create_or_update(facade)
+        .unwrap();
+    assert_eq!(document(facade, CUSTOM, "W2"), map(&[("a", text("1"))]));
+    // the last key removed leaves no document
+    value_of(facade, CUSTOM, "W2", Some(map(&[("a", Value::Null)])))
+        .update(facade)
+        .unwrap();
+    assert_eq!(document(facade, CUSTOM, "W2"), Value::Null);
+    assert_eq!(found(facade, CUSTOM, Condition::is_not_null("customFields.a")), "");
+    // a row that is not there is not updated
+    value_of(facade, CUSTOM, "W9", Some(map(&[("a", text("1"))])))
+        .update(facade)
+        .unwrap_err();
+    // the text of a JSON object is one, as a data file gives it
+    value_of(facade, CUSTOM, "W2", Some(text(r#"{"a": "x", "n": 5, "d": 2.50}"#)))
+        .update(facade)
+        .unwrap();
+    assert_eq!(
+        document(facade, CUSTOM, "W2"),
+        map(&[("a", text("x")), ("n", Value::I64(5)), ("d", text("2.5"))])
+    );
+    // a second json field, not audited
+    let mut extra = value_of(facade, CUSTOM, "W2", None);
+    extra.set("extraMap", map(&[("k", text("v"))]));
+    extra.update(facade).unwrap();
+    assert_eq!(
+        read(facade, CUSTOM, "W2").get("extraMap"),
+        Some(&map(&[("k", text("v"))]))
+    );
+    assert_eq!(found(facade, CUSTOM, Condition::equals("extraMap.k", text("v"))), "W2");
+    assert!(!audits(facade, "W2").iter().any(|row| row.starts_with("extraMap")));
+
+    // held writes: the transaction finds what it wrote, and the database gets it at the commit
+    facade.begin(CUSTOM, None).unwrap();
+    value_of(
+        facade,
+        CUSTOM,
+        "W3",
+        Some(map(&[("a", text("1")), ("n", decimal("3.5"))])),
+    )
+    .create(facade)
+    .unwrap();
+    value_of(facade, CUSTOM, "W3", Some(map(&[("a", Value::Null), ("b", text("2"))])))
+        .update(facade)
+        .unwrap();
+    value_of(facade, CUSTOM, "W1", Some(map(&[("d", Value::Null), ("b", text("2"))])))
+        .update(facade)
+        .unwrap();
+    value_of(
+        facade,
+        CUSTOM,
+        "W1",
+        Some(map(&[("d", decimal("7")), ("f", text("6"))])),
+    )
+    .update(facade)
+    .unwrap();
+    value_of(facade, CUSTOM, "W1", Some(map(&[("f", Value::Null), ("g", text("8"))])))
+        .create_or_update(facade)
+        .unwrap();
+    let check = |when: &str| {
+        assert_eq!(
+            document(facade, CUSTOM, "W3"),
+            map(&[("n", text("3.5")), ("b", text("2"))]),
+            "{when}"
+        );
+        assert_eq!(
+            document(facade, CUSTOM, "W1"),
+            map(&[
+                ("e", text("newer")),
+                ("b", text("2")),
+                ("d", text("7")),
+                ("g", text("8"))
+            ]),
+            "{when}"
+        );
+        for entity in [CUSTOM, VIEW] {
+            assert_eq!(
+                found(facade, entity, Condition::equals("customFields.b", text("2"))),
+                "W1W3",
+                "{when}"
+            );
+            assert_eq!(
+                found(facade, entity, Condition::equals("customFields.f", text("6"))),
+                "",
+                "{when}"
+            );
+            let above = Condition::greater("customFields.n:number-decimal", decimal("3"));
+            assert_eq!(found(facade, entity, above), "W2W3", "{when}");
+        }
+    };
+    check("held");
+    facade.commit(CUSTOM).unwrap();
+    check("committed");
+    let log = audits(facade, "W1");
+    assert_eq!(
+        log[log.len() - 6..],
+        [
+            "customFields.d: 1.1 > ",
+            "customFields.b:  > 2",
+            "customFields.d:  > 7",
+            "customFields.f:  > 6",
+            "customFields.f: 6 > ",
+            "customFields.g:  > 8",
+        ]
+    );
+
+    // the optimistic lock refuses a second change of the same read, whatever its keys
+    value_of(facade, LOCKED, "L1", Some(map(&[("a", text("1"))])))
+        .create(facade)
+        .unwrap();
+    let (mut first, mut second) = (read(facade, LOCKED, "L1"), read(facade, LOCKED, "L1"));
+    first.set("customFields", map(&[("b", text("2"))]));
+    first.update(facade).unwrap();
+    second.set("customFields", map(&[("c", text("3"))]));
+    second.update(facade).unwrap_err();
+    assert_eq!(
+        document(facade, LOCKED, "L1"),
+        map(&[("a", text("1")), ("b", text("2"))])
+    );
+
+    // a delete logs each key it removes
+    value_of(facade, CUSTOM, "W3", None).delete(facade).unwrap();
+    let log = audits(facade, "W3");
+    let mut last: Vec<&str> = log[log.len() - 2..].iter().map(String::as_str).collect();
+    last.sort_unstable();
+    assert_eq!(last, ["customFields.b: 2 > ", "customFields.n: 3.5 > "]);
+}
+
+/// Transactions that change different keys of one row at once all keep their change, and each logs the old value of its
+/// own key.
+pub fn check_concurrent_writes(facade: &EntityFacade) {
+    const WRITERS: usize = 4;
+    const ROUNDS: usize = 5;
+    value_of(facade, CUSTOM, "R1", None).create(facade).unwrap();
+    let start = Arc::new(Barrier::new(WRITERS));
+    // a writer that fails goes on with its rounds, so that the others do not wait for it
+    let failed = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for writer in 0..WRITERS {
+            let (facade, start, failed) = (facade.clone(), Arc::clone(&start), &failed);
+            scope.spawn(move || {
+                let key = format!("k{writer}");
+                for round in 0..ROUNDS {
+                    start.wait();
+                    facade.begin(CUSTOM, None).unwrap();
+                    let mut value = read(&facade, CUSTOM, "R1");
+                    // each has read the row before any changes it
+                    start.wait();
+                    value.set("customFields", map(&[(&key, Value::string(round.to_string()))]));
+                    let written = value.update(&facade);
+                    let ended = match &written {
+                        Ok(()) => facade.commit(CUSTOM),
+                        Err(_) => facade.rollback(CUSTOM),
+                    };
+                    if let Err(err) = written.and(ended) {
+                        failed.lock().unwrap().push(format!("{key} {round}: {}", err.message()));
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    assert!(failed.is_empty(), "{failed:#?}");
+    let last = (ROUNDS - 1).to_string();
+    let Value::Map(document) = document(facade, CUSTOM, "R1") else {
+        panic!("a map")
+    };
+    assert_eq!(document.len(), WRITERS, "{document:?}");
+    assert!(
+        document.values().all(|value| *value == Value::string(&last)),
+        "{document:?}"
+    );
+    let log = audits(facade, "R1");
+    for writer in 0..WRITERS {
+        let name = format!("customFields.k{writer}: ");
+        let mut own: Vec<&str> = log.iter().filter_map(|row| row.strip_prefix(&name)).collect();
+        own.sort_unstable();
+        assert_eq!(own, [" > 0", "0 > 1", "1 > 2", "2 > 3", "3 > 4"], "{log:?}");
+    }
+}
+
+/// The index of a key made, made again, and dropped: finds answer the same with and without it.
+pub fn check_key_indexes(facade: &EntityFacade) {
+    let keys = [
+        "customFields.severity",
+        "customFields.weight:number-decimal",
+        "customFields.due:date",
+    ];
+    for change in [true, false] {
+        for key in keys {
+            for _ in 0..2 {
+                let done = if change {
+                    facade.add_json_key_index(CUSTOM, key)
+                } else {
+                    facade.drop_json_key_index(CUSTOM, key)
+                };
+                assert!(done.unwrap(), "{key}");
+            }
+        }
+        let weight = "customFields.weight:number-decimal";
+        assert_eq!(found(facade, CUSTOM, Condition::greater(weight, decimal("5.5"))), "B");
+        assert_eq!(
+            found(facade, CUSTOM, Condition::equals("customFields.severity", text("low"))),
+            "B"
+        );
+        // a row is written with the index there
+        value_of(
+            facade,
+            CUSTOM,
+            "I1",
+            Some(map(&[
+                ("weight", decimal("99.5")),
+                ("severity", text(&"s".repeat(900))),
+            ])),
+        )
+        .create(facade)
+        .unwrap();
+        assert_eq!(found(facade, CUSTOM, Condition::greater(weight, decimal("99"))), "I1");
+        value_of(facade, CUSTOM, "I1", None).delete(facade).unwrap();
+        // the schema comparison, which does not read SQLite's catalog, leaves the index and its column out
+        let sqlite = facade
+            .with_entity(CUSTOM, |_, dialect, _| Ok(dialect.name == "sqlite"))
+            .unwrap();
+        if sqlite {
+            continue;
+        }
+        let diff = facade.meta().compare(&[CUSTOM]).unwrap();
+        assert!(diff.errors.is_empty(), "{:?}", diff.errors);
+        for table in &diff.tables {
+            assert!(
+                table.extra_columns.is_empty()
+                    && table.extra_indexes.is_empty()
+                    && table.missing_indexes.is_empty()
+                    && table.changed_indexes.is_empty()
+                    && table.column_types.is_empty(),
+                "{table:?}"
+            );
+        }
+    }
+    assert!(facade.add_json_key_index(VIEW, keys[0]).is_err(), "a view has no index");
+    assert!(facade.add_json_key_index(CUSTOM, "testMedium").is_err(), "not a key");
+}

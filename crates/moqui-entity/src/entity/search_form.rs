@@ -16,10 +16,12 @@
 //!
 //! A search form posts one value per field (`description`) and optional modifiers beside it:
 //! `description_op` (`equals`, `like`, `contains`, `begins`, `empty`, `in`), `_not`, `_ic` (ignore
-//! case), a `_period` with `_poffset` and `_pdate`, or `_from` and `_thru` for a range.
+//! case), a `_period` with `_poffset` and `_pdate`, or `_from` and `_thru` for a range. A key of a json field is named
+//! the same way: `customFields.severity`, `customFields.weight:number-decimal_from`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use moqui_db::json_field::{JsonKey, JSON_JAVA_TYPE};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, is_empty, to_plain_string, Value};
@@ -77,7 +79,7 @@ impl EntityFind {
             .filter(|name| !name.is_empty())
             .map(str::to_string)
             .collect();
-        let fields = self.search_fields()?;
+        let fields = self.search_fields(input, defaults)?;
         // The input is a request's (plans/archive/Security-Review-Medium.md SEC-DAT-01): a password field takes no condition or
         // order from it, whose row count or order would read the stored hash a prefix at a time; an encrypted field takes
         // no order, no condition on a generic find (its entity named by the request, `generic_input`), and only an
@@ -91,6 +93,9 @@ impl EntityFind {
         let (blind, unsearchable) = self.encrypted_search_fields()?;
         for field in &fields {
             if access.is_secret(&field.name) || (self.generic_input && access.hidden(&field.name)) {
+                input_skip.insert(field.name.clone());
+            } else if skips_key(&skip, &field.name) {
+                // a json key left alone by its name without the type, or with its whole field
                 input_skip.insert(field.name.clone());
             } else if unsearchable.contains(&field.name) {
                 if input.get(&field.name).is_some_and(|value| !is_empty(value)) {
@@ -112,6 +117,14 @@ impl EntityFind {
         }
         self.has_search_parameters = added;
         if !added && !defaults.is_empty() {
+            let mut skip = skip.clone();
+            skip.extend(
+                fields
+                    .iter()
+                    .filter(|field| skips_key(&skip, &field.name))
+                    .map(|field| field.name.clone())
+                    .collect::<Vec<_>>(),
+            );
             self.process_input(defaults, &skip, &BTreeSet::new(), &fields)?;
             context.extend(defaults.clone());
         }
@@ -123,7 +136,7 @@ impl EntityFind {
                 text.split(',')
                     .filter(|part| {
                         let name = order_field_name(part);
-                        !access.hidden(&name) && !skip.contains(&name)
+                        !access.hidden(&name) && !skip.contains(&name) && !skips_key(&skip, &name)
                     })
                     .collect::<Vec<_>>()
                     .join(",")
@@ -192,7 +205,39 @@ impl EntityFind {
         })
     }
 
-    fn search_fields(&self) -> Result<Vec<SearchField>, Error> {
+    /// The entity's fields, and the keys of its json fields the parameters name. A json field as a whole is not
+    /// searched, and a name that is not a key of one is like any unknown parameter.
+    fn search_fields(
+        &self,
+        input: &BTreeMap<String, Value>,
+        defaults: &BTreeMap<String, Value>,
+    ) -> Result<Vec<SearchField>, Error> {
+        let mut fields = self.entity_search_fields()?;
+        fields.retain(|field| field.java_type != JSON_JAVA_TYPE);
+        let names: BTreeSet<&str> = input
+            .keys()
+            .chain(defaults.keys())
+            .filter(|name| name.contains('.'))
+            // neither a key nor a type name has a `_`: the rest is `_op`, `_from` and the like
+            .map(|name| name.split('_').next().unwrap_or_default())
+            .collect();
+        if names.is_empty() {
+            return Ok(fields);
+        }
+        self.facade.with_entity(self.entity_name(), |entity, _, _| {
+            fields.extend(names.into_iter().filter_map(|name| {
+                let key = entity.json_key(name).ok().flatten()?;
+                Some(SearchField {
+                    name: name.to_string(),
+                    java_type: key.java_type().to_string(),
+                    aggregate: false,
+                })
+            }));
+            Ok(fields)
+        })
+    }
+
+    fn entity_search_fields(&self) -> Result<Vec<SearchField>, Error> {
         self.facade.with_entity(self.entity_name(), |entity, _, model| {
             if entity.is_view {
                 let aggregates: BTreeSet<&str> = entity
@@ -365,6 +410,14 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
         "contains" if !value_empty => case(Condition::contains(name, Value::string(&text))),
         "begins" if !value_empty && not => Condition::negate(case(Condition::begins(name, Value::string(&text)))),
         "begins" if !value_empty => case(Condition::begins(name, Value::string(&text))),
+        // a json key has no empty text
+        "empty" if JsonKey::split(name).is_some() => {
+            return Some(if not {
+                Condition::is_not_null(name)
+            } else {
+                Condition::is_null(name)
+            });
+        }
         "empty" => {
             // Null or the empty string; "not" is neither.
             if not {
@@ -384,6 +437,18 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
                 Value::String(raw) => raw.split(',').map(Value::string).collect(),
                 _ => return None,
             };
+            // a json key's text is not converted in the find: one that is not of its type is told
+            let items: Vec<Value> = if JsonKey::split(name).is_some() {
+                items
+                    .into_iter()
+                    .filter_map(|item| match &item {
+                        Value::String(raw) => reported(field, convert(raw, field)),
+                        _ => Some(item),
+                    })
+                    .collect()
+            } else {
+                items
+            };
             if items.is_empty() {
                 return None;
             }
@@ -396,6 +461,17 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
         _ => return None,
     };
     Some(condition)
+}
+
+/// Whether `skip` names the json key `name` without its type, or its whole field.
+fn skips_key(skip: &BTreeSet<String>, name: &str) -> bool {
+    JsonKey::split(name).is_some_and(|(field, rest)| {
+        let key = rest.split(':').next().unwrap_or_default();
+        skip.contains(field)
+            || skip
+                .iter()
+                .any(|skipped| skipped.split(':').next() == Some(&format!("{field}.{key}")))
+    })
 }
 
 /// `condition OR name IS NULL`, Java's `makeCondition(field, operator, value, orNull)`.
@@ -431,7 +507,10 @@ fn not_valid(text: &str, field: &SearchField) -> String {
     };
     format!(
         "{}: '{text}' is not a valid {kind}",
-        moqui_lib::string::camel_case_to_pretty(&field.name)
+        moqui_lib::string::camel_case_to_pretty(
+            JsonKey::split(&field.name)
+                .map_or(&*field.name, |(_, rest)| { rest.split(':').next().unwrap_or_default() })
+        )
     )
 }
 

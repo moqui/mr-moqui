@@ -25,6 +25,7 @@ use std::sync::Arc;
 use moqui_db::sql::{select, Condition, FieldRef, LimitOffset, OrderBy, TableShadow};
 use moqui_lib::error::Error;
 
+use super::super::value::put_update;
 use super::batch::{flush_writes, Flushed};
 use super::hold::{FrameHold, Held, KeptList, Overlay};
 use super::stats::{self, FlushCause};
@@ -1084,7 +1085,11 @@ fn shadows_of(
             stored_rows.push(
                 fields
                     .iter()
-                    .map(|field| sealed.get(field.as_str()).cloned().unwrap_or(Value::Null))
+                    .map(|field| {
+                        sealed
+                            .get(field.as_str())
+                            .map_or(Value::Null, moqui_db::json_field::bind)
+                    })
                     .collect(),
             );
         }
@@ -1185,7 +1190,7 @@ fn held_may_show(frame: &FrameHold, held: &Held, aliases: &[(String, String)], c
         (Op::Create, _) => vec![held.plain.clone()],
         (Op::Update | Op::Upsert, Some(Some(row))) => {
             let mut after = FieldMap::clone(&row);
-            after.extend(held.plain.iter().map(|(name, value)| (name.clone(), value.clone())));
+            put_update(&mut after, &held.plain);
             vec![FieldMap::clone(&row), after]
         }
         (Op::Update | Op::Upsert, Some(None)) => vec![held.plain.clone()],
@@ -1196,7 +1201,12 @@ fn held_may_show(frame: &FrameHold, held: &Held, aliases: &[(String, String)], c
     states.iter().any(|fields| {
         let mapped: FieldMap = aliases
             .iter()
-            .filter_map(|(alias, field)| Some((Arc::from(alias.as_str()), fields.get(field.as_str())?.clone())))
+            .filter_map(|(alias, field)| {
+                let value = fields.get(field.as_str()).cloned();
+                // an alias of a json key
+                let value = value.or_else(|| super::json_match::read(fields, field))?;
+                Some((Arc::from(alias.as_str()), value))
+            })
             .collect();
         may_match(Some(condition), &mapped)
     })

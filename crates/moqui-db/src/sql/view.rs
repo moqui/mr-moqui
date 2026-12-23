@@ -31,6 +31,7 @@
 //! `${}` in a complex-alias or case expression is expanded per find. A reference written as
 //! `ALIAS.UPPER_SNAKE_NAME`, Java's column naming, is rewritten to that member's column.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
@@ -44,6 +45,7 @@ use crate::model::{
 
 use super::condition::{Column, Condition, FieldRef, LimitOffset, OrderBy, Writer};
 use super::ident::{quote_column, quote_ident, quote_physical_ident};
+use super::json::json_column;
 use super::statement::{lock_rows, write_table, SelectOptions, TableShadow};
 use super::{ConditionValues, Statement};
 
@@ -88,7 +90,15 @@ pub fn select_view_with(
     }
     let mut out = Writer::new(dialect);
     renderer.write_select(&mut out, &query, true)?;
-    let columns = |field: &FieldRef| renderer.column(field, true);
+    // a distinct or grouped select is ordered by what it selects, a json key's whole value
+    let whole = query.distinct || renderer.grouped();
+    let columns = |field: &FieldRef| {
+        let mut column = renderer.column(field, true)?;
+        if whole {
+            column.json = None;
+        }
+        Ok(column)
+    };
     out.order_by(&query.order_by, page.is_set(), &columns)?;
     out.page(page);
     lock_rows(&mut out, options.lock);
@@ -120,7 +130,7 @@ pub fn count_view(
 
 /// One find against the view, with the view's own `entity-condition` merged in.
 struct Query<'a> {
-    selected: Vec<&'a FieldAlias>,
+    selected: Vec<Cow<'a, FieldAlias>>,
     where_condition: Option<Condition>,
     having: Option<Condition>,
     order_by: Vec<OrderBy>,
@@ -219,23 +229,24 @@ impl<'a> Renderer<'a> {
             // A distinct select can only be ordered by what it selects, so the order-by fields are selected too, as
             // Java's EntityFindBase adds them.
             for order in order_by {
-                if self.view.alias(&order.field.name).is_some() && !names.contains(&order.field.name.as_str()) {
+                if self.view.can_read(&order.field.name)? && !names.contains(&order.field.name.as_str()) {
                     names.push(order.field.name.as_str());
                 }
             }
         }
-        let selected: Vec<&FieldAlias> = if names.is_empty() {
+        let selected: Vec<Cow<'a, FieldAlias>> = if names.is_empty() {
             self.view
                 .aliases
                 .iter()
                 .filter(|alias| !alias.no_default_select)
+                .map(Cow::Borrowed)
                 .collect()
         } else {
             names
                 .iter()
                 .map(|name| {
                     self.view
-                        .alias(name)
+                        .alias_read(name)?
                         .ok_or_else(|| Error::new(format!("{} has no field {name}", self.view.full_name)))
                 })
                 .collect::<Result<_, _>>()?
@@ -346,6 +357,9 @@ impl<'a> Renderer<'a> {
     fn member_column(&self, entity_alias: &str, field: &str) -> Result<String, Error> {
         let member = self.member(entity_alias)?;
         let entity = self.member_entity(member)?;
+        if let Some(column) = self.member_key(entity_alias, field)? {
+            return Ok(column.sql);
+        }
         let qualifier = self.member_alias(entity_alias);
         match self.kind(member)? {
             Kind::Table => {
@@ -379,6 +393,35 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// A key of a member's json field (`customFields.severity`) as the outer query reads it, on the field as
+    /// [`Self::member_column`] writes it; `None` when `field` is no such key.
+    fn member_key(&self, entity_alias: &str, field: &str) -> Result<Option<Column>, Error> {
+        let entity = self.member_entity(self.member(entity_alias)?)?;
+        let Some(key) = entity.json_key(field)? else {
+            return Ok(None);
+        };
+        let document = self.member_column(entity_alias, key.field())?;
+        json_column(self.dialect, &document, &key).map(Some)
+    }
+
+    /// A field of the plain entity `entity`, or a key of a json one, on the table the query calls `qualifier`.
+    fn table_column(&self, qualifier: &str, entity: &EntityDefinition, field: &str) -> Result<Column, Error> {
+        if let Some(key) = entity.json_key(field)? {
+            let document = self.table_column(qualifier, entity, key.field())?;
+            return json_column(self.dialect, &document.sql, &key);
+        }
+        let definition = entity
+            .field(field)
+            .ok_or_else(|| Error::new(format!("invalid field name {field} for entity {}", entity.full_name)))?;
+        Ok(Column {
+            sql: format!("{qualifier}.{}", quote_column(self.dialect, &definition.column_name)),
+            text: Some(definition.is_text()),
+            java_type: Some(definition.java_type.clone()),
+            fts: None,
+            json: None,
+        })
+    }
+
     fn expose(&self, entity_alias: &str, exposure: Exposure) {
         let mut exposures = self.exposures.borrow_mut();
         let list = exposures.entry(entity_alias.to_string()).or_default();
@@ -392,14 +435,7 @@ impl<'a> Renderer<'a> {
         if let Some(member) = self.computed_inside(alias) {
             let entity = self.member_entity(member)?;
             let inner_column = |entity_alias: &str, field: &str| -> Result<String, Error> {
-                let definition = entity
-                    .field(field)
-                    .ok_or_else(|| Error::new(format!("invalid field name {field} for entity {}", entity.full_name)))?;
-                Ok(format!(
-                    "{}.{}",
-                    self.member_alias(entity_alias),
-                    quote_column(self.dialect, &definition.column_name)
-                ))
+                Ok(self.table_column(&self.member_alias(entity_alias), entity, field)?.sql)
             };
             let sql = self.alias_expression(alias, &inner_column)?;
             self.expose(
@@ -637,18 +673,28 @@ impl<'a> Renderer<'a> {
         if let Some(entity_alias) = &field.entity_alias {
             let member = self.member(entity_alias)?;
             let entity = self.member_entity(member)?;
+            if let Some(column) = self.member_key(entity_alias, &field.name)? {
+                return Ok(column);
+            }
             return Ok(Column {
                 sql: self.member_column(entity_alias, &field.name)?,
                 text: entity.java_type_of(&field.name).map(is_text_java_type),
                 java_type: entity.java_type_of(&field.name).map(str::to_string),
                 fts: None,
+                json: None,
             });
         }
         let alias = self
             .view
-            .alias(&field.name)
+            .alias_read(&field.name)?
             .ok_or_else(|| Error::new(format!("{} has no field {}", self.view.full_name, field.name)))?;
-        let (sql, aggregate) = self.alias_sql(alias)?;
+        // an alias that is a key compares as the key itself, by the field's index
+        if let (None, Some(entity_alias)) = (alias.function.as_deref(), alias.direct_member()) {
+            if let Some(column) = self.member_key(entity_alias, alias.field_name())? {
+                return Ok(column);
+            }
+        }
+        let (sql, aggregate) = self.alias_sql(&alias)?;
         if aggregate && !allow_aggregate {
             return Err(Error::new(format!(
                 "a condition on aggregate alias {} must be a having condition",
@@ -660,6 +706,7 @@ impl<'a> Renderer<'a> {
             text: (!alias.java_type.is_empty()).then(|| is_text_java_type(&alias.java_type)),
             java_type: (!alias.java_type.is_empty()).then(|| alias.java_type.clone()),
             fts: None,
+            json: None,
         })
     }
 
@@ -669,16 +716,16 @@ impl<'a> Renderer<'a> {
             return None;
         }
         let (entity_alias, member_field) = match &field.entity_alias {
-            Some(entity_alias) => (entity_alias.as_str(), field.name.clone()),
+            Some(entity_alias) => (entity_alias.clone(), field.name.clone()),
             None => {
-                let alias = self.view.alias(&field.name)?;
-                if self.computed_inside(alias).is_some() {
+                let alias = self.view.alias_read(&field.name).ok()??;
+                if self.computed_inside(&alias).is_some() {
                     return None;
                 }
-                (alias.direct_member()?, alias.field_name().to_string())
+                (alias.direct_member()?.to_string(), alias.field_name().to_string())
             }
         };
-        let member = self.view.member(entity_alias)?;
+        let member = self.view.member(&entity_alias)?;
         member.sub_select.is_on().then_some((member, member_field))
     }
 
@@ -764,7 +811,7 @@ impl<'a> Renderer<'a> {
             }
             if let Some(entity_alias) = &field.entity_alias {
                 used.insert(entity_alias.clone());
-            } else if let Some(alias) = self.view.alias(&field.name) {
+            } else if let Ok(Some(alias)) = self.view.alias_read(&field.name) {
                 used.extend(alias.entity_aliases_used().into_iter().map(str::to_string));
             }
         };
@@ -1124,15 +1171,7 @@ impl<'a> Renderer<'a> {
             return nested.write_select(out, &query, true);
         }
         let qualifier = self.member_alias(&member.entity_alias);
-        let column = |field: &str| -> Result<String, Error> {
-            let definition = entity
-                .field(field)
-                .ok_or_else(|| Error::new(format!("invalid field name {field} for entity {}", entity.full_name)))?;
-            Ok(format!(
-                "{qualifier}.{}",
-                quote_column(self.dialect, &definition.column_name)
-            ))
-        };
+        let column = |field: &str| -> Result<String, Error> { Ok(self.table_column(&qualifier, entity, field)?.sql) };
         let mut items = Vec::new();
         let mut group_by = Vec::new();
         let mut aggregates = false;
@@ -1172,12 +1211,7 @@ impl<'a> Renderer<'a> {
                 if field.expr.is_some() {
                     return Ok(Column::plain(self.dialect, field));
                 }
-                Ok(Column {
-                    sql: column(&field.name)?,
-                    text: entity.field(&field.name).map(|definition| definition.is_text()),
-                    java_type: entity.java_type_of(&field.name).map(str::to_string),
-                    fts: None,
-                })
+                self.table_column(&qualifier, entity, &field.name)
             };
             let mut inner = Writer::new(self.dialect);
             inner.condition(condition, &resolve)?;

@@ -1,0 +1,155 @@
+# Custom Fields
+
+Named values in one column of a record, for fields an application's users define: the `json` field type, how a find reads
+one key of it, how an update changes only the keys given, and the indexes. An entity with `custom-fields="true"` has such
+a field, `customFields`, audited and indexed.
+
+```xml
+<entity entity-name="OrderHeader" package="mantle.order" custom-fields="true">
+```
+
+```js
+order.set("customFields", {severity: "high", weight: toDecimal("2.50"), colour: null}).update()
+const heavy = ec.entity.find("mantle.order.OrderHeader").condition("customFields.severity", "high")
+    .condition("customFields.weight:number-decimal", "greater", 2).orderBy("-customFields.weight:number-decimal").list()
+```
+
+The entity layer checks the names and the kinds of values. It knows no definitions: which keys an entity has, their
+options and who may see or set them are the services' to check, so a path that reads or writes the field with no such
+service (the entity REST calls, an entity-auto service, a data file) checks none of that.
+
+## The field
+
+A `type="json"` field holds a flat map: no map inside it, and no list but one of texts. Its value in JavaScript is a map,
+or null when it has no values.
+
+| Database | Column |
+|---|---|
+| Postgres | `JSONB` |
+| MySQL, MariaDB | `JSON` |
+| SQLite | `TEXT` |
+| The others | A long text, stored and read only: a find of a key and a merge are an error |
+
+A key is a lower-case letter, then letters and digits, at most 60 characters. Anything else is refused before a statement
+is made: a key is in the text of the SQL, and every value is bound.
+
+| Value | Stored as |
+|---|---|
+| Text, an id | A string. An empty one is no value |
+| A whole number | A number, within 2^53 |
+| A decimal | A string in one form: `2.5`, not `2.50` |
+| A date | `2026-12-31` |
+| A date and time | In UTC, always as `2026-12-31T14:30:00.000Z`, so it sorts as text |
+| True, false | `Y`, `N` |
+| Several values | A list of strings, without empty ones |
+
+A script gives the value of the kind meant (`toDecimal(...)`, a date-time): a text is stored as it is. A key with no value
+is not stored, so an absent key is null.
+
+A json field cannot be a primary key, encrypted, not-null or localized, and has no default.
+
+## Reading one key
+
+A find names a key `customFields.severity`, or with the type it compares as `customFields.weight:number-decimal`. That
+name is the same in a condition (JavaScript, a map of conditions, `econdition`), an `order-by`, a `select-field` and a
+`searchFormMap` or `search-form-inputs` parameter (`customFields.weight:number-decimal_from`, `customFields.severity_op`).
+
+| Type | Compares |
+|---|---|
+| None, or a text or id type | As text |
+| `number-integer`, `number-decimal`, `number-rate`, `number-float`, `currency-amount`, `currency-precise` | As a number. A stored value that is not one is null |
+| `date`, `date-time` | As a date or a moment |
+
+A given value that is not of the type is an error. The rules of the comparisons:
+
+- **Null.** A row without the key is in no comparison and in no negation of one, as a null column is: `not-equals` finds
+  only rows that have another value. `is-null` finds the row.
+- **Several values.** `equals` finds a list that has the value, and `in` a list that has any of them; `not-equals` and
+  `not-in` leave those out. A `like`, a range and an order read the list's JSON text.
+- **Long texts.** A range and an order read the first 255 characters. Equality reads the whole text.
+- **Order.** Text sorts by the database's collation, and rows without a value come where the database puts nulls, as for
+  any field.
+
+A selected key is in the row by its name without the type: `row.get("customFields.weight")`, as the type's value.
+
+A view entity's alias can be one key, with a type of its own or the name's:
+
+```xml
+<alias name="severity" entity-alias="OH" field="customFields.severity"/>
+<alias name="weightTotal" entity-alias="OI" field="customFields.weight:number-decimal" function="sum"/>
+```
+
+## Writing
+
+- **Create** stores the map without its null keys, or null when none is left.
+- **Update** changes the keys in the map given and leaves the others; a key given as null goes. The database merges it in
+  the update statement, so two transactions that change different keys of a record keep both. That is so for
+  `value.update()`, `updateAll`, `store` and `createOrUpdate`, entity-auto services and a data load.
+- There is no way to replace the whole map. The field set to null or to an empty map changes nothing.
+- After `set` and after the update, the value holds the merged map. A change made inside the map
+  (`order.customFields.severity = "low"`) is not a change of the value: set the field.
+
+An `optimistic-lock` entity checks its `lastUpdatedStamp` as for any update. An update that gives the field reads the
+stored row first, for the audit log and to leave out what does not change. One that does not give it reads nothing more.
+A delete of an entity with an audited json field reads the row.
+
+**Audit log.** With `enable-audit-log`, as `customFields` has, each changed key is a row of `EntityAuditLog` with the
+`changedFieldName` `customFields.severity` and the old and new value (a list as its JSON text). A create and a delete have
+a row for each key.
+
+## Indexes
+
+Finds need none of these; they make them fast on a large table.
+
+- **`method="gin"`** on an entity's `index`, with the json field as its one field: every key and value, on Postgres. It
+  serves an equality and `in` on any key. It is partial (`IS NOT NULL`), so rows with no values are not in it. Other
+  databases have no index over a whole document, and none is made there. `custom-fields="true"` adds it, named `CF_` and
+  the table's name.
+- **One key's index**, made and dropped while the server runs. It serves the key's ranges and order, and off Postgres its
+  equality:
+
+  ```js
+  ec.entity.addJsonKeyIndex("mantle.order.OrderHeader", "customFields.weight:number-decimal")
+  ec.entity.dropJsonKeyIndex("mantle.order.OrderHeader", "customFields.weight:number-decimal")
+  ```
+
+  Both answer true when the index is there, or gone. When the database cannot make one, the server logs an error naming
+  the field and answers false, and finds go on without it. Text and date keys have one index, number keys another. The
+  statements run on a connection of their own and wait for the transactions that wrote to the table: call them where the
+  current transaction has no write to it, as from a job. They check no permission; the service that calls them does.
+
+| Database | One key's index |
+|---|---|
+| Postgres | An index on the key's expression, made `CONCURRENTLY`. What a failed build leaves is dropped |
+| MySQL, MariaDB | A generated column that is not stored and its index, made without locking the table |
+| SQLite | An index on the expression |
+
+The schema check knows these indexes and columns and does not report them. MySQL and MariaDB 11.8 use the index for a find
+of the key; MariaDB 11.4 does not, so there it only costs.
+
+## The `customFields` field
+
+`custom-fields="true"` is for an `entity` or an `extend-entity`. Whatever takes an entity's fields without naming them
+leaves `customFields` out, so that it is read and written only where someone decided how:
+
+- a view's `alias-all` (add `<alias name="customFields" entity-alias="OH"/>`);
+- a service's `auto-parameters` (declare `<parameter name="customFields" type="Map"/>`, and check it);
+- a form's `auto-fields-entity` and `auto-fields-service`, which leave out every json field.
+
+An entity-auto service, the entity REST calls, a data file and an export take it, as they take every field. In a data
+file it is JSON: the text of an XML attribute or a CSV cell, an object in a JSON file. A load merges it as any update.
+
+A row with no custom field spends no room on it: a null column is a bit, and the row is not in the index.
+
+## Tests
+
+`moqui_entity::testing::json_fields` holds the checks every database runs: the browser's SQLite in `cargo test -p
+moqui-browser --lib json_fields`, and Postgres, with the plans that use the indexes, in `cargo test -p moqui-host --test it
+json_fields`. For MySQL or MariaDB, name a server and an empty database:
+
+```
+MOQUI_TEST_MYSQL=user:pass@127.0.0.1:3306/scratch MOQUI_TEST_MYSQL_DIALECT=mysql8 \
+    cargo test -p moqui-host --test it json_fields_on_mysql -- --ignored
+```
+
+`MOQUI_TEST_MYSQL_DIALECT` is `mysql` for MariaDB and MySQL 5.7. The test drops and makes its tables in that database.

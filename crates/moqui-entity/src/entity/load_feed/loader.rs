@@ -25,6 +25,7 @@ use base64::alphabet;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
 use base64::Engine;
+use moqui_db::json_field;
 use moqui_db::model::Relationship;
 use moqui_lib::error::Error;
 use moqui_lib::node::MNode;
@@ -754,6 +755,11 @@ fn convert_with(shape: &Shape, fields: &mut FieldMap) -> Result<(), Error> {
         let Some(value) = fields.get_mut(name.as_str()).filter(|value| !value.is_null()) else {
             continue;
         };
+        if java == json_field::JSON_JAVA_TYPE {
+            *value = json_field::document(name, value)
+                .map_err(|err| Error::new(format!("{} of {}", err.message(), shape.full_name)))?;
+            continue;
+        }
         // Already of the type, so `convert_text` would copy it, unless it is the text `null`.
         if is_java_type(value, java) && !matches!(value, Value::String(text) if text == "null") {
             continue;
@@ -909,7 +915,9 @@ pub(super) fn shape_of(facade: &EntityFacade, entity_name: &str) -> Result<Arc<S
 fn read_shape(facade: &EntityFacade, entity_name: &str) -> Result<Shape, Error> {
     facade.with_entity(entity_name, |entity, dialect, model| {
         // The names a value of the entity shares, so a record's fields and the value written share them too.
-        let shared = (!entity.is_view).then(|| crate::entity::sql_cache::read_shape(facade, entity, dialect));
+        let shared = (!entity.is_view)
+            .then(|| crate::entity::sql_cache::read_shape(facade, entity, dialect))
+            .transpose()?;
         let mut fields = HashMap::new();
         for field in &entity.fields {
             let name = shared

@@ -27,9 +27,9 @@ use moqui_db::dialect::Dialect;
 use moqui_db::sql::{
     add_column, create_fk_index, create_foreign_key, create_index, create_table, drop_fts_index, field_sql_type,
     foreign_key_index_name, foreign_key_indexes, foreign_key_name, fts_index_name, fts_index_sql, fts_old_index_name,
-    index_is_unique, is_mysql, is_sqlite, legacy_name, online_create_index, online_drop_index, online_foreign_key,
-    physical_column_name, physical_name, quote_ident, vector_add_sql, vector_dialect, vector_drop_sql,
-    vector_index_sql, vector_type_query,
+    index_applies, index_is_unique, is_mysql, is_sqlite, legacy_name, online_create_index, online_drop_index,
+    online_foreign_key, physical_column_name, physical_name, quote_ident, vector_add_sql, vector_dialect,
+    vector_drop_sql, vector_index_sql, vector_type_query,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -1191,7 +1191,7 @@ fn ensure_indexes(
             return Ok(statements);
         }
         for index in &entity.indexes {
-            if existing.contains(&index.name.to_ascii_lowercase()) {
+            if existing.contains(&index.name.to_ascii_lowercase()) || !index_applies(index, dialect) {
                 continue;
             }
             if index.fields.is_empty() {
