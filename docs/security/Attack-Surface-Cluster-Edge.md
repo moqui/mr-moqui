@@ -253,8 +253,8 @@ plans/archive/Vault-Instances.md §4.4.
     the manager does not unseal). A root key of the holder's own making, wrapped to the public transit key, is refused
     once a key is pinned, and the pinned key stays; a new one is taken only signed by the old one. A link of the instance from a new address is refused while its
     link is live or within `manage@address-change-wait-seconds` of it going down, and told to the administrators, unless
-    an operator confirms (`confirm#InstanceLinkAddress`). Under the automatic unseal policy such a holder, at the same
-    address or after the wait, gets the root key by transit: the limit of the link key the plan names (§4.4); the
+    an operator confirms (`confirm#InstanceLinkAddress`): by the instance's row, so on every cluster member and after a
+    restart. Under the automatic unseal policy such a holder, at the same address or after the wait, gets the root key by transit: the limit of the link key the plan names (§4.4); the
     approval policy holds every unseal for a member, and an unseal from a new address raises Monitor's alert. Revoke
     (`revoke#InstanceLink`) unpins it, so transit refuses it, clears an unused pairing code, and closes the link; the key
     is looked up again at each Hello and each unseal. A pairing takes the row's token under a row lock in a transaction,

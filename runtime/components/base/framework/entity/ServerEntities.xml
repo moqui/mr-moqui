@@ -566,12 +566,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="pairingTokenExpireDate" type="date-time"/>
         <!-- the manager link (§4.4, M2): the instance's link key (SHA-256 of its public key) and the hybrid
             (MLKEM768-X25519) key its bootstrap bundle is sealed to, both pinned at pairing; when it paired, and the
-            address its link last came from; its link key's Ed25519 half (hex), which signs its share deliveries and is
-            checked against linkKeyHash -->
+            address its link last came from; when an operator, or a pairing, let its next link come from a new address
+            (cleared by that link); its link key's Ed25519 half (hex), which signs its share deliveries and is checked
+            against linkKeyHash -->
         <field name="linkKeyHash" type="text-medium"/>
         <field name="linkBundleKey" type="text-long"/>
         <field name="linkPairedDate" type="date-time"/>
         <field name="linkAddress" type="text-medium"/>
+        <field name="linkMoveDate" type="date-time"/>
         <field name="linkSignPublic" type="text-medium"/>
         <!-- SSH, the other transport (§4.4): host:port of the instance's SSH admin shell or its host's sshd, the user, and
             its host key as pinned (an OpenSSH known_hosts key: type and base64); the key it signs in with is the vault item

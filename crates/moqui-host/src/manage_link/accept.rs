@@ -38,14 +38,15 @@
 //! **A link from a new address.** A new link of an instance from another address than its live link's, or than its
 //! last link's within `manage@address-change-wait-seconds` of that link going down, is refused and told to the
 //! administrators, until an operator confirms the move (`confirm#InstanceLinkAddress`) or the wait passes; a pairing
-//! confirms it too ([`admit_address`]). With M6 a holder of a stolen link key gets no command from a claim of unsealed;
-//! under the automatic policy it still gets the root key from transit until the instance is revoked (plans/
-//! Vault-Instances.md §4.4, the limit of that key), and that unseal from a new address raises Monitor's alert.
+//! confirms it too ([`admit_address`]). The address, the state and the confirmation are on the instance's row, so they
+//! hold on every cluster member and over a restart. With M6 a holder of a stolen link key gets no command from a claim
+//! of unsealed; under the automatic policy it still gets the root key from transit until the instance is revoked
+//! (plans/Vault-Instances.md §4.4, the limit of that key), and that unseal from a new address raises Monitor's alert.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin as BoxPin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -68,8 +69,8 @@ use super::proto::{
 };
 use super::state::set_to_proto;
 use super::{check_versions, Call, CommandKind, ALPN, LINK_VERSION, MAX_MESSAGE, ROLE_PAIR, ROLE_UP};
-use crate::link::{read_hello, write_answer, Answer};
 use crate::link::attempts::{SourceAttempts, UpRefusals};
+use crate::link::{read_hello, write_answer, Answer};
 use crate::tls_pin::{hex, public_key_sha256, Pin, PinVerifier};
 
 /// The name in the manager's link key certificate.
@@ -93,10 +94,10 @@ pub struct AcceptConfig {
     /// The Pair calls one address may make in `pair_window`.
     pub pair_attempts: u32,
     pub pair_window: Duration,
-    /// How long after an instance's link went down a link from another address is refused unless confirmed
     /// The up connections of a key not pinned one address may make in `pair_window` before the next is refused with no
     /// look-up.
     pub up_refusals: u32,
+    /// How long after an instance's link went down a link from another address is refused unless confirmed
     /// (`manage@address-change-wait-seconds`).
     pub address_wait: Duration,
 }
@@ -109,8 +110,8 @@ impl Default for AcceptConfig {
             pairing_lifetime: Duration::from_secs(30),
             pair_attempts: 10,
             pair_window: Duration::from_secs(600),
-            address_wait: Duration::from_secs(300),
             up_refusals: 30,
+            address_wait: Duration::from_secs(300),
         }
     }
 }
@@ -157,10 +158,6 @@ pub struct ManagerServer {
     pair_calls: Mutex<SourceAttempts>,
     /// Up connections refused (a key not pinned) by source, and the pinned keys.
     refused_up: UpRefusals,
-    /// Each instance's last link address, and since when it is down (none while it is linked).
-    seen: Mutex<HashMap<String, (IpAddr, Option<Instant>)>>,
-    /// Instances whose next link may come from a new address: an operator confirmed it, or it paired.
-    confirmed: Mutex<std::collections::HashSet<String>>,
     /// When each instance's refused move was last told to the administrators.
     alerted: Mutex<HashMap<String, Instant>>,
     shutdown: watch::Receiver<bool>,
@@ -203,6 +200,20 @@ pub fn admit_address(
         ));
     }
     Ok(())
+}
+
+/// What [`admit_address`] takes as the instance's live link and its last: `here`, the address of the link this process
+/// holds, else the instance's `row`, whose link another member holds when it says linked.
+fn last_of(here: Option<IpAddr>, row: &moqui_instance::link::LastLink) -> (Option<IpAddr>, Option<(IpAddr, Duration)>) {
+    match (here, row.address, row.down_millis) {
+        (Some(here), ..) => (Some(here), None),
+        (None, Some(address), None) => (Some(address), None),
+        (None, Some(address), Some(down)) => {
+            let down = Duration::from_millis(u64::try_from(down).unwrap_or(0));
+            (None, Some((address, down)))
+        }
+        (None, None, _) => (None, None),
+    }
 }
 
 impl std::fmt::Debug for ManagerServer {
@@ -334,11 +345,19 @@ pub(crate) fn acceptor(
         command_ids: AtomicU64::new(0),
         pair_calls: Mutex::new(SourceAttempts::default()),
         refused_up: UpRefusals::default(),
-        seen: Mutex::new(HashMap::new()),
-        confirmed: Mutex::new(std::collections::HashSet::new()),
         alerted: Mutex::new(HashMap::new()),
         shutdown,
     });
+    // the pinned keys from the start, so a busy source never blocks an instance's link right after a restart; a read
+    // that fails is logged, and the set fills as instances pair and link
+    match factory
+        .entity()
+        .map(|facade| moqui_instance::link::pinned_keys(&facade))
+    {
+        Some(Ok(keys)) => keys.iter().for_each(|key| server.refused_up.note_known(key)),
+        Some(Err(err)) => tracing::error!("Manager link: the pinned keys were not read at start: {err}"),
+        None => {}
+    }
     *lock(&factory.extension(|_| Kept::default()).0) = Some(Arc::clone(&server));
     let acceptor = Arc::new(Acceptor {
         tls: Arc::new(tls),
@@ -352,16 +371,6 @@ impl Acceptor {
     /// The start of a connection to the HTTPS listener: the link's settings for a client that offers
     /// `moqui-manage/1`, an ACME challenge's answer, else the listener's own.
     pub(crate) async fn accept(
-    // the pinned keys from the start, so a busy source never blocks an instance's link right after a restart; a read
-    // that fails is logged, and the set fills as instances pair and link
-    match factory
-        .entity()
-        .map(|facade| moqui_instance::link::pinned_keys(&facade))
-    {
-        Some(Ok(keys)) => keys.iter().for_each(|key| server.refused_up.note_known(key)),
-        Some(Err(err)) => tracing::error!("Manager link: the pinned keys were not read at start: {err}"),
-        None => {}
-    }
         &self,
         mut stream: TcpStream,
         http: &Arc<rustls::ServerConfig>,
@@ -441,6 +450,8 @@ struct Conn {
     /// The seal state last written to the instance's row for Monitor: a claim of unsealed the manager does not take is
     /// written as `unverified`, so the instance stays sealed there.
     noted: Mutex<String>,
+    /// When it was written (epoch millis): the link's close leaves a row another member noted later.
+    noted_at: AtomicI64,
 }
 
 #[derive(Clone)]
@@ -547,6 +558,7 @@ impl ManagerServer {
                     challenge: Vec::new(),
                     verified: AtomicBool::new(false),
                     noted: Mutex::new(String::new()),
+                    noted_at: AtomicI64::new(0),
                 });
                 let lifetime = self.config.pairing_lifetime;
                 self.serve_h2(stream, conn, None, Some(lifetime), listener).await;
@@ -565,6 +577,16 @@ impl ManagerServer {
         fingerprint: String,
         listener: watch::Receiver<bool>,
     ) {
+        // a source refused often lately is refused before the look-up, unless the key is one pinned here: no query, and
+        // no log line
+        let (window, limit) = (self.config.pair_window, self.config.up_refusals);
+        if self.refused_up.refuses(&fingerprint, remote.ip(), window, limit) {
+            tracing::debug!(
+                "Manager link from {remote} refused before its key was looked up: refused too often lately"
+            );
+            let _ = write_answer(&mut stream, Answer::Refused, NOT_PAIRED).await;
+            return;
+        }
         let lookup = fingerprint.clone();
         let linked = self
             .on_pool(move |facade| moqui_instance::link::linked(facade, &lookup))
@@ -588,16 +610,6 @@ impl ManagerServer {
                 let _ = write_answer(&mut stream, Answer::Failed, "the manager could not take the link").await;
                 return;
             }
-        // a source refused often lately is refused before the look-up, unless the key is one pinned here: no query, and
-        // no log line
-        let (window, limit) = (self.config.pair_window, self.config.up_refusals);
-        if self.refused_up.refuses(&fingerprint, remote.ip(), window, limit) {
-            tracing::debug!(
-                "Manager link from {remote} refused before its key was looked up: refused too often lately"
-            );
-            let _ = write_answer(&mut stream, Answer::Refused, NOT_PAIRED).await;
-            return;
-        }
         };
         if write_answer(&mut stream, Answer::Ok, "").await.is_err() {
             return;
@@ -621,6 +633,7 @@ impl ManagerServer {
             },
             verified: AtomicBool::new(false),
             noted: Mutex::new(String::new()),
+            noted_at: AtomicI64::new(0),
         });
         let deadline = self.config.handshake_timeout;
         Arc::clone(&self)
@@ -637,15 +650,13 @@ impl ManagerServer {
             current
         };
         if gone {
-            if let Some(seen) = lock(&self.seen).get_mut(&conn.instance) {
-                seen.1 = Some(Instant::now());
-            }
-            let instance = conn.instance.clone();
+            let (instance, noted_at) = (conn.instance.clone(), conn.noted_at.load(Ordering::Acquire));
             let _ = self
                 .on_pool(move |facade| {
-                    moqui_instance::link::note_state(facade, &instance, "down", None, "");
-                    // what holders sealed to its unseal goes with the link (M6)
-                    moqui_instance::shares::drop_relay(facade, &instance);
+                    if moqui_instance::link::note_down(facade, &instance, noted_at) {
+                        // what holders sealed to its unseal goes with the link (M6)
+                        moqui_instance::shares::drop_relay(facade, &instance);
+                    }
                     Ok(())
                 })
                 .await;
@@ -761,7 +772,6 @@ impl ManagerServer {
             },
         );
         drop(linked);
-        lock(&self.seen).insert(conn.instance.clone(), (conn.remote.ip(), None));
         if let Some(old) = replaced {
             tracing::info!(
                 "Manager link of AppInstance {}: generation {} from {} replaces generation {}",
@@ -774,29 +784,22 @@ impl ManagerServer {
         Ok(())
     }
 
-    /// Whether a link of `instance` from `remote` is admitted, by [`admit_address`]; a confirmation is used up.
-    fn admit(&self, instance: &str, remote: SocketAddr) -> Result<(), String> {
-        let live = lock(&self.linked).get(instance).map(|link| link.remote.ip());
-        let last = lock(&self.seen)
-            .get(instance)
-            .and_then(|(ip, down)| down.map(|down| (*ip, down.elapsed())));
-        let confirmed = lock(&self.confirmed).contains(instance);
-        admit_address(live, last, remote.ip(), self.config.address_wait, confirmed)?;
-        lock(&self.confirmed).remove(instance);
-        Ok(())
-    }
-
-    /// Let `instance`'s next link come from a new address: an operator confirmed the move.
-    pub fn confirm_move(&self, instance: &str) {
-        lock(&self.confirmed).insert(instance.to_string());
-        tracing::warn!("Manager link: an operator let AppInstance {instance} link from a new address");
-    }
-
-    /// Forget where `instance` linked from, and let its next link come from anywhere: it paired again.
-    fn repaired(&self, instance: &str) {
-        self.close(instance);
-        lock(&self.seen).remove(instance);
-        lock(&self.confirmed).insert(instance.to_string());
+    /// Whether a link of `instance` from `remote` is admitted, by [`admit_address`]: from the link this process holds,
+    /// else from the instance's row, which says where it last linked on any cluster member and before a restart. A
+    /// confirmation is used up. The outer error is the manager's own: the row did not read.
+    async fn admit(&self, instance: &str, remote: SocketAddr) -> Result<Result<(), String>, Status> {
+        let here = lock(&self.linked).get(instance).map(|link| link.remote.ip());
+        let (instance, new, wait) = (instance.to_string(), remote.ip(), self.config.address_wait);
+        self.on_pool(move |facade| {
+            let row = moqui_instance::link::last_link(facade, &instance)?;
+            let (live, last) = last_of(here, &row);
+            let admitted = admit_address(live, last, new, wait, row.move_allowed);
+            if admitted.is_ok() && row.move_allowed {
+                moqui_instance::link::allow_move(facade, &instance, false)?;
+            }
+            Ok(admitted)
+        })
+        .await
     }
 
     /// Tell the administrators that a link of `instance` from `remote` was refused, at most once an hour each; a
@@ -945,13 +948,6 @@ impl ManagerServer {
         lock(&self.linked).remove(instance);
     }
 
-    /// Forget `instance`'s link and where it came from (a revoke).
-    pub fn revoked(&self, instance: &str) {
-        self.close(instance);
-        lock(&self.seen).remove(instance);
-        lock(&self.confirmed).remove(instance);
-    }
-
     /// Run `body` on `instance` over its link and wait for the answer, up to the command's time. While the instance
     /// is sealed only status is answered, from what it last said; a command that needs it unsealed runs only on a link
     /// whose "unsealed" the manager took (M6: see the module doc), and is refused on one it did not.
@@ -1038,9 +1034,11 @@ impl Service {
         }
         let (instance, remote) = (self.conn.instance.clone(), self.conn.remote.ip().to_string());
         tracing::info!("Manager link: AppInstance {instance} is {effective}");
+        let conn = Arc::clone(&self.conn);
         self.server
             .on_pool(move |facade| {
                 moqui_instance::link::note_state(facade, &instance, "linked", Some(&effective), &remote);
+                conn.noted_at.store(moqui_core::user::now_millis(), Ordering::Release);
                 if effective == "unsealed" {
                     moqui_instance::shares::drop_relay(facade, &instance);
                 }
@@ -1076,14 +1074,14 @@ impl Manager for Service {
         let fingerprint = self.conn.pairing_key.clone().unwrap_or_default();
         let secret = zeroize::Zeroizing::new(request.secret);
         let bundle_key = request.bundle_key;
+        let key = fingerprint.clone();
         let paired = self
             .server
-        let key = fingerprint.clone();
             .on_pool(move |facade| moqui_instance::link::pair(facade, &secret, &key, &bundle_key))
             .await?;
         self.server.refused_up.note_known(&fingerprint);
-        // a link of the key it replaces, if one is up, ends now; the new key may link from wherever it is
-        self.server.repaired(&paired.app_instance_id);
+        // a link of the key it replaces, if one is up, ends now
+        self.server.close(&paired.app_instance_id);
         Ok(Response::new(PairReply {
             app_instance_id: paired.app_instance_id,
             environment_id: paired.environment_id,
@@ -1108,7 +1106,7 @@ impl Manager for Service {
         if !pinned {
             return Err(Status::permission_denied(NOT_PAIRED));
         }
-        if let Err(why) = self.server.admit(&self.conn.instance, self.conn.remote) {
+        if let Err(why) = self.server.admit(&self.conn.instance, self.conn.remote).await? {
             tracing::error!(
                 "Manager link of AppInstance {} from {} refused: {why}",
                 self.conn.instance,
@@ -1311,6 +1309,9 @@ impl Manager for Service {
                 self.server.set_verified(&self.conn, true);
                 // transit::unseal wrote the unseal to the row (Monitor's unseal event), and the relay went
                 *lock(&self.conn.noted) = "unsealed".to_string();
+                self.conn
+                    .noted_at
+                    .store(moqui_core::user::now_millis(), Ordering::Release);
                 let instance = self.conn.instance.clone();
                 self.server
                     .on_pool(move |facade| {

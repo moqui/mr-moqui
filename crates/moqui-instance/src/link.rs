@@ -30,6 +30,7 @@
 //!   manager restart or the token's 15 minutes end them.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -220,6 +221,8 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
             row.set("linkKeyHash", Value::string(key_fingerprint));
             row.set("linkBundleKey", Value::string(moqui_vault::text::hex(bundle_key)));
             row.set("linkPairedDate", moqui_core::user::now_value());
+            // the new key may link from wherever it is
+            row.set("linkMoveDate", moqui_core::user::now_value());
             // a new link key: what the old one's links proved or offered is not this one's (M6)
             row.set("linkSignPublic", Value::Null);
             row.update(facade)?;
@@ -281,9 +284,6 @@ pub fn linked(facade: &EntityFacade, key_fingerprint: &str) -> Result<Option<Lin
     }))
 }
 
-/// The instance's row with its observed, pairing and seal fields (`AppInstanceDetail`, read only: an extension's
-/// fields are written with [`crate::common::Parts`]), or an error naming it.
-pub fn instance(facade: &EntityFacade, instance_id: &str) -> Result<EntityValue, LibError> {
 /// The fingerprints of every pinned link key, which [`linked`] finds an instance by.
 pub fn pinned_keys(facade: &EntityFacade) -> Result<Vec<String>, LibError> {
     let _authz = authz_off();
@@ -296,6 +296,9 @@ pub fn pinned_keys(facade: &EntityFacade) -> Result<Vec<String>, LibError> {
         .collect())
 }
 
+/// The instance's row with its observed, pairing and seal fields (`AppInstanceDetail`, read only: an extension's
+/// fields are written with [`crate::common::Parts`]), or an error naming it.
+pub fn instance(facade: &EntityFacade, instance_id: &str) -> Result<EntityValue, LibError> {
     detail(facade, instance_id)?.ok_or_else(|| fail(format!("no AppInstance {instance_id}")))
 }
 
@@ -467,6 +470,69 @@ pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, se
     crate::monitor::mark_changed();
 }
 
+/// Write that `instance_id`'s link is down, the one its holder last noted at `noted_at` (epoch millis); false when the
+/// row is no longer that link's (another cluster member noted a newer one, it paired again or was revoked), and is left
+/// as it is.
+pub fn note_down(facade: &EntityFacade, instance_id: &str, noted_at: i64) -> bool {
+    let own = {
+        let _authz = authz_off();
+        instance(facade, instance_id).map(|row| {
+            let state = field(&row, "linkState");
+            let checked = row.get("linkCheckedDate").and_then(moqui_core::user::value_millis);
+            state == "unknown" || (state == "linked" && checked.is_none_or(|checked| checked <= noted_at))
+        })
+    };
+    // a row that did not read: the write below says why
+    let own = own.unwrap_or(true);
+    if own {
+        note_state(facade, instance_id, "down", None, "");
+    }
+    own
+}
+
+/// Where an instance last linked from, as its row says: written by whichever cluster member holds its link, so it holds
+/// on every member and over a restart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastLink {
+    /// The address, when it has linked.
+    pub address: Option<IpAddr>,
+    /// Milliseconds since that link went down (or its state was lost with a restart); none while the row says it is up.
+    pub down_millis: Option<i64>,
+    /// Its next link may come from a new address: an operator confirmed the move, or it paired.
+    pub move_allowed: bool,
+}
+
+/// [`LastLink`] of `instance_id`.
+pub fn last_link(facade: &EntityFacade, instance_id: &str) -> Result<LastLink, LibError> {
+    let _authz = authz_off();
+    let row = instance(facade, instance_id)?;
+    let now = moqui_core::user::now_millis();
+    let down_millis = (field(&row, "linkState") != "linked").then(|| {
+        let since = row.get("linkCheckedDate").and_then(moqui_core::user::value_millis);
+        since.map_or(i64::MAX, |since| now.saturating_sub(since).max(0))
+    });
+    Ok(LastLink {
+        address: field(&row, "linkAddress").parse().ok(),
+        down_millis,
+        move_allowed: !field(&row, "linkMoveDate").is_empty(),
+    })
+}
+
+/// Let `instance_id`'s next link come from a new address, on whichever member it reaches (`allowed`), or take that back
+/// once a link used it.
+pub fn allow_move(facade: &EntityFacade, instance_id: &str, allowed: bool) -> Result<(), LibError> {
+    let _authz = authz_off();
+    instance(facade, instance_id)?;
+    let mut parts = Parts::new(instance_id);
+    let when = if allowed {
+        moqui_core::user::now_value()
+    } else {
+        Value::Null
+    };
+    parts.set("linkMoveDate", when);
+    parts.store(facade)
+}
+
 /// Note that `instance_id` took its bootstrap bundle.
 pub fn note_bootstrap(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
     let _authz = authz_off();
@@ -488,6 +554,7 @@ pub fn revoke(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> 
     parts.set("pairingTokenExpireDate", Value::Null);
     parts.set("linkKeyHash", Value::Null);
     parts.set("linkBundleKey", Value::Null);
+    parts.set("linkMoveDate", Value::Null);
     parts.set("linkState", Value::string("revoked"));
     parts.set("linkCheckedDate", moqui_core::user::now_value());
     parts.store(facade)?;

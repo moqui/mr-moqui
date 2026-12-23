@@ -108,6 +108,7 @@ const PAIRING_FIELDS: &[&str] = &[
     "linkBundleKey",
     "linkPairedDate",
     "linkAddress",
+    "linkMoveDate",
     "linkSignPublic",
     "sshAddress",
     "sshUser",

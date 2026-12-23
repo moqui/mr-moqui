@@ -97,7 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="confirm" noun="InstanceLinkAddress" type="rust"
             location="moqui_host::manage_link::services::confirm_instance_link_address" allow-remote="false" transaction="ignore">
-        <description>Let the instance's next link come from a new address. A link from another address than its live or
+        <description>Let the instance's next link come from a new address, whichever cluster member it reaches (kept on
+            its row until that link). A link from another address than its live or
             recent one is refused and told to the administrators: a holder of a stolen link key gets no command from a
             claim of unsealed (M6), but under the automatic unseal policy it would get the root key by transit.</description>
         <in-parameters><parameter name="appInstanceId" required="true"/></in-parameters>
