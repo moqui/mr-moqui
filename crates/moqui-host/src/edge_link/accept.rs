@@ -2981,9 +2981,11 @@ impl Link for LinkService {
                 let server = Arc::clone(&self.server);
                 move |factory| {
                     let paired = store::pair_client(factory, &code, &pairing_node, &key, &local)?;
-                    // a new pairing counts for the only-pairing rule at once
-                    if let Err(err) = server.hosts.changed(factory) {
-                        tracing::error!("Edge node: the host table was not loaded again after a pairing: {err}");
+                    // a new pairing counts for the only-pairing rule at once; a refused one changed nothing
+                    if matches!(paired, Paired::Pinned { .. }) {
+                        if let Err(err) = server.hosts.changed(factory) {
+                            tracing::error!("Edge node: the host table was not loaded again after a pairing: {err}");
+                        }
                     }
                     Ok(paired)
                 }
