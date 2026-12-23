@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use moqui_lib::error::Error as LibError;
-use moqui_lib::geo::overlay::{convert_overlay_with, OverlayFormat, OverlayLimits};
+use moqui_lib::geo::overlay::{convert_overlay_with, Overlay, OverlayFormat, OverlayLimits};
 use moqui_lib::geo::tiles::{build_tiles, Progress, TileFeature, TilerLimits, LAYER, MAX_ZOOM};
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::pmtiles::{write_archive, ArchiveOptions, Compression, TileType};
@@ -128,7 +128,13 @@ pub(crate) fn generalize_overlay(
         max_bytes: usize::try_from(max_bytes).unwrap_or(usize::MAX),
         max_features: usize::try_from(limit(parameters, "maxFeatures", DEFAULT_MAX_FEATURES)).unwrap_or(usize::MAX),
     };
-    let overlay = match convert_overlay_with(
+    let Overlay {
+        features,
+        rejected,
+        bounds,
+        notes,
+        ..
+    } = match convert_overlay_with(
         &content,
         format,
         &limits,
@@ -138,11 +144,10 @@ pub(crate) fn generalize_overlay(
         Err(err) => return refusal(out, err.code, err.message),
     };
     drop(content);
-    let features: Vec<TileFeature> = overlay
-        .features
-        .iter()
+    let features: Vec<TileFeature> = features
+        .into_iter()
         .enumerate()
-        .filter_map(|(index, feature)| TileFeature::from_geojson(feature, index as u64 + 1))
+        .filter_map(|(index, feature)| TileFeature::of_overlay(feature, index as u64 + 1))
         .collect();
     let standard = TilerLimits::standard();
     let tiler = TilerLimits {
@@ -187,7 +192,7 @@ pub(crate) fn generalize_overlay(
     if set.tiles.is_empty() {
         return refusal(out, "NO_TILES", "nothing of the file is left to draw");
     }
-    let bounds = overlay.bounds.unwrap_or([-180.0, -85.0, 180.0, 85.0]);
+    let bounds = bounds.unwrap_or([-180.0, -85.0, 180.0, 85.0]);
     let metadata = serde_json::json!({
         "name": "overlay",
         "type": "overlay",
@@ -226,7 +231,7 @@ pub(crate) fn generalize_overlay(
     );
     out.insert(
         "rejectedCount".to_string(),
-        Value::I64(i64::try_from(overlay.rejected).unwrap_or(i64::MAX)),
+        Value::I64(i64::try_from(rejected).unwrap_or(i64::MAX)),
     );
     out.insert(
         "bounds".to_string(),
@@ -234,7 +239,7 @@ pub(crate) fn generalize_overlay(
     );
     out.insert(
         "notes".to_string(),
-        Value::List(overlay.notes.iter().cloned().map(Value::string).collect()),
+        Value::List(notes.into_iter().map(Value::string).collect()),
     );
     // the run ended before its highest zoom by a limit: deeper zooms draw this one's tiles larger
     out.insert("stoppedReason".to_string(), stopped.map_or(Value::Null, Value::string));

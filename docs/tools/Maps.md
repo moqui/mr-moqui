@@ -377,8 +377,10 @@ dependencies for what a few hundred lines do. The rules every format shares:
 - At most `maps@overlay-max-bytes` (10 MiB, within `maps@import-max-bytes`), and at most a position for every four of its
   bytes in all its features, whatever the format (only a format whose features share parts could pass it), and at most 4 MiB of characters as the
   GeoJSON it is served as: an overlay is drawn whole in the browser. At most `maps@max-features` features (5000 when that
-  is 0, which turns only record layers off); a file with more is refused, not cut. A label or description is read from at
-  most eight times its kept length, so a large field costs no more than a short one.
+  is 0, which turns only record layers off); a file with more is refused, not cut, and so is one with more than 50,000
+  features left out (or `maps@max-features`, when that is more). A label or description is read from at
+  most eight times its kept length, so a large field costs no more than a short one, and a table's columns for them are
+  found once in its header.
 - Coordinates WGS84 (GPX and KML always are), Web Mercator or a [registered projection](#projections), converted: a GeoJSON or TopoJSON file's pre-2016 `crs`, an
   EsriJSON `spatialReference` (WKID 4326, or 3857, 102100 and Web Mercator's other codes; none is WGS84, noted), a GML
   geometry's `srsName` or the nearest one above it (EPSG:4326 as a URN or an `opengis.net/def/crs` URL is latitude first,

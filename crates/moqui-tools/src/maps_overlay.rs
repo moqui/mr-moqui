@@ -229,10 +229,7 @@ pub(crate) fn convert_overlay_service(
         Value::I64(i64::try_from(content.len()).unwrap_or(i64::MAX)),
     );
     if !flag(parameters, "summaryOnly") {
-        out.insert(
-            "geojson".to_string(),
-            Value::string(serde_json::to_string(&overlay.feature_collection()).unwrap_or_default()),
-        );
+        out.insert("geojson".to_string(), Value::string(overlay.geojson()));
     }
     Ok(out)
 }
