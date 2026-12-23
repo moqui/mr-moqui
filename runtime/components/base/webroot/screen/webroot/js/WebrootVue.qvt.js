@@ -2583,10 +2583,13 @@
 
     component("m-dynamic-container", {
         name: "mDynamicContainer",
-        props: { id: { type: String, required: true }, url: String },
+        inject: { mAnswer: { default: null } },
+        // answer: asked with the screen that a form or an in-place edit in the container, or in a dialog of it, was answered with;
+        // true when it shows that itself, so that the page does not go there (the peek pane of m-list-views)
+        props: { id: { type: String, required: true }, url: String, answer: Function },
         // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
-        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id) }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
             // The shell's refresh of a container it keeps (a tray tab, on a shellCounts push and the poll while the socket is down):
@@ -2782,8 +2785,9 @@
         return { options: [], selected: undefined };
     };
 
-    // Click to edit, or Enter on it. The text shows as the element named by label-type, and an empty one as the placeholder
-    // (display-if-empty), so there is something to click. The widget type is textarea or text-line; select (the options given,
+    // Click to edit, or Enter or Space on it. The text is a button in the element named by label-type, so a heading stays one, and an
+    // empty one shows as the placeholder (display-if-empty), so there is something to click. Beside the label of a field
+    // (m-field-text) the button's name is the label and the text. The widget type is textarea or text-line; select (the options given,
     // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
     // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
     // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
@@ -2793,6 +2797,7 @@
     // starts from what is saved now, so that a second save writes over a change that the first was refused for.
     component("m-editable", {
         name: "mEditable",
+        inject: { mAnswer: { default: null } },
         props: { id: { type: String, required: true }, labelType: { type: String, default: "span" }, labelValue: { type: String, default: "" },
             url: { type: String, required: true }, urlParameters: { type: Object, default: () => ({}) },
             parameterName: { type: String, default: "value" }, widgetType: { type: String, default: "textarea" },
@@ -2816,8 +2821,9 @@
             selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); }
         },
         template:
-            '<component :is="labelType" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
-                ' :title="saving ? indicator : tooltip" :aria-busy="saving" tabindex="0" role="button">' +
+            '<component :is="labelType"><span ref="button" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
+                ' :title="saving ? indicator : tooltip" :aria-busy="saving" tabindex="0" role="button"' +
+                ' @keydown.space.self.prevent @keyup.space.self.prevent="$refs.editor.show()">' +
                 '<span v-if="isEmpty" class="m-muted m-editable-placeholder" v-text="placeholder || tooltip"></span><span v-else v-html="shown"></span>' +
                 '<q-menu ref="editor" cover class="q-popup-edit" @before-show="beforeShow" @before-hide="open = refused = false">' +
                     '<q-select v-if="widgetType === \'select\'" v-model="editValue" :options="selectOptions" emit-value map-options dense outlined options-dense autofocus' +
@@ -2834,7 +2840,14 @@
                         '<q-btn flat color="primary" :label="submit" :disable="loading" :loading="saving" @click="save(editValue)"></q-btn>' +
                     '</div>' +
                 '</q-menu>' +
-            '</component>',
+            '</span></component>',
+        mounted() {
+            const field = this.$refs.button.closest(".m-field-text");
+            const label = field && field.querySelector(".m-field-text-label");
+            if (!label) return;
+            if (!label.id) label.id = this.id + "_label";
+            this.$refs.button.setAttribute("aria-labelledby", label.id + " " + this.id);
+        },
         methods: {
             // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it
             start(value, mayClear) {
@@ -2880,7 +2893,7 @@
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
-                    if (answer.screenUrl) this.$root.setUrl(answer.screenUrl);
+                    if (answer.screenUrl && !(this.mAnswer && this.mAnswer(answer.screenUrl))) this.$root.setUrl(answer.screenUrl);
                 }, (err) => {
                     this.saving = false;
                     this.refused = true;
@@ -3255,7 +3268,8 @@
         // a dialog that closes when a form in it submits without errors and has no submit-hide-id (the shell's quick create), and
         // the wizard whose step this form may be (m-subscreens-wizard: its answer moves the wizard on)
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
-        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
+        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
+            mAnswer: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
@@ -3426,7 +3440,7 @@
                     rest = moqui.placeFieldErrors(this, resp);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
+                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) { if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl); }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
                 } else if (resp) console.warn("m-form non-JSON response");
@@ -7973,7 +7987,7 @@
                         '<q-btn v-if="peekKey" flat dense no-caps icon="sym_o_open_in_full" class="m-peek-full" :label="labels.openFull" @click="openFull"></q-btn>' +
                         '<q-btn flat dense round icon="sym_o_close" class="m-peek-close" :aria-label="labels.close" @click="peekSelect(\'\')"><q-tooltip>{{labels.close}}</q-tooltip></q-btn>' +
                     '</div>' +
-                    '<m-dynamic-container v-if="peekSrc" :key="peekSrc" :id="uid + \'_peek\'" :url="peekSrc"></m-dynamic-container>' +
+                    '<m-dynamic-container v-if="peekSrc" ref="pane" :key="peekSrc" :id="uid + \'_peek\'" :url="peekSrc" :answer="peekAnswer"></m-dynamic-container>' +
                     '<div v-else class="m-peek-empty m-muted q-pa-md">{{labels.peekEmpty}}</div>' +
                 '</div>' +
                 '</div>' +
@@ -8275,6 +8289,8 @@
             reloadRows() {
                 this.dirty = false;
                 if (this.reload) { this.reload(); return; }
+                // the screen in place again: its forms do not take the cursor
+                formFocus.reload();
                 const screen = this.mScreen;
                 if (screen && screen.containerId && this.$root.reloadContainer) this.$root.reloadContainer(screen.containerId);
                 else if (this.$root && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
@@ -8415,6 +8431,18 @@
                 if (this.$root && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.peekPref, value);
             },
             peekSelect(key) { this.peekKey = key ? String(key) : ""; },
+            // a change made in the pane whose answer is the peeked record again stays beside the list: the list and the pane load
+            // again, or the pane alone with the dialog that the answer opens again. Any other answer is the page's
+            peekAnswer(url) {
+                const at = (text) => moqui.parseHref(this.$root.getLinkPath(text));
+                const to = at(url);
+                const params = moqui.searchToObj(to.search);
+                if (!this.peekShown || to.path !== at(this.peek.url).path || String(params[this.peek.keyField]) !== this.peekKey) return false;
+                if (params._openDialog) { this.$refs.pane.load(this.peek.url + "?" + moqui.objToSearch(Object.assign(params, { peek: "true" }))); return true; }
+                if (this.reload) this.$refs.pane.load(this.peekSrc);
+                this.reloadRows();
+                return true;
+            },
             // the selected key in the URL as peekId, so a peeked row is a link; not for a list in a container, whose URL is its own
             peekUrlParam() {
                 const rootVm = this.$root;
@@ -8855,6 +8883,9 @@
     // ancestor-transition and shown muted. With a transition a row is dragged (from anywhere but a control of it) before, after or into
     // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
     // the list to load again. The keys are the treegrid's.
+    // The row a key moved, until its tree has loaded again: {tree, key, at, by, items}, the tree's pref-key, the row's key, when, the
+    // instance it was moved in and the rows that had then
+    let movedRow = null;
     component("m-list-tree", {
         name: "mListTree",
         inject: { mScreen: { default: null } },
@@ -8960,9 +8991,9 @@
         watch: {
             itemsKey() { this.rebuild(); },
             level: { handler(level) { this.$emit("level", level); }, immediate: true },
-            rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); }, immediate: true }
+            rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); this.focusMoved(); }, immediate: true }
         },
-        mounted() { this.$el.addEventListener("focusin", this.onFocusIn); },
+        mounted() { this.$el.addEventListener("focusin", this.onFocusIn); this.focusMoved(); },
         created() {
             const params = (this.mScreen && this.mScreen.parameters) || (this.$root && this.$root.currentParameters) || {};
             let stored = null;
@@ -9138,6 +9169,17 @@
                 if (entry) this.$emit("focusrow", entry.row);
                 this.$nextTick(() => { const el = this.rowEl(key); if (el) { el.focus(); this.inTree = true; } });
             },
+            // the row that a key moved has the focus again once the rows loaded since then show it (a level may load after the page's
+            // rows), so that the next key is its too; not when the user has gone elsewhere meanwhile
+            focusMoved() {
+                const moved = movedRow;
+                if (!moved || !this.$el || moved.tree !== this.prefKey || (moved.by === this && moved.items === this.itemsKey)) return;
+                const at = root.document.activeElement;
+                if (Date.now() - moved.at > formFocus.MS || (at && at !== root.document.body && !this.$el.contains(at))) { movedRow = null; return; }
+                if (!this.rows.some((entry) => entry.kind === "row" && entry.key === moved.key)) return;
+                movedRow = null;
+                this.focusRow(moved.key);
+            },
             // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves.
             // Tab moves a row only for one who works in the tree (inTree: a row clicked, or reached with these keys, until Escape or
             // the focus is elsewhere); for one who came to the row with Tab it goes on through the page
@@ -9188,9 +9230,10 @@
                 const lt = moqui.listTree;
                 const siblings = this.children[lt.placed(this.known, entry.key)] || [];
                 const under = how === "indent" ? siblings[siblings.indexOf(entry.key) - 1] : null;
-                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how)));
+                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how), true));
             },
-            postMove(key, target) {
+            // byKey: moved with the keyboard, so the row keeps the focus
+            postMove(key, target, byKey) {
                 if (!target) return;
                 const lt = moqui.listTree;
                 const now = lt.place(this.known, this.children, key);
@@ -9201,7 +9244,11 @@
                         { [tree.parentField]: target.parent || "", previousSiblingId: target.previous || "" });
                     // the new parent open when the list loads again
                     if (target.parent) this.setOpen(target.parent, true);
-                    return this.post(tree.transition, params).then((ok) => { if (ok) this.$emit("moved"); });
+                    return this.post(tree.transition, params).then((ok) => {
+                        if (!ok) return;
+                        movedRow = byKey ? { tree: this.prefKey, key, at: Date.now(), by: this, items: this.itemsKey } : null;
+                        this.$emit("moved");
+                    });
                 };
                 if (!tree.confirmMove) return move();
                 const column = (tree.columns || [])[0];

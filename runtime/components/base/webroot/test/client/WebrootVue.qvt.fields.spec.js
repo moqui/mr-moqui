@@ -5,6 +5,7 @@ spec({ server: false, timeout: 60 })
 // BOSS PR-UI-042: required on a drop-down reached its search input, which is empty once an option is chosen, so the
 // browser refused a completed form. Required now checks the selected value.
 // And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText. A
+// The button of a heading stays in the heading, Space opens it too, and beside a field's label it has the label in its name. A
 // refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
 // It stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
 feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused", {
@@ -16,10 +17,10 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                     :options="[{value:'SUPP',label:'Support'},{value:'IRON',label:'IronStone'}]"></m-drop-down>
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
-            <div class="m-show-all-box"><div class="m-field-text m-empty" id="other">–</div><div class="m-field-text m-empty">
+            <div class="m-show-all-box"><div class="m-field-text m-empty" id="other">–</div><div class="m-field-text m-empty"><span class="m-field-text-label">Priority</span>
                 <m-editable id="priority" label-value="High (3)" url="/save" :url-parameters="{field:'priority'}" widget-type="select" load-url="/load" :load-parameters="{field:'priority'}"></m-editable></div>
                 <m-show-all preference-key="facts"></m-show-all></div>
-            <m-editable id="title" label-value="Old title" url="/title" widget-type="text-line" load-url="/loadTitle"></m-editable>
+            <m-editable id="title" label-type="h5" label-value="Old title" url="/title" widget-type="text-line" load-url="/loadTitle"></m-editable>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.requests=[];
@@ -63,6 +64,8 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         assert.deepEqual(shown(), ['Show all fields false', false, false])
         toggle()
         assert.deepEqual(shown(), ['Show fewer true', true, true])
+        assert.deepEqual(page.evaluate(() => document.getElementById('priority').getAttribute('aria-labelledby').split(' ').map((id) => document.getElementById(id).textContent)), ['Priority', 'High (3)'])
+        assert.equal(page.evaluate(() => { const title = document.getElementById('title'); return title.parentElement.tagName + title.parentElement.getAttribute('role') + title.getAttribute('aria-labelledby') }), 'H5nullnull')
         page.evaluate(() => { document.getElementById('priority').focus(); return true })
         page.keyboard.press('Enter')
         page.waitFor(() => /4/.test((document.querySelector('.q-popup-edit .q-field__native') || {}).textContent))
@@ -78,7 +81,8 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.allowProblems(/^notification: warning Bob set Bob title at/)
         const field = '.q-popup-edit input'
         const save = () => page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
-        page.locator('#title').click()
+        page.evaluate(() => { document.getElementById('title').focus(); return true })
+        page.keyboard.press('Space')
         page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Old title')
         page.evaluate(() => { window.savedTitle = 'Bob title'; window.held = true; return true })
         page.locator(field).fill('My title')

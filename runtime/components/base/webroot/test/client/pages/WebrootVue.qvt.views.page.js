@@ -421,6 +421,19 @@ test("Tab goes through a tree to the rest of the page, and moves a row only once
     rowB.focus();
     assert.ok(press(rowB, "Tab"));
     assert.equal(moves.length, 3);
+    // moved with a key: the tree that the page loads after it has the row in focus, once it shows it; with a drag it has not
+    const draw = (shown) => { const made = Object.assign({}, vm, { rows: shown, $el: at, prefKey: "T", itemsKey: "1", inTree: false, known: { B: rows[1] }, children: { "": ["A", "B"] },
+        tree: { transition: "move", parentField: "up", keyFields: "key" }, post: async () => true, setOpen() {} }); made.focusRow = tree.methods.focusRow.bind(made); return made };
+    const move = async (byKey) => { await tree.methods.postMove.call(draw(rows), "B", { parent: "A", previous: "" }, byKey); document.activeElement.blur(); };
+    await move(false);
+    tree.methods.focusMoved.call(draw(rows));
+    assert.equal(document.activeElement, document.body);
+    await move(true);
+    tree.methods.focusMoved.call(draw([rows[0]]));
+    assert.equal(document.activeElement, document.body);
+    const later = draw(rows);
+    tree.methods.focusMoved.call(later);
+    assert.ok(document.activeElement === rowB && later.inTree);
     box.remove();
 });
 
@@ -604,6 +617,14 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         assert.deepEqual(peeked, ["O3"]);
         views.methods.onRowCurrent.call(Object.assign({}, vm, { peekShown: false }), { target: rows[0] });
         assert.deepEqual(peeked, ["O3"], "no pane, nothing peeked");
+        // what a form in the pane is answered with: the record peeked stays there, with a dialog to open again in the pane alone
+        const done = [];
+        const pane = { peekShown: true, peekKey: "O3", peek: { url: "/apps/app/Order", keyField: "orderId" }, reloadRows: () => done.push("list"),
+            $refs: { pane: { load: (url) => done.push(url) } }, $root: { getLinkPath: (url) => url.replace("/apps/", "/qapps/") } };
+        const stays = (url) => views.methods.peekAnswer.call(pane, url);
+        assert.deepEqual([stays("/apps/app/Order?orderId=O4"), stays("/apps/app/Orders?orderId=O3"), done.length], [false, false, 0]);
+        assert.deepEqual([stays("/qapps/app/Order?orderId=O3"), stays("/qapps/app/Order?orderId=O3&_openDialog=Edit"), done],
+            [true, true, ["list", "/apps/app/Order?orderId=O3&_openDialog=Edit&peek=true"]]);
     } finally {
         moqui.webrootVue = saved;
         keymap.screenDoc = null;

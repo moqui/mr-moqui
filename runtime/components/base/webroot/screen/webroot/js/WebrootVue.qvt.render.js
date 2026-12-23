@@ -9520,8 +9520,8 @@
               ]))
             }
         } },
-        "m-editable": { hash: "e64fd219", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withCtx: _withCtx, resolveDynamicComponent: _resolveDynamicComponent, normalizeClass: _normalizeClass } = Vue
+        "m-editable": { hash: "412b0d59", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withCtx: _withCtx, withModifiers: _withModifiers, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_select = _resolveComponent("q-select")
@@ -9532,114 +9532,119 @@
               const _component_q_menu = _resolveComponent("q-menu")
               const _directive_close_popup = _resolveDirective("close-popup")
 
-              return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.labelType), {
-                id: _ctx.id,
-                class: _normalizeClass(["editable-label cursor-pointer", {'m-editable-empty': _ctx.isEmpty}]),
-                title: _ctx.saving ? _ctx.indicator : _ctx.tooltip,
-                "aria-busy": _ctx.saving,
-                tabindex: "0",
-                role: "button"
-              }, {
+              return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.labelType), null, {
                 default: _withCtx(() => [
-                  (_ctx.isEmpty)
-                    ? (_openBlock(), _createElementBlock("span", {
-                        key: 0,
-                        class: "m-muted m-editable-placeholder",
-                        textContent: _toDisplayString(_ctx.placeholder || _ctx.tooltip)
-                      }, null, 8, ["textContent"]))
-                    : (_openBlock(), _createElementBlock("span", {
-                        key: 1,
-                        innerHTML: _ctx.shown
-                      }, null, 8, ["innerHTML"])),
-                  _createVNode(_component_q_menu, {
-                    ref: "editor",
-                    cover: "",
-                    class: "q-popup-edit",
-                    onBeforeShow: _ctx.beforeShow,
-                    onBeforeHide: $event => (_ctx.open = _ctx.refused = false)
-                  }, {
-                    default: _withCtx(() => [
-                      (_ctx.widgetType === 'select')
-                        ? (_openBlock(), _createBlock(_component_q_select, {
-                            key: 0,
-                            modelValue: _ctx.editValue,
-                            "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
-                            options: _ctx.selectOptions,
-                            "emit-value": "",
-                            "map-options": "",
-                            dense: "",
-                            outlined: "",
-                            "options-dense": "",
-                            autofocus: "",
-                            loading: _ctx.loading,
-                            class: "m-editable-select"
-                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "loading"]))
-                        : (_ctx.isDate)
-                          ? (_openBlock(), _createElementBlock("div", {
-                              key: 1,
-                              class: "row no-wrap q-gutter-sm m-editable-date"
-                            }, [
-                              _createVNode(_component_q_date, {
-                                modelValue: _ctx.editValue,
-                                "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
-                                mask: _ctx.dateMask,
-                                minimal: "",
-                                flat: ""
-                              }, null, 8, ["modelValue", "onUpdate:modelValue", "mask"]),
-                              (_ctx.widgetType === 'date-time')
-                                ? (_openBlock(), _createBlock(_component_q_time, {
-                                    key: 0,
-                                    modelValue: _ctx.editValue,
-                                    "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
-                                    mask: _ctx.dateMask,
-                                    format24h: "",
-                                    flat: ""
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "mask"]))
-                                : _createCommentVNode("", true)
-                            ]))
-                          : (_openBlock(), _createBlock(_component_q_input, {
-                              key: 2,
+                  _createElementVNode("span", {
+                    ref: "button",
+                    id: _ctx.id,
+                    class: _normalizeClass(["editable-label cursor-pointer", {'m-editable-empty': _ctx.isEmpty}]),
+                    title: _ctx.saving ? _ctx.indicator : _ctx.tooltip,
+                    "aria-busy": _ctx.saving,
+                    tabindex: "0",
+                    role: "button",
+                    onKeydown: _withKeys(_withModifiers(() => {}, ["self","prevent"]), ["space"]),
+                    onKeyup: _withKeys(_withModifiers($event => (_ctx.$refs.editor.show()), ["self","prevent"]), ["space"])
+                  }, [
+                    (_ctx.isEmpty)
+                      ? (_openBlock(), _createElementBlock("span", {
+                          key: 0,
+                          class: "m-muted m-editable-placeholder",
+                          textContent: _toDisplayString(_ctx.placeholder || _ctx.tooltip)
+                        }, null, 8, ["textContent"]))
+                      : (_openBlock(), _createElementBlock("span", {
+                          key: 1,
+                          innerHTML: _ctx.shown
+                        }, null, 8, ["innerHTML"])),
+                    _createVNode(_component_q_menu, {
+                      ref: "editor",
+                      cover: "",
+                      class: "q-popup-edit",
+                      onBeforeShow: _ctx.beforeShow,
+                      onBeforeHide: $event => (_ctx.open = _ctx.refused = false)
+                    }, {
+                      default: _withCtx(() => [
+                        (_ctx.widgetType === 'select')
+                          ? (_openBlock(), _createBlock(_component_q_select, {
+                              key: 0,
                               modelValue: _ctx.editValue,
                               "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
+                              options: _ctx.selectOptions,
+                              "emit-value": "",
+                              "map-options": "",
                               dense: "",
+                              outlined: "",
+                              "options-dense": "",
                               autofocus: "",
-                              type: _ctx.widgetType === 'textarea' ? 'textarea' : 'text',
                               loading: _ctx.loading,
-                              onKeyup: _withKeys($event => (_ctx.widgetType === 'textarea' ? null : _ctx.save(_ctx.editValue)), ["enter"])
-                            }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "loading", "onKeyup"])),
-                      _createElementVNode("div", { class: "q-popup-edit__buttons row justify-center no-wrap" }, [
-                        (_ctx.mayClear && _ctx.startValue)
-                          ? (_openBlock(), _createBlock(_component_q_btn, {
-                              key: 0,
-                              flat: "",
-                              color: "primary",
-                              label: _ctx.clearLabel,
-                              disable: _ctx.saving,
-                              onClick: $event => (_ctx.save(''))
-                            }, null, 8, ["label", "disable", "onClick"]))
-                          : _createCommentVNode("", true),
-                        _withDirectives(_createVNode(_component_q_btn, {
-                          flat: "",
-                          color: "primary",
-                          label: _ctx.cancel
-                        }, null, 8, ["label"]), [
-                          [_directive_close_popup]
-                        ]),
-                        _createVNode(_component_q_btn, {
-                          flat: "",
-                          color: "primary",
-                          label: _ctx.submit,
-                          disable: _ctx.loading,
-                          loading: _ctx.saving,
-                          onClick: $event => (_ctx.save(_ctx.editValue))
-                        }, null, 8, ["label", "disable", "loading", "onClick"])
-                      ])
-                    ]),
-                    _: 1
-                  }, 8, ["onBeforeShow", "onBeforeHide"])
+                              class: "m-editable-select"
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "loading"]))
+                          : (_ctx.isDate)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 1,
+                                class: "row no-wrap q-gutter-sm m-editable-date"
+                              }, [
+                                _createVNode(_component_q_date, {
+                                  modelValue: _ctx.editValue,
+                                  "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
+                                  mask: _ctx.dateMask,
+                                  minimal: "",
+                                  flat: ""
+                                }, null, 8, ["modelValue", "onUpdate:modelValue", "mask"]),
+                                (_ctx.widgetType === 'date-time')
+                                  ? (_openBlock(), _createBlock(_component_q_time, {
+                                      key: 0,
+                                      modelValue: _ctx.editValue,
+                                      "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
+                                      mask: _ctx.dateMask,
+                                      format24h: "",
+                                      flat: ""
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "mask"]))
+                                  : _createCommentVNode("", true)
+                              ]))
+                            : (_openBlock(), _createBlock(_component_q_input, {
+                                key: 2,
+                                modelValue: _ctx.editValue,
+                                "onUpdate:modelValue": $event => ((_ctx.editValue) = $event),
+                                dense: "",
+                                autofocus: "",
+                                type: _ctx.widgetType === 'textarea' ? 'textarea' : 'text',
+                                loading: _ctx.loading,
+                                onKeyup: _withKeys($event => (_ctx.widgetType === 'textarea' ? null : _ctx.save(_ctx.editValue)), ["enter"])
+                              }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "loading", "onKeyup"])),
+                        _createElementVNode("div", { class: "q-popup-edit__buttons row justify-center no-wrap" }, [
+                          (_ctx.mayClear && _ctx.startValue)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 0,
+                                flat: "",
+                                color: "primary",
+                                label: _ctx.clearLabel,
+                                disable: _ctx.saving,
+                                onClick: $event => (_ctx.save(''))
+                              }, null, 8, ["label", "disable", "onClick"]))
+                            : _createCommentVNode("", true),
+                          _withDirectives(_createVNode(_component_q_btn, {
+                            flat: "",
+                            color: "primary",
+                            label: _ctx.cancel
+                          }, null, 8, ["label"]), [
+                            [_directive_close_popup]
+                          ]),
+                          _createVNode(_component_q_btn, {
+                            flat: "",
+                            color: "primary",
+                            label: _ctx.submit,
+                            disable: _ctx.loading,
+                            loading: _ctx.saving,
+                            onClick: $event => (_ctx.save(_ctx.editValue))
+                          }, null, 8, ["label", "disable", "loading", "onClick"])
+                        ])
+                      ]),
+                      _: 1
+                    }, 8, ["onBeforeShow", "onBeforeHide"])
+                  ], 42, ["id", "title", "aria-busy", "onKeydown", "onKeyup"])
                 ]),
                 _: 1
-              }, 8, ["id", "class", "title", "aria-busy"]))
+              }))
             }
         } },
         "m-elapsed": { hash: "86a2aa", make: function (Vue) {
@@ -11611,7 +11616,7 @@
               ], 2))
             }
         } },
-        "m-list-views": { hash: "e31e45e6", make: function (Vue) {
+        "m-list-views": { hash: "12361f6a", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createElementVNode: _createElementVNode, normalizeProps: _normalizeProps, guardReactiveProps: _guardReactiveProps, createSlots: _createSlots, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -12436,10 +12441,12 @@
                         ]),
                         (_ctx.peekSrc)
                           ? (_openBlock(), _createBlock(_component_m_dynamic_container, {
+                              ref: "pane",
                               key: _ctx.peekSrc,
                               id: _ctx.uid + '_peek',
-                              url: _ctx.peekSrc
-                            }, null, 8, ["id", "url"]))
+                              url: _ctx.peekSrc,
+                              answer: _ctx.peekAnswer
+                            }, null, 8, ["id", "url", "answer"]))
                           : (_openBlock(), _createElementBlock("div", {
                               key: 1,
                               class: "m-peek-empty m-muted q-pa-md"
