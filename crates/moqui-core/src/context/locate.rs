@@ -120,15 +120,19 @@ pub fn locate(location: &str) -> Result<PathBuf, Error> {
 }
 
 /// `relative`, of `location`, under `root`. A `..` after a named folder is refused, so a file name joined to a folder's
-/// location never leaves the folder, whoever checked the name; `leading` takes one before any name, as
-/// `runtime://../docs` has.
+/// location never leaves the folder, whoever checked the name; `leading` takes a single one before any name, as
+/// `runtime://../docs` has: the folder that holds `root` (the repository, for the runtime), and nothing past it.
 pub(super) fn join(root: PathBuf, relative: &str, location: &str, leading: bool) -> Result<PathBuf, Error> {
     let mut parts = Path::new(relative)
         .components()
-        .skip_while(|part| leading && matches!(part, Component::ParentDir | Component::CurDir));
+        .filter(|part| *part != Component::CurDir)
+        .peekable();
+    if leading {
+        parts.next_if_eq(&Component::ParentDir);
+    }
     if parts.any(|part| part == Component::ParentDir) {
         return Err(Error::new(format!(
-            "location {location} has a '..' after a folder: name the folder it means"
+            "location {location} has a '..' where none may be: name the folder it means"
         )));
     }
     Ok(if relative.is_empty() { root } else { root.join(relative) })

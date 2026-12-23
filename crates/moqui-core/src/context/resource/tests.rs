@@ -185,11 +185,15 @@ fn a_name_that_climbs_out_of_its_folder_is_refused() {
     let inside = resources.get("runtime://tmp/a..b/..c.txt").unwrap();
     assert!(inside.location().ends_with("..c.txt"));
     assert!(resources.get("runtime://../docs/README.md").is_ok());
+    assert!(resources.get("runtime://./../docs/README.md").is_ok());
     for location in [
         "runtime://tmp/../conf/MoquiDevConf.xml",
         "runtime://db/snapshot/../../conf/MoquiDevConf.xml",
         "runtime:tmp/..",
         "runtime://../docs/../../etc/passwd",
+        "runtime://../../etc/hosts",
+        "runtime://../../../../../etc/hosts",
+        "runtime://./../.././etc/hosts",
         "component://framework/../../../conf/MoquiDevConf.xml",
         "component://framework/template/../../secret.txt",
         "classpath://template/../../secret.txt",
@@ -199,12 +203,15 @@ fn a_name_that_climbs_out_of_its_folder_is_refused() {
             .err()
             .map(|err| err.to_string())
             .unwrap_or_default();
-        assert!(read.contains("has a '..' after a folder"), "{location}: {read}");
+        assert!(read.contains("has a '..' where none may be"), "{location}: {read}");
         if location.starts_with("classpath:") {
             continue; // not writable
         }
         let written = resources.write_bytes(location, b"x").unwrap_err().to_string();
-        assert!(written.contains("has a '..' after a folder"), "{location}: {written}");
+        assert!(
+            written.contains("has a '..' where none may be"),
+            "{location}: {written}"
+        );
     }
 }
 
