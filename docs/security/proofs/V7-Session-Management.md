@@ -1,6 +1,6 @@
 # V7 Session Management
 
-The framework's status for each OWASP ASVS 5.0.0 requirement of chapter V7 at levels 1 and 2. The topic is in our words;
+The framework's status for each OWASP ASVS 5.0.0 requirement of chapter V7 at levels 1 to 3. The topic is in our words;
 the requirement's own text is in [ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0/5.0/en). How to read this
 table, and what a status claims, is in the [index](README.md).
 
@@ -44,6 +44,7 @@ table, and what a status claims, is in the [index](README.md).
 | --- | --- | --- | --- | --- | --- |
 | v5.0.0-7.5.1 | 2 | Fresh sign-in before changing recovery or factor data | Gap | `require#RecentAuth` (5 min) guards the own email, provider link and factors (`UserServices.xml` `check#AccountAction` `recentAuth`, `service/recent_auth.rs`); `PATCH /rest/s1/moqui/users/{userId}` is `update#UserAccount` too (SEC-ADM-81 fixed); open: SEC-WEB-84 (OAuth 2 re-auth met by a cross-site GET) | PASS: mr-pass V7SessionManagement "v5.0.0-7.5.1: a password change on Settings needs the current password" |
 | v5.0.0-7.5.2 | 2 | Users see and end their sessions after confirming | Application | `IdentityServices.find#Sessions` and `revoke#Sessions` act on the caller's own with no permission and ask no recent sign-in for them (Recent-Auth.md); the page is the app's (mr-boss Commons Account); tool: `require#RecentAuth` | - |
+| v5.0.0-7.5.3 | 3 | Another check before highly sensitive operations | Gap | met: credentials, factors, Login as, another account's password, key rotation, listeners, relay and provider changes and vault deletions ask a sign-in in the last five minutes (`service/recent_auth.rs` `require_recent_auth`; `keys.rs`, `listeners.rs`, `ConfigurationConnections.js`, `ConfigurationProviders.js`); not met: no such check found for granting access (`Access.js`), data exports (`DataTransferExports.js`), backups, the SQL Runner, the Groovy shell, a component deploy or a conf edit, which ask a permission only; an application's own operations use `require#RecentAuth` | RecentAuth and CredentialGuards (framework specs) for the guarded ones; the rest: to write: in-process |
 
 ## V7.6 Federated Re-authentication
 

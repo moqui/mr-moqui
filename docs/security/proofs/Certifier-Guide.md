@@ -1,13 +1,13 @@
 # Certifying a deployment
 
 How to use mr-moqui's security proofs to check an application built on it against the OWASP Application Security
-Verification Standard (ASVS) 5.0.0 at levels 1 and 2. For a builder preparing a deployment, and for a certifier or
+Verification Standard (ASVS) 5.0.0 at levels 1 to 3. For a builder preparing a deployment, and for a certifier or
 auditor checking one. What the statuses mean is in the [index](README.md); how the proofs run is in
 [JS-Test-Client](../../dev/JS-Test-Client.md#security-proofs).
 
 ## What you get
 
-- **The matrix.** Each ASVS requirement at levels 1 and 2 with mr-moqui's status: *Framework* (met by default),
+- **The matrix.** Each ASVS requirement at levels 1 to 3 with mr-moqui's status: *Framework* (met by default),
   *Configuration* (met when the deployment sets something, named in the row), *Application* (the builder's to meet,
   with the framework's tool for it), *Gap* (not met today, with its entry in the security review's
   [register](../../../plans/archive/Security-Review.md)), *N/A*. The framework's is in this directory, one file a chapter;
@@ -122,7 +122,7 @@ Gaps today, each naming the part not met and its register entry; a certifier of 
 
 ## What this does not cover
 
-- **Level 3.** The matrix covers levels 1 and 2.
+- **Level 3.** The matrix grades it (2026-12-23), and most of its rows are gaps or have no proof yet.
 - **Your application's own code.** The Application rows are yours to meet and prove; the framework's tool for each is
   named in its row. A proof of the framework's sign-in page proves nothing of an application's own.
 - **The Gaps.** A Gap row is a known shortcoming, with its register entry; check whether a later version closes it.

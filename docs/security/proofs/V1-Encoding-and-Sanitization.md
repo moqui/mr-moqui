@@ -1,6 +1,6 @@
 # V1 Encoding and Sanitization
 
-The framework's status for each OWASP ASVS 5.0.0 requirement of chapter V1 at levels 1 and 2. The topic is in our words;
+The framework's status for each OWASP ASVS 5.0.0 requirement of chapter V1 at levels 1 to 3. The topic is in our words;
 the requirement's own text is in [ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0/5.0/en). How to read this
 table, and what a status claims, is in the [index](README.md).
 
@@ -24,6 +24,7 @@ table, and what a status claims, is in the [index](README.md).
 | v5.0.0-1.2.7 | 2 | XML path query injection | N/A | no XPath evaluator; only the embedded PostgreSQL's libxml2 (`moqui-drivers/build/xmlshim.rs` symbol list) | - |
 | v5.0.0-1.2.8 | 2 | TeX processor hardening | N/A | no LaTeX processor | - |
 | v5.0.0-1.2.9 | 2 | Regex metacharacters escaped when patterns use data | Application | tool: none for scripts (Rust code uses `regex::escape`); a request's pattern goes to the linear `regex` crate (`script/host/user.rs` `key_matcher`, SEC-RTE-15 fixed); `matches` is a linear NFA (`moqui-lib/src/regex_match.rs`) | mr-pass Moderation spec "rules test safely and block, hold, flag or censor posts" |
+| v5.0.0-1.2.10 | 3 | Exported CSV and spreadsheets cannot start a formula | Gap | met: RFC 4180 quoting and one guard, moqui-lib/src/string.rs csv_formula_guarded, used by ScreenCsv.js, moqui-report/src/schedule.rs csv_cell, moqui-tools/src/grid.rs csv_cell_text, etl/transform.rs csv_line; not met: a leading NUL; moqui-tools/src/geo/service.rs error_csv; entity CSV export (moqui-entity query_rest.rs write_csv_field, data_writer.rs csv_rows; unguarded on purpose, a data format); xlsx text cells (moqui-core/src/workbook.rs) are typed strings with no quote mark | string.rs a_csv_formula_is_guarded_and_a_plain_number_is_not; screen/tests/widgets.rs csv_guards_formula_text_and_quotes_a_carriage_return, csv_guards_and_quotes_a_cell_of_two_widgets_once; schedule.rs exports_keep_rows_and_guard_formulas |
 
 ## V1.3 Sanitization
 
@@ -40,6 +41,7 @@ table, and what a status claims, is in the [index](README.md).
 | v5.0.0-1.3.9 | 2 | Cache server (memcache) injection | N/A | no memcache or Redis client (`Cargo.lock`); caches are in process | - |
 | v5.0.0-1.3.10 | 2 | Format strings from untrusted text | Framework | Rust format strings are compile-time literals; scripts have no printf; `ec.l10n.format` parses a number or date pattern and returns a string as it is (`l10n.rs` `format_value`) | `l10n_tests.rs` `a_format_string_from_untrusted_text_resolves_to_nothing_but_its_text` (in-process) |
 | v5.0.0-1.3.11 | 2 | Mail header and mailbox command injection | Framework | messages built by lettre; a call's subject made one line, a From, name or bounce address with CR/LF dropped (`moqui-mail/src/implementation.rs` `CallHeaders::of`), extra headers checked; IMAP strings quoted (`sync.rs` `quoted`); a template's expanded subject relies on lettre's header encoding (likely) | `a_call_gives_its_subject_sender_relay_and_bounce_address`, `a_template_send_adds_the_list_headers_and_keeps_them` (`moqui-mail/src/implementation_tests.rs`) |
+| v5.0.0-1.3.12 | 3 | No pattern can be driven into runaway backtracking | Gap | met: Rust regex crate and service matches are linear (moqui-lib/src/regex_match.rs), StringUtilities.regexTest and regexMask too (script/host/globals.rs); not met: script RegExp backtracks with no step limit (docs/security/Attack-Surface-Scripts.md); a user's own mail rule pattern runs over inbound mail with it (mail/EmailClientServices.xml:4472, :4924); WebrootAssistPage.js:452 has an exponential pattern over page text | to write: in-process |
 
 ## V1.4 Memory, String, and Unmanaged Code
 
@@ -55,3 +57,4 @@ table, and what a status claims, is in the [index](README.md).
 | --- | --- | --- | --- | --- | --- |
 | v5.0.0-1.5.1 | 1 | XML parsers refuse external entities | Framework | `moqui-lib/src/node/parse.rs` refuses DOCTYPE, ENTITY and other declarations (`declaration_error`), decodes the five named and numeric references only; `xml_edit` never expands; IronCalc drops a DOCTYPE (map) | `doctype_and_unknown_entity_report_line_and_column` (`moqui-lib/src/node/tests.rs`) |
 | v5.0.0-1.5.2 | 2 | Untrusted data deserialized safely | Framework | JSON into plain values or fixed structs (serde_json, depth 128), gRPC by prost; no polymorphic or binary object format in `Cargo.lock` (no bincode, typetag, YAML); SEC-TLS-95 (a Yjs update crashes the markdown writer, open) is availability; bitcode is linked (IronCalc reads a calc document's overlay with it), a fixed-schema format that refuses bad bytes | `web/tests.rs` `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (in-process) |
+| v5.0.0-1.5.3 | 3 | Every parser of one format reads it the same way | Gap | met: outbound address checks and fetches share one URL parser (moqui-lib/src/http.rs deny_literal, host_and_port, url_under_base; net.rs resolver guard); one framework XML parser, no DTD; not met: URLs are also read by http::Uri (manage_link/mod.rs, edge_link/pair.rs parse_url), by hand (web/mod.rs is_same_origin_redirect) and by regexes in scripts (chat/IMessage.js:72 reads a backslash host differently); no script URL parser; no parity test | to write: in-process |
