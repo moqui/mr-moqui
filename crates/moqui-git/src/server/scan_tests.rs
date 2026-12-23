@@ -132,6 +132,17 @@ fn a_push_a_fetch_and_an_import_of_a_refused_file_move_no_ref() {
             moqui_core::user::logout().unwrap();
             done
         };
+        // what a mirror's fetch brought is among its objects once it passed, and never before
+        let blob = {
+            let dir = fixture.dir.join(format!("source-{name}"));
+            let (ok, id) = git_in(&dir, &home, &["rev-parse", "HEAD:docs/tool.txt"]);
+            assert!(ok, "{id}");
+            gix::ObjectId::from_hex(id.trim().as_bytes()).unwrap()
+        };
+        let at = fixture.dir.join(format!("{mirror}.git"));
+        let kept = crate::fs::FsStore::open(&at).unwrap();
+        assert_eq!(crate::store::GitStore::find(&kept, &blob).unwrap().is_some(), passes);
+        assert!(!at.join("moqui-incoming").exists());
         for (id, error) in [(&mirror, fetched.err()), (&import, imported.err())] {
             let error = error.map(|err| err.message().to_string());
             assert_eq!(error.is_none(), passes, "{id}: {error:?}");
@@ -176,4 +187,37 @@ fn an_lfs_object_that_is_refused_is_not_kept() {
     scanner.stop(false);
     assert_eq!(object("PUT", "ordinary"), 200);
     assert_eq!(object("GET", "ordinary"), 200);
+}
+
+/// A file saved to a repository through a page (`commit#GitFiles`) is scanned as a pushed one is.
+#[test]
+fn a_file_committed_through_a_page_is_scanned() {
+    let scanner = StandIn::start().unwrap();
+    let fixture = scanned_fixture("malware-commit", &scanner);
+    let services = moqui_core::context::framework_dir().join("service/org/moqui/git/GitServices.xml");
+    {
+        let _entered = fixture.context.enter();
+        let failures = moqui_core::service::lint(&[services]).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    define(&fixture, "paged", "db");
+    let commit = |content: &str| {
+        let files = [("docs/run.sh".to_string(), Value::string(content))];
+        let parameters = [
+            ("repositoryId", Value::string("paged")),
+            ("message", Value::string("A page's save")),
+            ("fileMap", Value::Map(files.into_iter().collect())),
+        ];
+        let name = "org.moqui.git.GitServices.commit#GitFiles";
+        crate::service::commit::tests::internal(&fixture, WRITER, name, &parameters).1
+    };
+    let errors = commit(&eicar());
+    assert!(
+        errors.contains("the check for malware found something in it"),
+        "{errors}"
+    );
+    assert_eq!(head_of(&fixture, "paged", "refs/heads/main"), None);
+    let errors = commit("echo hello");
+    assert!(errors.trim().is_empty(), "{errors}");
+    assert!(head_of(&fixture, "paged", "refs/heads/main").is_some());
 }

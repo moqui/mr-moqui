@@ -561,6 +561,69 @@ pub(crate) type FetchGate<'a> =
 /// ref a clone is given.
 const INCOMING: &str = "refs/moqui-incoming/";
 
+/// A repository beside a mirror's own objects, which a fetch writes to while a malware scanner is set: what the scan
+/// refuses was never among the objects the mirror gives by their ids. It reads the mirror's through `alternates` and has
+/// its refs, so the fetch brings only what is new. Its directory goes when it is dropped.
+struct Staging {
+    path: PathBuf,
+    store: FsStore,
+}
+
+impl Staging {
+    /// The directory's name in the mirror's; one a server that stopped left there is replaced.
+    const DIR: &'static str = "moqui-incoming";
+
+    fn beside(mirror: &FsStore, branch: &str, refs: &[(String, ObjectId)]) -> Result<Self, Error> {
+        let path = mirror.path.join(Self::DIR);
+        let failed = |err: std::io::Error| git_error("cannot stage a fetch in", &path, err);
+        if path.exists() {
+            std::fs::remove_dir_all(&path).map_err(failed)?;
+        }
+        FsStore::init(&path, branch)?;
+        let objects = std::path::absolute(mirror.path.join("objects")).map_err(failed)?;
+        let info = path.join("objects").join("info");
+        std::fs::create_dir_all(&info).map_err(failed)?;
+        std::fs::write(info.join("alternates"), format!("{}\n", objects.display())).map_err(failed)?;
+        let mut packed = String::from("# pack-refs with: peeled fully-peeled sorted \n");
+        let mut refs: Vec<&(String, ObjectId)> = refs.iter().collect();
+        refs.sort();
+        for (name, id) in refs {
+            packed.push_str(&format!("{id} {name}\n"));
+        }
+        std::fs::write(path.join("packed-refs"), packed).map_err(failed)?;
+        let store = FsStore::open(&path)?;
+        Ok(Self { path, store })
+    }
+
+    /// Move the packs the fetch wrote to the mirror, each index after its pack.
+    fn keep(&self, mirror: &FsStore) -> Result<(), Error> {
+        let to = mirror.path.join("objects").join("pack");
+        let failed = |err: std::io::Error| git_error("cannot keep a fetch in", &to, err);
+        std::fs::create_dir_all(&to).map_err(failed)?;
+        let mut files: Vec<PathBuf> = std::fs::read_dir(self.path.join("objects").join("pack"))
+            .map_err(failed)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<_, _>>()
+            .map_err(failed)?;
+        files.retain(|file| file.extension().is_some_and(|kind| kind == "pack" || kind == "idx"));
+        files.sort_by_key(|file| file.extension().is_some_and(|kind| kind == "idx"));
+        for file in files {
+            if let Some(name) = file.file_name() {
+                std::fs::rename(&file, to.join(name)).map_err(failed)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if let Err(err) = std::fs::remove_dir_all(&self.path) {
+            tracing::error!("cannot remove {}: {err}", self.path.display());
+        }
+    }
+}
+
 /// The refs a mirror keeps: every branch and tag.
 const MIRRORED: [&str; 2] = ["refs/heads/", "refs/tags/"];
 
@@ -636,7 +699,14 @@ pub(crate) fn fetch(
             moqui_core::outbound::redacted(url)
         )));
     }
-    let mut repo = store.local();
+    let staging = if mirror && moqui_core::resource::malware::is_on() {
+        Some(Staging::beside(&store, branch, &before)?)
+    } else {
+        None
+    };
+    // where the fetch writes: the mirror itself, but for one whose files are scanned first
+    let fetched_to = staging.as_ref().map_or(&store, |staging| &staging.store);
+    let mut repo = fetched_to.local();
     // with internal addresses allowed the list still holds, and a link-local address is refused all the same
     let mut guarded = None;
     let fetched = match &remote {
@@ -743,7 +813,7 @@ pub(crate) fn fetch(
             .iter()
             .map(|reference| reference.unpack().0.to_string())
             .collect();
-        let staged = store.list_refs(INCOMING)?;
+        let staged = fetched_to.list_refs(INCOMING)?;
         // what the remote has now (a ref left under INCOMING by a fetch cut short is not one of them)
         let incoming: Vec<(String, ObjectId)> = staged
             .iter()
@@ -773,8 +843,13 @@ pub(crate) fn fetch(
         let haves: Vec<ObjectId> = before.iter().map(|(_, id)| *id).collect();
         let place = format!("git fetch from {}", moqui_core::outbound::redacted(url));
         // a file the malware scan refuses keeps every ref where it is; the next fetch scans again
-        let declined = match crate::server::scan::scan_new(&store, &tips, &haves, &place) {
-            Ok(()) => gate.map_or_else(Vec::new, |gate| gate(&store, &before, &changes)),
+        let declined = match crate::server::scan::scan_new(fetched_to, &tips, &haves, &place) {
+            Ok(()) => {
+                if let Some(staging) = &staging {
+                    staging.keep(&store)?;
+                }
+                gate.map_or_else(Vec::new, |gate| gate(&store, &before, &changes))
+            }
             Err(err) => (0..changes.len())
                 .map(|index| (index, err.message().to_string()))
                 .collect(),
@@ -806,7 +881,10 @@ pub(crate) fn fetch(
                 new: None,
             })
             .collect();
-        store.update_refs(&done, false)?;
+        // those of a staging go with it
+        if staging.is_none() {
+            store.update_refs(&done, false)?;
+        }
     }
     let after = mirrored_refs(&store)?;
     Ok(FetchOutcome {
