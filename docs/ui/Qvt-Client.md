@@ -1629,6 +1629,9 @@ the client shows it as a native notification instead and does not start Web Push
 - The logout link also runs `moqui.beforeLogoutHooks` (a `Set` of functions, each called once and its promise waited on,
   a failing one passed over): what a screen forgets of the user in this browser, such as Maps › Browse's list of the live
   location shares the tab sends. Among them the shell's own clears every shell indicator (below).
+- Last it removes the drafts and unsent chat messages this browser keeps (`moqui.forgetUnsent`), after
+  asking when there are some (`moqui.unsentCount`). After a session that ended without it they wait for the same user;
+  a sign-in as another user removes them (`moqui.claimUnsent`). The chat keys stay.
 
 **Shell indicators** (`moqui.shellIndicators`, `WebrootVue.qvt.js`): status chips in the app bar, after its title and
 before Search, on every screen and at every density. The shell keeps them, so they stay across in-app navigation while
@@ -1779,9 +1782,10 @@ web and in the client:
   messages of rooms
   ([Desktop-Client](Desktop-Client.md#offline-in-the-screens)).
 - `moqui.drafts` (`ready`, `get`, `keys`, `files`, `put`, `remove`, `saveFile`, `fetch`) is the drafts of Chat and
-  Compose: the host's where there is one, else `localStorage` under `scopedKey`. `ready()` resolves once the host's are
-  read, and moves the drafts this browser kept before into the host once, the newer copy kept; in the client `get` and
-  `keys` answer nothing until then, so callers wait for it. `fetch(key)` reads one again from the host, for a draft
+  Compose: the host's where there is one, else `localStorage` under `scopedKey`, each sealed with a key of this browser
+  that no script can read out (`moqui.draftSeal`), or the tab's `sessionStorage` over plain http, which has no Web
+  Crypto. `ready()` resolves once they are read; in the client it also drops the drafts this browser kept before. `get`
+  and `keys` answer nothing until then, so callers wait for it. `fetch(key)` reads one again from the host, for a draft
   the host kept itself since (a conflict's copy).
 - `moqui.scopedKey(key)` keeps the rest (the crypto device pointer and store) apart per account.
 

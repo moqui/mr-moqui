@@ -696,22 +696,37 @@ test("an app around the page (window.moquiDesktop) gets the notifications and th
     }
 });
 
-test("drafts: this browser's storage under the scope on the web", async () => {
+test("drafts: this browser's storage under the scope on the web, sealed", async () => {
     const savedScope = moqui.storageScope;
     delete globalThis.moquiDesktop;
+    const reread = async () => { moqui.drafts.cache = null; moqui.drafts.loading = null; await moqui.drafts.ready(); };
     try {
         moqui.storageScope = "s1";
-        await moqui.drafts.ready();
+        // one kept in the clear, as before drafts were sealed
+        localStorage.setItem("s1:boss.chat.draft.R0", "<p>older</p>");
+        await reread();
+        assert.equal(moqui.drafts.get("boss.chat.draft.R0"), "<p>older</p>");
+        assert.ok(moqui.draftSeal.isSealed(localStorage.getItem("s1:boss.chat.draft.R0")), "sealed once read");
         assert.equal(await moqui.drafts.put("ironstone.compose.t1", "{\"a\":1}"), true);
-        assert.equal(localStorage.getItem("s1:ironstone.compose.t1"), "{\"a\":1}");
+        const stored = localStorage.getItem("s1:ironstone.compose.t1");
+        assert.ok(moqui.draftSeal.isSealed(stored) && !stored.includes("a\\\":1"), stored);
         assert.equal(moqui.drafts.get("ironstone.compose.t1"), "{\"a\":1}");
         assert.deepEqual(moqui.drafts.keys("ironstone.compose."), ["ironstone.compose.t1"]);
         assert.deepEqual(moqui.drafts.files("ironstone.compose.t1"), []);
+        // the next page opens it again
+        await reread();
+        assert.equal(moqui.drafts.get("ironstone.compose.t1"), "{\"a\":1}");
+        // the last of two writes stands, whichever is sealed first
+        await Promise.all([moqui.drafts.put("ironstone.compose.t1", "one"), moqui.drafts.put("ironstone.compose.t1", "two")]);
+        await reread();
+        assert.equal(moqui.drafts.get("ironstone.compose.t1"), "two");
         await moqui.drafts.put("ironstone.compose.t1", "");
         assert.equal(localStorage.getItem("s1:ironstone.compose.t1"), null, "an empty draft is removed");
-        await moqui.drafts.put("ironstone.compose.t2", "x");
+        const late = moqui.drafts.put("ironstone.compose.t2", "x");
         await moqui.drafts.remove("ironstone.compose.t2");
+        await late;
         assert.equal(moqui.drafts.get("ironstone.compose.t2"), null);
+        assert.equal(localStorage.getItem("s1:ironstone.compose.t2"), null, "a write sealed after the removal is not kept");
         assert.equal(await moqui.drafts.saveFile(new Blob(["x"])), null, "no files kept on the web");
         assert.equal(moqui.hostOutbox(), null);
         const local = moqui.drafts.local;
@@ -722,9 +737,51 @@ test("drafts: this browser's storage under the scope on the web", async () => {
             assert.equal(await moqui.drafts.put("ironstone.compose.t1", "lost"), false, "unavailable storage is not a successful save");
         } finally { moqui.drafts.local = local; }
     } finally {
+        moqui.removeUnsent();
+        await moqui.draftSeal.forget();
         moqui.storageScope = savedScope;
-        localStorage.removeItem("s1:ironstone.compose.t1");
-        localStorage.removeItem("s1:ironstone.compose.t2");
+    }
+});
+
+// v5.0.0-14.3.1 (docs/security/proofs/V14-Data-Protection.md)
+test("a sign-out removes the drafts and the unsent messages of this browser, and so does another user's sign-in", async () => {
+    const savedScope = moqui.storageScope;
+    delete globalThis.moquiDesktop;
+    try {
+        moqui.storageScope = "s2";
+        moqui.drafts.cache = null; moqui.drafts.loading = null;
+        const write = async () => {
+            await moqui.drafts.put("boss.chat.draft.R1", "<p>not sent</p>");
+            localStorage.setItem("s2:moqui.chat.outbox.ANN", JSON.stringify([{ clientRef: "c1", chatRoomId: "R1" }, { clientRef: "c2", chatRoomId: "R1" }]));
+        };
+        localStorage.setItem("s2:moqui.crypto.device.ANN", "a key's place");
+        localStorage.setItem("s3:boss.chat.draft.R1", "another server's");
+        moqui.claimUnsent("ANN");
+        await write();
+        assert.equal(moqui.unsentCount(), 3);
+        // the same user again, after a session that ended on its own: all still there
+        moqui.claimUnsent("ANN");
+        assert.equal(moqui.unsentCount(), 3);
+        // another user: the first one's go, this one's own outbox stays
+        localStorage.setItem("s2:moqui.chat.outbox.BOB", JSON.stringify([{ clientRef: "b1", chatRoomId: "R2" }]));
+        moqui.claimUnsent("BOB");
+        assert.equal(moqui.unsentCount(), 1);
+        assert.equal(localStorage.getItem("s2:boss.chat.draft.R1"), null);
+        assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN"), null);
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
+        // the sign-out
+        await write();
+        await moqui.forgetUnsent();
+        assert.equal(moqui.unsentCount(), 0);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R1", "late"), false, "nothing is kept after it");
+        assert.equal(moqui.unsentCount(), 0);
+        assert.equal(localStorage.getItem("s2:moqui.crypto.device.ANN"), "a key's place", "the chat keys stay");
+        assert.equal(localStorage.getItem("s3:boss.chat.draft.R1"), "another server's", "other scopes stay");
+    } finally {
+        moqui.unsentForgotten = false;
+        moqui.removeUnsent();
+        ["s2:moqui.crypto.device.ANN", "s3:boss.chat.draft.R1", "s2:moqui.unsent.user"].forEach((key) => localStorage.removeItem(key));
+        moqui.storageScope = savedScope;
     }
 });
 

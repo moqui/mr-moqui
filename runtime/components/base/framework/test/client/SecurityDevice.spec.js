@@ -30,7 +30,9 @@ feature("a registration code makes one browser the device, once, with an HttpOnl
         cookie.secure == server.secure
         cookie.value.startsWith("SEC_DEV_1.") && !cookie.value.includes("secd")
         redeemed.status == 302 && String(redeemed.location).endsWith("/apps/AppList")
-        again.cookie("moqui.device") == null
+        again.cookie(DEVICE_COOKIE) == null
+        // what the browser's users left in it goes (chat keys, drafts); a code that made no device removes nothing
+        redeemed.header("Clear-Site-Data") == '"storage"' && again.header("Clear-Site-Data") == null
     },
 })
 

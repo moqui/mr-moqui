@@ -12816,18 +12816,27 @@
             // Logout ends this browser's Web Push subscription first, so the next user of the device gets none of this
             // user's pushes; bounded by moqui.push.beforeLogout. It closes the page's crypto store too (WebrootCrypto.js), and
             // runs each of moqui.beforeLogoutHooks (what a screen forgets of the user in this browser: Maps › Browse's live
-            // location shares this tab sends), a failing one passed over.
+            // location shares this tab sends), a failing one passed over. Last it removes the drafts and unsent messages this
+            // browser keeps (moqui.forgetUnsent), after asking when there are some. The chat keys stay, encrypted, for the
+            // user's next sign-in; a browser made a shared device drops them there (/Device).
             logoutClick(event) {
-                const hooks = Array.from(moqui.beforeLogoutHooks || []);
-                if ((!moqui.push && !moqui.crypto && !hooks.length) || event.defaultPrevented) return;
+                if (event.defaultPrevented) return;
                 event.preventDefault();
+                const unsent = moqui.unsentCount();
+                if (!unsent) return this.signOutNow();
+                return moqui.confirmAction(locText("This browser keeps drafts or messages you have not sent, and signing out removes them: {count}. Sign out?")
+                    .replace("{count}", String(unsent)), event.currentTarget).then((confirmed) => (confirmed ? this.signOutNow() : undefined));
+            },
+            signOutNow() {
+                const hooks = Array.from(moqui.beforeLogoutHooks || []);
                 const href = this.shell.logoutUrl;
                 const crypto = moqui.crypto ? moqui.crypto.close().catch(() => null) : Promise.resolve();
                 const push = moqui.push ? moqui.push.beforeLogout() : Promise.resolve();
                 // each bounded at 2 seconds, as moqui.push.beforeLogout is: a hook that hangs never keeps the user signed in
                 const forgotten = hooks.map((hook) => Promise.race([Promise.resolve().then(hook).catch((err) => { console.warn("A before-logout hook failed", err); }),
                     new Promise((resolve) => setTimeout(resolve, 2000))]));
-                Promise.all([crypto, push].concat(forgotten)).then(() => { root.location.href = href; });
+                const bounded = (work) => Promise.race([work.catch(() => null), new Promise((resolve) => setTimeout(resolve, 2000))]);
+                return Promise.all([crypto, push].concat(forgotten)).then(() => bounded(moqui.forgetUnsent())).then(() => { root.location.href = href; });
             },
             appearanceAllowed(key) { return moqui.appearanceAllowed(key); },
             themeMenuAllowed() { return !!this.userId && moqui.themeChoiceAllowed(); },
@@ -13342,6 +13351,8 @@
         created() {
             moqui.webrootVue = this;
             if (moqui.floats?.bindAccount) moqui.floats.bindAccount(this.userId);
+            // before any screen reads its drafts: another user's, whose session ended without a sign-out, go
+            moqui.claimUnsent(this.userId);
             moqui.sessionToken = this.moquiSessionToken;
             moqui.pageTraceId = config.pageTraceId || "";
             moqui.appRootPath = this.appRootPath;

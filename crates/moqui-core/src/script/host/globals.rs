@@ -772,6 +772,9 @@ fn redeem_device_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match outcome {
         Ok(redeemed) => {
             crate::web::add_header("Set-Cookie", redeemed.set_cookie);
+            // the browser is nobody's from here on: what its users left in it goes, the chat keys among it (a person's own
+            // browser keeps those at a sign-out)
+            crate::web::add_header("Clear-Site-Data", "\"storage\"".to_string());
             out.insert("redeemed".to_string(), Value::Bool(true));
             out.insert("deviceId".to_string(), Value::String(redeemed.device_id));
             out.insert("routeGroupId".to_string(), Value::String(redeemed.route_group_id));

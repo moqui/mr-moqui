@@ -1269,6 +1269,8 @@
         storageFailed: false,
         saveOutbox(list) {
             chat.state.outbox = list;
+            // signed out: what the browser kept is removed, and nothing is kept again (moqui.forgetUnsent)
+            if (moqui.unsentForgotten) return;
             try {
                 if (root.localStorage) {
                     if (list.length) root.localStorage.setItem(chat.outboxKey(), JSON.stringify(list));
