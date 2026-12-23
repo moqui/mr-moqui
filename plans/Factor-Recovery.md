@@ -65,9 +65,7 @@ Proofs under 6.4.4, black-box: the code without the password is refused, and the
 once; the PASS code is refused before the wait ends; the old factor's sign-in cancels it. In-process: no code is stored
 in clear, and a sealed account needs a second administrator.
 
-## Decisions for the owner
-
-1. The customer wai## The owner's decisions (2026-12-23)
+## The owner's decisions (2026-12-23)
 
 1. A customer waits 72 hours.
 2. An account with sealed permissions needs a second administrator. Where an instance has only one, `moqui operator`
