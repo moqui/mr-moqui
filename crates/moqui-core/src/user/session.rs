@@ -76,7 +76,37 @@ pub(crate) struct AuthzCache {
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
 }
 
+/// What narrows a user's authority in a session, of their [`AuthzCache`]: what they turned off for agents and what the
+/// narrow credential they signed in by withholds. It is of one user.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Narrowing {
+    withheld: Option<Arc<Withheld>>,
+    floor: Option<Arc<Withheld>>,
+    floor_scope: Option<String>,
+    floor_added: std::collections::BTreeSet<String>,
+}
+
 impl AuthzCache {
+    /// Nothing read yet, narrowed by `narrowing`: what a login of its user starts from.
+    fn narrowed(narrowing: Narrowing) -> Self {
+        Self {
+            withheld: narrowing.withheld,
+            floor: narrowing.floor,
+            floor_scope: narrowing.floor_scope,
+            floor_added: narrowing.floor_added,
+            ..Self::default()
+        }
+    }
+
+    fn narrowing(&self) -> Narrowing {
+        Narrowing {
+            withheld: self.withheld.clone(),
+            floor: self.floor.clone(),
+            floor_scope: self.floor_scope.clone(),
+            floor_added: self.floor_added.clone(),
+        }
+    }
+
     /// Keep the earliest of `dates`, each a start or end of a membership, and the one noted before.
     pub(crate) fn note_boundaries(&mut self, dates: Vec<Value>) {
         for date in dates {
@@ -369,6 +399,10 @@ struct Merged {
 #[derive(Clone, Default)]
 pub(crate) struct Memory {
     pub(crate) authz: AuthzCache,
+    /// In a scope of its own ([`super::system`]): the narrowed users it was made for, its caller first, each with what
+    /// narrowed them there. A login of one of them here is as narrow ([`set_user`]). No login or logout drops it, since the
+    /// scope ends with its caller's work; empty in any other context.
+    narrowed_callers: Vec<(String, Narrowing)>,
     user_id: Option<String>,
     username: Option<String>,
     visit_id: Option<String>,
@@ -437,6 +471,28 @@ impl Memory {
     /// The session's user, for the thread's activity mirror (`context/activity.rs`).
     pub(crate) fn user_id(&self) -> Option<&str> {
         self.user_id.as_deref()
+    }
+
+    /// The narrowed users a scope made from this session is for ([`Memory::enter_scope`]): its own, when narrowed, and
+    /// those of a scope it is itself in.
+    pub(crate) fn narrowed_callers(&self) -> Vec<(String, Narrowing)> {
+        let own = self
+            .user_id
+            .iter()
+            .map(|user_id| (user_id.clone(), self.authz.narrowing()));
+        let outer = self.narrowed_callers.iter();
+        own.chain(
+            outer
+                .filter(|(user_id, _)| self.user_id.as_ref() != Some(user_id))
+                .cloned(),
+        )
+        .filter(|(_, narrowing)| narrowing.withheld.is_some() || narrowing.floor.is_some())
+        .collect()
+    }
+
+    /// This session is of a scope made for `narrowed_callers`.
+    pub(crate) fn enter_scope(&mut self, narrowed_callers: Vec<(String, Narrowing)>) {
+        self.narrowed_callers = narrowed_callers;
     }
 }
 
@@ -1896,34 +1952,29 @@ pub fn remove_screen_last_parameters(to_saved: bool) {
 }
 
 /// A new login starts a new session view: the CSRF token and cached authorization data are dropped.
+///
+/// What narrows a user stays with them (user/withhold.rs). A login again as the session's user keeps it: dropping it there
+/// would widen an agent run that logs its user in again. In a scope of its own ([`super::system`]) a login as a narrowed
+/// user the scope was made for is as narrow as they were there, whoever was signed in between: a service that asks what
+/// its caller may do, or acts for them, in a scope of theirs gets the answer for the credential or the run it works for.
+/// Any other login is whole.
 pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
-        // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
-        // would widen an agent run that logs its user in again
-        let (withheld, floor, floor_scope, floor_added) = if session.user_id.as_deref() == Some(user_id) {
-            (
-                session.authz.withheld.take(),
-                session.authz.floor.take(),
-                session.authz.floor_scope.take(),
-                std::mem::take(&mut session.authz.floor_added),
-            )
+        let narrowing = if session.user_id.as_deref() == Some(user_id) {
+            session.authz.narrowing()
         } else {
-            (None, None, None, std::collections::BTreeSet::new())
-        };
-        if session.user_id.as_deref() != Some(user_id) {
             ExecutionContext::with_current(|ctx| ctx.spec_login(user_id));
-        }
+            let mut callers = session.narrowed_callers.iter();
+            callers
+                .find(|(caller, _)| caller == user_id)
+                .map(|(_, narrowing)| narrowing.clone())
+                .unwrap_or_default()
+        };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
         session.csrf_token = None;
-        session.authz = AuthzCache {
-            withheld,
-            floor,
-            floor_scope,
-            floor_added,
-            ..AuthzCache::default()
-        };
+        session.authz = AuthzCache::narrowed(narrowing);
         session.login_key_kind = None;
         session.login_key_id = None;
         session.device_key = None;

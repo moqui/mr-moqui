@@ -413,6 +413,76 @@ fn logout_and_login_clear_the_narrowing() {
     assert!(withheld().is_none(), "nothing withheld is no narrowing");
 }
 
+/// A scope of its own (`runAsSystem`, `runAsLogin`) signs its caller in as narrow as the caller is: by a group they turned
+/// off for agents and by a credential's scope, after another user's login or a logout there, and in a scope within it.
+/// Another user's login there is whole, and so is the caller's once they are whole.
+#[test]
+fn a_scope_signs_its_caller_in_as_narrow_as_the_caller_is() {
+    let in_scope = |work: &dyn Fn()| crate::user::in_own_scope(work).unwrap();
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "W_SCOPE", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    let off = groups(&["W_SCOPE"]);
+    let push = || {
+        ExecutionContext::with_current(|ec| {
+            ec.push_checked("AT_SERVICE", SERVICE, "all", Authz::Required, Tarpit::Skip, None)?;
+            ec.pop()
+        })
+        .unwrap()
+    };
+    let narrow = |when: &str| {
+        assert_eq!(withheld(), off, "{when}");
+        assert!(push().is_err(), "{when}: its checks are narrowed");
+    };
+    let whole = |when: &str| {
+        assert!(withheld().is_none() && super::floor_scope().is_none(), "{when}");
+        push().unwrap_or_else(|err| panic!("{when}: {err}"));
+    };
+    session::set_user("nobody", "nobody");
+    in_scope(&|| {
+        session::set_user("nobody", "nobody");
+        whole("a caller who is not narrowed");
+    });
+    set_withheld(off.clone());
+    in_scope(&|| {
+        assert!(session::current_user_id().unwrap().is_none());
+        session::set_user("nobody", "nobody");
+        narrow("the caller");
+        session::set_user("other", "other");
+        whole("another user");
+        in_scope(&|| {
+            session::set_user("other", "other");
+            whole("the caller of a scope in it, another user");
+            session::set_user("nobody", "nobody");
+            narrow("the first caller, in a scope in it");
+        });
+        session::set_user("nobody", "nobody");
+        narrow("the caller after another user");
+        session::clear_login();
+        session::set_user("nobody", "nobody");
+        narrow("the caller after a logout");
+    });
+    // an access token's scope
+    set_withheld(None);
+    super::set_credential_floor("git");
+    in_scope(&|| {
+        session::set_user("nobody", "nobody");
+        assert_eq!(super::floor_scope().as_deref(), Some("git"));
+        assert!(withheld().is_some_and(|held| held.permissions.contains("CONF_EDIT")));
+    });
+    // a sign-in that proved the password gives the caller back what only the credential withheld
+    super::drop_credential_floor();
+    in_scope(&|| {
+        session::set_user("nobody", "nobody");
+        whole("the caller, whole again");
+    });
+    // the caller's own session is as before: a logout clears its narrowing
+    set_withheld(off.clone());
+    session::clear_login();
+    session::set_user("nobody", "nobody");
+    whole("the next login of the session");
+}
+
 #[test]
 fn load_withheld_reads_the_users_rows_by_type() {
     let world = world();
