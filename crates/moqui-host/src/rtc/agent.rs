@@ -54,6 +54,7 @@ use moqui_lib::sync::lock;
 use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::room::AudioRoom;
 use moqui_rtc::audio::{FRAME, FRAME_MS};
+use moqui_rtc::LegKey;
 use serde_json::{json, Value as Json};
 
 use super::media::{Kinds, PcmSource};
@@ -115,8 +116,11 @@ enum AgentCommand {
     Stop,
 }
 
-fn running() -> &'static Mutex<HashMap<String, Sender<AgentCommand>>> {
-    static RUNNING: OnceLock<Mutex<HashMap<String, Sender<AgentCommand>>>> = OnceLock::new();
+/// The agents that run here, by the room and the leg: a paired node's leg ids are another database's.
+type Running = HashMap<LegKey, Sender<AgentCommand>>;
+
+fn running() -> &'static Mutex<Running> {
+    static RUNNING: OnceLock<Mutex<Running>> = OnceLock::new();
     RUNNING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -208,16 +212,17 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, mut opti
     if moqui_core::edge::media::room_owner(room) != moqui_core::edge::owner::Owner::Own {
         options.user = None;
     }
+    let key = LegKey::new(room, &options.leg);
     let mut table = lock(running());
-    if table.contains_key(&options.leg) {
+    if table.contains_key(&key) {
         return;
     }
     let (commands, inbox) = mpsc::channel();
-    table.insert(options.leg.clone(), commands);
+    table.insert(key.clone(), commands);
     drop(table);
     let factory = Arc::clone(factory);
     let room = room.to_string();
-    let leg = options.leg.clone();
+    let started = key.clone();
     let spawned = std::thread::Builder::new()
         .name("moqui-rtc-agent".to_string())
         .spawn(move || {
@@ -229,7 +234,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, mut opti
                     code.to_string()
                 }
             };
-            lock(running()).remove(&options.leg);
+            lock(running()).remove(&started);
             events.send_last(json!({"type": "agent.ended", "reason": reason}));
             drop(events);
             if reason != "stopped" {
@@ -245,28 +250,29 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, mut opti
             }
         });
     if let Err(err) = spawned {
-        tracing::error!("call agent of leg {leg} did not start, the thread did not: {err}");
-        lock(running()).remove(&leg);
+        tracing::error!("call agent of leg {} did not start, the thread did not: {err}", key.leg);
+        lock(running()).remove(&key);
     }
 }
 
-/// Whether an agent of `leg` runs on this node: a voice agent's leg, which the call's captions do not transcribe.
-pub(crate) fn is_running(leg: &str) -> bool {
-    lock(running()).contains_key(leg)
+/// Whether an agent of `room`'s leg `leg` runs on this node: a voice agent's leg, which the call's captions do not
+/// transcribe.
+pub(crate) fn is_running(room: &str, leg: &str) -> bool {
+    lock(running()).contains_key(&LegKey::new(room, leg))
 }
 
-/// Sends a JSON message to a leg's worker. Err `notRunning` when no agent of the leg runs here.
-pub(crate) fn send(leg: &str, message: &Json) -> Result<(), &'static str> {
+/// Sends a JSON message to the worker of `room`'s leg `leg`. Err `notRunning` when no agent of the leg runs here.
+pub(crate) fn send(room: &str, leg: &str, message: &Json) -> Result<(), &'static str> {
     let table = lock(running());
-    let commands = table.get(leg).ok_or("notRunning")?;
+    let commands = table.get(&LegKey::new(room, leg)).ok_or("notRunning")?;
     commands
         .send(AgentCommand::Send(message.to_string()))
         .map_err(|_| "notRunning")
 }
 
-/// Stops a leg's agent.
-pub(crate) fn stop(leg: &str) {
-    if let Some(commands) = lock(running()).remove(leg) {
+/// Stops the agent of `room`'s leg `leg`.
+pub(crate) fn stop(room: &str, leg: &str) {
+    if let Some(commands) = lock(running()).remove(&LegKey::new(room, leg)) {
         let _ = commands.send(AgentCommand::Stop);
     }
 }
