@@ -620,6 +620,8 @@ function execute(op, p) {
                         newPassword: p.newPassword,
                         newPasswordVerify: p.newPasswordVerify,
                         code: p.code,
+                        // also end the account's login keys, MCP clients and app passwords
+                        endCredentials: p.endCredentials === true || p.endCredentials === 'true',
                     })
                     .call()
             if (p.action === 'endVisit')

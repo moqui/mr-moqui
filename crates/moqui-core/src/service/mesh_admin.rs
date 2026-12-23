@@ -1665,6 +1665,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "UserAppCode",
     "UserSshKey",
     "UserPasswordHistory",
+    "UserResetPassword",
     "DeviceCredential",
     "ClientPairingCode",
     "EdgePairingCode",

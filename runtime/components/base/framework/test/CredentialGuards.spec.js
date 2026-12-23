@@ -78,6 +78,7 @@ spec({
                 account.update()
                 ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()
                 ec.entity.find("moqui.security.UserPasswordHistory").condition("userId", userId).deleteAll()
+                ec.entity.find("moqui.security.UserAppPassword").condition("userId", userId).deleteAll()
             }
             // the services as a screen grants them, to every spec user
             if (one("moqui.security.UserGroup", {userGroupId: USERS_GROUP}) == null) {
@@ -179,12 +180,15 @@ feature("another account's factors need ADMIN_IDENTITY_MANAGE and a recent sign-
         // after confirming who they are, the same actions go through
         const adminConfirmed = confirm()
         const adminCodes = call("create#SingleUseAuthcCodes", {userId: OTHER, numberOfCodes: 2})
+        make("moqui.security.UserAppPassword", {appPasswordId: OTHER + "_APP", userId: OTHER, name: "Mail", scope: "dav",
+            passwordHash: "guard-spec-app", createdDate: ec.user.nowTimestamp, revokedDate: null})
         const otherPassword = call("update#Password", {userId: OTHER, oldPassword: "-", newPassword: "Admin-set-9!", newPasswordVerify: "Admin-set-9!"})
         const ownByAdmin = call("update#Password", {userId: ADMIN, oldPassword: "not-it", newPassword: "Taken-9!x", newPasswordVerify: "Taken-9!x"})
         return {notYours, notYoursInfo, notYoursEnd, totpKept: inDate(TOTP), info, staleCodes, stalePassword, staleUnchanged, adminConfirmed,
             adminCodes, heldCodes, heldEnd, heldKept: inDate(TOTP + "_S"),
             heldPassword, sealedUnchanged: passwordIs(SEALED, PASSWORD), heldEmail,
             sealedEmail: one("moqui.security.UserAccount", {userId: SEALED}).emailAddress, otherPassword, otherSet: passwordIs(OTHER, "Admin-set-9!"),
+            otherAppEnded: one("moqui.security.UserAppPassword", {appPasswordId: OTHER + "_APP"}).revokedDate != null,
             ownByAdmin, adminUnchanged: passwordIs(ADMIN, PASSWORD)}
     },
     then(r) {
@@ -211,6 +215,8 @@ feature("another account's factors need ADMIN_IDENTITY_MANAGE and a recent sign-
         r.sealedEmail == "credguard.spec.sealed@example.com"
         r.otherPassword.updateSuccessful == true
         r.otherSet
+        // an administrator's change ends the account's keys and app passwords
+        r.otherAppEnded
         // an administrator's own password needs the old one, as anyone's
         r.ownByAdmin.updateSuccessful != true
         r.adminUnchanged

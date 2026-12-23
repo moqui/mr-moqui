@@ -45,10 +45,14 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="password"/>
         <parameter name="code"/>
         <actions>
-            <if condition="ec.web?.sessionAttributes?.moquiPreAuthcUsername"><then>
-                <!-- already pre-auth'ed, verify code below -->
-                <set field="username" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername"/>
-            </then><else>
+            <set field="waiting" from="ec.user.preAuthenticated('signIn')"/>
+            <if condition="waiting"><then>
+                <!-- the password is checked already, verify code below -->
+                <set field="username" from="waiting.username"/>
+            </then><else-if condition="code &amp;&amp; !password">
+                <message error="true" public="true">The time to enter the code has passed. Sign in again.</message>
+                <return/>
+            </else-if><else>
                 <!-- no pre-auth, try logging in (pre-auth if 2nd factor required) -->
                 <set field="loggedIn" from="ec.user.loginUser(username, password)"/>
             </else></if>
@@ -92,6 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="removePreAuth">
         <actions><script>
+            ec.web.sessionAttributes.remove("moquiPreAuthc")
             ec.web.sessionAttributes.remove("moquiPreAuthcUsername")
             ec.web.sessionAttributes.remove("moquiAuthcFactorRequired")
             ec.web.sessionAttributes.remove("moquiPasswordChangeRequired")
@@ -110,13 +115,21 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="newPassword"/>
         <parameter name="newPasswordVerify"/>
         <parameter name="code"/>
+        <parameter name="endCredentials"/>
+        <!-- the form asked the code in place of the old password -->
+        <parameter name="codeStep"/>
         <actions>
             <!-- The user is signed in only by what the service answered: request parameters are names of the context too, and
                 a call that is refused leaves its out-map as it was, so both names are set before the call. -->
             <set field="passwordChanged" from="false"/>
             <set field="passwordChange" from="null"/>
+            <if condition="codeStep == 'true' &amp;&amp; !ec.user.preAuthenticated('passwordChange')">
+                <message error="true" public="true">The time to enter the code has passed. Enter your password again.</message>
+                <return/>
+            </if>
             <service-call name="org.moqui.impl.UserServices.update#Password" out-map="passwordChange"
-                    in-map="{username:username, oldPassword:oldPassword, newPassword:newPassword, newPasswordVerify:newPasswordVerify, code:code}"/>
+                    in-map="{username:username, oldPassword:oldPassword, newPassword:newPassword, newPasswordVerify:newPasswordVerify, code:code,
+                        endCredentials:endCredentials == 'true'}"/>
             <if condition="passwordChange?.updateSuccessful === true &amp;&amp; passwordChange.username">
                 <set field="passwordChanged" from="true"/>
                 <!-- a password administrator who changed another account's password stays signed in as themselves -->
@@ -181,16 +194,21 @@ along with this software (see the LICENSE.md file). If not, see
                 .filter((flow) => flow.inbound != 'Y' &amp;&amp; flow.disabled != 'Y')
         </script>
 
+        <!-- The sign-in form asks the code when the password is checked already, the change form when a code may stand in for
+            the old password: a mailed reset password leads to a change only. Read first, as they forget what the session
+            proved once it is too old or the password changed. -->
+        <set field="signInCode" from="ec.user.preAuthenticated('signIn') != null"/>
+        <set field="changeCode" from="ec.user.preAuthenticated('passwordChange') != null"/>
         <set field="passwordChangeRequired" from="ec.web.sessionAttributes.moquiPasswordChangeRequired || 'false'" type="Boolean"/>
         <set field="expiredCredentials" from="ec.web.sessionAttributes.moquiExpiredCredentials || 'false'" type="Boolean"/>
-        <if condition="passwordChangeRequired || expiredCredentials">
+        <if condition="passwordChangeRequired || expiredCredentials || (changeCode &amp;&amp; !signInCode)">
             <set field="initialTab" value="#change"/></if>
         <if condition="initialTab &amp;&amp; !initialTab.startsWith('#')"><set field="initialTab" from="'#' + initialTab"/></if>
 
         <set field="secondFactorRequired" from="false"/>
         <if condition="ec.web.sessionAttributes.moquiPreAuthcUsername"><then>
             <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
-            <service-call name="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo" out-map="context"/>
+            <if condition="changeCode"><service-call name="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo" out-map="context"/></if>
         </then><else>
             <set field="username" from="ec.web.errorParameters?.username || ''"/>
         </else></if>
