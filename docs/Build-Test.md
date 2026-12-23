@@ -1510,10 +1510,14 @@ A skipped feature fails the run. The results and the server's log are in `target
 stopped however the run ends. A test of a new limit goes in `ClientLimits`, or in `test/proofs/` when an ASVS requirement
 names it, with its run in `scripts/test-limits.sh`.
 
-**Who can reach the server.** On Linux it runs in a network namespace of its own (`unshare`, with `ip` from iproute2), so
-nobody. Where the kernel or a container does not permit that, and on macOS, it listens on this machine's own address, on
-that one address and a free port, and the command says so: its users have known passwords, so do not run it there on a
-network you do not trust.
+**Who can reach the server.** Its users have known passwords and one is an administrator, so it answers this machine
+alone. On Linux it runs in a network namespace of its own (`unshare`, with `ip` from iproute2). Where the kernel or a
+container does not permit that, and on macOS, it listens on this machine's own IPv4 address, on a free port, and a
+`client-rule` closes every connection that comes from another address before anything of it is read; the server's own
+address is let in, not exempt, so the limits count it. `MoquiLimitTestConf.xml` denies every address, and
+`scripts/test-limits.sh` narrows that to every address but the server's. Before it runs a test, the script connects from
+this machine's other addresses (loopback, another interface) and stops with an error unless each connection is closed
+and the server answers its own address. No UDP port, SSH or HTTPS listens.
 
 It is a step of the nightly pipeline and of `./moq release-test` (`--skip limits` leaves it out), not of `./moq
 test-framework`: the limits need about a minute.

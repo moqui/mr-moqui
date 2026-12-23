@@ -1323,20 +1323,33 @@ printf '#!/bin/sh\nexit 1\n' >"$FIX/net-none/route"
 cp "$FIX/net-none/route" "$FIX/net-none/ipconfig"
 printf '#!/bin/sh\necho "	inet 127.0.0.1 netmask 0xff000000"\n' >"$FIX/net-none/ifconfig"
 chmod +x "$FIX"/net-*/*
-check "help test-limits says who can reach the server" 0 'reachable on the local network until the run ends' -- "$M" help test-limits
+check "help test-limits says who can reach the server" 0 'closes every connection that does not come from that address' -- "$M" help test-limits
 check "test-limits serves on this machine's address on macOS" 0 'bash scripts/test-limits.sh .*/moqui 192.0.2.77$' -- \
     env PATH="$FIX/net-mac:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
-check "test-limits says the server is reachable there" 0 'known passwords is reachable on the local network at 192.0.2.77' -- \
+check "test-limits says where the server listens and who it answers" 0 'listens at 192.0.2.77, .* closes every connection that does not come from that address' -- \
     env PATH="$FIX/net-mac:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
 check "test-limits uses a network namespace on Linux" 0 \
     'unshare --user --map-current-user --keep-caps --net sh -c .* bash scripts/test-limits.sh .*/moqui 10.99.0.1 --junit .*/results$' -- \
     env PATH="$FIX/net-linux:$PATH" MOQ_DRY_RUN=1 "$M" test-limits --junit results
-lacks "test-limits in a namespace exposes nothing" 'reachable on the local network' -- \
+lacks "test-limits in a namespace exposes nothing" 'other machines may reach' -- \
     env PATH="$FIX/net-linux:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
 check "test-limits without a namespace serves on this machine's address" 0 'bash scripts/test-limits.sh .*/moqui 192.0.2.88$' -- \
     env PATH="$FIX/net-linux:$PATH" NO_NAMESPACE=1 MOQ_DRY_RUN=1 "$M" test-limits
-check "test-limits needs an address that is not loopback" 1 'that is not loopback, and there is none' -- \
+check "test-limits needs an IPv4 address that is not loopback" 1 'an IPv4 address .* not loopback, and there is none .IPv6 is not used' -- \
     env PATH="$FIX/net-none:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+# the script itself takes one plain IPv4 address: it stops before it starts anything (its binary here is false)
+for address in 0.0.0.0 :: '*' 0 0x0 000.0.0.0 0.1.2.3 ::ffff:0.0.0.0 255.255.255.255 224.0.0.1 1.2.3 1.2.3.256 localhost; do
+    check "test-limits.sh refuses to serve on $address" 1 'is not (an IPv4 address|the address of one machine)$' -- \
+        bash "$SRC/scripts/test-limits.sh" "$(command -v false)" "$address" --out "$FIX/limits-out"
+done
+# the ranges it closes the server to, from its own function: with the address itself they are every address
+limits_others() {
+    bash -c "$(sed -n '/^others() {/,/^}/p' "$SRC/scripts/test-limits.sh")"$'\n''address=$1; others' sh "$1"
+}
+check "test-limits.sh closes the server to every address but its own" 0 '^0\.0\.0\.0/1,128\.0\.0\.0/2,.*,192\.0\.2\.76/32,::/0$' -- limits_others 192.0.2.77
+check "test-limits.sh leaves one address of 2^32 out" 0 '^32 ranges, 4294967295 addresses$' -- \
+    sh -c 'printf %s "$1" | tr , "\n" | awk -F/ "/\\./ { n++; s += 2 ^ (32 - \$2) } END { printf \"%d ranges, %.0f addresses\n\", n, s }"' sh "$(limits_others 192.0.2.77)"
+lacks "test-limits.sh does not close the server to its own address" '(^|,)192\.0\.2\.77/' -- limits_others 192.0.2.77
 check "test-limits refuses a component" 1 'unknown argument framework' -- "$M" test-limits framework
 lacks "test-framework leaves test-limits out" 'test-limits' -- dry "$M" test-framework
 check "test-baseline refuses another option" 1 'test-baseline takes --record' -- "$M" test-baseline --nope

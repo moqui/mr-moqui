@@ -473,8 +473,7 @@ step's result, time and counts, each failure with its message and log, the budge
 not run and the archives' SHA-256. The steps, in order; one that fails does not stop the rest:
   lints        cargo lint, cargo lint-min, scripts/check-packages.sh
   regression   the suites of test-all
-  limits       test-limits: the limits on one client. Where it cannot have a network of its own (macOS)
-               its server, with known passwords, is reachable on the local network for the minute it runs
+  limits       test-limits: the limits on one client, against a server that answers this machine alone
   compatibility  compat-check: the entity model against each frozen release's
   old-writers  old-writers: with --prior-binary FILE (the prior release's moqui; its source is
                --prior-ref, v<its version> by default); without one, not run, or failed once

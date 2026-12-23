@@ -830,7 +830,7 @@ task_test_limits() {
     # found before a build, which takes minutes
     if ! limits_namespace; then
         LIMITS_UNSHARE=()
-        address=$(own_address) || die "test-limits needs an address of this machine that is not loopback, and there is none: connect it to a network"
+        address=$(own_address) || die "test-limits needs an IPv4 address of this machine that is not loopback, and there is none (IPv6 is not used): connect it to a network"
     fi
     release_stale_shm
     ensure_js
@@ -842,7 +842,7 @@ task_test_limits() {
             bash scripts/test-limits.sh "$bin" "$LIMITS_PRIVATE_ADDRESS" ${report[@]+"${report[@]}"}
         return
     fi
-    info "A test server with known passwords is reachable on the local network at $address during this run."
+    info "The test server listens at $address, which other machines may reach, and closes every connection that does not come from that address."
     run_cmd bash scripts/test-limits.sh "$bin" "$address" ${report[@]+"${report[@]}"}
 }
 
@@ -1238,8 +1238,9 @@ It starts a scratch server with the test users under conf/MoquiLimitTestConf.xml
 is not loopback, and stops it however the run ends:
   Linux    in a network namespace of its own (unshare), which nothing outside reaches; where that is
            not permitted, as on macOS
-  macOS    at this machine's own network address, on a free port. The server has users with known
-           passwords and is reachable on the local network until the run ends, which it says
+  macOS    at this machine's own network address (IPv4), on a free port. The server has users with
+           known passwords, so it closes every connection that does not come from that address, and
+           nothing runs until that has been seen to hold
 The output goes to target/test-limits, replaced by each run (docs/Build-Test.md, The limits on one client).
 
 Options:
