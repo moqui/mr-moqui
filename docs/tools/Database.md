@@ -178,7 +178,9 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   yet (a new one, a file) is a room of the one person who opened it; saved, it becomes the document's room for their
   scope. A call finds a room only when the caller has it open, at most eight a person; a member is dropped after
   twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
-  and the screen opens the document again, on whichever server it reached.
+  and the screen opens the document again, on whichever server it reached. A saved document's room in which an edit or
+  a calculation failed inside the engine is closed in the same way, with an error in the log, and opened anew from the
+  document and its edits; a workbook not saved yet is loaded again from the room as it is and goes on.
 - **Editing.** Sheets are added beside the data sheet and its first one (the + by the tabs; a right click renames or
   deletes one), and their cells are edited: typing on a cell or a double click opens it, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
