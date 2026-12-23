@@ -26,6 +26,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::transaction::PoolConfig;
 use moqui_host::db::embedded::EmbeddedCluster;
 use moqui_host::db::entity_facade::open_entity_facade;
+use moqui_host::db::postgres::PostgresDriver;
 use moqui_lib::object::Value;
 
 const PARENT: &str = "test.check.Parent";
@@ -181,7 +182,7 @@ fn a_later_start_adds_to_a_large_table_online() {
     let dir = crate::common::temp_dir("moqui-check-large");
     let _guard = crate::common::DirGuard(dir.clone());
     std::fs::create_dir_all(&dir).unwrap();
-    let (_cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     let driver: Arc<dyn DbDriver> = Arc::new(driver);
     open(&framework(&dir, "old", ""), &driver)
         .check_tables(&[PARENT, PERIOD])
@@ -192,12 +193,23 @@ fn a_later_start_adds_to_a_large_table_online() {
         "INSERT INTO parent (parent_id) VALUES ('P')",
         "INSERT INTO period (period_id, parent_id, role_id, changed_by_user_id, amount) \
          SELECT n::text, 'P', n::text, repeat('x', 200), n FROM generate_series(1, 80000) n",
-        // what a build that failed leaves
         "CREATE INDEX period_thru ON period (thru_date DESC)",
-        "UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'period_thru'::regclass",
     ] {
         conn.execute(sql, &[]).unwrap_or_else(|err| panic!("{sql}: {err}"));
     }
+    // only the superuser writes the catalog by hand
+    let (user, password) = cluster.superuser();
+    let mut admin = PostgresDriver::unix_socket(user, "moqui", cluster.data_dir())
+        .password(password)
+        .connect()
+        .unwrap();
+    // what a build that failed leaves
+    admin
+        .execute(
+            "UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'period_thru'::regclass",
+            &[],
+        )
+        .unwrap();
     let invalid = "SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE NOT x.indisvalid";
     assert_eq!(texts(conn, invalid), ["period_thru"]);
 
@@ -212,11 +224,12 @@ fn a_later_start_adds_to_a_large_table_online() {
     assert!(texts(conn, "SELECT locktype FROM pg_locks WHERE locktype = 'advisory'").is_empty());
 
     // a key whose validation failed is validated by a later start
-    conn.execute(
-        "UPDATE pg_constraint SET convalidated = false WHERE contype = 'f' AND conrelid = 'period'::regclass",
-        &[],
-    )
-    .unwrap();
+    admin
+        .execute(
+            "UPDATE pg_constraint SET convalidated = false WHERE contype = 'f' AND conrelid = 'period'::regclass",
+            &[],
+        )
+        .unwrap();
     facade.check_tables(&[PARENT, PERIOD]).unwrap();
     assert_eq!(texts(conn, keys), ["true"]);
 }

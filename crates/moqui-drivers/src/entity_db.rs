@@ -23,9 +23,14 @@ use moqui_core::driver::DbDriver;
 use moqui_core::entity::datasource::{datasource_conf, DatasourceConf, DatasourceKind};
 use moqui_lib::error::Error;
 
-/// Postgres keeps three connection slots for superusers. The embedded role is a superuser, so they
-/// are room for `pg_dump` beside a full pool rather than for the pool.
+use super::embedded::{ClusterPasswords, APP_PASSWORD_FILE, REPLICATION_PASSWORD_FILE};
+
+/// Postgres keeps three connection slots for superusers, which no pool gets: every pool of the embedded cluster is its
+/// application role's.
 pub const SUPERUSER_SLOTS: u32 = 3;
+/// Room beside a full pool for what else signs in as the application's role: a backup's `pg_dump`, and `moqui save-db`
+/// of a cluster whose server is running.
+pub const TOOL_SLOTS: u32 = 3;
 /// The cluster `LISTEN` connection, which is outside the pool.
 pub const LISTEN_SLOTS: u32 = 1;
 #[cfg(feature = "postgres")]
@@ -107,6 +112,18 @@ impl EntityDb {
         let _ = database;
         Ok(None)
     }
+
+    /// [`create_pg_stat_statements`] for the datasource `conf`, whose `driver` reaches the database `database` of the
+    /// embedded cluster, or a server of its own.
+    pub(crate) fn create_pg_stat_statements(&self, conf: &DatasourceConf, database: &str, driver: &dyn DbDriver) {
+        #[cfg(feature = "embedded-postgres")]
+        if let Some(cluster) = self.cluster.as_ref().filter(|_| conf.kind == DatasourceKind::Embedded) {
+            create_pg_stat_statements(conf, driver, Some(&|| cluster.create_pg_stat_statements(database)));
+            return;
+        }
+        let _ = database;
+        create_pg_stat_statements(conf, driver, None);
+    }
 }
 
 impl Drop for EntityDb {
@@ -171,12 +188,16 @@ pub fn transactional_conf(factory: &ExecutionContextFactory) -> Result<Datasourc
     Ok(transactional)
 }
 
-/// After a datasource with `pg-stat-statements` on opens on Postgres: `CREATE EXTENSION IF NOT EXISTS
-/// pg_stat_statements` in its database (plans/archive/Tools-Database.md §7.2). `shared_preload_libraries` is checked
-/// first, and a warning says when the server does not load it. Neither stops the
-/// start: a role that may not create the extension, or a server without it, gets a warning. On MySQL the setting is
-/// ignored, with a debug line (statement digests are in `performance_schema`).
-pub fn create_pg_stat_statements(conf: &DatasourceConf, driver: &dyn DbDriver) {
+/// After a datasource with `pg-stat-statements` on opens on Postgres: the `pg_stat_statements` extension in its
+/// database (plans/archive/Tools-Database.md §7.2), made by `embedded` on the embedded cluster, where it is the superuser's to
+/// make, else as the datasource's own role. `shared_preload_libraries` is checked first, and a warning says when the
+/// server does not load it. Neither stops the start: a role that may not create the extension, or a server without it,
+/// gets a warning. On MySQL the setting is ignored, with a debug line (statement digests are in `performance_schema`).
+pub(crate) fn create_pg_stat_statements(
+    conf: &DatasourceConf,
+    driver: &dyn DbDriver,
+    embedded: Option<&dyn Fn() -> Result<(), Error>>,
+) {
     if !conf.pg_stat_statements {
         return;
     }
@@ -212,13 +233,55 @@ pub fn create_pg_stat_statements(conf: &DatasourceConf, driver: &dyn DbDriver) {
             Err(err) => tracing::warn!(error = %err, "Could not read shared_preload_libraries for datasource {group}"),
         }
     }
-    match conn.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements", &[]) {
-        Ok(_) => tracing::info!("pg_stat_statements is installed for datasource {group}"),
+    let made = match embedded {
+        Some(make) => make(),
+        None => conn
+            .execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements", &[])
+            .map(|_| ()),
+    };
+    match made {
+        Ok(()) => tracing::info!("pg_stat_statements is installed for datasource {group}"),
         Err(err) => tracing::warn!(
             error = %err,
             "Could not create the pg_stat_statements extension for datasource {group}; statement stats in the database are not available"
         ),
     }
+}
+
+/// Warn when the role a conf gives for an external Postgres (`what`: a datasource, the search store) is a superuser: a
+/// statement someone slips into a query then reads the database server's files and runs programs there (ASVS 13.2.2).
+/// The start goes on: the server and its roles are the deployer's (docs/Run-Deploy.md, The database's role). Answers
+/// whether the role was one.
+pub fn warn_superuser(what: &str, driver: &dyn DbDriver) -> bool {
+    let asked = driver.connect().and_then(|mut conn| {
+        conn.query_once(
+            "SELECT current_setting('is_superuser') AS superuser, current_user::text AS name",
+            &[],
+        )
+    });
+    let rows = match asked {
+        Ok(rows) => rows,
+        // the pool that opens next says why
+        Err(err) => {
+            tracing::debug!(error = %err, "Could not ask what the role of {what} is");
+            return false;
+        }
+    };
+    let text = |name: &str| {
+        rows.first()
+            .and_then(|row| row.get(name))
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let superuser = text("superuser") == "on";
+    if superuser {
+        tracing::warn!(
+            "{what} signs in to its Postgres server as {}, a superuser: give it a role that only owns its database \
+             (docs/Run-Deploy.md, The database's role)",
+            text("name")
+        );
+    }
+    superuser
 }
 
 /// The driver for a datasource of a server this process does not start (Postgres or MySQL), for an entity group
@@ -232,7 +295,11 @@ pub fn server_driver(conf: &DatasourceConf) -> Result<Option<Arc<dyn DbDriver>>,
     match conf.kind {
         DatasourceKind::Embedded => Ok(None),
         DatasourceKind::Mysql => mysql_driver(conf).map(Some),
-        DatasourceKind::Postgres => postgres_dyn_driver(conf).map(Some),
+        DatasourceKind::Postgres => {
+            let driver = postgres_dyn_driver(conf)?;
+            warn_superuser(&format!("Datasource {}", conf.group), &*driver);
+            Ok(Some(driver))
+        }
     }
 }
 
@@ -246,106 +313,137 @@ fn postgres_dyn_driver(_conf: &DatasourceConf) -> Result<Arc<dyn DbDriver>, Erro
     Err(Error::new("the postgres driver is not in this build"))
 }
 
-/// The embedded cluster's superuser password into `conf` (plans/archive/Sealed-Secrets.md §3.1, S4), which is the
-/// transactional datasource's password: the one the conf, the environment or `seal.json` gives; else a `pgpass` file an
-/// earlier build left beside the cluster's data, moved into `seal.json` (and removed) once this runtime has a seal;
-/// else one made into `seal.json`. A boot with no seal (a tool or test on a production runtime before `moqui operator
-/// init`) leaves it to the cluster's own `pgpass`, as a tool's cluster has it, logged as an error. A datasource of
-/// another kind is left as it is.
+/// The passwords of the embedded cluster's roles (plans/archive/Sealed-Secrets.md §3.1, S4). The superuser's is the
+/// transactional datasource's: the one the conf, the environment or `seal.json` gives; else that of a `pgpass` file a
+/// boot with no seal left beside the cluster's data, which `seal.json` then keeps; else one made into `seal.json`. The
+/// other roles' are bootstrap secrets of their own, made there. A boot with no seal (a tool or test on a production
+/// runtime before `moqui operator init`) leaves each to the cluster's own files, as a tool's cluster has them, logged as
+/// an error. None for a datasource of another kind.
 ///
 /// # Errors
 ///
 /// The server is sealed, or `seal.json` cannot be written.
-pub fn embedded_password(
+pub fn embedded_passwords(
     factory: &ExecutionContextFactory,
-    conf: &mut DatasourceConf,
+    conf: &DatasourceConf,
     cluster_dir: &Path,
-) -> Result<(), Error> {
-    if conf.kind != DatasourceKind::Embedded || !conf.password.is_empty() {
-        return Ok(());
+) -> Result<ClusterPasswords, Error> {
+    use moqui_core::seal::secrets;
+    if conf.kind != DatasourceKind::Embedded {
+        return Ok(ClusterPasswords::default());
     }
-    let keeper = factory.seal_keeper();
-    let sealed = sealed_cluster_password(
-        keeper.as_deref(),
+    let given = Some(conf.password.clone()).filter(|password| !password.is_empty());
+    sealed_cluster_passwords(
+        factory.seal_keeper().as_deref(),
         cluster_dir,
-        moqui_core::seal::secrets::DATASOURCE_PASSWORD,
-    )?;
-    if let Some(password) = sealed {
-        conf.password = password;
-    }
-    Ok(())
+        given,
+        &ClusterSecrets {
+            superuser: secrets::DATASOURCE_PASSWORD,
+            app: secrets::EMBEDDED_APP_PASSWORD,
+            replication: secrets::EMBEDDED_REPLICATION_PASSWORD,
+        },
+    )
 }
 
-/// An embedded cluster's superuser password, the bootstrap secret `name` of `keeper`'s seal: made there when it has
-/// none, or taken from a `pgpass` an earlier build left in `cluster_dir` (which is then removed). `None` with no seal, or
-/// a boot that keeps none (logged): the cluster keeps its own `pgpass` then.
+/// The names of the bootstrap secrets that are the passwords of one embedded cluster's roles.
+pub struct ClusterSecrets {
+    pub superuser: &'static str,
+    pub app: &'static str,
+    pub replication: &'static str,
+}
+
+/// An embedded cluster's passwords, the bootstrap secrets `names` of `keeper`'s seal, the superuser's the one `given`
+/// when there is one: each made there when it has none, or taken from the file an earlier boot with no seal left in
+/// `cluster_dir`, which the cluster's start removes once it opened. None with no seal, or a boot that keeps none
+/// (logged): the cluster keeps its own files then.
 ///
 /// # Errors
 ///
 /// The server is sealed, or `seal.json` cannot be written.
-pub fn sealed_cluster_password(
+pub fn sealed_cluster_passwords(
     keeper: Option<&moqui_core::seal::Keeper>,
     cluster_dir: &Path,
-    name: &str,
-) -> Result<Option<String>, Error> {
+    given: Option<String>,
+    names: &ClusterSecrets,
+) -> Result<ClusterPasswords, Error> {
     use moqui_core::seal::secrets;
+    let unsealed = |superuser: Option<String>| ClusterPasswords {
+        superuser,
+        ..ClusterPasswords::default()
+    };
     let Some(keeper) = keeper else {
-        return Ok(None);
+        return Ok(unsealed(given));
     };
     let legacy = cluster_dir.join("pgpass");
-    let left = std::fs::read_to_string(&legacy)
-        .ok()
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty());
     if keeper.is_ephemeral() {
         tracing::error!(
             "This boot has no seal (a production instance before `moqui operator init`): the embedded cluster's \
-             password stays in {} until the server's seal takes it",
+             passwords stay in {} and the files beside it until the server's seal takes them",
             legacy.display()
         );
-        return Ok(None);
+        return Ok(unsealed(given));
     }
-    let password = match left {
-        Some(left) => {
-            let kept = secrets::bootstrap_or_make(keeper, name, || Ok(left.clone().into()))?;
+    let superuser = match (given, left_password(&legacy)) {
+        (Some(given), _) => given,
+        (None, Some(left)) => {
+            let kept = secrets::bootstrap_or_make(keeper, names.superuser, || Ok(left.clone().into()))?;
             if kept.as_str() != left {
                 // the seal holds another cluster's password: this cluster's file stays, and serves this start
                 tracing::error!(
                     "{} holds another password than seal.json's {name}: the file is kept and used; put the right one \
                      with `moqui operator secret put {name}` and remove the file (plans/archive/Sealed-Secrets.md S4)",
-                    legacy.display()
+                    legacy.display(),
+                    name = names.superuser
                 );
-                return Ok(Some(left));
             }
-            match std::fs::remove_file(&legacy) {
-                Ok(()) => tracing::warn!(
-                    "Moved the embedded cluster's password from {} into seal.json (plans/archive/Sealed-Secrets.md S4)",
-                    legacy.display()
-                ),
-                Err(err) => tracing::error!("Could not remove {}: {err}", legacy.display()),
-            }
-            kept
+            left
         }
-        None => secrets::bootstrap_or_make(keeper, name, secrets::random_password)?,
+        (None, None) => secrets::bootstrap_or_make(keeper, names.superuser, secrets::random_password)?.to_string(),
     };
-    Ok(Some(password.to_string()))
+    // the start gives a role the seal's password, so a file of another one is only out of date
+    let role = |name: &str, file: &str| -> Result<Option<String>, Error> {
+        let password = secrets::bootstrap_or_make(keeper, name, || match left_password(&cluster_dir.join(file)) {
+            Some(left) => Ok(left.into()),
+            None => secrets::random_password(),
+        })?;
+        Ok(Some(password.to_string()))
+    };
+    Ok(ClusterPasswords {
+        superuser: Some(superuser),
+        app: role(names.app, APP_PASSWORD_FILE)?,
+        replication: role(names.replication, REPLICATION_PASSWORD_FILE)?,
+    })
+}
+
+/// The password a boot with no seal left in `file`, `None` when there is none.
+fn left_password(file: &Path) -> Option<String> {
+    std::fs::read_to_string(file)
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
 }
 
 /// Open the database `conf` names. Embedded starts (or adopts) the cluster at `cluster_dir`, on the
-/// theseus install at `install_dir`, with `max_connections` of `pool_max` plus [`LISTEN_SLOTS`] and
-/// [`SUPERUSER_SLOTS`].
+/// theseus install at `install_dir`, with the roles' `passwords` ([`embedded_passwords`]) and `max_connections` of
+/// `pool_max` plus [`LISTEN_SLOTS`], [`TOOL_SLOTS`] and [`SUPERUSER_SLOTS`].
 ///
 /// # Errors
 ///
 /// Returns an error when the cluster does not start, or the driver for the kind is not in this
 /// build or cannot be made.
-pub fn open(conf: DatasourceConf, cluster_dir: &Path, install_dir: &Path, pool_max: u32) -> Result<EntityDb, Error> {
+pub fn open(
+    conf: DatasourceConf,
+    cluster_dir: &Path,
+    passwords: ClusterPasswords,
+    install_dir: &Path,
+    pool_max: u32,
+) -> Result<EntityDb, Error> {
     match conf.kind {
-        DatasourceKind::Embedded => open_embedded(conf, cluster_dir, install_dir, pool_max),
+        DatasourceKind::Embedded => open_embedded(conf, cluster_dir, passwords, install_dir, pool_max),
         DatasourceKind::Postgres => open_postgres(conf),
         DatasourceKind::Mysql => {
             let driver = mysql_driver(&conf)?;
-            create_pg_stat_statements(&conf, &*driver);
+            create_pg_stat_statements(&conf, &*driver, None);
             Ok(EntityDb {
                 conf,
                 driver,
@@ -362,34 +460,36 @@ pub fn open(conf: DatasourceConf, cluster_dir: &Path, install_dir: &Path, pool_m
 fn open_embedded(
     conf: DatasourceConf,
     cluster_dir: &Path,
+    passwords: ClusterPasswords,
     install_dir: &Path,
     pool_max: u32,
 ) -> Result<EntityDb, Error> {
     use super::embedded::{ClusterRole, EmbeddedCluster, StartOptions};
 
     let options = StartOptions {
-        max_connections: pool_max + LISTEN_SLOTS + SUPERUSER_SLOTS,
+        max_connections: pool_max + LISTEN_SLOTS + TOOL_SLOTS + SUPERUSER_SLOTS,
         role: ClusterRole::Entity,
         install_dir: Some(install_dir.to_path_buf()),
         pg_stat_statements: conf.preload_pg_stat_statements,
         settings: conf.embedded_settings.clone(),
-        // the superuser's password from seal.json ([`embedded_password`]); with none, the cluster's own `pgpass`
-        password: (!conf.password.is_empty()).then(|| super::embedded::SuperuserPassword(conf.password.clone())),
+        passwords,
     };
     let (cluster, driver) = EmbeddedCluster::start_with(cluster_dir, &options)?;
-    create_pg_stat_statements(&conf, &driver);
-    Ok(EntityDb {
+    let db = EntityDb {
         conf,
         driver: Arc::new(driver.clone()),
         postgres: Some(driver),
         cluster: Some(cluster),
-    })
+    };
+    db.create_pg_stat_statements(&db.conf, super::embedded::DATABASE, &*db.driver);
+    Ok(db)
 }
 
 #[cfg(not(feature = "embedded-postgres"))]
 fn open_embedded(
     _conf: DatasourceConf,
     _cluster_dir: &Path,
+    _passwords: ClusterPasswords,
     _install_dir: &Path,
     _pool_max: u32,
 ) -> Result<EntityDb, Error> {
@@ -401,7 +501,8 @@ fn open_embedded(
 #[cfg(feature = "postgres")]
 fn open_postgres(conf: DatasourceConf) -> Result<EntityDb, Error> {
     let driver = postgres_driver(&conf)?;
-    create_pg_stat_statements(&conf, &driver);
+    warn_superuser(&format!("Datasource {}", conf.group), &driver);
+    create_pg_stat_statements(&conf, &driver, None);
     Ok(EntityDb {
         conf,
         driver: Arc::new(driver.clone()),

@@ -217,6 +217,10 @@ along with this software (see the LICENSE.md file). If not, see
         </description></field>
         <field name="comparisonEnumId" type="id"/>
         <field name="joinOr" type="text-indicator"><description>If Y then OR filterMap entries, default AND.</description></field>
+        <field name="someRecordsOnly" type="text-indicator"><description>Y when the map holds back some kinds of the entity's
+            records only (a note, a personal record) and lets the others through with no organization tested. The filter
+            applies as any other, but does not count as holding the entity's records to the user's organizations when a
+            data document's entities are checked.</description></field>
         <!-- FUTURE: EntityFilterField with field path like DataDocument to join other entities/fields into queries for filtering -->
 
         <relationship type="one" related="moqui.security.EntityFilterSet" short-alias="filterSet"/>

@@ -345,7 +345,9 @@ along with this software (see the LICENSE.md file). If not, see
             (NotificationMessageUser.digestDate). The job is hourly; a user is sent only in the hour of their
             NOTIFICATION_DIGEST_HOUR preference (0–23, missing means 6) in their time zone. A user who cannot be signed
             in (disabled, terminated) or has no email address is passed over; a failing user is logged and the others
-            still get theirs.</description>
+            still get theirs. A digest refused before any connection to a mail server (the template has no From address,
+            say, or no server) is no failure of the job, which would only be refused again when tried again: each reason
+            is one error in the log, no message of it is kept, and the digests wait for the next run.</description>
         <in-parameters>
             <parameter name="hours" type="Integer" default="24"/>
             <parameter name="emailTemplateId" default-value="NOTIFICATION_DIGEST"/>
@@ -388,6 +390,7 @@ along with this software (see the LICENSE.md file). If not, see
                 byUser.get(row.userId).push(row.notificationMessageId)
             }
 
+            const refused = new Map()
             for (const [userId, ids] of byUser) {
                 ec.message.pushErrors()
                 try {
@@ -395,7 +398,14 @@ along with this software (see the LICENSE.md file). If not, see
                             .parameters({userId: userId, notificationMessageIdList: ids, emailTemplateId: emailTemplateId,
                                 ignoreHour: !!ignoreHour})
                             .requireNewTransaction(true).call()
-                    if (ec.message.hasError()) {
+                    if (out?.notSentReason) {
+                        refused.set(out.notSentReason, (refused.get(out.notSentReason) || 0) + 1)
+                        ec.message.clearErrors()
+                        // the next run makes the digest again, so the message this one stored is not kept; it was stored
+                        // in a transaction of its own, which this one may not see
+                        if (out.emailMessageId) ec.service.sync().name('delete#moqui.basic.email.EmailMessage')
+                                .parameters({emailMessageId: out.emailMessageId}).requireNewTransaction(true).disableAuthz().call()
+                    } else if (ec.message.hasError()) {
                         ec.logger.error(`The notification digest of user ${userId} was not sent: ${ec.message.getErrorsString()}`)
                     } else if (out?.sentCount) {
                         userCount++
@@ -407,6 +417,8 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.popErrors()
                 }
             }
+            for (const [reason, count] of refused)
+                ec.logger.error(`The notification digest of ${count} ${count === 1 ? 'user' : 'users'} was not sent and waits for the next run: ${reason}`)
             // the zone and locale the user digests set are for this job's session only
             if (byUser.size && !ec.user.userId) { ec.user.setTimeZone(null); ec.user.setLocale(null) }
         ]]></script></actions>
@@ -428,6 +440,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="sentCount" type="Integer"/>
             <parameter name="emailMessageId"/>
+            <parameter name="notSentReason"><description>Why the email was refused before any connection to a mail server,
+                with an error, emailMessageId then being the message stored for it; empty for any other error</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             sentCount = 0
@@ -471,7 +485,13 @@ along with this software (see the LICENSE.md file). If not, see
                     emailTemplateId: emailTemplateId, toAddresses: account.emailAddress, toUserId: userId,
                     bodyParameters: {notificationList: notificationList, notificationCount: notificationList.length,
                         userId: userId, userFullName: account.userFullName || account.username}}).call()
-                if (ec.message.hasError()) return
+                if (ec.message.hasError()) {
+                    if (out?.deliveryOutcome === 'not-sent') {
+                        notSentReason = out.notSentReason
+                        emailMessageId = out.emailMessageId || null
+                    }
+                    return
+                }
                 emailMessageId = out?.emailMessageId || null
                 const now = ec.user.nowTimestamp
                 for (const row of rows) {

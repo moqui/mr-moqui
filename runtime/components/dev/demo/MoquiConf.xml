@@ -56,4 +56,6 @@
     <!-- A stored request trace has its visitor's address, which the next visitor would read in Monitor
         (entity/Demo.eecas.xml takes it off the visits). -->
     <telemetry enabled="false"/>
+    <!-- Nor does the log have one, whichever line would name it. -->
+    <logging client-address="false"/>
 </moqui-conf>

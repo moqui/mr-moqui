@@ -7,6 +7,28 @@ screen form for a user group (`modifyXmlScreenForm`, `DbFormUserGroup`). Answers
 built in `crates/moqui-core/src/screen/db_form.rs` and the services are `org.moqui.impl.ScreenServices`, their bodies in
 `framework/service/org/moqui/impl/DbForms.js`.
 
+## Text and expressions
+
+The text of a form is data: a title, a tooltip, an option's key and text, and the attributes that show text are written as
+they are stored in every render mode, localized, and a `${` in them is shown, not expanded, whoever stored them.
+
+Some of a form is meant to be evaluated or read by the server. Those parts are for its designer only when they hold no
+expression; storing one needs `DATABASE_ADMIN`, as for the other stored expressions
+([Attack surface: scripts](../security/Attack-Surface-Scripts.md#from-a-record)). A data load is not checked.
+
+| Stored | Without `DATABASE_ADMIN` |
+| --- | --- |
+| `DbForm.modifyXmlScreenForm`: the screen form it changes | none |
+| `DbFormField.condition` | none |
+| `DbFormField.entryName` | a field name (`firstName`) |
+| `DbFormFieldAttribute`: an attribute of the field's widget | text to show, a size, a yes or no, a date type, a plain format; other attributes, and a `text` with `${`, are not data |
+| `DbFormFieldEntOpts`: options read from an entity | an entity of `moqui.basic` (enumerations, status items, geos), and a text of `${name}` placeholders |
+| `DbFormFieldEntOptsCond`, `DbFormFieldEntOptsOrder` | a value or field name with no `${` |
+| `FormResponse.formLocation` | `DbForm#formId`, or a form of a component's screen |
+
+An `extends` that a screen makes from its context (`extends="${formLocation}"`) names a `DbForm`, a form of the same screen
+or a component's own screen file; another location is refused.
+
 ## Dated forms
 
 A form with `DbForm.isDated = Y` changes by effective-dated rows rather than by edits that lose what a response

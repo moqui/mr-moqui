@@ -330,6 +330,13 @@ impl SessionTable {
         known.ended_at.get_or_insert(ending.at);
     }
 
+    /// Whether the session `id` ended here because it moved to another id (a sign-in, a re-authentication), not by signing out.
+    fn has_moved(&self, id: &str) -> bool {
+        self.renewed
+            .get(&id_hash(id))
+            .is_some_and(|known| known.again && known.ended_at.is_some())
+    }
+
     /// The ids the session `id` says it had ([`RENEWED`]), for a server that did not see them end.
     fn note_renewed_before(&mut self, id: &str) {
         let Some(live) = self.sessions.get(id) else {
@@ -1101,9 +1108,13 @@ fn flush_dirty_within(factory: &ExecutionContextFactory, bound: Option<FlushBoun
 }
 
 /// Move the bound session onto a new id after a successful password check.
+///
+/// When another request moved it first (a second click of the sign-in button, both requests bound to the one session),
+/// this one starts a session of its own, with only what this request itself signed in and stored ([`stage_rotated`]): the
+/// browser may have dropped the other's response, and its new id is never given to this request.
 pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
-    let (factory, old_id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
-    let (Some(factory), Some(old_id)) = (factory, old_id) else {
+    let view = with_session(thread_view);
+    let (Some(factory), Some(old_id)) = (view.factory.clone(), view.bound_id.clone()) else {
         return Ok(());
     };
     sync_bound(&factory);
@@ -1117,7 +1128,8 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
         _ if session_made_for_request() => None,
         _ => Some(old_id.clone()),
     };
-    stage_rotated(&factory, &old_id, &new_id, &new_token, sent.as_deref())?;
+    let brought_user = view.user_id.is_some() && !signed_in_here(&view);
+    let own = stage_rotated(&factory, &old_id, &new_id, &new_token, sent.as_deref(), view)?;
     {
         // A flush of the old id that is under way would write the row back after the delete.
         let _claim = FlushClaim::wait(&factory, &old_id);
@@ -1127,7 +1139,7 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
         }
         retire_old(&factory, &old_id);
     }
-    if sent.as_ref() == Some(&old_id) {
+    if own.is_none() && sent.as_ref() == Some(&old_id) {
         // another server may hold the old session live, and would go on serving the user it was of; and each is to know
         // a late request with its id, whose answer must not take the new cookie's place
         let ending = Ending {
@@ -1140,9 +1152,16 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
     }
     invalidate(&old_id);
     invalidate(&new_id);
+    if own.is_some() && brought_user {
+        clear_login();
+    }
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
         session.csrf_token = Some(new_token);
+        if let Some(attributes) = own {
+            session.attributes = attributes;
+            project_known(session);
+        }
         if let Some(sent) = &sent {
             add_renewed_id(&mut session.attributes, sent);
         }
@@ -4461,23 +4480,34 @@ fn opt_text(row: &DbRow, name: &str) -> Option<String> {
     }
 }
 
-/// Copy the session `old_id` to `new_id` with a new token. Out: whether the old one was of a signed-in user before this
-/// request, whose copy another server may hold.
+/// Put the session under `new_id` with a new token for a sign-in: a copy of the one at `old_id`, or when another request
+/// moved that first ([`SessionTable::has_moved`]), one of what this request's `view` holds itself: its user when the
+/// request signed them in, and of the attributes only those it wrote, which are returned. A session that ended otherwise
+/// (a logout, an end elsewhere) is an error.
 fn stage_rotated(
     factory: &ExecutionContextFactory,
     old_id: &str,
     new_id: &str,
     new_token: &str,
     sent: Option<&str>,
-) -> Result<(), Error> {
+    mut view: ThreadView,
+) -> Result<Option<BTreeMap<String, Json>>, Error> {
     let mut table = lock_sessions(factory);
-    let Some(old) = table.sessions.get(old_id) else {
-        return Err(Error::new("bound session is missing"));
+    let (mut born, own) = match table.sessions.get(old_id) {
+        Some(old) if !old.retired => (old.clone(), None),
+        Some(_) if table.has_moved(old_id) => {
+            // the sign-in's time beside what was written: Login as leaves the one there is ([`note_signed_in`])
+            let signed_in = signed_in_here(&view);
+            view.attributes
+                .retain(|name, _| view.dirty_json.contains(name) || (signed_in && name == SIGNED_IN));
+            if !signed_in {
+                view.user_id = None;
+                view.username = None;
+            }
+            (live_from_thread(&view), Some(view.attributes))
+        }
+        _ => return Err(Error::new("bound session is missing")),
     };
-    if old.retired {
-        return Err(Error::new("bound session is missing"));
-    }
-    let mut born = old.clone();
     if let Some(sent) = sent {
         add_renewed_id(&mut born.attributes, sent);
     }
@@ -4490,7 +4520,12 @@ fn stage_rotated(
     born.retired = false;
     born.revision = next_revision();
     table.sessions.insert(new_id.to_string(), born);
-    Ok(())
+    Ok(own)
+}
+
+/// Whether the request of `view` itself signed its user in, or out: not one it has from the session it was bound to.
+fn signed_in_here(view: &ThreadView) -> bool {
+    view.dirty_columns.contains(&Column::UserId)
 }
 
 fn retire_old(factory: &ExecutionContextFactory, old_id: &str) {

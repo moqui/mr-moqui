@@ -52,16 +52,9 @@ pub(crate) struct Remote<'a> {
     pub private_network: bool,
 }
 
-/// Why `url` may not be a remote: as [`check_web_url`], and what a repository's address may not have
-/// ([`RemoteUrl`](moqui_lib::remote_url::RemoteUrl)), a query among them.
+/// Why `url` may not be a remote: not `https://` (or `http://` with private networks allowed), with a user or password
+/// in it, or with no host.
 pub(crate) fn check_url(url: &str, private_network: bool) -> Result<(), String> {
-    check_web_url(url, private_network)?;
-    moqui_lib::remote_url::RemoteUrl::parse(url).map(|_| ())
-}
-
-/// Why `url` may not be sent to: not `https://` (or `http://` with private networks allowed), with a user or password in
-/// it, or with no host. A query is right here: many receivers of webhooks take their token in one.
-pub(crate) fn check_web_url(url: &str, private_network: bool) -> Result<(), String> {
     let url = url.trim();
     let rest = if let Some(rest) = url.strip_prefix("https://") {
         rest
@@ -80,7 +73,18 @@ pub(crate) fn check_web_url(url: &str, private_network: bool) -> Result<(), Stri
     if authority.is_empty() || url.chars().any(char::is_whitespace) {
         return Err("the URL has no host".into());
     }
-    Ok(())
+    moqui_lib::remote_url::RemoteUrl::parse(url).map(|_| ())
+}
+
+/// Why `url` may not be a webhook's address: what [`check_url`] refuses of a remote's, but for a query, which many
+/// services give their webhooks (a key of the receiver's own).
+pub(crate) fn check_webhook_url(url: &str, private_network: bool) -> Result<(), String> {
+    let url = url.trim();
+    let (address, query) = url.split_once('?').unwrap_or((url, ""));
+    if query.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err("the URL has white space or a control character in its query".into());
+    }
+    check_url(address, private_network)
 }
 
 impl Remote<'_> {

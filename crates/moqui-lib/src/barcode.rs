@@ -151,6 +151,8 @@ fn number(value: f64) -> String {
     }
 }
 
+/// `text` for an attribute or the text of the `<svg>`. A brace is a character reference too, as `WebUtilities.encodeHtml`
+/// writes it: a qvt page is a Vue template, and the picture goes in it as it is.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -159,6 +161,7 @@ fn escape(text: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            '{' => out.push_str("&#123;"),
             // XML has no control characters but tab, newline and return
             ch if ch < ' ' && !matches!(ch, '\t' | '\n' | '\r') => out.push(' '),
             ch => out.push(ch),

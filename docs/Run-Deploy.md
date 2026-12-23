@@ -936,6 +936,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `mail-delivery@mx-override`, `mail-delivery@dns-offline` | empty | Testing and staging only: `domain=host:port` pairs (`*` for any) used in place of the MX, and `true` for no DNS query |
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
+| `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
 | `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
@@ -971,7 +972,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
    could replace it would have root through the sudoers line, and `term-exec` refuses to run otherwise. The usual
    `/opt/moqui` is the `moqui` user's, so `--print-setup` then prints the lines that install a copy at
    `/usr/local/libexec/moqui/moqui` and name it in `run-as-exec`. Install the copy again at each upgrade, with the
-   server's binary.
+   server's binary: with a copy of another version host sessions end as they start (`term-exec: --run-as needs …`).
 3. Install the sudoers line with `visudo -f /etc/sudoers.d/moqui-term`: the server's user may run only
    `<moqui> term-exec *` as root, with no password and `!use_pty`.
 4. Write `/etc/moqui/run-as.conf`, owned by root and writable by no one else: the `group` whose members may be used,
@@ -979,7 +980,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
 5. Set `<terminal run-as="person"/>` (with `run-as-exec` when step 2 made a copy), and on System › Terminal Sessions
    map each user to their OS account.
 
-The server then starts `sudo -n -- <moqui> term-exec --run-as <account>`; `term-exec` checks the account against the
+The server then starts `sudo -n -- <moqui> term-exec --run-as <account> --spec-file <path>`; `term-exec` checks the account against the
 file as root, gives it the pty, drops to it for the program and ends it when the session ends. A user with no account
 is refused host sessions.
 
@@ -1221,6 +1222,14 @@ embeds it.
   `MOQUI_INSTALL`.
 - **Connections**: on Unix there is no TCP port. The server connects through a socket in the data directory, so
   nothing else on the network reaches the database.
+- **Roles**: the server signs in as `moqui_app`, which owns the two databases and is no superuser. The superuser
+  (`postgres`) signs in only while the cluster starts, or to make a missing database; `moqui_replication` takes physical
+  backups. The start makes the roles, and their passwords are in `seal.json` ([Where secrets
+  live](#where-secrets-live)). A statement in the SQL runner is `moqui_app`'s, so it makes no database or role and
+  changes no server setting ([Roles of the embedded cluster](security/Attack-Surface-Data.md#roles-of-the-embedded-cluster)).
+- **A cluster of an earlier build**, whose tables are the superuser's, is not converted: the start refuses it, says so,
+  and changes nothing in it. Before replacing the binary, save it with that build's `moqui save-db`; then move
+  `runtime/db/embedded` away and restore the dump with `moqui load-save`, or load the data anew.
 
 ### Logs that grow
 
@@ -1292,6 +1301,55 @@ environment. A datasource's own `inline-jdbc` with `xa-properties` or a `jdbc-ur
 as a conf from Moqui Java has it, replaces these attributes.
 
 The content datasource has the same attributes ([Content database](#content-database)).
+
+#### The database's role
+
+Give the server a role that owns its database and is nothing more. On Postgres, as an administrator:
+
+```sql
+CREATE ROLE moqui LOGIN PASSWORD '...' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE DATABASE moqui OWNER moqui;
+-- the content database, when the content datasource has a server or a database of its own
+CREATE DATABASE moqui_content OWNER moqui;
+-- optional: the Tools app's activity and settings screens show every session of the server
+GRANT pg_monitor TO moqui;
+-- then in each of the two databases, where they are wanted: extensions that only a superuser makes
+\connect moqui
+CREATE EXTENSION IF NOT EXISTS vector;
+-- counts once the server has it in shared_preload_libraries; the grant is for Reset on Database, Queries
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO moqui;
+```
+
+The Postgres stacks of `podman/` make the role and its database this way (`podman/postgres-init.sh`), on the first start
+of an empty volume.
+
+- The owner makes the tables, the schema that `schema-name` names, and the trusted extensions `pg_trgm` and `unaccent`
+  itself. In a database it does not own it needs `GRANT CONNECT, CREATE, TEMPORARY ON DATABASE` and `GRANT USAGE, CREATE
+  ON SCHEMA public`.
+- Never `SUPERUSER`, `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`: a hole in a query
+  is then the database server's host. At start the server warns when the role of a datasource, or of the search
+  store's `url`, is a superuser, and goes on.
+- `moqui_sql_reader` is optional: a read-only run of the SQL runner takes it when it is there. On a superuser's
+  connection such a run is refused without it. Make it before the server's first start, as the tables are made later
+  and only the default privileges reach those:
+
+  ```sql
+  CREATE ROLE moqui_sql_reader NOLOGIN;
+  GRANT moqui_sql_reader TO moqui WITH INHERIT FALSE, SET TRUE;  -- without the options before Postgres 16
+  -- in each of the two databases, for what the role makes there from now on
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT SELECT ON TABLES TO moqui_sql_reader;
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT SELECT ON SEQUENCES TO moqui_sql_reader;
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT USAGE ON SCHEMAS TO moqui_sql_reader;
+  ```
+
+  In a database that has tables, also `GRANT USAGE ON SCHEMA` and `GRANT SELECT ON ALL TABLES IN SCHEMA` for each of its
+  schemas (`public`, `search`).
+- Backups and replication of an external server, and the roles they need, are the deployer's.
+
+On MySQL and MariaDB the account is the deployer's too, and the server does not check it: `GRANT ALL PRIVILEGES ON
+moqui.* TO 'moqui'@'...'` and the same for the content database, with no global privilege (`FILE`, `SUPER`, `PROCESS`,
+`CREATE USER`) and no `GRANT OPTION`. Without `PROCESS` the activity screen shows the account's own sessions.
 
 Each connection to an external database sets the datasource's transaction isolation level for its session: the
 `inline-jdbc` `isolation-level`, else the database's `default-isolation-level`, `ReadCommitted` for Postgres and MySQL
@@ -1430,7 +1488,10 @@ screen does not edit this seed job's schedule.
 
   A `.tar.gz` holds the backup directory's contents at the top. Changing `mirrorEncrypt` sends every archive again in
   the new form and leaves the old-form objects alone.
-- **Restore**: restore a dump with `moqui load-save` while the server is stopped. It also restores the content dump
+- **Restore**: restore a dump with `moqui load-save` while the server is stopped. What it makes is `moqui_app`'s,
+  whoever owned it in the dump. A dump has no grants and no `pg_stat_statements`: the cluster gives its read-only role
+  what a restore makes, and the next start makes the extension. On another Postgres `pg_restore --no-owner` takes the
+  dump as [the role that owns the database](#the-databases-role). `load-save` also restores the content dump
   of the same name beside it (`moqui_content-<stamp>-d.dump` for `moqui-<stamp>-d.dump`). A sealed dump takes
   `--identity <file>` (or `-` for stdin), the identity of its recipient; each sealed dump is decrypted whole into an
   owner-only file under `runtime/db` before anything is restored, and that file is deleted after. A physical backup is put
@@ -1999,7 +2060,7 @@ No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../pla
 
 | What | Where | Kept by |
 |---|---|---|
-| Bootstrap secrets, needed before the database opens: `entity-facade@crypt-pass` and `@crypt-pass-old`, each datasource's `password` (the embedded Postgres superuser's is the transactional datasource's), a cluster member's own edge key (`edge-member-key`) | `seal.json`, sealed under a key derived from the root key | `init` makes the crypt pass, the first start the embedded password and the edge key; an operator puts the others |
+| Bootstrap secrets, needed before the database opens: `entity-facade@crypt-pass` and `@crypt-pass-old`, each datasource's `password` (the embedded Postgres superuser's is the transactional datasource's), the embedded cluster's other roles' (`embedded-app-password`, `embedded-replication-password`, and `search-cluster-...` for a search cluster of its own), a cluster member's own edge key (`edge-member-key`) | `seal.json`, sealed under a key derived from the root key | `init` makes the crypt pass, the first start the embedded passwords and the edge key; an operator puts the others |
 | Every other secret: the generated keys (`session-config@cookie-key`, `ssh-server@host-key`, `git-server@lfs-token-key`, the cluster TLS pair, `edge@link-key`, `acme@account-key`, `push/web@vapid-key`, the DKIM key, ...), what pairing and the edge setup write, and what an operator puts | the `moqui.security.SecretValue` table, AES-256-GCM under the SecretValue data key with the name and generation as associated data | Made on first use; shared by every member of a cluster through the database |
 | The keyring's data keys (the encrypted entity fields' key first) | `moqui.security.SecretKeyring` rows, each wrapped under the keyring key, which `seal.json` keeps under the root key, with the newest generation of each purpose | Made on first use; a row dropped or put back is refused (below) |
 | ACME certificates' keys | their `AcmeCertificate` row, encrypted | Served from memory; only `fullchain.pem` is written |
@@ -2086,10 +2147,12 @@ refused until the `SecretKeyring` rows come back from a backup (with the databas
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
 the values under the lost key read as `_DECRYPT_FAILED_`.
 
-The embedded Postgres password is handed to the cluster's tools in their environment (`PGPASSWORD`) only while they run
-(`moqui save-db` and `load-save` read it from the runtime's seal too), and initdb reads it from a new owner-only file
-that is removed once it ran, or failed; no `pgpass` is kept. A `pgpass` or `db/edge_member_key` an earlier build left
-is moved into `seal.json` at the next start; one that holds another value than the seal's is kept, and named in an
+The embedded Postgres passwords of `moqui_app` and `moqui_replication` are handed to the cluster's tools in their
+environment (`PGPASSWORD`) only while they run (`moqui save-db` and `load-save` read them from the runtime's seal too),
+and initdb reads the superuser's from a new owner-only file that is removed once it ran, or failed; no `pgpass` is kept.
+A start gives the two roles the passwords in `seal.json`, so one that is lost or replaced there needs nothing in the
+database. A `pgpass`, `pgpass-app` or `pgpass-replication` that a boot with no seal left, or a `db/edge_member_key`, is
+moved into `seal.json` at the next start; a `pgpass` that holds another value than the seal's is kept, and named in an
 error. A member's own edge key is not in the recovery bundle: a member restored from a bundle makes its own. A runtime from before has its
 other secrets in `runtime/.env`: under the `dev` seal, or before a seal is made, they are still read, each named in a
 warning; under any other seal they are ignored, each named in an error, since the server's own user can write `.env`.
@@ -2166,12 +2229,16 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    `db/`, `.env`, `cert/` and `log/` are not in the archive, so they stay. `MoquiConf.xml` is replaced, which is why
    per-host settings belong in `.env`.
-4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
+4. Where host sessions run as people's own accounts (`terminal@run-as="person"`) by a root-owned copy of the binary
+   (`terminal@run-as-exec`), install that copy again from the new one
+   ([Host sessions as people's own accounts](#host-sessions-as-peoples-own-accounts)).
+5. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
    which needs the database user's right to alter tables; without it, add each new column by hand before the upgrade:
    since the Runtime-Config release, `cluster_member.listener_summary`, `VARCHAR(255)`, `ClusterMember.listenerSummary`,
    without which a member logs once that its listener summary is not written and goes on; since December 2026,
    `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
-   without which no repository row is written). New seed data is not
+   without which no repository row is written, and `entity_filter.some_records_only`, `CHAR(1)`, `EntityFilter.someRecordsOnly`,
+   without which every find of a user with entity filters fails). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
