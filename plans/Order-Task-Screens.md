@@ -4,7 +4,7 @@ Status 2026-12-23: approved, under way. Progress is in [Batches](#batches). The 
 
 ## Settled before building
 
-These win over the text below.
+These win over the text below. O2, T1 and T3 were confirmed by the user on 2026-12-23.
 
 **Lanes and files.** Framework: `crates/`, `runtime/components/base/`, and in mr-mantle only the `custom-fields` attribute on entities.
 Orders: `mantle/order` services, the order screens and templates, the Customer Service, Sales and Commerce services behind them, and the
