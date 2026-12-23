@@ -318,6 +318,8 @@ pub static CATALOG: &[Unit] = &[
             single("document-reader", Class::Live),
             // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
             single("rich-text-images", Class::Live),
+            // the scan of files people give the server (resource::malware)
+            single("malware-scan", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)

@@ -1495,6 +1495,7 @@ impl russh::server::Handler for Connection {
             live.limits.max_file,
             held,
         )
+        .with_peer(self.peer.ip().to_string())
         .counted(OpenChannel::new(&self.sftp_open));
         russh_sftp::server::run(open.into_stream(), fs).await;
         Ok(())

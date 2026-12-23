@@ -146,6 +146,20 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
     </entity>
+    <entity entity-name="MalwareFinding" package="moqui.security" use="logging" cache="never">
+        <description>A file given to the server that the malware scanner found something in and the server refused
+            (resource-facade/malware-scan): what, whose, where and under what name. The file itself is not kept.</description>
+        <field name="findingId" type="id" is-pk="true"/>
+        <field name="foundDate" type="date-time"/>
+        <field name="foundName" type="text-medium"><description>The scanner's name of what it found</description></field>
+        <field name="fileName" type="text-medium"/>
+        <field name="place" type="text-medium"><description>The way in and what the file was for, such as a request's path, an SFTP
+            path or a mail's sender</description></field>
+        <field name="userId" type="id"><description>Who gave it, or whose mailbox it came to; empty for a visitor.</description></field>
+        <field name="clientIpAddress" type="text-short"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="MALWARE_FIND_DATE"><index-field name="foundDate"/></index>
+    </entity>
     <view-entity entity-name="ArtifactAuthzCheckView" package="moqui.security">
         <member-entity entity-alias="AAZ" entity-name="moqui.security.ArtifactAuthz"/>
         <member-relationship entity-alias="AGM" join-from-alias="AAZ" relationship="groupMembers"/>

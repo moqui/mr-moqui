@@ -82,7 +82,7 @@ A link's password is stored as a password hash and checked by `open#PublicShare`
 
 A link's path is checked as `get#DriveAccess` checks a signed-in user's (`pathWithin` in `resource/DrivePaths.js`): one with a `..` segment or a `#` is "Not found", and a link to a whole drive does not reach `.trash`. `download#PublicShare` sends a file itself with `ec.web.sendResourceResponse`; inline is asked only for PNG, JPEG, GIF, WebP, BMP and PDF. A folder's zip follows the conf element `resource-facade/drive-share` (SEC-BOS-83): each download counts against the requester (`folder-zip-downloads-per-requester`, 30 in ten minutes) before anything is read; a folder past `folder-zip-max-bytes` (1 GiB) or `folder-zip-max-files` (20000), with more folders than that or deeper than 32 is refused rather than cut; one zip is kept under `runtime://tmp/drive-zip/` per link and folder, named by its files' state, sent again unchanged and replaced when the folder changes; a missing zip counts against the link (`folder-zip-builds-per-link`, 20) and is built under a claim, stale after five minutes and removed when the build ends, other requests answered "being prepared". `ec.resource.writeZip` builds the archive in a part file under `drive-zip/.building` a window at a time (zip64 past 4 GiB) and moves it into place through the resource facade, its lock and path checks kept (`crates/moqui-core/src/script/host/files.rs` `write_zip_file`, `deliver_zip`). The upload link's limits are settings of the same element.
 
-`upload#PublicShare` takes files on a folder link with `RspUpload` or `RspEdit`, and calls `upload#Resource` with authorization off and `asInternal` true, `conflictPolicy` `keepBoth`. Each file is named by the last segment of its own name, so it lands in the shared folder and makes no folder (an empty name or `.trash` becomes `upload`). A link's own limits hold whatever the drive's `quotaBytes` (empty unless set): 20 files and 100 MiB in one call, 30 calls an hour through one link and 60 from one requester (`record#Attempt`), and 1000 files and 2 GiB through a link in all (`ResourceShare.uploadCount`, `uploadBytes`). The uploader's name (100 characters) goes into the version note. No type or content scan is done.
+`upload#PublicShare` takes files on a folder link with `RspUpload` or `RspEdit`, and calls `upload#Resource` with authorization off and `asInternal` true, `conflictPolicy` `keepBoth`. Each file is named by the last segment of its own name, so it lands in the shared folder and makes no folder (an empty name or `.trash` becomes `upload`). A link's own limits hold whatever the drive's `quotaBytes` (empty unless set): 20 files and 100 MiB in one call, 30 calls an hour through one link and 60 from one requester (`record#Attempt`), and 1000 files and 2 GiB through a link in all (`ResourceShare.uploadCount`, `uploadBytes`). The uploader's name (100 characters) goes into the version note. No type is refused; the content is scanned when the server has a scanner ([The malware scan](#the-malware-scan)).
 
 ### Drive services
 
@@ -94,7 +94,7 @@ Each service calls `get#DriveAccess`. The owner is level 3. A current `ResourceD
 
 ### Chunked uploads
 
-`org.moqui.edge.ClientSyncServices.upload#Chunk` (the `uploadChunk` transition that Compose and Chat include) takes one chunk of a file of the signed-in user. `uploadId` must match `^[A-Za-z0-9_.:-]{1,64}$`. A file is at most 25 MB. A chunk other than the last is at least `client-sync@upload-min-chunk-bytes` (262144). A user holds at most `client-sync@upload-max-count` (20) unfinished uploads and `client-sync@upload-max-mb` (100) MB in all. Chunks are stored under `dbresource://upload/<userId>/<token>` and rows are found by `userId` and `uploadId`.
+`org.moqui.edge.ClientSyncServices.upload#Chunk` (the `uploadChunk` transition that Compose and Chat include) takes one chunk of a file of the signed-in user. `uploadId` must match `^[A-Za-z0-9_.:-]{1,64}$`. A file is at most 25 MB. A chunk other than the last is at least `client-sync@upload-min-chunk-bytes` (262144). A user holds at most `client-sync@upload-max-count` (20) unfinished uploads and `client-sync@upload-max-mb` (100) MB in all. Chunks are stored under `dbresource://upload/<userId>/<token>` and rows are found by `userId` and `uploadId`. With a malware scanner set the joined file is scanned before the upload is complete, and only a complete one is taken by a message ([The malware scan](#the-malware-scan)).
 
 ### The drive picker
 
@@ -113,6 +113,39 @@ In production (`instance@purpose` `production`) every command, the reads (`get`,
 ### The trash
 
 A `dbresource://` file or folder a user deletes (a wiki page or its file, a record's file, elFinder's `rm`, an SFTP remove under a `dbresource://` `sftp-root`) is moved with its history into a trash, not deleted: its drive's `.trash` under a drive's root, else `dbresource://.trash` ([Revision-Management](../data/Revision-Management.md#trash)). `TrashServices.trash#Location` checks no access: its callers have checked the user may delete. The deleted content stays readable for `resource-facade` `trash-days` (30; 0 keeps it until emptied), to whoever may read `dbresource://.trash`: System, Resources, Trash (the System app's users, administrators) lists, restores and deletes it, and the elFinder and SFTP roots, which are administrators', reach it when they are the `dbresource` root. A drive's trash is its owner's only, as before. `trash#Location` with `requiredDriveKindEnumId` refuses, before it changes storage, a location not under a drive of that kind (a record attachment that must stay recoverable is only moved into a records drive's trash). A records-drive trash row may name `restoreServiceName`, set only by the server code that removed the attachment (the entity has no service that takes it from a request): `FileServices.restore#Resource` calls that service in place of the drive's own restore, without the drive's edit check, and the named service checks the right itself (mr-boss `RecordFilesServices.restore#RecordFile`: the record still visible and the attachment one the user may remove under its content policy today). Both restores move the item through `TrashServices.restore#DriveItem` (`allow-remote="false"`), which checks no access. A delete that must take content at once (chat expiry, retention, a user's account deletion) goes through `ResourceReference.delete()` or a change set, which the trash does not touch.
+
+## The malware scan
+
+Off as shipped. With `resource-facade/malware-scan@address` naming a clamd that the deployer runs ([Run-Deploy](../Run-Deploy.md#malware-scan)), `crates/moqui-core/src/resource/malware/` sends it each file that a person or another system gives the server, before the file is stored or anybody can read it. With the setting empty each way in reads it once and contacts nothing. The scan is not in the resource facade's write: that runs in the writer's transaction, which would be held open for the scanner, cannot tell a person's file from the server's own (templates, caches, renditions, exports), and is not on the path of git objects and CI artifacts.
+
+| Way in | Scanned in | A refused file |
+| --- | --- | --- |
+| Every file of a multipart request (drives and the file manager, wiki, chat, Compose, public shares, PASS pages, record files, receipts, EDI and data imports, Dev Assist, greetings, themes, REST), and the body of a WebDAV `PUT` | `crates/moqui-host/src/http/upload.rs`, once read to its end (from its spool file, not memory) and before a request worker or a transaction; `screen/mod.rs` `refused_file` and `dav/mod.rs` answer | 422, the whole request; 503 with `Retry-After` while the scanner does not answer |
+| A file sent in chunks: each chunk as above, and the joined file | `ClientSyncServices.upload#Chunk`, between two transactions | An error, and the upload is removed; 503 and kept while the scanner does not answer |
+| A page's images and a capture given as Base64 | `WikiServices.capture#WikiPage`, `FileServices.capture#File` | The image stays a link; the capture is an error |
+| SFTP | `crates/moqui-host/src/ssh/sftp_fs.rs` `close` | The `close` fails and nothing is written |
+| XMPP upload slots | `crates/moqui-host/src/xmpp/upload.rs` | 422 or 503 |
+| Media of texts and bridged networks | `chat_bridge_web.rs` `store_bridge_media` | The message says the file was not kept |
+| PASS over gRPC | `crates/moqui-host/src/pass_authority/mod.rs` | The call is refused |
+| PASS's staged files, attachments of posts by mail and of an imported forum, theme images and fonts | `mantle/party/PortalMedia.js` `scan`, which calls `MalwareServices.scan#File` when `pass@scanner-service` is empty | Quarantine or refusal, as with a scanner of its own |
+| Mail: SMTP, IMAP, POP3, `poll#EmailServer`, an imported mailbox | `crates/moqui-mail/src/scan.rs`, before the message is stored or given to a rule | Its part of the message is replaced by a text that says so; while the scanner does not answer the message is not taken (`451`, or left on its server) |
+| A contact card's photo | `ContactDavServices.put#DavObject` | Left out; the card is stored |
+| Git pushes, fetches, mirrors and imports from another server | `crates/moqui-git/src/server/scan.rs`: the files that are new, before a ref names them | The push, fetch or import is refused, all refs |
+| Git LFS, and CI artifacts and reports | `server/lfs.rs`, `ci/artifact.rs` | 422 or 503 |
+
+Not scanned:
+
+- **End-to-end encrypted files** (vault items, files of encrypted rooms, mail its sender encrypted): ciphertext to the server. The request that carries one is still sent to the scanner, which can find nothing in it.
+- **What the server makes**: renditions, reports, exports, backups, call recordings and voicemail (audio it encodes itself), and images it decodes and writes anew (pictures for or from a model, an MCP server or an agent; the bytes of a file part of an A2A message are not kept).
+- **Text typed into a page**, a wiki or an editor, and rows of data: a data feed, REST JSON, system messages. A file that brings them (an import, an EDI upload) is scanned.
+- **CI caches**: only the pipeline that wrote one reads it, in its runner.
+- **A component deployed from git**, or a local directory imported: the deployer's own code.
+- **Label files and calendar feeds** of the carriers and hosts an operator set up.
+- **What was stored before the scanner was set**, or while `over-size` `allow` let a file through. Nothing scans the store again.
+
+A file over `max-bytes`, or that the scanner calls too large, is refused (`over-size` `refuse`): otherwise a file made large would pass. A scanner's word for a clean content is kept in memory for ten minutes, by its SHA-256 and the scanner's address, for the second step of a file that was scanned as it came. A refusal tells the sender no more than that something was found. The name is in the log (`moqui::security::refused`, kind `malware`) and, with the file's name, the way in, the user and the address, in `moqui.security.MalwareFinding` ([Logs](Logs.md)). A scanner that does not answer a `PING` in three seconds is a Failed row of System home (`check#ScannerReadiness`).
+
+The connection to clamd has no password and no encryption, as its protocol has neither, and carries the files: keep it on the machine or a private network. Its address is an operator's setting, so it is not under the outbound guard.
 
 ## Archive extraction and image decoding
 

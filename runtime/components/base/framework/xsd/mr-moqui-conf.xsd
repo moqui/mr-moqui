@@ -1420,6 +1420,19 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="max-bytes-per-user" type="non-neg-int-expandable" default="209715200"><xs:annotation><xs:documentation>The most bytes of rich-text images one user stores in all, as stored (after the metadata is taken out); empty or 0 is the default.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="malware-scan">
+                    <xs:annotation><xs:documentation>The scan for malware of files that people and other systems give the
+                        server, by a clamd the deployer runs (docs/Run-Deploy.md, Malware scan). Read at each file. No Java
+                        counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="address" type="xs:string" default=""><xs:annotation><xs:documentation>The scanner's host:port, or the path of its Unix socket. Empty: no file is scanned.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>The longest the scan of one file takes, its sending included; with no answer by then the file is refused.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="104857600"><xs:annotation><xs:documentation>The largest file sent to the scanner; no more than the scanner's own limit (clamd's StreamMaxLength).</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="over-size" default="refuse"><xs:annotation><xs:documentation>What becomes of a file over max-bytes, or over the scanner's own limit: refuse, or allow, which lets it through unscanned and names it in the log.</xs:documentation></xs:annotation>
+                            <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="refuse"/><xs:enumeration value="allow"/></xs:restriction></xs:simpleType>
+                        </xs:attribute>
+                    </xs:complexType>
+                </xs:element>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
             <xs:attribute name="xsl-fo-handler-factory" type="xs:string"><xs:annotation><xs:documentation>

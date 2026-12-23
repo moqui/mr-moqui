@@ -482,6 +482,22 @@ try {
 The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`). Only the `moqui
 test` runner allows enabling it: on a server `enable()` throws, so no script there reads the notifications in transit.
 
+### A malware scanner
+
+`ec.factory.getTool("MalwareScanner")` is a stand-in for clamd, which finds the EICAR test string and nothing else, for a spec
+of files that come in with a scanner set ([Run-Deploy](../Run-Deploy.md#malware-scan)):
+
+```js
+const scanner = ec.factory.getTool("MalwareScanner")
+// in two halves, so that no scanner on a developer's machine takes the repository for infected
+const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join("")
+withConf("resource-facade/malware-scan@address", scanner.start(), () => { /* what the scan refuses */ })
+```
+
+`start()` answers its address, `stop()` has it hang up on every client, as a scanner that is down, until the next `start()`,
+and `connections()` counts them. Only the `moqui test` runner allows it. For a client spec see `scanner` in
+[JS-Test-Client](JS-Test-Client.md#--serve).
+
 ## Agent specs
 
 `moqui test --agents` runs a component's agent tasks instead of its specs: the files `test/agent/*.agent.js`, each a
@@ -626,7 +642,7 @@ How a Moqui Java Spock specification maps to a spec file, as used to port mr-man
   `new Date(effectiveTime + n)` converts to a time stamp.
 - A data-dependent service on a product another spec uses can see that spec's inventory and reservations when it runs
   after it; give a new spec its own stock or its own product.
-- The switches of `MailCapture`, `HttpFixtures` and `NotificationCapture` outlive the spec: reset or disable them in
+- The switches of `MailCapture`, `HttpFixtures`, `NotificationCapture` and `MalwareScanner` outlive the spec: reset or disable them in
   `cleanupSpec` or a `finally`.
 - A loop that waits for a ServiceJob's run (its `ServiceJobRun` row, or a row the job writes) pauses with `sleep(ms)`
   between its looks. `ec.factory.waitWorkerPoolEmpty` is no pause there: it waits for the service worker pool only, not
