@@ -345,7 +345,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 10 | Tasks | |
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
-| 13 | Quantity: billing a line sold by the box | building |
+| 13 | Quantity: billing a line sold by the box | in review |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 3 and 13 |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
