@@ -144,7 +144,8 @@ fn filtered_entities(filters: &[AppliedFilter]) -> BTreeSet<String> {
 }
 
 /// The entities a filter by organization names, of a set with an `organizationScope`: a document's members among them are
-/// held. A filter of another set keeps back some kinds of record, of every organization alike.
+/// held. A filter of another set, or one marked `someRecordsOnly`, keeps back some kinds of record and lets the others of
+/// every organization through.
 fn scoped_entities(filters: &[AppliedFilter]) -> BTreeSet<String> {
     entities_of(filters.iter().filter(|applied| applied.by_organization))
 }
@@ -351,7 +352,8 @@ struct Applicable {
     of_member: bool,
 }
 
-/// An `EntityFilter` record with its set's `allowMissingAlias`, and whether the set has an `organizationScope`.
+/// An `EntityFilter` record with its set's `allowMissingAlias`, and whether it holds the entity's records by organization: the
+/// set has an `organizationScope`, and the filter is not for some of the records only (`someRecordsOnly`).
 struct AppliedFilter {
     allow_missing: bool,
     by_organization: bool,
@@ -384,7 +386,7 @@ fn applicable_filters() -> Result<Applicable, Error> {
             for filter in &set.filters {
                 applicable.filters.push(AppliedFilter {
                     allow_missing: set.allow_missing,
-                    by_organization: set.by_organization,
+                    by_organization: set.by_organization && text(filter, "someRecordsOnly") != "Y",
                     filter: filter.clone(),
                 });
             }
