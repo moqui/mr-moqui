@@ -56,6 +56,9 @@ impl EntityFacade {
     /// create runs, dummy foreign keys are on (a row's missing related row, its own parent among them, is made first),
     /// or a sim or a transaction cache would hold the writes.
     ///
+    /// The user's entity filters do not hold these rows as they hold those of [`Self::create_value`] (`write-filters` of the
+    /// conf): it is for the server's own work (an import, an index, a load), never for what a user asks to have written.
+    ///
     /// # Errors
     ///
     /// When a row is of another entity, or fails as its create would; rows written before it stay in the transaction.

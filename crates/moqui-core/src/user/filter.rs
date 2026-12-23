@@ -87,6 +87,9 @@ pub fn entity_filters_apply(entity_name: &str) -> bool {
 /// The conf attribute that says how writes are held to the entity filters ([`WriteMode`]).
 const WRITE_FILTERS: &str = "artifact-execution-facade/artifact-execution[AT_ENTITY]@write-filters";
 
+/// The values of a filter the log lists for a write outside it.
+const MAX_LISTED: usize = 20;
+
 /// What a write outside the user's entity filters comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WriteMode {
@@ -198,7 +201,7 @@ pub(crate) fn outside_write(write: &OutsideWrite<'_>) -> Result<(), Error> {
     let stack = ExecutionContext::with_current(ExecutionContext::artifact_stack_names).unwrap_or_default();
     let check = check.as_str();
     let outcome = if refuse { "refused" } else { "allowed" };
-    let asked = asked.into_iter().collect::<Vec<_>>().join(",");
+    let asked = listed(&asked);
     let found = row
         .iter()
         .filter(|(name, _)| fields.contains(&***name))
@@ -218,6 +221,20 @@ pub(crate) fn outside_write(write: &OutsideWrite<'_>) -> Result<(), Error> {
     let action = if operation == "upsert" { "update" } else { operation };
     record_entity_failure(entity_name, action, &user);
     Err(denied("AT_ENTITY", entity_name, action, &info))
+}
+
+/// The first [`MAX_LISTED`] values and how many more there are: a filter that lists a user's rows by id may ask for thousands.
+fn listed(values: &BTreeSet<String>) -> String {
+    let first = values
+        .iter()
+        .take(MAX_LISTED)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(",");
+    match values.len().saturating_sub(MAX_LISTED) {
+        0 => first,
+        more => format!("{first} and {more} more"),
+    }
 }
 
 /// The ids of the filters in `outside` whose write map admits `row`. A write map that is empty, or that cannot be

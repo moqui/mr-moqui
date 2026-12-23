@@ -85,6 +85,19 @@ fn apply_entity_filters_returns_the_same_condition() {
 }
 
 #[test]
+fn the_log_lists_the_first_values_of_a_filter_and_counts_the_rest() {
+    let ids = |count: usize| {
+        (0..count)
+            .map(|index| format!("ID{index:03}"))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(super::listed(&ids(2)), "ID000,ID001");
+    let many = super::listed(&ids(super::MAX_LISTED + 1500));
+    assert!(many.starts_with("ID000,ID001,"));
+    assert!(many.ends_with("ID019 and 1500 more"));
+}
+
+#[test]
 fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     let (facade, _model_dir) = product_facade();
     let map = |pairs: Vec<(&str, Value)>| -> std::collections::BTreeMap<String, Value> {
