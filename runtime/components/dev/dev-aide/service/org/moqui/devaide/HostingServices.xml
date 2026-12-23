@@ -192,14 +192,18 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Check out a merge request: refs/merge-requests/[n]/head fetched into a local branch (mr/[n] by
             default) and switched to. Never by force: a new branch is made from the head; the merge request's own mr/[n]
             takes a new head only when it has no commits of its own that the head lacks; another branch that exists is
-            refused. The answer warns that the code checked out runs in this instance.</description>
+            refused. With headCommitId only that commit is checked out: when the merge request has another head now,
+            no branch changes and the error says so. The answer warns that the code checked out runs in this
+            instance.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="mergeRequestNum" required="true"/>
+            <parameter name="headCommitId"><description>The head the caller showed</description></parameter>
             <parameter name="branch"/>
         </in-parameters>
         <out-parameters>
             <parameter name="branch"/>
+            <parameter name="headCommitId"><description>The commit checked out</description></parameter>
             <parameter name="output"/>
             <parameter name="warning"><description>That the code checked out now runs in this instance (hot reload)</description></parameter>
             <parameter name="restart" type="Boolean"/>
@@ -310,11 +314,13 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="submit" noun="Review" type="rust" location="dev_aide::hosting::threads::submit_review" allow-remote="false" outside-effect="remote-call">
-        <description>A review of a merge request on the server: approve, comment or request_changes, with its text. From
-            a session only.</description>
+        <description>A review of a merge request on the server: approve, comment or request_changes, with its text. The
+            server refuses an approval when headCommitId is not the merge request's head any more. From a session
+            only.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="mergeRequestNum" required="true"/>
+            <parameter name="headCommitId"><description>The head the reviewer read</description></parameter>
             <parameter name="decision" required="true"/>
             <parameter name="body" allow-html="app"/>
         </in-parameters>
