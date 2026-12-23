@@ -80,6 +80,8 @@ function requesterKey() {
    sign-ins and second-factor steps stay well inside both. A code asked for ('code') counts per requester here; what one
    account may have sent is send#ExternalAuthcCode's own limit. */
 const THROTTLE = {
+    // the recovery of a lost factor, apart from registration's checks, which would else hold up a Cancel
+    factorStep: { requester: 20 },
     factorRequest: { requester: 5, message: 'Wait before asking for another link' },
     verification: { requester: 20 },
     code: { requester: 20, message: 'Wait before asking for another code' },
@@ -651,11 +653,11 @@ function manageFactorRecovery(p) {
         return { requested: true }
     }
     if (p.action === 'start') {
-        throttle('verification')
+        throttle('factorStep')
         return recovery('start#CustomerRecovery', { token: p.token, siteId: p.siteId })
     }
     if (p.action === 'cancel') {
-        throttle('verification')
+        throttle('factorStep')
         return recovery('cancel#ByLink', { token: p.token })
     }
     if (p.action === 'use') {
@@ -664,7 +666,7 @@ function manageFactorRecovery(p) {
     }
     if (p.action === 'enrolment') return recovery('get#Enrolment', { issuer: p.issuer })
     if (p.action === 'confirm') {
-        throttle('verification')
+        throttle('factorStep')
         const out = recovery('confirm#Enrolment', { code: p.code })
         return out.signedIn ? { ...out, authenticated: true, verified: verified() } : out
     }
