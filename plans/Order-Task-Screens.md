@@ -4,7 +4,7 @@ Status 2026-12-23: approved, under way. Progress is in [Batches](#batches). The 
 
 ## Settled before building
 
-These win over the text below.
+These win over the text below. O2, T1 and T3 were confirmed by the user on 2026-12-23.
 
 **Lanes and files.** Framework: `crates/`, `runtime/components/base/`, and in mr-mantle only the `custom-fields` attribute on entities.
 Orders: `mantle/order` services, the order screens and templates, the Customer Service, Sales and Commerce services behind them, and the
@@ -20,6 +20,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O3. An app shows amounts, margins and party details only as its own read allows today; the shared read never widens what an app shows.
 - O4. The order desk reach is for sales orders of the user's own organizations. It is not a Sales read: no list, count, search result or
   link of Sales opens because of it.
+- O5. A held order that was approved or sent before the hold still counts as approved: it changes, and is cancelled, only by a proposal,
+  so a hold is no way round one. The same holds for each part of an order approved part by part.
 
 **Custom fields**
 
@@ -33,6 +35,10 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   services. A path that reads or writes `customFields` without the services (entity REST, auto services, export, agents' reads) applies
   the group limits too, or leaves the column out.
 - F5. A failed index on a custom field logs an error naming the field and leaves finds working without it.
+- F6. A write may name the type of a key as a find does (`"weight:number-decimal"`): the value is checked against the type and stored in
+  its one form. The services always write that way, from the definition.
+- F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
+  A record made from one of another kind (an invoice from an order, a task from a request) does not. Batch 11 brings the copies in line.
 
 **Tasks**
 
@@ -311,14 +317,19 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 
 | Batch | Lane | State |
 |---|---|---|
-| 1 | Framework | building |
+| 1 | Framework | review 1 done, fixing |
 | 2 | Framework | |
-| 3 | Orders | building |
+| 3 | Orders | review 1 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | building |
+| 6 | Tasks | in review |
 | 7 | Tasks | |
 | 8 | Tasks | |
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
+| 12 | Quantity | building |
+
+Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
+`quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
+applications is checked and the wrong ones fixed, each with a test. The order services themselves are fixed in batch 3.
