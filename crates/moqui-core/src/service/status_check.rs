@@ -23,6 +23,7 @@ use crate::entity::{EntityFacade, EntityValue};
 
 /// `EntityAutoServiceRunner.checkStatus`: when an update passes `statusId` for an entity with that field, the results
 /// get `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old to the new.
+/// Out: whether the user finds the row; `None` when there is no status to check.
 pub(super) fn check_status(
     facade: &EntityFacade,
     noun: &str,
@@ -30,15 +31,15 @@ pub(super) fn check_status(
     pk_names: &[String],
     parameters: &BTreeMap<String, Value>,
     out: &mut BTreeMap<String, Value>,
-) -> Result<bool, LibError> {
+) -> Result<Option<bool>, LibError> {
     let Some(new_status) = parameters.get("statusId") else {
-        return Ok(false);
+        return Ok(None);
     };
     let (has_status, flow_field) = facade.with_entity(noun, |entity, _, _| {
         Ok((entity.has_field("statusId"), entity.status_flow_field.clone()))
     })?;
     if !has_status {
-        return Ok(false);
+        return Ok(None);
     }
     let mut find = facade.find(noun)?.use_cache(false);
     if flow_field.is_some() && facade.transactions_for(noun)?.in_transaction() {
@@ -48,7 +49,7 @@ pub(super) fn check_status(
         find = find.eq(name, record.get(name).cloned().unwrap_or(Value::Null));
     }
     let Some(existing) = find.one()? else {
-        return Ok(false);
+        return Ok(Some(false));
     };
     let old_status = existing.get("statusId").cloned().unwrap_or(Value::Null);
     out.insert("oldStatusId".to_string(), old_status.clone());
@@ -59,7 +60,7 @@ pub(super) fn check_status(
         moqui_lib::object::to_plain_string(new_status),
     );
     if same || old_id.is_empty() || new_id.is_empty() || old_status.is_null() || new_status.is_null() {
-        return Ok(true);
+        return Ok(Some(true));
     }
     let mut transitions = facade
         .find("moqui.basic.StatusFlowTransition")?
@@ -113,7 +114,7 @@ pub(super) fn check_status(
         )
         .into());
     }
-    Ok(true)
+    Ok(Some(true))
 }
 
 /// `text` in the session locale, or as it is.

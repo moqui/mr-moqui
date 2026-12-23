@@ -1168,6 +1168,17 @@ fn an_entity_auto_update_writes_the_fields_passed_and_checks_the_stored_status()
     let err = super::sync_checked(&format!("update#{entity}"), &back, &super::CallOptions::default()).unwrap_err();
     assert!(err.to_string().contains("Status change not allowed"), "{err}");
     assert_eq!(read().get("statusId"), Some(&Value::string("SmsgConfirmed")));
+    // a row the user does not find has no status to change
+    ctx.message().clear_errors();
+    let absent = BTreeMap::from([
+        ("systemMessageId".to_string(), Value::string("M2")),
+        ("statusId".to_string(), Value::string("SmsgConfirmed")),
+    ]);
+    let err = super::sync_checked(&format!("update#{entity}"), &absent, &super::CallOptions::default()).unwrap_err();
+    assert!(
+        err.to_string().contains("Tried to update a value that does not exist"),
+        "{err}"
+    );
 }
 
 /// The framework's staged SystemMessage status (`SmsgStaged`, ServiceEntities.xml): a staged message goes to Consuming
