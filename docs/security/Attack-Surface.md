@@ -2,7 +2,7 @@
 
 This is a map of the HTTP routes, screens, REST, WebSockets, and the other listeners in this repository. It is for operators, security researchers, and review of this repository. It records what can be reached. It is not a vulnerability report, and it is not a WAF. Proof of the controls lives in [Proof-Tests.md](Proof-Tests.md).
 
-The map is in several files, one for each area: the [table below](#the-files). The framework's files come first. Application components (mr-boss, mr-pass, and the Mantle services they reach) have their own two files; an application's surface is recorded there, never in a framework file.
+The map is in several files, one for each area: the [table below](#the-files). The framework's files come first. Application components (mr-boss, mr-marble, mr-pass, and the Mantle services they reach) have their own files; an application's surface is recorded there, never in a framework file.
 
 To report an issue that should stay private until it is fixed, write to [moqui-board@googlegroups.com](mailto:moqui-board@googlegroups.com). The policy is in [SECURITY.md](../../SECURITY.md). Before 0.1.0 findings are recorded openly, in [Security-Review](../../plans/archive/Security-Review.md).
 
@@ -28,6 +28,7 @@ To report an issue that should stay private until it is fixed, write to [moqui-b
 | [Attack-Surface-Scripts.md](Attack-Surface-Scripts.md) | Scripts, templates and parsers | What a server script can reach, who can author code that runs, rendering and escaping, parsers of untrusted input |
 | [Attack-Surface-Dev.md](Attack-Surface-Dev.md) | Development tools | What loads the dev components, Dev AIDE, the `aide` REST, the demo lock-down, test-only hooks |
 | [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md) | Staff applications | mr-boss and the Mantle services it reaches |
+| [Attack-Surface-Apps-Marble.md](../../runtime/components/addon/mr-marble/docs/security/Attack-Surface-Apps-Marble.md) | Marble ERP | mr-marble: its groups and row filters, each area's screens, and the Mantle services and rules behind them |
 | [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md) | Public applications | mr-pass: how its pages reach the authority, public accounts, sites and members |
 | [Attack-Surface-Apps-PASS-Commerce.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md) | PASS commerce and portals | Shop, Billing, Supplier, Support, PASS Sales and PASS Marketing, and the Mantle services behind them |
 | [Attack-Surface-Apps-PASS-Forum-Smithy.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md) | PASS Forum and Smithy | The Forum and public git hosting, and the Mantle services behind them |
