@@ -2388,8 +2388,8 @@ hand on Edge Clients is not checked against the edge node's own names.
 
 **Web access.** Point each host name's DNS at the edge node; in the office's DNS the same name can point at the local
 node. A name is **passthrough**, the default (the edge node sends the connection down the link before any TLS, and the
-local node ends the TLS with its own certificate, so the edge node sees no content; over plain HTTP it sends a browser
-that opens a page to https and refuses anything else, a program's request, with 403), or **terminate** (the edge node
+local node ends the TLS with its own certificate, so the edge node sees no content; over plain HTTP it sends a GET
+or HEAD with no key or session token to https and refuses anything else with 403), or **terminate** (the edge node
 ends the TLS, runs its web protection, and shows an offline page while the link is down). The apps, `/notws` and the
 other sockets, DAV and git over HTTPS work in both, and the local node's logs and web protection see the client's
 address.

@@ -136,7 +136,7 @@ pub(crate) enum Target {
     Forward { node: String, sticky: Option<String> },
     /// The node's link is down.
     Offline,
-    /// A page of a passthrough host asked for over plain HTTP: to its https URL.
+    /// A read of a passthrough host asked for over plain HTTP with no credential: to its https URL.
     Https(String),
     /// Anything else of a passthrough host over plain HTTP: refused.
     HttpsOnly,
@@ -235,7 +235,7 @@ impl WebFront {
             Mode::Passthrough => {
                 let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
                 let name = super::hosts::normalize(&host).unwrap_or(host);
-                if opens_a_page(request) {
+                if reads_with_no_credential(request) {
                     Target::Https(format!("https://{name}{path}"))
                 } else {
                     Target::HttpsOnly
@@ -300,21 +300,25 @@ fn offline(page: &str) -> Response {
     response
 }
 
-/// Whether a request that came over plain HTTP is a browser's to open a page: a GET or HEAD that takes html, with no key of
-/// a program. Only that is sent on to https (ASVS 4.1.2, as the screens' `redirect_to_https`): a program with the wrong
-/// scheme would go on sending its data in the clear and never be told. The other server's pages are not known here, so the
-/// request tells. An ACME check of the name (HTTP-01) follows too.
-fn opens_a_page<B>(request: &http::Request<B>) -> bool {
-    let headers = request.headers();
-    let takes_html = || {
-        let accept = headers.get(http::header::ACCEPT).and_then(|value| value.to_str().ok());
-        accept.is_some_and(|accept| accept.to_ascii_lowercase().contains("text/html"))
-    };
+/// The headers a program's credential or a session's token comes in.
+const CREDENTIAL_HEADERS: [&str; 6] = [
+    "authorization",
+    "api_key",
+    "login_key",
+    "moquisessiontoken",
+    "sessiontoken",
+    "x-csrf-token",
+];
+
+/// Whether a request that came over plain HTTP is sent on to https: a GET or HEAD with no credential in its headers, as the
+/// node itself redirects a screen's (`redirect_to_https`). What kind of route the path is cannot be seen here, so the method
+/// and the credential decide (ASVS 4.1.2): a program that sends its key or a write with the wrong scheme would go on
+/// sending it in the clear and never be told.
+fn reads_with_no_credential<B>(request: &http::Request<B>) -> bool {
     matches!(*request.method(), http::Method::GET | http::Method::HEAD)
-        && (takes_html() || request.uri().path().starts_with("/.well-known/acme-challenge/"))
-        && ["authorization", "api_key", "login_key"]
+        && CREDENTIAL_HEADERS
             .iter()
-            .all(|name| !headers.contains_key(*name))
+            .all(|name| !request.headers().contains_key(*name))
 }
 
 fn redirect(location: &str) -> Response {

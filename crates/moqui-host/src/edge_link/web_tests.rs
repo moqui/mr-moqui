@@ -45,30 +45,34 @@ fn hop_by_hop_and_forwarding_headers_are_not_passed_on() {
     assert_eq!(left, ["accept", "cookie"]);
 }
 
-/// ASVS 4.1.2: over plain HTTP a browser that opens a page of a passthrough host goes to https, as an ACME check does. A
-/// program's request does not, nor a write.
+/// ASVS 4.1.2: over plain HTTP a read of a passthrough host with no credential goes to https, whatever asks (a browser, a
+/// monitor, an ACME check). A write does not, nor a request that carries a key or a session's token.
 #[test]
-fn only_a_browser_that_opens_a_page_goes_from_http_to_https() {
-    const PAGE: &str = "text/html,application/xhtml+xml,*/*;q=0.8";
-    let asks = |method: &str, path: &str, headers: &[(&str, &str)]| {
-        let mut request = http::Request::builder().method(method).uri(path);
+fn only_a_read_with_no_credential_goes_from_http_to_https() {
+    let asks = |method: &str, headers: &[(&str, &str)]| {
+        let mut request = http::Request::builder().method(method).uri("/apps/Hub");
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        opens_a_page(&request.body(()).unwrap())
+        reads_with_no_credential(&request.body(()).unwrap())
     };
-    assert!(asks("GET", "/apps/Hub", &[("accept", PAGE), ("cookie", "a=b")]));
-    assert!(asks("HEAD", "/", &[("accept", PAGE)]));
-    assert!(asks("GET", "/.well-known/acme-challenge/token", &[("accept", "*/*")]));
+    for method in ["GET", "HEAD"] {
+        assert!(asks(method, &[]), "{method}");
+        assert!(asks(method, &[("accept", "*/*"), ("cookie", "a=b")]), "{method}");
+        assert!(asks(method, &[("accept", "text/html")]), "{method}");
+    }
     for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
-        assert!(!asks(method, "/Login/login", &[("accept", PAGE)]), "{method}");
+        assert!(!asks(method, &[("accept", "text/html")]), "{method}");
     }
-    for accept in ["application/json", "*/*"] {
-        assert!(!asks("GET", "/rest/s1/moqui/basic", &[("accept", accept)]), "{accept}");
-    }
-    assert!(!asks("GET", "/rest/s1/moqui/basic", &[]));
-    for name in ["Authorization", "api_key", "login_key"] {
-        assert!(!asks("GET", "/apps/Hub", &[("accept", PAGE), (name, "x")]), "{name}");
+    for name in [
+        "Authorization",
+        "api_key",
+        "login_key",
+        "moquiSessionToken",
+        "SessionToken",
+        "X-CSRF-Token",
+    ] {
+        assert!(!asks("GET", &[("accept", "text/html"), (name, "x")]), "{name}");
     }
 }
 
