@@ -141,6 +141,8 @@ set before still signs in, and is checked when it is next changed.
   right password, to an address shown in part, and with the same answer whether or not a sign-in waits. A signed-in
   visitor has one sent the same way for a form that asks for the password and a code (a new password, Git access): it is
   good in that sign-in at the site alone (the session, or the delegation of a site on another server), and only beside the
+  password. That button does not ask for the password itself. So whoever has a visitor's open session sees the account's
+  addresses and phones in part, and can use up the hour's codes; they reach no code, and change nothing without the
   password.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
