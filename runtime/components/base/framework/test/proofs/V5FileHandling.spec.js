@@ -38,3 +38,19 @@ feature("v5.0.0-5.4.2: a quote in a requested file name stays inside one Content
         !cd.includes("\n")
     },
 })
+
+// A text field of a multipart form is held in memory, so it stops at 1 MiB; a file is read to disk past 256 KiB.
+// Does not prove: the limit of a whole upload (web-protection/requests@max-upload, 2 GiB as shipped), which a deployment
+// sets to what its disk holds, nor the DAV server's own.
+feature("v5.0.0-5.2.1: a form's text field past its limit is refused with 413, one within it is read", {
+    when() {
+        const s = session()
+        s.get("/Login")
+        const post = (size) => s.post("/Login/login", { multipart: { username: "no.such.user", password: "x", note: "a".repeat(size) } })
+        return { over: post(1024 * 1024 + 1), within: post(100 * 1024) }
+    },
+    then({ over, within }) {
+        over.status == 413
+        within.status != 413 && within.status < 500
+    },
+})

@@ -427,6 +427,36 @@ feature("v5.0.0-3.5.4: another application's host serves none of the framework's
     },
 })
 
+// Sign-out stands for the transitions that change something: a page can put its address in an image, a script or a link of
+// another site, and the browser then sends the session's cookie with it. The browser says what it loads and who asked for it
+// (Sec-Fetch-Dest, Sec-Fetch-Site), which the check reads.
+// Does not prove: a link of the site's own pages that a person follows, which still runs one, nor a client that sends
+// neither header, which no page can make a browser do.
+feature("v5.0.0-3.5.3: a GET an image tag or another site's page loads changes nothing (#what)", {
+    where: [
+        { what: "image", headers: { "Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "same-origin", Accept: "image/*" } },
+        { what: "image, older browser", headers: { Accept: "image/avif,image/webp,*/*;q=0.8" } },
+        { what: "script", headers: { "Sec-Fetch-Dest": "script", "Sec-Fetch-Site": "same-origin" } },
+        { what: "another site's link", headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "cross-site", Accept: "text/html" } },
+    ],
+    given() { if (!params.user) needsFixtures("an account to sign out (or --param user=NAME and MOQUI_TEST_PASSWORD)") },
+    when({ headers }) {
+        // a sign-out ends the account's sessions, so in the fixtures profile not john.doe's, whom other proofs use
+        const { username, password } = params.user ? account() : { username: "sec.view.only", password: "SecView1!!" }
+        const s = session({ user: username, password })
+        const loaded = s.get("/Login/logout", { headers })
+        const after = s.get("/qapps").status
+        const own = s.get("/Login/logout", { headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin", Accept: "text/html" } })
+        return { loaded, after, own, ended: s.get("/qapps").status }
+    },
+    then({ loaded, after, own, ended }) {
+        loaded.status == 403
+        after == 200
+        // the control: the page's own link signs out
+        own.status == 302 && ended == 302
+    },
+})
+
 // The framework's two postMessage listeners, run in a browser on the scripts the server serves. The email sign-in window's
 // answer (MoquiLib.js oauthPopup) is taken only from the window it opened, on the page's own origin, typed
 // moqui-email-oauth and naming its sign-in; each message here is the MessageEvent a browser would make, with its origin

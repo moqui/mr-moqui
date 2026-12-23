@@ -104,3 +104,22 @@ feature("v5.0.0-13.4.4: a TRACE request is refused, not answered with the page o
         traces.every(({ res }) => !res.text.includes(marker) && !res.text.includes("<title>"))
     },
 })
+
+// On an instance whose purpose is dev these are served, so the proof fails there, as it should. That a conf that names no
+// purpose is production is the Rust proof's (context::component::tests).
+// Does not prove: that no debug setting of an application is on.
+feature("v5.0.0-13.4.2: a production instance serves none of the development app, its files or its tools", {
+    when() {
+        const s = session()
+        return {
+            page: s.get("/Login"),
+            answers: ["/devstatic/DevAide.js", "/devstatic", "/apps/dev", "/qapps/dev", "/rest/s1/dev"].map((path) => ({ path, res: s.get(path) })),
+        }
+    },
+    then({ page, answers }) {
+        page.status == 200
+        // not there, or a sign-in first, never its content
+        answers.filter(({ res }) => res.status < 300).map(({ path }) => path) == []
+        answers.filter(({ path }) => path.startsWith("/devstatic")).every(({ res }) => res.status == 404)
+    },
+})
