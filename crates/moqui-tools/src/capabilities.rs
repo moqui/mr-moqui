@@ -42,12 +42,10 @@ pub const FEATURES: &[&str] = &[
     "terminate",
     "lockWaits",
     "tableSizes",
-    "bloatExact",
     "indexUsage",
     "indexOnline",
     "fkLightLock",
     "maintenance",
-    "integrity",
     "settings",
     "settingsEdit",
     "backups",
@@ -326,10 +324,6 @@ pub(crate) fn probe_postgres(db: String, embedded: bool, run: Probe<'_>) -> Capa
     caps.features.insert("terminate", signal_feature);
     caps.features.insert("lockWaits", Feature::yes());
     caps.features.insert("tableSizes", Feature::yes());
-    caps.features.insert(
-        "bloatExact",
-        extension_feature(extension("pgstattuple"), "pgstattuple", superuser),
-    );
     caps.features.insert("indexUsage", Feature::yes());
     caps.features.insert("indexOnline", Feature::yes());
     caps.features.insert("fkLightLock", Feature::yes());
@@ -340,10 +334,6 @@ pub(crate) fn probe_postgres(db: String, embedded: bool, run: Probe<'_>) -> Capa
         } else {
             Feature::limited("only the tables this role owns")
         },
-    );
-    caps.features.insert(
-        "integrity",
-        extension_feature(extension("amcheck"), "amcheck", superuser),
     );
     caps.features.insert("settings", Feature::yes());
     caps.features.insert(
@@ -363,19 +353,6 @@ pub(crate) fn probe_postgres(db: String, embedded: bool, run: Probe<'_>) -> Capa
         },
     );
     caps
-}
-
-/// An extension the screens use: there when installed, or when the role is a superuser that can create it.
-fn extension_feature((present, installed): (bool, bool), name: &str, superuser: bool) -> Feature {
-    if installed {
-        Feature::yes()
-    } else if !present {
-        Feature::no(format!("the server has no {name} extension"))
-    } else if superuser {
-        Feature::limited(format!("{name} is created in this database the first time it is used"))
-    } else {
-        Feature::no(format!("the {name} extension is not created in this database"))
-    }
 }
 
 fn probe_mysql(db: String, run: Probe<'_>) -> Capabilities {
@@ -483,10 +460,6 @@ fn probe_mysql(db: String, run: Probe<'_>) -> Capabilities {
         },
     );
     caps.features.insert("tableSizes", Feature::yes());
-    caps.features.insert(
-        "bloatExact",
-        Feature::no("exact bloat is Postgres only; the table sizes show DATA_FREE"),
-    );
     let sys = run("sys", catalog::mysql::SYS_INDEXES_READABLE);
     caps.features.insert(
         "indexUsage",
@@ -502,7 +475,6 @@ fn probe_mysql(db: String, run: Probe<'_>) -> Capabilities {
         Feature::no("adding a checked foreign key copies the table; in place only with foreign_key_checks=0, which does not check"),
     );
     caps.features.insert("maintenance", Feature::yes());
-    caps.features.insert("integrity", Feature::yes());
     caps.features.insert("settings", Feature::yes());
     caps.features
         .insert("settingsEdit", Feature::no("the server's variables are read only here"));

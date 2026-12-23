@@ -107,8 +107,8 @@ fn db_names_a_group_or_an_external_connection() {
 }
 
 /// On the embedded cluster with pg_stat_statements preloaded: before the extension is created statement stats are not
-/// available, and say why; after, every feature is there but the two whose extensions are the superuser's to make, as
-/// the application's role. An unknown group answers with the reason.
+/// available, and say why; after, every feature is there, as the application's role. An unknown group answers with the
+/// reason.
 #[test]
 fn the_embedded_cluster_allows_everything_an_owner_may_with_pg_stat_statements_loaded() {
     let nanos = std::time::SystemTime::now()
@@ -161,15 +161,7 @@ fn the_embedded_cluster_allows_everything_an_owner_may_with_pg_stat_statements_l
     let caps = probe_group(&facade, "transactional", true);
     for name in crate::capabilities::FEATURES {
         let feature = caps.feature(name);
-        if ["bloatExact", "integrity"].contains(name) {
-            assert!(!feature.available, "{name}: {feature:?}");
-            assert!(
-                feature.reason.is_some_and(|reason| reason.contains("is not created")),
-                "{name}"
-            );
-        } else {
-            assert!(feature.available && feature.reason.is_none(), "{name}: {feature:?}");
-        }
+        assert!(feature.available && feature.reason.is_none(), "{name}: {feature:?}");
     }
     assert_eq!(caps.feature("statementStats").reason, None);
     let out = caps.to_out();
