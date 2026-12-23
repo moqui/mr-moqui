@@ -638,7 +638,8 @@ its code, then dropped (`host_reveal`). An item is never changed from here.
 
 On Android (§3.12) the autofill service asks the same session through `src/autofill.rs`: an app matches an item only
 by a URI `androidapp://<package>#sha256=<signing certificate>`, and a site only when a known browser, by its release
-signature, names it (`moqui_vault::fill::app`). A sign-in the OS asks to save is saved only on the person's pick
+signature, names it (`moqui_vault::fill::app`). The site is that of the page of the field in focus, and only that page's
+fields are filled or saved: a frame of another site in it has its own (`AutofillRules.kt`). A sign-in the OS asks to save is saved only on the person's pick
 after the unlock, as a new item for that site or app or as a matching item's new password; its password stays in the
 app's process (never in an intent) and is cleared once saved.
 
