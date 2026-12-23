@@ -271,6 +271,8 @@ pub struct Diagnostic {
     pub date: Option<String>,
     /// Its CVSS vector, which about half of the advisories have.
     pub cvss: Option<String>,
+    /// The advisory's text.
+    pub description: String,
 }
 
 /// What a cargo deny check found.
@@ -290,7 +292,11 @@ impl DenyResult {
     }
 }
 
-/// Runs one cargo deny check (advisories, bans, licenses or sources), for a manifest and target when given.
+/// The features a released package has beyond the workspace's defaults: the ML helper's Vulkan (`./moq archive`).
+const RELEASED_FEATURES: &str = "moqui-ml-helper/vulkan";
+
+/// Runs one cargo deny check (advisories, bans, licenses or sources), for a manifest and target when given, else for
+/// the workspace as it is released: deny.toml's targets and [`RELEASED_FEATURES`].
 pub fn cargo_deny(
     root: &Path,
     manifest: Option<&Path>,
@@ -301,6 +307,8 @@ pub fn cargo_deny(
     let mut args = vec!["deny", "--format", "json"];
     if let Some(m) = &manifest_text {
         args.extend(["--manifest-path", m]);
+    } else {
+        args.extend(["--features", RELEASED_FEATURES]);
     }
     if let Some(t) = target {
         args.extend(["--target", t]);
@@ -353,6 +361,7 @@ pub fn diagnostics_of(stderr: &str) -> Vec<Diagnostic> {
             advisory: of_advisory("id"),
             date: of_advisory("date"),
             cvss: of_advisory("cvss"),
+            description: of_advisory("description").unwrap_or_default(),
         });
     }
     found

@@ -539,9 +539,9 @@ help_advisories() {
     cat <<EOF
 Lists the security advisories against the crates of the workspace and of the apps (cargo deny check
 advisories), each vulnerability with the day that is the goal for its fix: 14 days after its publication
-when it is critical, 30 when it is high, by its CVSS 3 score; one with no such score is taken as critical.
-The goal for everything else is the next release. These are goals of a volunteer project, not
-commitments. As a reminder to the maintainers the exit is 1 when one is past its goal, and with --release
+when it is critical, 30 when it is high, by its CVSS 3 score or what the advisory says. One that says
+nothing, as about half do, is taken as high and listed as "no score, look at it". The goal for everything
+else is the next release. These are goals of a volunteer project, not commitments. As a reminder to the maintainers the exit is 1 when one is past its goal, and with --release
 when there is any; CI runs it every night (ci.xml), not on a push. The libraries of npm are
 ./moq audit-js's. The bundled programs (Postgres, OpenSearch, the browser engine) and the crates taken
 from git forks are in no advisory check.

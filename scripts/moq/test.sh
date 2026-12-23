@@ -952,7 +952,7 @@ DENY_APP_TARGETS='crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqu
 crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu'
 
 # The apps' dependencies checked against the RustSec advisory database (cargo deny), for the targets they build for:
-# their crates are outside the workspace, whose deny.toml covers it for one Linux target (SEC-CLI-104).
+# their crates are outside the workspace, whose own check has the server archives' targets (SEC-CLI-104).
 task_deny_apps() {
     [ $# -eq 0 ] || die "deny-apps takes no arguments"
     need_cargo

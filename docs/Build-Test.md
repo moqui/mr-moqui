@@ -1481,7 +1481,8 @@ Acceptance tests can be deleted freely, since nothing depends on them.
 - **In CI.** A server that hosts the repository runs the suites as pipelines ([Pipelines](interfaces/Pipelines.md)):
   the `ci.xml` at this repository's root runs the lints and `./moq test-framework` on every push and merge request,
   `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, each a job of its own, in the `moqui-build` image,
-  with two more for the crates' security advisories: `cargo deny check advisories sources` fails on the night one is
+  with two more for the crates' security advisories: `cargo deny check advisories sources` (for the released targets
+  and the ML helper's Vulkan) fails on the night one is
   published, and `./moq advisories` when one is past its patching goal (neither runs on a push). `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a

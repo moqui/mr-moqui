@@ -47,7 +47,8 @@ pub struct Options {
 pub enum Severity {
     Critical,
     High,
-    /// A vulnerability with no CVSS 3 score (none, or a CVSS 4 vector): a critical one's goal, until somebody reads it.
+    /// A vulnerability whose advisory gives no severity, as about half of RustSec's: a high one's goal, and somebody
+    /// has to read it.
     Unscored,
     /// A lower score, or a finding that is no vulnerability (unmaintained, unsound, yanked): the next release.
     Other,
@@ -60,17 +61,40 @@ impl Severity {
             return Self::Other;
         }
         match found.cvss.as_deref().and_then(cvss3_score) {
-            None => Self::Unscored,
+            None => Self::stated(found),
             Some(score) if score >= 9.0 => Self::Critical,
             Some(score) if score >= 7.0 => Self::High,
             Some(_) => Self::Other,
         }
     }
 
+    /// What an advisory with no CVSS 3 score says of itself: a CVSS 4 vector of the worst kind, or the words "critical
+    /// severity", "low severity" and the like in its text. Anything else says nothing.
+    fn stated(found: &Diagnostic) -> Self {
+        let worst = ["AV:N", "AC:L", "AT:N", "PR:N", "UI:N", "VC:H", "VI:H", "VA:H"];
+        if found.cvss.as_deref().is_some_and(|vector| {
+            vector.starts_with("CVSS:4.") && worst.iter().all(|m| vector.split('/').any(|p| p == *m))
+        }) {
+            return Self::Critical;
+        }
+        let text = found.description.to_lowercase().replace('-', " ");
+        let says =
+            |level: &str| text.contains(&format!("{level} severity")) || text.contains(&format!("severity: {level}"));
+        if says("critical") {
+            Self::Critical
+        } else if says("high") {
+            Self::High
+        } else if ["medium", "moderate", "low"].into_iter().any(says) {
+            Self::Other
+        } else {
+            Self::Unscored
+        }
+    }
+
     fn days(self) -> Option<i64> {
         match self {
-            Self::Critical | Self::Unscored => Some(CRITICAL_DAYS),
-            Self::High => Some(HIGH_DAYS),
+            Self::Critical => Some(CRITICAL_DAYS),
+            Self::High | Self::Unscored => Some(HIGH_DAYS),
             Self::Other => None,
         }
     }
@@ -79,7 +103,7 @@ impl Severity {
         match self {
             Self::Critical => "critical",
             Self::High => "high",
-            Self::Unscored => "no CVSS 3 score, taken as critical",
+            Self::Unscored => "no score, look at it",
             Self::Other => "by the next release",
         }
     }

@@ -1442,6 +1442,9 @@ check "deny-apps checks each app for its targets" 0 \
     'cargo deny --manifest-path .*/crates/moqui-mobile/Cargo.toml --target aarch64-linux-android check advisories sources$' -- \
     dry "$M" deny-apps
 rm -rf "$R/crates/moqui-mobile" "$R/Cargo.lock"
+# the crates of every archive a release makes are checked against the advisories, not those of one target
+check "deny.toml has the released targets" 0 "^$(sed -n 's/^SBOM_TARGETS=//p' "$SRC/scripts/moq/release.sh")\$" -- \
+    sh -c 'sed -n "s/^targets = //p" "$1" | tr -d "[]\" "' sh "$SRC/deny.toml"
 check "test-client port selects HTTPS" 0 'moqui test-client --server https://localhost:9443$' -- dry "$M" test-client -p 9443
 check "test-load port selects HTTPS" 0 'moqui test-load --server https://localhost:9443$' -- dry "$M" test-load -p 9443
 check "test-client rejects an off destination" 1 'numeric HTTPS port' -- dry "$M" test-client -p off
