@@ -26,6 +26,7 @@ use gix::ObjectId;
 
 use super::store::{is_hex_prefix, ref_changes, GitStore, RefChange, RefEdit, RefOutcome};
 use moqui_core::context::{Error, ErrorKind};
+use moqui_lib::remote_url::{RemoteScheme, RemoteUrl};
 
 fn git_error(what: &str, path: &Path, err: impl std::fmt::Display) -> Error {
     Error::new(format!("{what} {}: {err}", path.display()))
@@ -287,26 +288,24 @@ pub fn pinned_ssh_command(host: &str, address: std::net::IpAddr) -> Result<Strin
     ))
 }
 
-/// The host and port of an ssh remote `url` (`ssh://` or the scp form `user@host:path`), none for another scheme.
-fn ssh_host(url: &str) -> Option<(String, u16)> {
-    let parsed = gix::url::parse(gix::bstr::BStr::new(url.as_bytes())).ok()?;
-    if parsed.scheme != gix::url::Scheme::Ssh {
-        return None;
-    }
-    let host = parsed.host()?.trim_matches(['[', ']']).to_string();
-    Some((host, parsed.port.unwrap_or(22)))
+/// Whether [`DenyInternal`] can hold `remote` to public addresses: https, http or ssh (the scp form too). Under it
+/// `git://`, `file://`, a local path (a `None` here) and any other scheme are refused (SEC-BOS-90): their host or path
+/// is not checked.
+fn network_scheme(remote: Option<&RemoteUrl>) -> bool {
+    remote.is_some_and(|remote| remote.scheme() != RemoteScheme::Git)
 }
 
-/// Whether `url` is one [`DenyInternal`] can hold to public addresses: https, http or ssh (the scp form too). Under
-/// it, `git://`, `file://`, a local path and any other scheme are refused (SEC-BOS-90): their host or path is not
-/// checked.
-fn network_scheme(url: &str) -> bool {
-    gix::url::parse(gix::bstr::BStr::new(url.as_bytes())).is_ok_and(|parsed| {
-        matches!(
-            parsed.scheme,
-            gix::url::Scheme::Https | gix::url::Scheme::Http | gix::url::Scheme::Ssh
-        )
-    })
+/// The remote `url` as it is fetched from ([`RemoteUrl`]), so gitoxide and the `ssh` it runs get the address that is
+/// checked; `None` for a path or a `file://` URL, which has no host.
+fn remote_of(url: &str) -> Result<Option<RemoteUrl>, Error> {
+    let local = gix::url::parse(gix::bstr::BStr::new(url.trim().as_bytes()))
+        .is_ok_and(|parsed| parsed.scheme == gix::url::Scheme::File);
+    if local {
+        return Ok(None);
+    }
+    RemoteUrl::parse(url)
+        .map(Some)
+        .map_err(|why| Error::new(format!("{} is not fetched: {why}", moqui_core::outbound::redacted(url))))
 }
 
 /// The `git` setting that sends a header with a fetch from the http or https `url`, to its scheme, host and port alone:
@@ -324,13 +323,32 @@ pub fn header_setting(url: &str) -> Option<String> {
     Some(format!("http.{}://{host}{port}/.extraHeader", parts.scheme))
 }
 
-/// Pin `repo`'s `ssh` to a public address of an ssh remote's host ([`DenyInternal`]); nothing for another scheme.
-fn pin_ssh(repo: &mut gix::Repository, url: &str) -> Result<(), Error> {
-    let Some((host, port)) = ssh_host(url) else {
+/// The addresses of `remote`'s host that a fetch may connect to: with `public` those of a host that has no internal one
+/// ([`DenyInternal`]), else those that are not a link-local or cloud metadata one.
+fn addresses_of(
+    remote: &RemoteUrl,
+    public: bool,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    if public {
+        moqui_lib::net::guarded_addresses(remote.host(), remote.port())
+    } else {
+        moqui_lib::net::non_link_local_addresses(remote.host(), remote.port())
+    }
+}
+
+/// Pin `repo`'s `ssh` to an address of an ssh remote's host: with `public` a public one ([`DenyInternal`]), else any but a
+/// link-local or cloud metadata one. Nothing for another scheme. A host that does not resolve is refused, but where an
+/// internal address is allowed and the instance is not a production one: it may be an alias of the user's `ssh`
+/// configuration.
+fn pin_ssh(repo: &mut gix::Repository, remote: &RemoteUrl, public: bool) -> Result<(), Error> {
+    if remote.scheme() != RemoteScheme::Ssh {
         return Ok(());
+    }
+    let host = remote.host();
+    let addresses = match addresses_of(remote, public) {
+        Err(err) if !public && err.is::<std::io::Error>() && !moqui_core::web::is_production() => return Ok(()),
+        other => other.map_err(|err| Error::new(format!("the ssh host {host}: {err}")))?,
     };
-    let addresses = moqui_lib::net::guarded_addresses(&host, port)
-        .map_err(|err| Error::new(format!("the ssh host {host}: {err}")))?;
     let Some(address) = addresses.first() else {
         return Err(Error::new(format!("the ssh host {host} was not found")));
     };
@@ -338,7 +356,7 @@ fn pin_ssh(repo: &mut gix::Repository, url: &str) -> Result<(), Error> {
     config
         .set_value(
             &gix::config::tree::Core::SSH_COMMAND,
-            pinned_ssh_command(&host, address.ip())?.as_str(),
+            pinned_ssh_command(host, address.ip())?.as_str(),
         )
         .and_then(|_| config.set_value(&gix::config::tree::Ssh::VARIANT, "ssh"))
         .map_err(|err| Error::new(format!("the ssh command could not be pinned: {err}")))?;
@@ -348,23 +366,24 @@ fn pin_ssh(repo: &mut gix::Repository, url: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Refuse a remote whose host is not on the deployer's list (`resource-facade@outbound-hosts`); a remote with no host
-/// (a path) is not asked about.
-fn check_listed(url: &str) -> Result<(), Error> {
-    let Ok(parsed) = gix::url::parse(gix::bstr::BStr::new(url.as_bytes())) else {
-        return Ok(());
-    };
-    let Some(host) = parsed.host() else {
-        return Ok(());
-    };
-    let port = parsed.port_or_default().unwrap_or(22);
-    moqui_lib::net::outbound_refusal(host, port, Some(url)).map_or(Ok(()), |refusal| Err(Error::new(refusal)))
+/// The text to give gitoxide for `remote`: its own, but for a `git://` one, which has neither a client nor a command to
+/// pin, the same at the address checked here, never a link-local or cloud metadata one.
+fn fetched_from(remote: &RemoteUrl) -> Result<String, Error> {
+    if remote.scheme() != RemoteScheme::Git {
+        return Ok(remote.as_str().to_string());
+    }
+    addresses_of(remote, false)
+        .map_err(|err| Error::new(format!("the git host {}: {err}", remote.host())))?
+        .first()
+        .and_then(|address| remote.at_address(address.ip()))
+        .ok_or_else(|| Error::new(format!("the git host {} was not found", remote.host())))
 }
 
-/// The transport options of an http or https remote `url` whose requests go only to the hosts of the deployer's list,
-/// and with `public` to public addresses ([`DenyInternal`]): its client then resolves through
-/// [`moqui_lib::http::PublicOnly`], with no proxy (which would resolve the name itself), and refuses a request to an
-/// internal address written out. With these options gitoxide follows no redirect. None for another scheme.
+/// The transport options of an http or https remote `url` whose requests go only to the hosts of the deployer's list and
+/// never to a link-local or cloud metadata address, and with `public` only to public ones ([`DenyInternal`]). Its client
+/// resolves through [`moqui_lib::http::NotLinkLocal`], or with `public` through [`moqui_lib::http::PublicOnly`] and with
+/// no proxy (which would resolve the name itself), and refuses a request to such an address written out. With these
+/// options gitoxide follows no redirect. None for another scheme.
 fn guarded_options(repo: &gix::Repository, url: &str, public: bool) -> Result<Option<Box<dyn std::any::Any>>, Error> {
     use gix::error::ErrorExt as _;
     use gix::protocol::transport::client::blocking_io::http;
@@ -387,12 +406,17 @@ fn guarded_options(repo: &gix::Repository, url: &str, public: bool) -> Result<Op
                     .no_proxy()
                     .dns_resolver(std::sync::Arc::new(moqui_lib::http::PublicOnly))
             } else {
-                builder
+                builder.dns_resolver(std::sync::Arc::new(moqui_lib::http::NotLinkLocal))
             })
         })),
         configure_request: Some(Box::new(move |request| {
-            if public && moqui_lib::http::internal_literal(request.url()) {
-                return Err(gix::error::message("the fetch was sent to an internal address").raise());
+            let refused = if public {
+                moqui_lib::http::internal_literal(request.url())
+            } else {
+                moqui_lib::http::link_local_literal(request.url())
+            };
+            if refused {
+                return Err(gix::error::message("the fetch was sent to an internal or link-local address").raise());
             }
             if let Some(refusal) = moqui_lib::http::outbound_refusal(request.url()) {
                 return Err(gix::error::message!("{refusal}").raise());
@@ -505,23 +529,32 @@ pub(crate) fn fetch(
     let store = FsStore::init(path, branch)?;
     let before = mirrored_refs(&store)?;
     let deny_internal = DENY_INTERNAL.with(std::cell::Cell::get);
-    if deny_internal && !network_scheme(url) {
+    let remote = remote_of(url)?;
+    if deny_internal && !network_scheme(remote.as_ref()) {
         return Err(Error::new(format!(
             "{} is not fetched: only an https, http or ssh address is, while internal addresses are denied",
             moqui_core::outbound::redacted(url)
         )));
     }
     let mut repo = store.local();
-    if deny_internal {
-        pin_ssh(&mut repo, url)?;
-    }
-    // with internal addresses allowed the list still holds, for the address and for a redirect of it
-    let guarded = if deny_internal || moqui_lib::net::outbound_limited() {
-        check_listed(url)?;
-        guarded_options(&repo, url, deny_internal)?
-    } else {
-        None
+    // with internal addresses allowed the list still holds, and a link-local address is refused all the same
+    let mut guarded = None;
+    let fetched = match &remote {
+        Some(remote) => {
+            if let Some(refusal) = remote.list_refusal() {
+                return Err(Error::new(refusal));
+            }
+            pin_ssh(&mut repo, remote, deny_internal)?;
+            if remote.is_web() && remote.host().parse::<std::net::IpAddr>().is_ok() {
+                // the client refuses such an address too, with no more than that the fetch failed
+                addresses_of(remote, deny_internal).map_err(|err| Error::new(format!("the fetch's host: {err}")))?;
+            }
+            guarded = guarded_options(&repo, remote.as_str(), deny_internal)?;
+            fetched_from(remote)?
+        }
+        None => url.to_string(),
     };
+    let url = fetched.as_str();
     let specs: Vec<String> = if mirror {
         MIRRORED
             .iter()

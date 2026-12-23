@@ -16,8 +16,8 @@
 //! command is pinned to the address checked, the host's name kept for its host key.
 
 use super::{
-    deny_internal, fetch, guarded_options, network_scheme, pin_ssh, pinned_ssh_command, Credentials, FsStore,
-    DENY_INTERNAL,
+    deny_internal, fetch, fetched_from, guarded_options, network_scheme, pin_ssh, pinned_ssh_command, remote_of,
+    Credentials, FsStore, DENY_INTERNAL,
 };
 
 fn repo(name: &str) -> (std::path::PathBuf, gix::Repository) {
@@ -47,6 +47,10 @@ fn the_guard_holds_for_its_life_on_its_thread() {
     assert!(!denied());
 }
 
+fn remote(url: &str) -> moqui_lib::remote_url::RemoteUrl {
+    remote_of(url).unwrap().expect("a remote with a host")
+}
+
 #[test]
 fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() {
     let (dir, mut repo) = repo("pins");
@@ -60,7 +64,7 @@ fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() 
         .unwrap()
         .is_none());
 
-    pin_ssh(&mut repo, "ssh://git@93.184.216.34/org/r.git").unwrap();
+    pin_ssh(&mut repo, &remote("ssh://git@93.184.216.34/org/r.git"), true).unwrap();
     let command = repo
         .config_snapshot()
         .string("core.sshCommand")
@@ -70,12 +74,101 @@ fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() 
         Some("ssh -o HostName=93.184.216.34 -o HostKeyAlias=93.184.216.34 -o CheckHostIP=no")
     );
     assert!(
-        pin_ssh(&mut repo, "git@127.0.0.1:org/r.git").is_err(),
+        pin_ssh(&mut repo, &remote("git@127.0.0.1:org/r.git"), true).is_err(),
         "an internal address"
     );
-    pin_ssh(&mut repo, "https://git.example.com/r.git").unwrap();
+    pin_ssh(&mut repo, &remote("https://git.example.com/r.git"), true).unwrap();
     assert!(pinned_ssh_command("a b", "93.184.216.34".parse().unwrap()).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With internal addresses allowed (`webhook-private-network`) and no list of hosts, a fetch still reaches no link-local
+/// or cloud metadata address, over any protocol, and follows no redirect, to one or elsewhere. It does reach this machine.
+#[test]
+fn with_internal_addresses_allowed_a_fetch_reaches_no_link_local_one() {
+    let dir = std::env::temp_dir().join(format!("moqui-git-link-local-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let fetched = |url: &str| {
+        fetch(&dir, url, "main", &Credentials::default(), true, None, &|| Ok(()))
+            .err()
+            .map(|err| err.to_string())
+            .unwrap_or_default()
+    };
+    for url in [
+        "https://169.254.169.254/r.git",
+        "http://[fe80::1]/r.git",
+        "http://%31%36%39.254.169.254/r.git",
+        "ssh://git@169.254.169.254/r.git",
+        "git@169.254.169.254:r.git",
+        "git://169.254.169.254/r.git",
+    ] {
+        let refused = fetched(url);
+        assert!(refused.contains("link-local"), "{url}: {refused}");
+    }
+    let mut repo = FsStore::init(&dir, "main").unwrap().local();
+    pin_ssh(&mut repo, &remote("ssh://git@127.0.0.1/r.git"), false).unwrap();
+    let command = repo.config_snapshot().string("core.sshCommand");
+    assert!(command.is_some_and(|command| command.to_string().contains("HostName=127.0.0.1")));
+    assert_eq!(
+        fetched_from(&remote("git://127.0.0.1/r.git")).unwrap(),
+        "git://127.0.0.1/r.git"
+    );
+
+    // takes one connection and closes it: a fetch that follows the redirect fails there, and does not wait
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = elsewhere.local_addr().unwrap();
+    let first = std::thread::spawn(move || elsewhere.accept().unwrap().1);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/r.git", server.local_addr().unwrap());
+    let asked = std::thread::spawn(move || {
+        use std::io::{BufRead as _, Write as _};
+        let (mut stream, _) = server.accept().unwrap();
+        let head: Vec<String> = std::io::BufReader::new(stream.try_clone().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let path = head[0].split(' ').nth(1).unwrap_or_default().to_string();
+        write!(
+            stream,
+            "HTTP/1.1 302 Found\r\nLocation: http://{to}{path}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        path
+    });
+    let refused = fetched(&url);
+    assert!(asked.join().unwrap().starts_with("/r.git/info/refs"), "{refused}");
+    let own = std::net::TcpStream::connect(to)
+        .and_then(|stream| stream.local_addr())
+        .ok();
+    assert_eq!(Some(first.join().unwrap()), own, "the redirect was followed: {refused}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// gitoxide reads the same host in the address written out as was read from the one that came in.
+#[test]
+fn gitoxide_reads_the_host_that_was_checked() {
+    for url in [
+        "https://a@b@listed.example/r.git",
+        "https://user:p%40ss@listed.example:8443/r.git",
+        "https://%6cisted.example/r.git",
+        "https://ｌisted.example/r.git",
+        "https://[2606:2800:220:1::1]:8443/r.git",
+        "ssh://git@listed.example:2222/r.git",
+        "ssh://git@[2606:2800:220:1::1]/r.git",
+        "git@listed.example:org/r@v1.git",
+    ] {
+        let read = remote(url);
+        let parsed = gix::url::parse(gix::bstr::BStr::new(read.as_str().as_bytes())).unwrap();
+        let host = parsed.host().unwrap_or_default().trim_matches(['[', ']']);
+        assert_eq!(
+            (host, parsed.port_or_default()),
+            (read.host(), Some(read.port())),
+            "{url} as {}",
+            read.as_str()
+        );
+    }
+    assert!(remote_of("https://listed.example\\@other.example/r.git").is_err());
 }
 
 /// SEC-BOS-90: while internal addresses are denied only an https, http or ssh address is fetched; `git://`, `file://`
@@ -88,7 +181,7 @@ fn under_the_guard_only_a_network_address_is_fetched() {
         "ssh://git@git.example.com/r.git",
         "git@git.example.com:org/r.git",
     ] {
-        assert!(network_scheme(url), "{url}");
+        assert!(network_scheme(remote_of(url).unwrap().as_ref()), "{url}");
     }
     for url in [
         "git://git.example.com/r.git",
@@ -96,7 +189,7 @@ fn under_the_guard_only_a_network_address_is_fetched() {
         "/srv/r.git",
         "../r.git",
     ] {
-        assert!(!network_scheme(url), "{url}");
+        assert!(!network_scheme(remote_of(url).unwrap().as_ref()), "{url}");
     }
     let dir = std::env::temp_dir().join(format!("moqui-git-fs-guard-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

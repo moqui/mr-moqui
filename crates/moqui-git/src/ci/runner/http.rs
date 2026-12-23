@@ -178,6 +178,9 @@ impl Transport for HttpTransport {
 ///
 /// When `git` is not there or a command fails, with what it printed.
 pub fn checkout(url: &str, commit: &str, depth: u64, token: &str, workspace: &Path) -> Result<String, String> {
+    // git gets the address as it is read here, never the text the server sent
+    let remote = moqui_lib::remote_url::RemoteUrl::parse(url).map_err(|why| format!("the job's cloneUrl: {why}"))?;
+    let url = remote.as_str();
     let header = crate::header_setting(url).ok_or("the job's cloneUrl is not an http or https URL")?;
     let run = |args: &[&str]| -> Result<String, String> {
         let output = Command::new("git")

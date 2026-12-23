@@ -242,7 +242,7 @@ a fetch, as they stop every fetch. The access token is kept encrypted on the Git
 
 A working clone follows a redirect of the URL, as a renamed repository has, but each address on the way is checked as the
 first is, and the token is not sent to another host: give the new URL when the repository moved to one. The other two
-storages follow none on a production instance. Files kept in Git LFS stay as their pointers in every storage.
+storages follow none. Files kept in Git LFS stay as their pointers in every storage.
 
 The services are `preview#ComponentDeploy` (`url`, `branch`, `storage`, `directory`, `username`, `accessToken`),
 `deploy#Component` (`mode` now, restart or restart-now), `discard#ComponentDeploy`, `preview#ComponentUpdate` and
