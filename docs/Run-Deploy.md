@@ -1164,7 +1164,8 @@ a change of the conf file holds from the next reload, for the sessions that are 
 
 At a limit the session ends on every server of the cluster: the next request is answered as one of nobody, so a page goes to the
 sign-in page and comes back after it, an open socket or stream closes at its next check, and what a form held and had not sent is
-lost.
+lost. The sign-in page says so once, to a browser whose session `absolute-hours` or `max-per-user` ended in the last day; one
+that ended for want of use is not told apart from an old cookie.
 
 **What the absolute limit counts from**: the sign-in itself (a password with its second factor, an identity provider, a key). A
 new session id, confirming who you are for a guarded action, the sign-in page once more in the same browser and Login as leave it

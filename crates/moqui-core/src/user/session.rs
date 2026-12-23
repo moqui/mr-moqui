@@ -211,6 +211,13 @@ const RENEWED_KEPT: usize = 20;
 const AGAIN_MILLIS: i64 = 30_000;
 /// How long an id that was replaced is remembered when no session here says it had it ([`RENEWED`]).
 const RENEWED_MILLIS: i64 = 3_600_000;
+/// The attribute of a session made for a browser whose last one a limit ended, naming that setting of `session-config`
+/// ([`BY_HOURS`], [`BY_COUNT`]): the sign-in page says so once (webroot `Login.xml`).
+const ENDED_BY: &str = "moquiSessionEndedBy";
+const BY_HOURS: &str = "absolute-hours";
+const BY_COUNT: &str = "max-per-user";
+/// How long the server that ended a session at a limit can say so.
+const ENDED_BY_MILLIS: i64 = 24 * 3_600_000;
 /// What a session holds while a sign-in is under way in it: the password proved ([`super::pre_authc`]), a provider's
 /// sign-in begun (`service/sso.rs`, `service/sso_app.rs`), and a PASS site's (mr-pass `service/pass/Account.js`, framework
 /// `org/moqui/public/Account.js`), with the visitor signed in there ([`SIGNED_IN`]).
@@ -271,6 +278,8 @@ pub struct SessionTable {
     flush_cursor: Option<String>,
     /// The ids that ended because their session has another, by [`id_hash`].
     renewed: HashMap<String, Renewed>,
+    /// The ids of sessions a limit ended, by [`id_hash`], with the limit and when ([`ENDED_BY`]).
+    limited: HashMap<String, (&'static str, i64)>,
 }
 
 impl SessionTable {
@@ -285,7 +294,13 @@ impl SessionTable {
             expired: Vec::new(),
             flush_cursor: None,
             renewed: HashMap::new(),
+            limited: HashMap::new(),
         }
+    }
+
+    /// The session `id` ended at `limit`.
+    fn note_limited(&mut self, id: &str, limit: &'static str) {
+        self.limited.insert(id_hash(id), (limit, now_millis()));
     }
 
     /// Whether `id` names a session here that a request may be given now.
@@ -1749,6 +1764,12 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
             if let Some(to) = text("movedTo") {
                 lock_sessions(&factory).note_renewed(id, to, ending);
             }
+            if let Some(limit) = [BY_HOURS, BY_COUNT]
+                .into_iter()
+                .find(|limit| text("endedBy") == Some(*limit))
+            {
+                lock_sessions(&factory).note_limited(id, limit);
+            }
             drop_live(&factory, id);
         }
     });
@@ -2910,6 +2931,16 @@ fn resolve_id(
     }
     let id = random_hex(SESSION_ID_BYTES)?;
     let token = random_hex(SESSION_TOKEN_BYTES)?;
+    let ended_by = presented.and_then(|id| {
+        lock_sessions(factory)
+            .limited
+            .get(&id_hash(id))
+            .map(|(limit, _)| *limit)
+    });
+    let attributes: BTreeMap<String, Json> = ended_by
+        .map(|limit| (ENDED_BY.to_string(), Json::from(limit)))
+        .into_iter()
+        .collect();
     let live = LiveSession {
         columns: Columns {
             session_token: Some(token),
@@ -2917,9 +2948,9 @@ fn resolve_id(
         },
         username: None,
         anonymous: false,
-        attributes: BTreeMap::new(),
         dirty_columns: all_columns(),
-        dirty_json: BTreeSet::new(),
+        dirty_json: attributes.keys().cloned().collect(),
+        attributes,
         snapshot: None,
         invalidated: false,
         retired: false,
@@ -2953,7 +2984,11 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
                     || is_spent(&live.columns, &live.attributes, now, absolute) =>
             {
                 expired = true;
+                let spent = is_spent(&live.columns, &live.attributes, now, absolute);
                 table.sessions.remove(id);
+                if spent {
+                    table.note_limited(id, BY_HOURS);
+                }
                 false
             }
             // on a member of a pool, a copy that sat unused may be behind what another member wrote (pooled)
@@ -2994,8 +3029,12 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         return Ok(false);
     };
     let stamp = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
-    if stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) || row_spent(&row, now, absolute)? {
+    let spent = row_spent(&row, now, absolute)?;
+    if spent || stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) {
         delete_session_row(&facade, id)?;
+        if spent {
+            lock_sessions(factory).note_limited(id, BY_HOURS);
+        }
         return Ok(false);
     }
     if let Some((to, until)) = moving(&attributes_from_row(&row)?).filter(|(_, until)| *until <= now) {
@@ -3202,12 +3241,13 @@ fn end_oldest_over(
             let _claim = FlushClaim::wait(factory, &id);
             delete_session_row(facade, &id)?;
             retire_old(factory, &id);
+            lock_sessions(factory).note_limited(&id, BY_COUNT);
             ended.push(id);
         }
     }
     if !ended.is_empty() {
         tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
-        publish_session_end(facade, &ended.iter().collect::<Vec<_>>(), None);
+        publish_session(facade, serde_json::json!({ "sessionIds": ended, "endedBy": BY_COUNT }));
     }
     Ok(())
 }
@@ -3314,6 +3354,10 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
             }
             !ends
         });
+        for id in &spent {
+            table.note_limited(id, BY_HOURS);
+        }
+        table.limited.retain(|_, (_, at)| now - *at < ENDED_BY_MILLIS);
         table.expired.extend(expired);
         let purge = now.saturating_sub(table.last_purge) > 60_000;
         if purge {
@@ -3329,6 +3373,9 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         if let Err(err) = delete_session_row(&facade, id) {
             tracing::error!("the row of a session past the absolute limit was not deleted: {err}");
         }
+    }
+    if !spent.is_empty() {
+        publish_session(&facade, serde_json::json!({ "sessionIds": spent, "endedBy": BY_HOURS }));
     }
     let Some(timeout) = timeout.filter(|_| purge) else {
         return Ok(());

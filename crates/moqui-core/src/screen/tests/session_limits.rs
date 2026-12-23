@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `session-config@max-per-user` over whole requests: whose sign-in ends a browser's session.
+//! The limits of `session-config` over whole requests: whose sign-in ends a browser's session, and what its user is told.
 
 use super::authc::{Flow, Session};
 use super::{request, webroot};
+use crate::context::ComponentInfo;
 use crate::screen::serve_at;
 
 const CREDENTIALS: &str = "username=ada&password=Secret1%21";
@@ -46,4 +47,48 @@ fn only_another_browsers_sign_in_ends_a_browsers_session() {
     let (second, _) = sign_in(CREDENTIALS);
     assert_eq!(flow.signed_in(&browser), "");
     assert_eq!(flow.signed_in(&second), "ada");
+    assert_told_once(&flow, browser, "more browsers than an account may use at once");
+}
+
+/// The browser of `ended` goes on with its cookie: the first answer, to a page's own fetch, gives it another session, whose
+/// sign-in page says why the last one ended, and says it once.
+fn assert_told_once(flow: &Flow, mut ended: Session, why: &str) {
+    // the sign-in page's own header, footer and messages
+    let mut components = flow.factory.components().as_ref().clone();
+    components.push(ComponentInfo {
+        name: "webroot".to_string(),
+        version: String::new(),
+        location: webroot().ancestors().nth(2).unwrap().to_path_buf(),
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    });
+    flow.factory.replace_components(components);
+    let send = |path: &str, session: &mut Session| {
+        let mut sent = request("GET", path);
+        sent.session_cookie = session.cookie.clone();
+        let answer = serve_at(&flow.factory, sent, &webroot().to_string_lossy());
+        session.follow(&answer);
+        (answer.status, answer.body_text())
+    };
+    assert_eq!(send("/ReAuth/check", &mut ended).0, 401);
+    let (status, page) = send("/Login", &mut ended);
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains(why), "{page}");
+    let (_, page) = send("/Login", &mut ended);
+    assert!(!page.contains("You were signed out"), "{page}");
+    let (_, page) = send("/Login", &mut Session::default());
+    assert!(!page.contains("You were signed out"), "{page}");
+}
+
+/// ASVS 7.3.2: at `session-config@absolute-hours` after its sign-in the browser's session is over, and its user is told.
+#[test]
+fn a_user_whose_sign_in_ran_out_is_told_on_the_sign_in_page() {
+    let flow = Flow::open_with(
+        r#"<moqui-conf><webapp-list><webapp name="webroot"><session-config timeout="60" absolute-hours="0.0001"/></webapp></webapp-list></moqui-conf>"#,
+    );
+    flow.user("ada", "ada@example.com");
+    let mut tab = Session::default();
+    assert_eq!(flow.post("/rest/login", CREDENTIALS, &mut tab).status, 200);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_told_once(&flow, tab, "a sign-in lasts a limited time here");
 }
