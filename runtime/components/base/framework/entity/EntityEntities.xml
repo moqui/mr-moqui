@@ -155,7 +155,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fieldPath" type="text-intermediate"><description>
             String formatted like "RelationshipName:RelationshipName:fieldName" with zero or more relationship names.
             If there is no relationship name the field is on the primary entity. More than one relationship names means
-            follow that path of relationships to get to the field.
+            follow that path of relationships to get to the field. The field may be a key of a json field, with its type
+            or without: "customFields.weight:number-decimal".
 
             This may also contain a Groovy expression using other fields in the current Map/Object in the document by
             the path or any parent Map/Object above it in the document. When an expression is used a fieldNameAlias is required.

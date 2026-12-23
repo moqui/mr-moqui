@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use jiff::Timestamp;
+use moqui_db::json_field::{self, JsonKey};
 use moqui_db::model::FieldAlias;
 use moqui_db::sql::{Condition, FieldRef, LimitOffset, OrderBy};
 use moqui_lib::error::Error;
@@ -685,7 +686,11 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
             )?;
         }
         let is_expression = last.starts_with('(');
-        let alias = text(row.get("fieldNameAlias")).unwrap_or_else(|| last.clone());
+        let alias = text(row.get("fieldNameAlias")).unwrap_or_else(|| match JsonKey::split(last) {
+            // a key of a json field, `customFields.weight:number-decimal`
+            Some((_, key)) if !is_expression => key.split(':').next().unwrap_or(key).to_string(),
+            _ => last.clone(),
+        });
         if is_expression && text(row.get("fieldNameAlias")).is_none() {
             return Err(Error::new(format!(
                 "DataDocument {data_document_id} expression field {path} needs a fieldNameAlias"
@@ -696,6 +701,9 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
         } else {
             let entity_name = node.entity.clone();
             let (field_type, encrypted) = facade.with_entity(&entity_name, |entity, _, _| {
+                if let Some(key) = entity.json_key(last)? {
+                    return Ok((key.type_name().to_string(), false));
+                }
                 entity
                     .field(last)
                     .map(|field| (field.field_type.clone(), field.encrypt))
@@ -815,9 +823,22 @@ fn child_node<'a>(
 
 /// `Rel:Rel:field`. An expression keeps its colons: `issuances:(a ? b : c)` is `issuances` and the
 /// expression.
+///
+/// The last part may be a key of a json field with its type, `customFields.weight:number-decimal`.
 pub fn field_path_to_list(path: &str) -> Vec<String> {
     match path.find('(') {
-        None => path.split(':').map(str::to_string).collect(),
+        None => {
+            let mut out: Vec<String> = path.split(':').map(str::to_string).collect();
+            // a relationship's name has no lower-case part after its last point
+            let typed = |name: &String| JsonKey::split(name).is_some_and(|(_, key)| json_field::is_key(key));
+            if out.len() > 1 && typed(&out[out.len() - 2]) {
+                if let (Some(type_name), Some(key)) = (out.pop(), out.last_mut()) {
+                    key.push(':');
+                    key.push_str(&type_name);
+                }
+            }
+            out
+        }
         Some(0) => vec![path.to_string()],
         Some(open) => {
             let (relationships, expression) = path.split_at(open);

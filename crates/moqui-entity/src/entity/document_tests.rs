@@ -63,6 +63,14 @@ fn field_paths_keep_expression_colons() {
         vec!["issuances", "(acquireCost ? issuedQuantity * acquireCost : null)"]
     );
     assert_eq!(field_path_to_list("(a ?: b)"), vec!["(a ?: b)"]);
+    // a key of a json field keeps its type; a relationship named by its entity is a part of its own
+    let typed = "customFields.weight:number-decimal";
+    assert_eq!(field_path_to_list(typed), vec![typed]);
+    assert_eq!(field_path_to_list(&format!("parts:{typed}")), vec!["parts", typed]);
+    assert_eq!(
+        field_path_to_list("test.Task:mantle.party.Party:customFields.a"),
+        vec!["test.Task", "mantle.party.Party", "customFields.a"]
+    );
 }
 
 // HL-001: child merging during assembly. A reference copy of the linear merge the index replaced: the documents

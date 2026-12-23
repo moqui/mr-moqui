@@ -79,6 +79,10 @@ A view entity's alias can be one key, with a type of its own or the name's:
 <alias name="weightTotal" entity-alias="OI" field="customFields.weight:number-decimal" function="sum"/>
 ```
 
+A data document takes a key as the last part of a field path, `customFields.severity` or
+`parts:customFields.weight:number-decimal`, named in the document by the key when the field has no `fieldNameAlias`. A
+change of any key of the field feeds the document.
+
 ## Writing
 
 - **Create** stores the map without its null keys, or null when none is left.
