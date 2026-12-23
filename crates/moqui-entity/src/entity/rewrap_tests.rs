@@ -19,8 +19,8 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use super::{
-    old_format_audit_count, old_format_count, old_values, rewrap_all, rewrap_audit_copies, rewrap_entity,
-    rewrap_entity_in_pages, OldValues, V2OnlyStore,
+    first_old_value, old_format_audit_count, old_format_count, rewrap_all, rewrap_audit_copies, rewrap_entity,
+    rewrap_entity_in_pages, OldValue, V2OnlyStore,
 };
 use crate::entity::crypto::{encrypt, CryptConfig};
 use crate::entity::exec::{execute_tx, query_tx};
@@ -325,33 +325,60 @@ fn a_java_value_is_refused_by_default_and_kept_until_a_migration_reads_it() {
     assert!(marks.is_v2_only(SECRET));
 }
 
-/// What the start of a server counts: each entity with values in a format of Moqui Java and the audit copies in one,
-/// not a copy too long to keep, a `v2` value, or an entity marked "v2 only".
+/// What the start of a server looks for: the first value in a format of Moqui Java, or in plain text and said to be, in
+/// an entity or in the audit log; not a copy too long to keep, a `v2` value, or an entity marked "v2 only".
 #[test]
-fn the_old_values_of_the_database_are_counted_with_the_audit_copies() {
+fn the_first_old_value_is_found_with_what_it_is() {
     let (facade, marks) = facade_with_marks();
-    assert!(old_values(&facade).is_empty());
-    put_java_row(&facade, "R1", "one");
-    put_java_row(&facade, "R2", "two");
-    let mut audit = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
-    audit.set("auditHistorySeqId", Value::string("A1"));
-    audit.set("changedEntityName", Value::string(SECRET));
-    audit.set("changedFieldName", Value::string("secretText"));
-    audit.set("pkPrimaryValue", Value::string("R1"));
-    audit.set("oldValueText", Value::string(encrypt("before", &legacy()).unwrap()));
-    audit.set("newValueText", Value::string("_ENCRYPTED_VALUE_NOT_KEPT_:5000"));
-    audit.create(&facade).unwrap();
-    assert_eq!(
-        old_values(&facade),
-        OldValues {
-            entities: vec![(SECRET.to_string(), 2)],
-            audit_copies: 1,
-        }
+    assert_eq!(first_old_value(&facade).unwrap(), None);
+    let old = |audit_copy, java| {
+        Some(OldValue {
+            entity: SECRET.to_string(),
+            field: "secretText".to_string(),
+            audit_copy,
+            java,
+        })
+    };
+    let audit = |id: &str, before: &str, after: &str| {
+        let mut audit = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
+        audit.set("auditHistorySeqId", Value::string(id));
+        audit.set("changedEntityName", Value::string(SECRET));
+        audit.set("changedFieldName", Value::string("secretText"));
+        audit.set("pkPrimaryValue", Value::string("R1"));
+        audit.set("oldValueText", Value::string(before));
+        audit.set("newValueText", Value::string(after));
+        audit.create(&facade).unwrap();
+    };
+    audit(
+        "A1",
+        "_ENCRYPTED_VALUE_NOT_KEPT_:6000",
+        "_ENCRYPTED_VALUE_NOT_KEPT_:5000",
     );
+    assert_eq!(first_old_value(&facade).unwrap(), None);
+    audit(
+        "A2",
+        "_ENCRYPTED_VALUE_NOT_KEPT_:6000",
+        &encrypt("after", &legacy()).unwrap(),
+    );
+    assert_eq!(old_format_audit_count(&facade).unwrap(), 1);
+    assert_eq!(first_old_value(&facade).unwrap(), old(true, true));
+
+    put_java_row(&facade, "R1", "one");
+    assert_eq!(first_old_value(&facade).unwrap(), old(false, true));
+    let tx = facade.transactions_for(SECRET).unwrap();
+    execute_tx(
+        &tx,
+        "UPDATE \"test_secret\" SET \"secret_text\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string("never encrypted"), Value::string("R1")],
+    )
+    .unwrap();
+    assert_eq!(first_old_value(&facade).unwrap(), old(false, false));
     marks.mark_v2_only(SECRET).unwrap();
-    assert!(old_values(&facade).entities.is_empty());
+    assert_eq!(first_old_value(&facade).unwrap(), old(true, true));
+
     marks.0.lock().unwrap().clear();
+    execute_tx(&tx, "DELETE FROM \"test_secret\"", &[]).unwrap();
     let _ = rewrap_all(&facade, "");
     assert_eq!(old_format_audit_count(&facade).unwrap(), 0);
-    assert!(old_values(&facade).is_empty());
+    assert_eq!(first_old_value(&facade).unwrap(), None);
 }

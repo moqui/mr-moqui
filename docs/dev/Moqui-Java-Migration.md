@@ -314,9 +314,27 @@ migration turns them on, and off again once nothing needs them:
   `crypt`.
 - *Rows copied as they are* from a Java database (a dump of one table, a database moved by hand): set
   `entity-facade@crypt-pass` to Java's `entity_ds_crypt_pass` (or `crypt-pass-old`, where the server has a pass of its own),
-  and `moqui_conf__entity_facade__crypt_read_java=true`; restart; run `org.moqui.impl.EntityServices.rewrap#EncryptedFields`
+  and `moqui_conf__entity_facade__crypt_read_java=true`; for a Java site that changed them, also the salt, iterations and
+  algorithm (below); restart; run `org.moqui.impl.EntityServices.rewrap#EncryptedFields`
   (Tools › Service Run, with the `ENCRYPTION_REWRAP` permission) until `oldFormatLeft` is 0; then take the setting out and
   restart. The start warns for as long as it is on.
+
+  The first start that finds every value in the current format marks the database, and no start looks again until an
+  import. So after a copy into a database that a server has run on, look at the counts of
+  `org.moqui.impl.EntityServices.get#EncryptedFieldStatus`. Values that are plain text, stored before their field was
+  encrypted, are named as that: they need `entity-facade@crypt-read-plain` for the rewrap instead.
+
+The key of Java's values comes from the pass, a salt, a number of iterations and the algorithm, and a value opens only
+with all four. Only the pass has a property in Java (`entity_ds_crypt_pass`); the others are the attributes `crypt-salt`,
+`crypt-iter` and `crypt-algo` of the `entity-facade` element in the site's conf, `20201202`, `10` and
+`PBEWithHmacSHA256AndAES_128` unless the site changed them. They have the same names and defaults here, so for a site that
+did, set `entity-facade@crypt-salt`, `@crypt-iter` and `@crypt-algo` to its values for the migration. The current format
+does not use them. The `decrypt-alt` element for `PBEWithMD5AndDES`, the default of older versions, is in both confs; a
+site that changed that one's salt or iterations sets them in this server's too.
+
+Where values are under more than one set (the pass or the algorithm was changed in Java and not every value was written
+again), give each other set as a `decrypt-alt` element of its own in the runtime conf, with `crypt-pass`, `crypt-salt`,
+`crypt-iter` and `crypt-algo`. An import takes one set, the `crypt` of its source settings.
 
 ### What is left behind
 
@@ -350,8 +368,9 @@ reason and description stay on the decision.
 - `time_zone` and `server_time_zone`: Java's database zone and server zone, as IANA names. Java logs both at its start.
   A wrong zone stops the run before it writes. A key in the hour that spring skips also stops it. Rows in the repeated
   autumn hour are counted ([The source's time zone](../../plans/archive/data-model-review/import/README.md#the-sources-time-zone)).
-- `crypt`: Java's `entity_ds_crypt_*` values. Without them, the encrypted fields (identifications, gateway logins, audit
-  copies) fail as `source-key-missing` or `source-decryption`. With them, the target's runtime needs
+- `crypt`: Java's pass (`entity_ds_crypt_pass`), and the salt, iterations and algorithm of its values. Without them, the encrypted fields (identifications, gateway logins, audit
+  copies) fail as `source-key-missing` or `source-decryption`; so do they with a salt, iterations or algorithm that is not
+  what the site's `entity-facade` element has. With them, the target's runtime needs
   `moqui_conf__entity_facade__crypt_read_java=true` for the import ([Encrypted fields](#what-converts)).
 - `owner_as_of`, the frozen instant. Keep it on every resume.
 - `content_index`, the private index of the copied files. Copies are named by their SHA-256 and stay frozen through every

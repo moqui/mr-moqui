@@ -967,7 +967,7 @@ The file is JSON or `NAME=value` lines; what it leaves out comes from the enviro
 | `host`, `port`, `database`, `user`, `password` | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` (or `PGPASSFILE`) | the Java database, read by `pg_dump` |
 | `ssl_mode`, `ssl_root_cert` | `PGSSLMODE`, `PGSSLROOTCERT` (and libpq's other `PGSSL*`, `PGSERVICE`) | TLS to it; `verify-full` when the host is not this machine |
 | `time_zone`, `server_time_zone` | `JAVA_TIME_ZONE`, `JAVA_SERVER_TIME_ZONE` | required: Java's zones ([the source's time zone](../../plans/archive/data-model-review/import/README.md#the-sources-time-zone)) |
-| `crypt` (`pass`, `salt`, `iterations`, `algorithm`) | `JAVA_CRYPT_PASS`, `_SALT`, `_ITERATIONS`, `_ALGORITHM` | Java's `entity_ds_crypt_*`, for the encrypted fields; the last three default to Java's. The rehearsal then sets `entity-facade@crypt-read-java` for its targets |
+| `crypt` (`pass`, `salt`, `iterations`, `algorithm`) | `JAVA_CRYPT_PASS`, `_SALT`, `_ITERATIONS`, `_ALGORITHM` | Java's `entity_ds_crypt_pass` and its `entity-facade` element's `crypt-salt`, `crypt-iter` and `crypt-algo`, for the encrypted fields; the last three default to Java's. The rehearsal then sets `entity-facade@crypt-read-java` for its targets |
 | `owner_as_of` | `JAVA_OWNER_AS_OF` | the frozen instant, UTC epoch milliseconds |
 | `content_index` | `JAVA_CONTENT_INDEX` | the private index of the copied files (the import README's record files) |
 

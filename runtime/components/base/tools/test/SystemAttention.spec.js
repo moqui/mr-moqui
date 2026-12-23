@@ -344,7 +344,7 @@ feature("a resource at warning is listed with its number, resources first, then 
         // encrypted values this server does not read are critical, and name the setting; ones a migration reads are a warning
         refusedValues.length == 1
         refusedValues[0].severity == "critical"
-        refusedValues[0].text.startsWith("3 encrypted values are in a format of Moqui Java, which this server does not read: set entity-facade@crypt-read-java to true")
+        refusedValues[0].text.startsWith("3 values of encrypted fields are in a format of Moqui Java or in plain text, which this server does not read: set entity-facade@crypt-read-java (for plain text crypt-read-plain) to true")
         migrating.length == 1
         migrating[0].severity == "warning"
         migrating[0].text.includes("run org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set entity-facade@crypt-read-java to false")

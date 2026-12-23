@@ -389,7 +389,7 @@ fn a_server_that_holds_java_values_starts_and_names_the_setting_and_the_rewrap()
     };
     for part in [
         "ERROR",
-        "moqui.server.DeployedComponent (1)",
+        "accessToken of moqui.server.DeployedComponent",
         "entity-facade@crypt-read-java",
         "org.moqui.impl.EntityServices.rewrap#EncryptedFields",
     ] {

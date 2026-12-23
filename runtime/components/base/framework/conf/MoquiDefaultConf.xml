@@ -2103,7 +2103,8 @@
         <!-- crypt-read-java: true reads values in the formats of Moqui Java (the crypt-algo of this element and of the
             decrypt-alt entries: AES-CBC and DES-CBC with no integrity check), only for a migration: turn it on, run
             org.moqui.impl.EntityServices.rewrap#EncryptedFields, turn it off. Off, such a value is _DECRYPT_FAILED_, kept
-            as it is, and the start logs an error naming what holds some -->
+            as it is, and the start logs an error naming the first it finds; once one finds none, no start looks
+            again until an import from Moqui Java -->
 
         <!-- alternate decrypt using original algo (PBEWithMD5AndDES), etc for decrypting old values while crypt-read-java is
             on; new values are always in the v2 format. One with no crypt-pass takes the entity-facade's, and one with

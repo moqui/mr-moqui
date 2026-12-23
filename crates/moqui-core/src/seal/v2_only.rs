@@ -20,10 +20,11 @@
 
 use std::sync::Arc;
 
-use moqui_entity::entity::rewrap::OldValues;
+use moqui_entity::entity::rewrap::OldValue;
 use moqui_lib::error::Error as LibError;
 
 use super::{file, Error, Keeper};
+use crate::cluster::lock::Name;
 use crate::entity::EntityFacade;
 
 impl Keeper {
@@ -127,48 +128,61 @@ pub fn start_rewrap(facade: EntityFacade) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// The line a server's start logs of the values still in a format of Moqui Java, and whether it is an error: one while
-/// such values are refused (`entity-facade@crypt-read-java` off), naming the setting and the rewrap; a warning while the
-/// setting is on, with values to rewrap or with none left. `None` where there is nothing to say.
+/// The row of `moqui.server.NamedLock` that says a start found every encrypted value of the database in `v2`: no start
+/// looks again, on any node, until an import from Moqui Java removes it ([`forget_checked`]).
+const CHECKED: Name<'static> = Name::new("FieldFormat", "v2");
+
+/// The line a server's start logs of the first value it finds that is not `v2`, and whether it is an error: one while such
+/// values are refused, naming the setting that reads them and the rewrap; a warning while `entity-facade@crypt-read-java`
+/// is on, with a value to rewrap or with none left. `None` where there is nothing to say.
 #[must_use]
-pub fn old_values_line(old: &OldValues, read_java: bool) -> Option<(bool, String)> {
+pub fn old_values_line(found: Option<&OldValue>, read_java: bool) -> Option<(bool, String)> {
     const REWRAP: &str = "org.moqui.impl.EntityServices.rewrap#EncryptedFields";
-    const SETTING: &str = "entity-facade@crypt-read-java";
-    if old.is_empty() {
+    const STATUS: &str = "org.moqui.impl.EntityServices.get#EncryptedFieldStatus";
+    const JAVA: &str = "entity-facade@crypt-read-java";
+    const PLAIN: &str = "entity-facade@crypt-read-plain";
+    let Some(found) = found else {
         return read_java.then(|| {
             let text = format!(
-                "{SETTING} is true and no value is in a format of Moqui Java: once the migration is done set it to \
+                "{JAVA} is true and no value is in a format of Moqui Java: once the migration is done set it to \
                  false, so a value without an integrity check is refused"
             );
             (false, text)
         });
-    }
-    let mut held: Vec<String> = old
-        .entities
-        .iter()
-        .map(|(entity, count)| format!("{entity} ({count})"))
-        .collect();
-    if old.audit_copies > 0 {
-        held.push(format!("copies in the audit log ({})", old.audit_copies));
-    }
-    let held = held.join(", ");
-    Some(if read_java {
+    };
+    let place = format!(
+        "{}{} of {}",
+        if found.audit_copy {
+            "a copy in the audit log of "
+        } else {
+            ""
+        },
+        found.field,
+        found.entity
+    );
+    let (kind, setting) = if found.java {
+        ("is in a format of Moqui Java", JAVA)
+    } else {
+        ("is plain text, never encrypted", PLAIN)
+    };
+    let more = format!("There may be others: {STATUS} counts them");
+    Some(if read_java && found.java {
         let text = format!(
-            "Encrypted values are still in a format of Moqui Java, with no integrity check: {held}. Run {REWRAP}, then \
-             set {SETTING} to false"
+            "A value of an encrypted field {kind}, with no integrity check: {place}. {more}. Run {REWRAP}, then set \
+             {JAVA} to false"
         );
         (false, text)
     } else {
         let text = format!(
-            "Encrypted values are in a format of Moqui Java, which this server does not read, so each of them fails: \
-             {held}. They are kept as they are. Set {SETTING} to true, restart, run {REWRAP}, then set it back to false"
+            "A value of an encrypted field {kind}, which this server does not read: {place}. {more}. They are kept as \
+             they are. Set {setting} to true, restart, run {REWRAP}, then set it back to false"
         );
         (true, text)
     })
 }
 
-/// Look for values still in a format of Moqui Java on a thread of its own, once a server has started, and log what
-/// [`old_values_line`] says: the count reads each table with an encrypted field, so a start does not wait for it.
+/// Look for a value that is not `v2` on a thread of its own, once a server has started, and log what [`old_values_line`]
+/// says: a database with none is read through, so a start does not wait for it, and only once ([`CHECKED`]).
 ///
 /// # Errors
 ///
@@ -176,15 +190,38 @@ pub fn old_values_line(old: &OldValues, read_java: bool) -> Option<(bool, String
 pub fn start_old_values_check(facade: EntityFacade) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("moqui-old-values".to_string())
-        .spawn(move || {
-            let old = moqui_entity::entity::rewrap::old_values(&facade);
-            match old_values_line(&old, facade.crypt_read_java()) {
-                Some((true, text)) => tracing::error!("{text}"),
-                Some((false, text)) => tracing::warn!("{text}"),
-                None => {}
-            }
+        .spawn(move || match check_old_values(&facade) {
+            Ok(Some((true, text))) => tracing::error!("{text}"),
+            Ok(Some((false, text))) => tracing::warn!("{text}"),
+            Ok(None) => {}
+            Err(err) => tracing::error!(error = %err, "the check for encrypted values that are not v2 was not done"),
         })
         .map(|_| ())
+}
+
+/// What a start has to say of the values that are not `v2` ([`old_values_line`]). While Java's formats are read values
+/// may still come in, so it looks at every start and keeps no mark.
+fn check_old_values(facade: &EntityFacade) -> Result<Option<(bool, String)>, LibError> {
+    let read_java = facade.crypt_read_java();
+    if read_java {
+        forget_checked(facade)?;
+    } else if CHECKED.exists(facade)? {
+        return Ok(None);
+    }
+    let found = moqui_entity::entity::rewrap::first_old_value(facade)?;
+    if found.is_none() && !read_java {
+        CHECKED.ensure(facade, crate::user::now_millis())?;
+    }
+    Ok(old_values_line(found.as_ref(), read_java))
+}
+
+/// Have the next start look for values that are not `v2` again: an import from Moqui Java writes to this database.
+///
+/// # Errors
+///
+/// The database cannot be written.
+pub fn forget_checked(facade: &EntityFacade) -> Result<(), LibError> {
+    CHECKED.remove(facade).map_err(Into::into)
 }
 
 /// Have `facade` keep the "v2 only" marks in `keeper`'s seal file.

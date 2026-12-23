@@ -133,6 +133,19 @@ fn audited_encrypted_fields(facade: &EntityFacade) -> Vec<(String, String)> {
     })
 }
 
+/// The condition of an audit copy of `field` of `entity` in `column` that is neither `v2` nor the marker of a copy too
+/// long to keep.
+fn old_audit_copy(entity: &str, field: &str, column: &str) -> Condition {
+    let not_like = |prefix: &str| Condition::NotLike(FieldRef::new(column), Value::string(format!("{prefix}%")));
+    Condition::and(vec![
+        Condition::equals("changedEntityName", Value::string(entity)),
+        Condition::equals("changedFieldName", Value::string(field)),
+        Condition::is_not_null(column),
+        not_like(V2_PREFIX),
+        not_like(AUDIT_TOO_LONG),
+    ])
+}
+
 /// The number of audit copies of encrypted fields still in a format of Moqui Java: neither `v2` nor the marker of a copy
 /// too long to keep.
 ///
@@ -143,17 +156,10 @@ pub fn old_format_audit_count(facade: &EntityFacade) -> Result<u64, Error> {
     if !facade.table_ready(AUDIT_ENTITY) {
         return Ok(0);
     }
-    let (sealed, marker) = (format!("{V2_PREFIX}%"), format!("{AUDIT_TOO_LONG}%"));
     let mut total = 0_u64;
     for (entity, field) in audited_encrypted_fields(facade) {
         for column in [AuditSide::Old.column(), AuditSide::New.column()] {
-            let condition = Condition::and(vec![
-                Condition::equals("changedEntityName", Value::string(&entity)),
-                Condition::equals("changedFieldName", Value::string(&field)),
-                Condition::is_not_null(column),
-                Condition::NotLike(FieldRef::new(column), Value::string(&sealed)),
-                Condition::NotLike(FieldRef::new(column), Value::string(&marker)),
-            ]);
+            let condition = old_audit_copy(&entity, &field, column);
             let (statement, tx) = facade.with_group(AUDIT_ENTITY, |audit, dialect, _, tx| {
                 Ok((sql::count(audit, dialect, Some(&condition))?, tx.clone()))
             })?;
@@ -167,44 +173,89 @@ pub fn old_format_audit_count(facade: &EntityFacade) -> Result<u64, Error> {
     Ok(total)
 }
 
-/// What a start finds of the values in a format of Moqui Java ([`old_values`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OldValues {
-    /// Each entity not marked "v2 only" that holds some, with how many.
-    pub entities: Vec<(String, u64)>,
-    /// Audit copies of encrypted fields.
-    pub audit_copies: u64,
+/// A stored value of an encrypted field that is not `v2` ([`first_old_value`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldValue {
+    pub entity: String,
+    pub field: String,
+    /// It is a copy of the field's value in the audit log.
+    pub audit_copy: bool,
+    /// It has the form of Moqui Java's ciphertext (hex, or a colon in it, as a read tells them apart); else it is text
+    /// that was never encrypted.
+    pub java: bool,
 }
 
-impl OldValues {
-    /// Whether there is none.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entities.is_empty() && self.audit_copies == 0
-    }
-}
-
-/// The values still in a format of Moqui Java, in every entity with an encrypted field and in the audit log, for the
-/// check at the start of a server. An entity whose count cannot be read is logged and the rest go on; one marked "v2
-/// only" holds none a rewrap would move, so it is not read.
-#[must_use]
-pub fn old_values(facade: &EntityFacade) -> OldValues {
-    let mut found = OldValues::default();
+/// The first value that is not `v2` in an encrypted field or in the audit log, for the check at the start of a server:
+/// no table is read past it. An entity marked "v2 only" holds none a rewrap would move, so it is not read.
+///
+/// # Errors
+///
+/// None was found where it could be read, and a table could not be; each such table is logged and the rest go on.
+pub fn first_old_value(facade: &EntityFacade) -> Result<Option<OldValue>, Error> {
+    let mut unread = 0;
+    let mut first = |table: &str, column: &str, condition: &Condition| {
+        first_text(facade, table, column, condition).unwrap_or_else(|err| {
+            tracing::error!(error = %err, "could not look for old-format values in {table}");
+            unread += 1;
+            None
+        })
+    };
+    let found = |entity: &str, field: &str, audit_copy, stored: &str| OldValue {
+        entity: entity.to_string(),
+        field: field.to_string(),
+        audit_copy,
+        java: stored.contains(':') || is_hex_ciphertext(stored),
+    };
     for name in encrypted_entity_names(facade) {
         if facade.is_v2_only(&name) {
             continue;
         }
-        match old_format_count(facade, &name) {
-            Ok(0) => {}
-            Ok(count) => found.entities.push((name, count)),
-            Err(err) => tracing::error!(error = %err, "could not count the old-format values of {name}"),
+        for field in facade.with_entity(&name, |entity, _, _| Ok(encrypted_names(entity)))? {
+            let condition = Condition::and(vec![
+                Condition::is_not_null(field.as_str()),
+                Condition::NotLike(FieldRef::new(&field), Value::string(format!("{V2_PREFIX}%"))),
+            ]);
+            if let Some(stored) = first(&name, &field, &condition) {
+                return Ok(Some(found(&name, &field, false, &stored)));
+            }
         }
     }
-    match old_format_audit_count(facade) {
-        Ok(count) => found.audit_copies = count,
-        Err(err) => tracing::error!(error = %err, "could not count the old-format audit copies of encrypted fields"),
+    for (entity, field) in audited_encrypted_fields(facade) {
+        for column in [AuditSide::Old.column(), AuditSide::New.column()] {
+            if let Some(stored) = first(AUDIT_ENTITY, column, &old_audit_copy(&entity, &field, column)) {
+                return Ok(Some(found(&entity, &field, true, &stored)));
+            }
+        }
     }
-    found
+    match unread {
+        0 => Ok(None),
+        unread => Err(Error::new(format!("{unread} fields could not be read"))),
+    }
+}
+
+/// The stored text of `column` in one row of `entity_name` that meets `condition`, if there is one.
+fn first_text(
+    facade: &EntityFacade,
+    entity_name: &str,
+    column: &str,
+    condition: &Condition,
+) -> Result<Option<String>, Error> {
+    if !facade.table_ready(entity_name) {
+        return Ok(None);
+    }
+    let one = LimitOffset {
+        limit: Some(1),
+        offset: None,
+    };
+    let (statement, tx) = facade.with_group(entity_name, |entity, dialect, _, tx| {
+        let statement = sql::select(entity, dialect, &[FieldRef::new(column)], Some(condition), &[], one)?;
+        Ok((statement, tx.clone()))
+    })?;
+    let rows = query_tx(&tx, &statement.sql, &statement.params)?;
+    Ok(rows
+        .first()
+        .and_then(|row| row.columns.first())
+        .map(|(_, value)| to_plain_string(value)))
 }
 
 fn count_of(value: &Value) -> u64 {
