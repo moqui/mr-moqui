@@ -192,6 +192,11 @@ fn an_archive_unpacks_within_its_limits_and_only_files_directories_and_inner_lin
     assert!(bytes.contains("more than 150 bytes"), "{bytes}");
     let entries = archive::unpack_within(&archive_file, &to, 1000, 1).unwrap_err();
     assert!(entries.contains("more than 1 entries"), "{entries}");
+    assert_eq!(
+        std::fs::read_dir(&to).unwrap().count(),
+        0,
+        "nothing of an archive past a limit"
+    );
     std::fs::remove_dir_all(&to).unwrap();
     std::fs::remove_file(&archive_file).unwrap();
 }

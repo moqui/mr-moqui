@@ -373,7 +373,7 @@ Change sets, version notes and change logs are described in
 | `releaseProtectedContent(contentUseId, use)` | Release only this use after its retention date. Shared blobs remain until no longer referenced. |
 | `digestText(text, algorithm)` | The digest of text's UTF-8 bytes, lower-case hex (`sha256` by default, or `sha1`) |
 | `hmac(key, message, encoding)` | HMAC-SHA256 of the message with a secret key (both as UTF-8), lower-case hex, or unpadded URL-safe base64 with `base64url`: the same for the same key and message (a keyed derivation; `makeGrant` for a token that expires); refused without a key |
-| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location, refusing output over `maxBytes` (4 GB) |
+| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location; past `maxBytes` (4 GB) it writes nothing |
 | `extractArchive(source, target, limits)` | Unpacks a tar, gzipped or not, under a location. One past `limits` (`maxEntries`, `maxBytes`) is an error and nothing is written |
 | `writeZip(target, entries)` | A zip of the files at the entries' locations (`[{path, location, stored}]`), each deflated, or with `stored` true as it is (a file already compressed, such as a map archive): `{count, size, failures: [{path, error}]}` |
 | `writeTarGz(target, entries)` | A `.tar.gz` of entries |

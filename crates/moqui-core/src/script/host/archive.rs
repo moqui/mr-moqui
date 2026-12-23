@@ -22,7 +22,7 @@
 //!     for a value too long to be a key itself
 //! ec.resource.hmac(key, message, "hex" | "base64url")         -> HMAC-SHA256 of the message's UTF-8 bytes with the key's,
 //!     lower-case hex (or unpadded base64url): the same value for the same key and message, refused without a key
-//! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes
+//! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes, before anything is written
 //! ec.resource.extractArchive(source, targetDir, limits)        -> {entries: [{path, size}], skipped: [{path, reason}]}
 //!     a tar, gzip-compressed or not; regular files only, no absolute or parent paths, limits {maxBytes, maxEntries}:
 //!     the archive is read through first, and one past a limit is refused with nothing written
@@ -174,12 +174,17 @@ fn resource_gunzip(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_bytes = call.number(2).unwrap_or_default();
-    let reader = reader_at(&source, 0)?;
-    let mut limited = Limited {
-        inner: flate2::read::GzDecoder::new(reader),
-        left: max_bytes.max(0.0) as u64,
+    let limit = max_bytes.max(0.0) as u64;
+    let expanded = || -> Result<_, HostError> {
+        Ok(Limited {
+            inner: flate2::read::GzDecoder::new(reader_at(&source, 0)?),
+            left: limit,
+        })
     };
-    let limit = limited.left;
+    // a gzip stream does not say how large it is: read through once, so one past the limit writes nothing
+    std::io::copy(&mut expanded()?, &mut std::io::sink())
+        .map_err(|err| HostError::message(format!("cannot expand {source}: {err}")))?;
+    let mut limited = expanded()?;
     let written = with_ec(|ec| ec.factory().resource().write_from(&target, &mut limited, None))?;
     written.map_err(|err| HostError::message(format!("cannot expand {source}: {}", err.message())))?;
     Ok(Value::F64((limit - limited.left) as f64).into())
