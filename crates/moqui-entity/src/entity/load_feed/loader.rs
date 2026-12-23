@@ -32,6 +32,7 @@ use moqui_lib::object::{convert_checked, is_java_type, to_plain_string, Value};
 
 use super::csv::load_csv_reader;
 use super::json::load_json_reader;
+use super::restore::SnapshotRows;
 use super::xml::{load_xml_reader, load_xml_text};
 use super::zip::{load_zip_reader, ZipRoom};
 use super::{error_chain, restore, with_load_slot, DataFileService, LoadFailure, LoadOptions, LoadResult};
@@ -265,7 +266,11 @@ fn load_directory(
             Err(err) => {
                 let reason = error_chain(&err);
                 tracing::error!("Skipping to next file after error loading {location}: {reason}");
-                failures.push(LoadFailure { location, reason });
+                failures.push(LoadFailure {
+                    location,
+                    reason,
+                    records: 0,
+                });
             }
         }
     }
@@ -502,7 +507,7 @@ pub(super) fn store_record(facade: &EntityFacade, options: &LoadOptions, record:
     facade
         .transactions_for(&record.entity)?
         .run(TransactionAttribute::UseOrBegin, options.timeout, || {
-            write_tree(facade, options, record, &BTreeMap::new())
+            write_tree(facade, options, record, &BTreeMap::new(), None)
         })
 }
 
@@ -596,7 +601,15 @@ pub fn is_restricted_entity(entity_name: &str) -> bool {
     crate::entity::sensitive::is_generic_write_refused(noun)
 }
 
-fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ancestor: &FieldMap) -> Result<u64, Error> {
+/// Write a record and the ones nested in it, by the rules of a snapshot's import when `snapshot` is given
+/// ([`restore::write_apart`]).
+fn write_tree(
+    facade: &EntityFacade,
+    options: &LoadOptions,
+    record: Record,
+    ancestor: &FieldMap,
+    snapshot: Option<SnapshotRows>,
+) -> Result<u64, Error> {
     let Record {
         entity,
         mut fields,
@@ -604,7 +617,14 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
     } = record;
     let shape = shape_of(facade, &entity)?;
     inherit_pk_fields(facade, &entity, ancestor, &mut fields)?;
-    prepare_fields(facade, &shape, &mut fields, options.only_create)?;
+    let prepared = prepare_fields(facade, &shape, &mut fields, options.only_create);
+    if snapshot.is_some() {
+        // named here too, as this one may be nested in the record that is left out for it
+        prepared
+            .map_err(|err| Error::new(format!("Could not store {}", record_label(&shape, &fields))).with_source(err))?;
+    } else {
+        prepared?;
+    }
     // `prepare_fields` may have assigned a sequenced primary key. Children need that value.
     let shared = shared_pks(&shape, &fields, ancestor);
     let partial = options.only_create && !pk_complete(&shape, &fields);
@@ -617,7 +637,10 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
         // The record a write that fails names: the data may hold many of the entity (TOOL-UI-005).
         let label = record_label(&shape, &fields);
         check_keyring_row(facade, &shape.full_name, &fields)?;
-        let written = if options.only_create {
+        let apart = snapshot.and_then(|rows| restore::write_apart(facade, rows, &shape.full_name, &fields));
+        let written = if let Some(written) = apart {
+            written
+        } else if options.only_create {
             value_from(facade, &entity, &fields).and_then(|value| value.create(facade))
         } else if facade.upsert_fits(&entity, &fields)? {
             // One statement whether or not the row is there, which a pipelined load does not wait for.
@@ -635,7 +658,7 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
         total = 1;
     }
     for child in children {
-        total = total.saturating_add(write_tree(facade, options, child, &shared)?);
+        total = total.saturating_add(write_tree(facade, options, child, &shared, snapshot)?);
     }
     Ok(total)
 }
@@ -673,16 +696,23 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
     facade
         .transactions_for(&record.entity)?
         .run(TransactionAttribute::UseOrBegin, options.timeout, || {
-            write_row(facade, options, record)
+            write_row(facade, options, record, None)
         })
 }
 
 /// [`store_value`]'s write, in the transaction there is.
-fn write_row(facade: &EntityFacade, options: &LoadOptions, record: Record) -> Result<u64, Error> {
+fn write_row(
+    facade: &EntityFacade,
+    options: &LoadOptions,
+    record: Record,
+    snapshot: Option<SnapshotRows>,
+) -> Result<u64, Error> {
     let Record { entity, fields, .. } = record;
     let entity = entity.as_str();
     check_keyring_row(facade, entity, &fields)?;
-    if options.only_create {
+    if let Some(written) = snapshot.and_then(|rows| restore::write_apart(facade, rows, entity, &fields)) {
+        written?;
+    } else if options.only_create {
         if !row_exists(facade, &*shape_of(facade, entity)?, &fields)? {
             value_from(facade, entity, &fields)?.create(facade)?;
         }
@@ -695,17 +725,19 @@ fn write_row(facade: &EntityFacade, options: &LoadOptions, record: Record) -> Re
     Ok(1)
 }
 
-/// Write a record in the transaction there is, as [`store_value`] does a CSV row, or as [`store_record`] any other.
+/// Write a record in the transaction there is, as [`store_value`] does a CSV row, or as [`store_record`] any other, by
+/// the rules of a snapshot's import when `snapshot` is given.
 pub(super) fn write_record(
     facade: &EntityFacade,
     options: &LoadOptions,
     record: Record,
     csv: bool,
+    snapshot: Option<SnapshotRows>,
 ) -> Result<u64, Error> {
     if csv {
-        write_row(facade, options, record)
+        write_row(facade, options, record, snapshot)
     } else {
-        write_tree(facade, options, record, &BTreeMap::new())
+        write_tree(facade, options, record, &BTreeMap::new(), snapshot)
     }
 }
 
@@ -897,7 +929,7 @@ fn write_upsert(facade: &EntityFacade, entity_name: &str, fields: FieldMap) -> R
 /// A record's encrypted field given as `v2` text (a full backup or a sync partner's replica carries its stored
 /// ciphertext, plans/archive/Sealed-Secrets.md §3.10) is checked by the write itself, on every load path: kept as stored when it
 /// opens under this keyring for this row, refused, naming the field, when it does not (`field_rw::encrypt_fields`).
-fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
+pub(super) fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
     let mut value = EntityValue::make(facade, entity_name)?;
     for (name, field) in fields {
         value.set(name, field.clone());
@@ -915,10 +947,7 @@ pub(super) fn call_data_file_service(
         return Ok(());
     }
     if restore::restoring() {
-        let name = service.name.clone();
-        restore::call_service(facade, options, &name, || {
-            call_data_file_service(facade, options, service)
-        });
+        restore::refuse_service(&service.name);
         return Ok(());
     }
     // A restricted load takes records only: a service element could write anything.

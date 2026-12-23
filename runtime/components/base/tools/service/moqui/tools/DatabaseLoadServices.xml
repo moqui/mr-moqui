@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
                         leftOut = Array.from(out.skipped || []).map(left => `${left.entityName} (${left.records})`)
                         const failures = Array.from(out.failures || [])
                         if (recordsLoaded > 0 && failures.length) {
-                            failedFiles = failures.map(failure => `[${failure.location}] ${failure.reason}`)
+                            failedFiles = failures.map(failure => failure.records ? String(failure.reason) : `[${failure.location}] ${failure.reason}`)
                             ec.message.clearErrors()
                         }
                     } else {
@@ -147,10 +147,12 @@ along with this software (see the LICENSE.md file). If not, see
             const restored = runJob(restoreJobId)
             restoreStatusId = restored.statusId || null
             restoreFailedCount = Number(restored.failedCount || 0)
+            // what may be long comes last, a line each: the record of a job run cuts a long text at a line
             outcome = (loaded ? 'Loaded ' + recordsLoaded + (recordsLoaded == 1 ? ' record' : ' records') : (loadError || 'Not loaded'))
-                + (failedFiles.length ? '; could not load ' + failedFiles.join('; ') : '')
-                + (leftOut.length ? '; left out, as a snapshot does not bring them: ' + leftOut.join(', ') : '') + '. Restoring the foreign keys (database job '
-                + restoreJobId + ') ended ' + (restoreStatusId || 'with an error') + (restoreFailedCount ? ', ' + restoreFailedCount + ' failed' : '') + '.'
+                + '. Restoring the foreign keys (database job ' + restoreJobId + ') ended ' + (restoreStatusId || 'with an error')
+                + (restoreFailedCount ? ', ' + restoreFailedCount + ' failed' : '') + '.'
+                + (leftOut.length ? '\nLeft out, as a snapshot does not bring them: ' + leftOut.join(', ') : '')
+                + failedFiles.map(failed => '\ncould not load ' + failed).join('')
             // a run with a failed file is not clean: the notification names the files to repair
             const clean = loaded && !failedFiles.length && restoreStatusId == 'DbjsDone'
             if (clean) ec.logger.info('Load wrap: ' + outcome)

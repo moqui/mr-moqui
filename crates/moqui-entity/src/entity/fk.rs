@@ -138,7 +138,16 @@ impl RelatedSeen {
         self.0.clear();
     }
 
-    fn key(related: &str, keys: &FieldMap) -> String {
+    /// A record is there now.
+    pub(crate) fn add(&mut self, key: String) {
+        if self.0.len() >= Self::MOST {
+            self.clear();
+        }
+        self.0.insert(key);
+    }
+
+    /// A record of the entity `related` (its full name) by its primary key.
+    pub(crate) fn key(related: &str, keys: &FieldMap) -> String {
         let mut key = related.to_string();
         for value in keys.values() {
             key.push('\u{1}');
@@ -169,10 +178,7 @@ pub(crate) fn missing_related_but(
             continue;
         }
         if row_exists(facade, &job.related, &job.keys)? {
-            if seen.0.len() >= RelatedSeen::MOST {
-                seen.clear();
-            }
-            seen.0.insert(key);
+            seen.add(key);
         } else {
             missing.push(MissingRelated {
                 relationship: job.relationship,

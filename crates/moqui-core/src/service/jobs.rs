@@ -1481,12 +1481,13 @@ pub(crate) fn run_job(job: JobRun) {
             BTreeMap::new()
         }
     };
+    let has_results = !results.is_empty();
     let (has_error, messages, errors, first_error) = {
         let messages = context.message();
         (
             !messages.errors().is_empty(),
-            clip(&messages.messages().join("\n")),
-            clip(&messages.errors().join("\n")),
+            clip(&messages.messages().join("\n"), has_results),
+            clip(&messages.errors().join("\n"), has_results),
             messages.errors().first().cloned(),
         )
     };
@@ -2341,8 +2342,34 @@ fn timestamp_value(millis: i64) -> Value {
     basic_convert(&Value::I64(millis), "Timestamp").value
 }
 
-fn clip(text: &str) -> String {
-    text.chars().take(TEXT_LIMIT).collect()
+/// `text`, the messages or errors of a run, as its record keeps it: at most [`TEXT_LIMIT`] characters. A longer one ends
+/// at a whole line (at a whole word, when its first line is longer than that) and a last line that says what is cut, and
+/// that the results of the run are not, when it has any.
+fn clip(text: &str, has_results: bool) -> String {
+    /// The room of the last line.
+    const CUT_LINE: usize = 100;
+    if text.chars().nth(TEXT_LIMIT).is_none() {
+        return text.to_string();
+    }
+    let most = text
+        .char_indices()
+        .nth(TEXT_LIMIT - CUT_LINE)
+        .map_or(text.len(), |(at, _)| at);
+    let (kept, _) = text.split_at(most);
+    let end = kept
+        .rfind('\n')
+        .filter(|end| *end > 0)
+        .or_else(|| kept.rfind(char::is_whitespace))
+        .unwrap_or(most);
+    let (kept, cut) = text.split_at(end);
+    let lines = cut.trim().lines().count();
+    let plural = if lines == 1 { "" } else { "s" };
+    let results = if has_results {
+        ". The results of this run are not cut"
+    } else {
+        ""
+    };
+    format!("{kept}\n(cut here: {lines} more line{plural}{results})")
 }
 
 impl Shared {

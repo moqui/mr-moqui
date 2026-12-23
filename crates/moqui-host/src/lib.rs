@@ -2939,6 +2939,7 @@ fn load_in_context(
                     failed_files.push(moqui_core::entity::load_feed::LoadFailure {
                         location: location.clone(),
                         reason,
+                        records: 0,
                     });
                 }
             }

@@ -598,6 +598,8 @@ interface ServiceResultFuture<S extends string> {
 interface DataLoadFailure {
     location: string;
     reason: string;
+    /** With `restoreSnapshot`, how many records of one entity in the location the reason is about. */
+    records?: number;
 }
 
 /** An entity a snapshot's load leaves out by rule: how many of its records, and why. */
@@ -638,7 +640,7 @@ interface EntityDataLoader {
     restoreSnapshot(flag: boolean): EntityDataLoader;
     /**
      * The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws.
-     * With `restoreSnapshot` the failures also name the records that did not load, and `skipped` the entities left out by rule.
+     * With `restoreSnapshot` there is also a failure for each entity with records that did not load, and `skipped` has the entities left out by rule.
      */
     load(messages?: string[], failures?: DataLoadFailure[], skipped?: DataLoadSkipped[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */

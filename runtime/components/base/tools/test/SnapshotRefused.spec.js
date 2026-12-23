@@ -51,8 +51,8 @@ feature("the page's import leaves out what only its own services write, names it
     then({ exported, imported, connection, use, type }) {
         exported.endTime != null && exported.hasError != "Y"
         imported.endTime != null && imported.hasError != "Y"
-        String(imported.messages).includes("Not loaded: moqui.database.DatabaseConnection (1), only its own services write it")
-        String(imported.messages).includes("Not loaded: moqui.resource.ProtectedContentUse (1), only its own services write it")
+        String(imported.messages).includes("Left out by rule: 2")
+        String(imported.messages).includes("Left out, only its own services write it: moqui.database.DatabaseConnection (1), moqui.resource.ProtectedContentUse (1)")
         JSON.parse(imported.results).skipped.length == 2
         connection?.host == "here.spec.invalid"
         use == null

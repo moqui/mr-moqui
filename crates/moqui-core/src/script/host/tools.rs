@@ -2067,7 +2067,6 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         // set for the texts in `load_source`
         wait_each_write: false,
         restore: flag("restoreSnapshot"),
-        job_run_id: crate::service::current_job_run_id(),
         default_values: match options.get("defaultValues") {
             Some(Value::Map(entries)) => entries
                 .iter()
@@ -2148,6 +2147,12 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             let mut row = indexmap::IndexMap::default();
             row.insert("location".to_string(), Value::String(failure.location));
             row.insert("reason".to_string(), Value::String(failure.reason));
+            if failure.records > 0 {
+                row.insert(
+                    "records".to_string(),
+                    Value::I64(i64::try_from(failure.records).unwrap_or(i64::MAX)),
+                );
+            }
             Value::Map(row)
         })
         .collect();
@@ -2262,7 +2267,11 @@ fn load_source(
                 let reason = crate::entity::load_feed::error_chain(&err);
                 tracing::error!("Skipping to next file after error loading {location}: {reason}");
                 messages.push(format!("Error loading {location}: {reason}"));
-                failures.push(crate::entity::load_feed::LoadFailure { location, reason });
+                failures.push(crate::entity::load_feed::LoadFailure {
+                    location,
+                    reason,
+                    records: 0,
+                });
                 continue;
             }
         };

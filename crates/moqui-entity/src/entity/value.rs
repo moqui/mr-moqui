@@ -2708,7 +2708,7 @@ fn take_unmodified(values: &mut FieldMap, row: &FieldMap, modified: &BTreeSet<Ar
 
 /// Whether an update leaves a field as stored: both null, or the same value (a number by value, so `10.0` and
 /// `10.000000` are the same).
-fn same_field_value(old: &Value, new: &Value) -> bool {
+pub(crate) fn same_field_value(old: &Value, new: &Value) -> bool {
     match (old.is_null(), new.is_null()) {
         (true, true) => true,
         (false, false) => {

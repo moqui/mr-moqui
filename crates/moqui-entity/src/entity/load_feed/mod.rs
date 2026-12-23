@@ -127,9 +127,6 @@ pub struct LoadOptions {
     /// loaded, naming it in the result; writes in transactions of its own as it reads; and skips the entities a snapshot
     /// does not bring ([`crate::entity::sensitive::snapshot_left_out`]).
     pub restore: bool,
-    /// The `jobRunId` of the job run this load is part of. A [`LoadOptions::restore`] keeps that run's row: the snapshot's
-    /// own of the same id is of a run of the instance it was taken from.
-    pub job_run_id: Option<String>,
 }
 
 /// How many entity records were written. Data-file service calls are not included.
@@ -152,11 +149,15 @@ pub struct LoadSkipped {
     pub reason: String,
 }
 
-/// A file or location that failed to load: where it is and why, as [`error_chain`] gives it.
+/// A file or location that failed to load: where it is and why, as [`error_chain`] gives it. Of a
+/// [`LoadOptions::restore`], also the records of one entity in it that did not load, how many, the first of them named
+/// in the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadFailure {
     pub location: String,
     pub reason: String,
+    /// How many records the reason is about; 0 for a file or location.
+    pub records: u64,
 }
 
 /// The error and its sources, as Java logs `t` and `t.getCause()`.

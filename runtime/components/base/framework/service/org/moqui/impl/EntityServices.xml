@@ -307,9 +307,10 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="recordsLoaded" type="Long"/>
-            <!-- each file and each record that failed while the others loaded, as {location, reason}; each is an error too -->
+            <!-- each file that failed while the others loaded, as {location, reason}, and the records of each entity that
+                did, as {location, reason, records} with the first of them named in the reason; each is an error too -->
             <parameter name="failures" type="List"/>
-            <!-- each entity a snapshot does not load, as {entityName, records, reason}; each is a warning message too -->
+            <!-- each entity a snapshot does not load, as {entityName, records, reason}; a warning message lists them -->
             <parameter name="skipped" type="List"/>
         </out-parameters>
         <actions>
@@ -327,16 +328,23 @@ along with this software (see the LICENSE.md file). If not, see
                         .transactionTimeout(transactionTimeout).restoreSnapshot(true)
                 edl.location(ec.factory.getRuntimePath() + "/db/snapshot/" + String(zipFilename))
                 // the snapshot loads in batches, each its own transaction: a record that does not load is left out and
-                // the rest goes on. Each file or record that could not be read or loaded is an error naming it and the
-                // loader's reason, so the import, its job run and the wrapped import fail rather than end clean
-                // (TOOL-UI-008); what a snapshot never loads is named in a warning
+                // the rest goes on. A file that could not be read and the records of an entity that could not be loaded are
+                // an error with the loader's reason, so the import, its job run and the wrapped import fail rather than end
+                // clean (TOOL-UI-008); what a snapshot never loads is in a warning. The totals and that list come first:
+                // the record of a job run cuts a long text
                 failures = []
                 skipped = []
                 recordsLoaded = edl.load([], failures, skipped)
-                for (const failure of failures) ec.message.addError(ec.resource.expand('Could not load [${location}]: ${reason}', '',
+                const total = (rows) => rows.reduce((sum, row) => sum + Number(row.records || 0), 0)
+                const failed = total(failures), left = total(skipped)
+                ec.message.addMessage(ec.resource.expand('Loaded ${loaded} records of the snapshot. Not loaded: ${failed}, in the errors by entity. Left out by rule: ${left}. The results of the import have both lists uncut', '',
+                    {loaded: ec.l10n.format(recordsLoaded), failed: ec.l10n.format(failed), left: ec.l10n.format(left)}), failed || left ? 'warning' : 'info')
+                const byReason = new Map()
+                for (const row of skipped) byReason.set(row.reason, [...(byReason.get(row.reason) || []), `${row.entityName} (${ec.l10n.format(row.records)})`])
+                for (const [reason, names] of byReason) ec.message.addMessage(ec.resource.expand('Left out, ${reason}: ${names}', '',
+                    {reason: ec.l10n.localize(String(reason)), names: names.join(', ')}), 'warning')
+                for (const failure of failures) ec.message.addError(failure.records ? String(failure.reason) : ec.resource.expand('Could not load [${location}]: ${reason}', '',
                     {location: String(failure.location), reason: String(failure.reason)}))
-                for (const left of skipped) ec.message.addMessage(ec.resource.expand('Not loaded: ${entityName} (${records}), ${reason}', '',
-                    {records: ec.l10n.format(left.records), entityName: String(left.entityName), reason: String(left.reason)}), 'warning')
                 // the sequence bank cache of Java; the port's bank is not a cache
                 if (ec.cache.cacheExists("entity.sequence.bank")) ec.cache.getCache("entity.sequence.bank").clear()
             ]]></script>
