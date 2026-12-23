@@ -35,7 +35,7 @@ use mail_auth::dmarc::verify::DmarcParameters;
 use mail_auth::dmarc::Policy;
 use mail_auth::headers::HeaderWriter;
 use mail_auth::spf::verify::SpfParameters;
-use mail_auth::{AuthenticatedMessage, AuthenticationResults, DkimResult, DmarcResult, Parameters};
+use mail_auth::{AuthenticatedMessage, AuthenticationResults, DkimResult, DmarcResult, Parameters, SpfResult};
 use moqui_lib::sync::lock;
 
 use super::dns::{self, Records};
@@ -903,6 +903,8 @@ pub struct Verdict {
     pub summary: String,
     /// The From domain whose DMARC policy applied.
     pub domain: String,
+    /// SPF passed for the envelope sender: its domain lets the client send its mail.
+    pub sender_proven: bool,
     /// The checks did not finish (a timeout, a failure): the message is not judged now, and the listener answers 451.
     pub temp_error: bool,
     /// Why the message is refused before any policy is asked: its header block is not one of fields
@@ -1251,6 +1253,7 @@ async fn verify_with(raw: &[u8], session: &Session, authserv_id: &str, records: 
         summary,
         temp_error,
         refused: None,
+        sender_proven: !session.mail_from.trim().is_empty() && spf.result() == SpfResult::Pass,
         domain: if dmarc.domain().is_empty() {
             from
         } else {
