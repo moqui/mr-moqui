@@ -5326,7 +5326,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
-    <!-- hemp: framework:process/HandleMail -->
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="unsubscribe" noun="Message" transaction="ignore">
         <description>
             Unsubscribe from the list a message came from, by its List-Unsubscribe header (RFC 2369), the way it offers:

@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>What a site does when its upstream components move on (docs/tools/Dev-AIDE.md, The Workspace with
-        git; plans/Dev-HEMP.md H32).</description>
+        git).</description>
     <activity id="ataz2" actors="SoftwareDeveloper">
         <action>reviews how far each repository is behind its source</action>
     </activity>

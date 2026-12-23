@@ -519,6 +519,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- Rotation (plans/archive/Vault-Instances.md §4.7, M5; crates/moqui-instance/src/rotate) -->
+    <!-- hemp: framework:process/RotateCredential -->
     <service verb="rotate" noun="Credential" type="rust" location="moqui_instance::rotate::services::rotate_credential"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The kinds' rotate service (InstanceKindSecret.rotateService): one instance's secret, now, under the
@@ -579,7 +580,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="dueCount" type="Long"/>
         </out-parameters>
     </service>
-    <!-- hemp: framework:process/DeployInstance -->
+    <!-- hemp: framework:process/RotateCredential -->
     <service verb="rotate" noun="DueCredentials" type="rust" location="moqui_instance::rotate::services::rotate_due_credentials"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The job at the policy age (rotate_DueInstanceCredentials): in each environment, the items past their

@@ -37,11 +37,14 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="s0szk" title="Scheduled reports">
         <element id="epc8j" kind="table" label="Scheduled reports">
-            <shows>each schedule with its report, times, recipients, state and last run</shows>
-            <interaction>Pause, Resume or Send now, each confirmed with the recipients named</interaction>
+            <shows>each schedule with the report or the saved list it sends, its times, recipients, state and last
+                run</shows>
+            <interaction>Pause or Resume, and for a report Send now, each confirmed with the recipients
+                named</interaction>
             <link type="designs" ref="story/DeliverReports#aovif"/>
             <link type="designs" ref="story/DeliverReports#ao4nb"/>
             <link type="designs" ref="story/DeliverReports#au6jk"/>
+            <link type="designs" ref="framework:story/Reporting#ayomb"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#ScreenScheduledList"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#ScheduleFind"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#PauseSelected"/>

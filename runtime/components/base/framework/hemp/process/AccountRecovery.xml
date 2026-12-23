@@ -16,19 +16,17 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <link type="designs" ref="story/SignIn#a75ic"/>
     <link type="designs" ref="story/SignIn#atkjj"/>
-    <link type="designs" ref="story/SignIn#a8udi"/>
     <link type="designs" ref="story/SignIn#anebf"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.reset#Password"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.create#InitialAdminAccount"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.begin#Registration"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.verify#Registration"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.request#Recovery"/>
-    <link type="implements" artifact="service:org.moqui.public.AccountServices.issue#Delegation"/>
     <trigger>Someone has no account yet, or cannot sign in to theirs.</trigger>
     <step id="tf3v1"><text>Create the first administrator only while no account exists, for a local request or one
         that knows the setup secret.</text></step>
-    <step id="tb4l5"><text>Send a code or link to the address given, with the same answer whether an account has it
-        or not.</text></step>
+    <step id="tb4l5"><text>Make a new account disabled, and send a code or link to the address given, with the same
+        answer whether an account has it or not.</text></step>
     <step id="tw0kq"><text>Take the proof once, before it expires.</text></step>
-    <step id="tyc3l"><text>Create the account, or let its password be set.</text></step>
+    <step id="tyc3l"><text>Open the account with the password chosen, or let its password be set.</text></step>
 </process-outline>

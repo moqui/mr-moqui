@@ -40,6 +40,14 @@ along with this software (see the LICENSE.md file). If not, see
         <action>stops the agent</action>
     </activity>
     <break/>
+    <activity id="apw6m" actors="Host">
+        <condition>If an agent is to present in a call</condition>
+        <action>has it join</action>
+    </activity>
+    <activity id="a83ig" actors="Host">
+        <action>directs what it presents, pauses it or ends it</action>
+    </activity>
+    <break/>
     <activity id="ake2w" actors="Administrator">
         <condition>If work comes by the clock or with an event</condition>
         <action>records what starts the agent, and as whom it works</action>
@@ -76,6 +84,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="a6muq" actors="Agent">
         <condition>If a remote agent is allowed</condition>
         <action>gives a task to it, or takes one from it</action>
+    </activity>
+    <activity id="angtd" actors="Administrator">
+        <condition>If agents need the tools of another system</condition>
+        <action>connects its tool server, and says which agents may use them</action>
     </activity>
     <activity id="a39fu" actors="ClientProgram">
         <condition>If it has a key</condition>

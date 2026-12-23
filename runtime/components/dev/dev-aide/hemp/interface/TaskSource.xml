@@ -23,6 +23,6 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.devaide.TaskServices.create#Task"/>
     <link type="code" file="src/tasks.rs"/>
     <format>JSON</format>
-    <transport>Services of this instance where its Mantle keeps the tasks; REST over HTTPS with the user's own
-        access token for another instance.</transport>
+    <transport>Services of this instance where its Mantle keeps the tasks, which also make one; REST over HTTPS with
+        the user's own access token to read another instance's.</transport>
 </system-interface>

@@ -30,8 +30,9 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.devaide.HostingServices.get#Checks"/>
     <link type="code" file="src/hosting/client.rs"/>
     <format>JSON</format>
-    <transport>REST over HTTPS, called by the dev instance as the developer with the key the server gave for tasks;
-        git uses a key of its own.</transport>
+    <transport>REST over HTTPS, called by the dev instance as the developer: the hosting REST with the key for git,
+        tasks with the key for tasks, an application's REST with the key of the app sign-in; a pasted token goes to all
+        of them.</transport>
     <field id="fp9ua" label="Server address">
         <link type="maps" artifact="field:moqui.dev.DevAideServer.baseUrl"/>
     </field>

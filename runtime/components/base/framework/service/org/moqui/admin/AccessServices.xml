@@ -76,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('getGroup', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="create" noun="Group" allow-remote="false">
         <description>A custom group of a registered purpose (a UserGroupType with optionIndicator Y), with no members or grants: never
             privileged (a privileged or reserved id is refused) and never an existing id. Needs ADMIN_ACCESS_MANAGE.</description>
@@ -151,6 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('storeMembership', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="end" noun="Membership" allow-remote="false">
         <description>Ends a membership at thruDate (now when empty), keeping the row, in any group: a privileged group's only by a
             member, and never the last administration path. Needs ADMIN_ACCESS_MANAGE and the membership's revision.</description>

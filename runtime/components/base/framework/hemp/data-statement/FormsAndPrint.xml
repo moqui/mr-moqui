@@ -16,7 +16,6 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dd588">
         <text>Form of the database has fields, options and dates, and its answers.</text>
-        <link type="designs" ref="story/RunApplications#asc18"/>
         <link type="implements" artifact="entity:moqui.screen.form.DbForm"/>
         <link type="implements" artifact="entity:moqui.screen.form.DbFormField"/>
         <link type="implements" artifact="entity:moqui.screen.form.FormResponse"/>

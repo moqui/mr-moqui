@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<process-story title="User draws on a board together"
+<process-story title="User and Guest draw on a board together"
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>Details the activity board of Communicate. docs/tools/Comms.md.</description>
@@ -27,13 +27,14 @@ along with this software (see the LICENSE.md file). If not, see
         <action>draw on the same board</action>
     </activity>
     <activity id="a66km" actors="framework:User">
-        <action>follows what the presenter is looking at</action>
+        <condition>In a call</condition>
+        <action>follows what the presenter is looking at, or looks around alone</action>
     </activity>
     <activity id="ae330" actors="framework:User">
         <action>has an agent draw on the board, or explain it</action>
     </activity>
     <activity id="ajx16" actors="framework:User">
-        <action>keeps a version, and returns to an earlier one</action>
+        <action>keeps a version, and looks at an earlier one</action>
     </activity>
     <activity id="ap1h9" actors="framework:User">
         <action>takes a copy of the board along</action>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Dev Assist's prompts on the HEMP screens" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>What the Assist drawer offers on the screens of the process: each prompt names the artifact open there and
-        loads the skill of the role whose work it is (skill/hemp-*.md, plans/Dev-HEMP.md §10).</description>
+    <description>What the Assist drawer offers on the screens of the process: each prompt names the artifact open
+        there and loads the skill of the role whose work it is (skill/hemp-*.md).</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide.xml"/>
     <section id="s5mf7" title="Requirements">
         <element id="en478" kind="button" label="Check this story">
@@ -56,7 +56,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eebac" kind="button" label="Write data statements">
             <shows>on Data Statement</shows>
             <interaction>the prompt picked and sent</interaction>
-            <response>data statements proposed for the activities none covers, with their mapping to the data model</response>
+            <response>data statements proposed for the activities none covers, with their mapping to the data
+                model</response>
             <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
             <link type="designs" ref="story/TechnicalDesign#asgsv"/>
         </element>
@@ -77,7 +78,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e09ce" kind="button" label="Review what was built for this story">
             <shows>on Review</shows>
             <interaction>the prompt picked and sent</interaction>
-            <response>the differences between what was built and its designs, activity by activity, and the scenario's steps with no written feature</response>
+            <response>the differences between what was built and its designs, activity by activity, and the
+                scenario's steps with no written feature</response>
             <link type="designs" ref="story/ReviewImplementation#aqq34"/>
             <link type="designs" ref="story/ReviewImplementation#alc4u"/>
         </element>

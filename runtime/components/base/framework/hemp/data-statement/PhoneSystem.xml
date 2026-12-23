@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.call.PhoneNumberUser"/>
     </statement>
     <statement id="dis3d">
-        <text>Phone Number has the validated place that emergency services are told.</text>
+        <text>User, or else the Phone Number, has the validated place that emergency services are told.</text>
         <link type="designs" ref="story/CallRouting#au6gx"/>
         <link type="implements" artifact="entity:moqui.call.EmergencyLocation"/>
     </statement>
@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.call.Voicemail"/>
     </statement>
     <statement id="dh5nh">
-        <text>Desk Phone is one user's or a place's.</text>
+        <text>Desk Phone is one user's, and signs in with a credential that can be replaced or ended.</text>
         <link type="designs" ref="story/CallRouting#amkuz"/>
         <link type="implements" artifact="entity:moqui.call.SipDevice"/>
     </statement>

@@ -19,7 +19,6 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/Secrets#appvg"/>
     <link type="designs" ref="story/Secrets#avl8o"/>
     <link type="designs" ref="story/Secrets#akb4b"/>
-    <link type="designs" ref="story/Secrets#aitd1"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.ask#VaultLease"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.approve#VaultLease"/>
     <link type="implements" artifact="service:org.moqui.security.VaultServices.revoke#VaultLease"/>

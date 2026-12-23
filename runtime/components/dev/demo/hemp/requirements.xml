@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="requires" ref="story/TryDemo#akqrj"/>
     </requirement>
     <requirement id="rq56k">
-        <text>Tools and System can be looked at and not changed.</text>
+        <text>Nobody in the group of administrators changes Tools or System on a demo: they can be looked at.</text>
         <link type="requires" ref="story/TryDemo#aus8f"/>
     </requirement>
     <requirement id="rum6t">

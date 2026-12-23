@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== ScheduledScreen Services ========== -->
 
+    <!-- hemp: framework:process/SendSavedList -->
     <service verb="render" noun="ScheduledScreens" authenticate="anonymous-all">
         <actions>
             <entity-find entity-name="moqui.screen.ScreenScheduled" list="screenScheduledList" cache="true">
@@ -39,6 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
             </iterate>
         </actions>
     </service>
+    <!-- hemp: framework:process/SendSavedList -->
     <service verb="render" noun="ScheduledScreen" authenticate="anonymous-all">
         <in-parameters>
             <parameter name="screenScheduledId" required="true"/>

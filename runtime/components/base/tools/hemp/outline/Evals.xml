@@ -35,7 +35,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ee621" kind="table" label="Items">
             <shows>the cases, the scorers that judge them and the experiments made with them</shows>
             <interaction>a case or a scorer added or removed</interaction>
-            <response>the set gets a new version; an experiment keeps the one it ran with</response>
+            <response>a changed case makes a new version of the set, and an experiment keeps the one it ran with; a
+                scorer judges the experiments from then on</response>
             <link type="designs" ref="story/FollowAgents#a5341"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/DatasetDetail.xml#Items"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Evals/DatasetDetail.xml#AddItem"/>

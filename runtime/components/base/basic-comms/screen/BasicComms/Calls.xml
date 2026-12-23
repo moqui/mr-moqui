@@ -582,6 +582,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- hemp: basic-comms:outline/CallView#ehqp7 -->
     <transition name="startPresenter">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.start#PresenterSession').parameters({callSessionId: (typeof callSessionId !== 'undefined' && callSessionId) || null, agentId: (typeof agentId !== 'undefined' && agentId) || null, size: (typeof size !== 'undefined' && size) || null, guestsView: typeof guestsView !== 'undefined' && String(guestsView) === 'true', agentMayResize: typeof agentMayResize !== 'undefined' && String(agentMayResize) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -638,6 +639,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- hemp: basic-comms:outline/CallView#ehqp7 -->
     <transition name="requestPresenter">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.agent.PresenterServices.request#Presenter').parameters({presenterSessionId: (typeof presenterSessionId !== 'undefined' && presenterSessionId) || null, requestText: (typeof requestText !== 'undefined' && requestText) || null}).requireNewTransaction(true).disableAuthz().call() || {}

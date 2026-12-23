@@ -477,6 +477,27 @@ fn a_code_tag_is_a_line_of_its_own() {
         qvue,
         format!("<!-- {TAG} site:outline/Pack -->\n<template>\n    <div/>\n</template>\n")
     );
+    // a printed template a template comment, and an XML include an XML one below its declaration
+    let fancy = "<#assign a = 1>\n<p>${a}</p>\n";
+    let tagged = tag_code(fancy, "Note.print.html.fancy", "site:outline/Papers", None);
+    assert_eq!(tagged, format!("<#-- {TAG} site:outline/Papers -->\n{fancy}"));
+    let both = tag_code(&tagged, "Note.print.html.fancy", "site:process/Send", None);
+    assert_eq!(
+        both,
+        format!("<#-- {TAG} site:outline/Papers site:process/Send -->\n{fancy}")
+    );
+    assert_eq!(untag_code(&both, "site:process/Send"), tagged);
+    assert_eq!(untag_code(&tagged, "site:outline/Papers"), fancy);
+    let include = tag_code(
+        "<?xml version=\"1.0\"?>\n<!--\nLicense.\n-->\n<widgets/>\n",
+        "Lines.xml",
+        "site:outline/Pack",
+        None,
+    );
+    assert_eq!(
+        include,
+        format!("<?xml version=\"1.0\"?>\n<!--\nLicense.\n-->\n<!-- {TAG} site:outline/Pack -->\n<widgets/>\n")
+    );
 }
 
 #[test]

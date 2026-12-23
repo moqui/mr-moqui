@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <data-concept title="Chat room" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dnc5e">
-        <text>Chat Room is direct, private or listed, and can be of a record.</text>
+        <text>Chat Room is direct, private, public or of a record; a private one can be listed.</text>
         <link type="designs" ref="story/Chat#agztq"/>
         <link type="implements" artifact="entity:moqui.chat.ChatRoom"/>
     </statement>

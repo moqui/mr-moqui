@@ -25,9 +25,9 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.send#SystemMessageSftp"/>
     <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#SystemMessageRest"/>
     <trigger>Something happened that a partner is to know.</trigger>
-    <step id="t1wop"><text>Record the message in the transaction of what happened.</text></step>
-    <step id="t3mwm"><text>Once that is committed, send it by its type's service: a REST call, a file, or a call of
-        another instance.</text></step>
+    <step id="t1wop"><text>Record the message in a transaction of its own.</text></step>
+    <step id="t3mwm"><text>Send it at once in the background, or with the next run of the job, by its type's
+        service: a REST call, a file, or a call of another instance.</text></step>
     <step id="t28ho"><text>Sign it or sign in as the remote's settings say.</text></step>
     <step id="t96fr"><text>Mark it sent, or put it back with the error to be sent again until its tries are used
         up.</text></step>

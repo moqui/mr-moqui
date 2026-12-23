@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The one user account all visitors sign in with, and what is left to it.</description>
     <statement id="d0bg2">
-        <text>The shared login may view Tools and System and not change them.</text>
+        <text>On a demo every administrator may view Tools and System and not change them, the shared login among
+            them.</text>
         <link type="designs" ref="story/TryDemo#aus8f"/>
         <link type="designs" ref="story/TryDemo#ag52c"/>
         <link type="implements" artifact="data:component://demo/data/DemoSecurityData.xml"/>

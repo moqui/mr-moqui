@@ -272,8 +272,8 @@ fn locate_in_with(name: &str, root: &Path, path: &Path, code: bool) -> Option<Lo
     let kind = super::reload::kind_of(name, relative);
     let relative = relative.to_string_lossy().replace('\\', "/");
     let location = format!("component://{name}/{relative}");
-    // a file read only for its HEMP tags (Rust, a `.qvue`, client JavaScript), else a data directory's other files
-    // (images, documents) are no data files, and of a template directory only the XML files (widget templates) are read
+    // a file read only for its HEMP tags (Rust, a `.qvue`, a `.fancy`, client JavaScript), else a data directory's other
+    // files (images, documents) are no data files, and of a template directory only the XML files are read
     let scanned = hemp::is_tag_scanned(kind, &location);
     if scanned && !code {
         return None;
@@ -696,23 +696,30 @@ impl MemoryIndex {
             resolver.add(artifact);
         }
         self.artifacts.extend(derived);
-        // what the services and forms declare to be filled in: in their files, from the artifacts known now
+        // what the services and forms declare to be filled in: in their files, from the artifacts known now. The places of
+        // each id are kept, so a set of many files does not go through all artifacts for each one
+        let mut places: HashMap<String, Vec<usize>> = HashMap::with_capacity(self.artifacts.len());
+        for (at, artifact) in self.artifacts.iter().enumerate() {
+            places.entry(artifact.id.clone()).or_default().push(at);
+        }
         for owner in resolver.expandable() {
             let expansion = resolver.expand(&owner);
             let Some(path) = resolver.owner_path(&owner) else {
                 continue;
             };
             for (id, summary) in &expansion.summaries {
-                for artifact in self
-                    .artifacts
-                    .iter_mut()
-                    .filter(|artifact| artifact.id == *id && artifact.path == path)
-                {
-                    artifact.summary.clone_from(summary);
+                for &at in places.get(id).into_iter().flatten() {
+                    if self.artifacts[at].path == path {
+                        self.artifacts[at].summary.clone_from(summary);
+                    }
                 }
             }
-            for artifact in &expansion.artifacts {
+            for (added, artifact) in expansion.artifacts.iter().enumerate() {
                 resolver.add(artifact);
+                places
+                    .entry(artifact.id.clone())
+                    .or_default()
+                    .push(self.artifacts.len() + added);
             }
             self.artifacts.extend(expansion.artifacts);
             self.bindings
@@ -1942,7 +1949,7 @@ fn apply(
             Change::Removed(path) => locate_indexed(factory, Path::new(path)).map(|file| (path, file)),
             _ => None,
         })
-        .filter(|(_, file)| hemp::is_tag_scanned(file.kind, &file.location))
+        .filter(|(_, file)| file.kind == ArtifactKind::ScreenText || hemp::is_tag_scanned(file.kind, &file.location))
         .map(|(path, file)| (format!("{}:{}", hemp::FILE_KIND, file.location), path.clone()))
         .collect();
     let file_ids: Vec<String> = files_gone.iter().map(|(id, _)| id.clone()).collect();

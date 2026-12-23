@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a key made, or one revoked</interaction>
             <response>a new key is shown once; a revoked one no longer works</response>
             <link type="designs" ref="story/WatchServers#adxc7"/>
+            <link type="designs" ref="story/WatchServers#a51be"/>
             <link type="designs" ref="framework:story/Telemetry#aklgc"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#IngestKeys"/>
             <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#CreateIngestKey"/>

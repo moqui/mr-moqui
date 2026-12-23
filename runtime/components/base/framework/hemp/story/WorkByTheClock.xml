@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
         that only tidy are named with the night's review.</description>
     <period name="every minute">
         <activity id="amxi0" actors="User">
-            <action>receives new mail, and sees scheduled mail sent and snoozed mail back in the inbox</action>
+            <action>sees scheduled mail sent and snoozed mail back in the inbox</action>
         </activity>
         <activity id="aaday" actors="User">
             <action>receives reminders, and sees scheduled messages sent</action>
@@ -40,8 +40,11 @@ along with this software (see the LICENSE.md file). If not, see
         </activity>
     </period>
     <period name="every few minutes">
+        <activity id="aw4hm" actors="User">
+            <action>receives new mail, where the server does not tell of it at once</action>
+        </activity>
         <activity id="afw1q" actors="User">
-            <action>finds new and changed records by searching</action>
+            <action>finds new and changed records by their meaning</action>
         </activity>
         <activity id="a4lt3" actors="Operator">
             <condition>If a version is slower or fails more than the one before</condition>
@@ -55,10 +58,6 @@ along with this software (see the LICENSE.md file). If not, see
         </activity>
     </period>
     <period name="hourly">
-        <activity id="anikw" actors="User">
-            <condition>If they asked for a digest</condition>
-            <action>receives the notifications they have not seen, in one mail</action>
-        </activity>
         <activity id="asdy5" actors="User">
             <action>has recordings, shared locations and prepared maps deleted when their time is over</action>
         </activity>
@@ -78,6 +77,10 @@ along with this software (see the LICENSE.md file). If not, see
         <activity id="ad0gj" actors="User">
             <condition>If they still share their location</condition>
             <action>is reminded of it</action>
+        </activity>
+        <activity id="anikw" actors="User">
+            <condition>If they asked for a digest</condition>
+            <action>receives the notifications they have not seen, in one mail</action>
         </activity>
         <activity id="aa4t0" actors="Administrator">
             <action>reviews what the night's jobs deleted of old visits, logs, trash, changes and temporary

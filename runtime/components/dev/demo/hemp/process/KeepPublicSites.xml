@@ -14,6 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Keep visitors' text off the public sites" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Commits to a repository the community shows are refused by the git rule DemoPublicRepository
+        (service/Demo.gitecas.xml).</description>
     <link type="designs" ref="story/TryDemo#avxfm"/>
     <link type="designs" ref="story/TryDemo#awc2s"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedForumText"/>

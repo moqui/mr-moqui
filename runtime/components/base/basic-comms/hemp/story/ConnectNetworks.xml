@@ -30,7 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
         <action>records groups, menus and queues, and the hours they answer</action>
     </activity>
     <activity id="akoca" actors="CommsAdministrator">
-        <action>records the places emergency calls are sent to, and confirms that they would go through</action>
+        <action>records the places people call from in an emergency, and confirms that such a call would go
+            through</action>
     </activity>
     <activity id="anb5w" actors="CommsAdministrator">
         <action>limits calls and texts, so that a stolen sign-in costs little</action>

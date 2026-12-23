@@ -14,8 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <business-case title="Dev AIDE by HEMP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Why Dev AIDE is built around HEMP (plans/Dev-HEMP.md, its introduction and H1, H3, H5, H6, H11, H13, H14,
-        H30, H31) and what its other tools are for (plans/archive/design-dev-aide.md): the mission, and the objectives each
+    <description>Why Dev AIDE is built around HEMP and what its other tools are for: the mission, and the objectives each
         linked to the activities that serve it. The objectives of the Story of HEMP come first; those from A site is
         adapted on are a draft for the team to correct.</description>
     <narrative title="Mission">Dev AIDE is where a team builds on MR Moqui, from what the organization does to the code that

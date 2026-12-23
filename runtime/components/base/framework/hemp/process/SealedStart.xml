@@ -15,12 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <process-outline title="Open a sealed server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <link type="designs" ref="story/Secrets#a48zz"/>
-    <link type="designs" ref="story/Operate#akobn"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.approve#InstanceUnseal"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.store#InstanceSealBundle"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.send#InstanceSealedShare"/>
-    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.create#InstancePairingCode"/>
-    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.pair#Manager"/>
     <trigger>A server starts whose secrets are sealed.</trigger>
     <step id="t7k7s"><text>Answer nothing but its state and the ways to open it.</text></step>
     <step id="ty6br"><text>Take shares of the holders until there are enough, or an approval by the instance that

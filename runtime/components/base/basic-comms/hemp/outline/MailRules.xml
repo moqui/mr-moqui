@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="elpnv" kind="table" label="Blocked senders">
             <interaction>an address blocked or unblocked</interaction>
             <response>mail of a blocked sender goes to Spam</response>
-            <link type="designs" ref="story/ReadInbox#az10w"/>
+            <link type="designs" ref="story/ReadInbox#avfjx"/>
             <link type="designs" ref="framework:story/Mail#aagh2"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/RulesTui.xml#RulesTuiBlocked"/>
         </element>
