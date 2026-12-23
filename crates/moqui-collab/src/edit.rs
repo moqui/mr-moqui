@@ -75,7 +75,7 @@ pub fn read_board(key: &str, user_id: &str, meeting: Option<&Meeting>) -> Result
         }
     };
     if matches!(codec, Codec::Board) {
-        Ok((scene, access.can_edit))
+        Ok((scene.map_err(|why| Refusal::new(413, why))?, access.can_edit))
     } else {
         Err(none())
     }
