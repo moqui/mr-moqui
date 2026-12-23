@@ -14,16 +14,18 @@
 
 //! What other servers may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second for one remote domain
 //! across all of its inbound streams, [`SHARED`] times it for the domains of one parent and for those of one source
-//! address, and [`TOTAL`] times it for all of them; and a block list an admin keeps. The stanza size and depth limits
+//! address, and [`TOTAL`] times it for all of them; and the domains an administrator
+//! blocked ([`Blocks`]). The stanza size and depth limits
 //! are the framing's ([`crate::framing::StreamReader`]).
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
+use tokio::sync::watch;
 
 /// The allowances kept; past this the full ones are let go, then the one used longest ago.
 const KEPT: usize = 10_000;
@@ -80,10 +82,74 @@ impl Buckets {
     }
 }
 
+/// The remote domains an administrator blocked, with their subdomains: no stream of theirs opens and none stays open.
+pub struct Blocks {
+    domains: watch::Sender<HashSet<String>>,
+}
+
+impl Default for Blocks {
+    fn default() -> Blocks {
+        Blocks {
+            domains: watch::Sender::new(HashSet::new()),
+        }
+    }
+}
+
+impl Blocks {
+    /// Block `domains` and no other from now on; true when that changed what is blocked. The streams of a domain just
+    /// blocked close.
+    pub fn set(&self, domains: impl IntoIterator<Item = String>) -> bool {
+        let domains: HashSet<String> = domains
+            .into_iter()
+            .map(|domain| normalize(&domain))
+            .filter(|domain| !domain.is_empty())
+            .collect();
+        self.domains.send_if_modified(|now| {
+            let changed = *now != domains;
+            if changed {
+                *now = domains;
+            }
+            changed
+        })
+    }
+
+    /// The blocked domains, sorted.
+    pub fn list(&self) -> Vec<String> {
+        let mut domains: Vec<String> = self.domains.borrow().iter().cloned().collect();
+        domains.sort();
+        domains
+    }
+
+    /// Whether `domain`, or a domain it is a subdomain of, is blocked.
+    pub fn is_blocked(&self, domain: &str) -> bool {
+        let blocked = self.domains.borrow();
+        if blocked.is_empty() {
+            return false;
+        }
+        let domain = normalize(domain);
+        let mut rest = domain.as_str();
+        loop {
+            if blocked.contains(rest) {
+                return true;
+            }
+            match rest.split_once('.') {
+                Some((_, parent)) => rest = parent,
+                None => return false,
+            }
+        }
+    }
+
+    /// Tells of each change from now on.
+    pub(crate) fn changes(&self) -> watch::Receiver<HashSet<String>> {
+        self.domains.subscribe()
+    }
+}
+
 /// The rates and block list, shared by every s2s stream of a node.
 pub struct Limits {
     buckets: Mutex<Buckets>,
-    blocked: Mutex<HashSet<String>>,
+    /// The blocked domains, which whoever reads the administrator's list sets.
+    pub blocks: Arc<Blocks>,
 }
 
 impl Limits {
@@ -94,7 +160,7 @@ impl Limits {
                 burst,
                 left: HashMap::new(),
             }),
-            blocked: Mutex::new(HashSet::new()),
+            blocks: Arc::default(),
         }
     }
 
@@ -115,39 +181,9 @@ impl Limits {
             && buckets.take(Whose::Domain(domain.to_string()), 1.0, now)
     }
 
-    /// Block `domain` and its subdomains: their streams are refused, and an open one is closed at its next stanza.
-    pub fn block(&self, domain: &str) {
-        lock(&self.blocked).insert(normalize(domain));
-    }
-
-    pub fn unblock(&self, domain: &str) {
-        lock(&self.blocked).remove(&normalize(domain));
-    }
-
-    /// The blocked domains, sorted.
-    pub fn blocked(&self) -> Vec<String> {
-        let mut domains: Vec<String> = lock(&self.blocked).iter().cloned().collect();
-        domains.sort();
-        domains
-    }
-
     /// Whether `domain`, or a domain it is a subdomain of, is blocked.
     pub fn is_blocked(&self, domain: &str) -> bool {
-        let blocked = lock(&self.blocked);
-        if blocked.is_empty() {
-            return false;
-        }
-        let domain = normalize(domain);
-        let mut rest = domain.as_str();
-        loop {
-            if blocked.contains(rest) {
-                return true;
-            }
-            match rest.split_once('.') {
-                Some((_, parent)) => rest = parent,
-                None => return false,
-            }
-        }
+        self.blocks.is_blocked(domain)
     }
 }
 

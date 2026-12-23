@@ -67,7 +67,7 @@ spec({
                 account.create()
             }
             for (const entity of ["moqui.xmpp.XmppRosterItem", "moqui.xmpp.XmppBlockedJid"]) ec.entity.find(entity).condition("userId", A).deleteAll()
-            ec.entity.find("moqui.xmpp.XmppRemoteDomain").condition("remoteDomain", "bad.test").deleteAll()
+            ec.entity.find("moqui.xmpp.XmppRemoteDomain").condition("remoteDomain", "in", ["bad.test", "later.test"]).deleteAll()
         })
         setPolicy(null)
     },
@@ -129,6 +129,47 @@ feature("a blocked JID or domain is refused whoever may write; anyone takes a st
         badDomain.reasonCode == "domainBlocked"
         nobody.reasonCode == "notContact"
         contact.outcome == "accepted"
+    }
+})
+
+feature("a domain an administrator blocks has its people, its subdomains' too, out of the rooms at once; unblocked, they may join again", {
+    when() {
+        const made = sys(() => {
+            ec.user.internalLoginUser("fed.spec.a")
+            return ec.service.sync().name("org.moqui.chat.ChatServices.create#Room").parameters({roomTypeEnumId: "CrtPrivate", roomName: "Fed blocks"}).call()
+        })
+        const id = made.chatRoomId
+        const roomJid = id + "@rooms.moqui.local"
+        const join = (jid) => as(null, "receive#RemoteStanza", {domain: jid.split("@").pop().split("/")[0], from: jid, to: roomJid + "/" + jid[0],
+            stanza: "presence", type: "", chatRoomId: id, roomJid, nick: jid.split("@")[0]})
+        const occupants = () => as(null, "get#RemoteOccupants", {chatRoomId: id}).occupantList.map((occupant) => occupant.jid)
+        const members = () => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: id, userId: null, leftDate: null}).count())
+        const block = (blockedDate) => sys(() => {
+            const row = ec.entity.makeValue("moqui.xmpp.XmppRemoteDomain")
+            row.setFields({remoteDomain: "later.test", blockedDate}, true, null, null)
+            row.createOrUpdate()
+        })
+        owner({chatRoomId: id, federationEnabled: true})
+        const joined = ["una@later.test/pc", "dos@chat.later.test/pc", "tres@other.test/pc"].map((jid) => join(jid).outcome)
+        const before = members()
+        block(ec.user.nowTimestamp)
+        const left = occupants()
+        const membersLeft = members()
+        const refused = join("dos@chat.later.test/pc")
+        const invited = as(A, "invite#RemoteMember", {chatRoomId: id, remoteJid: "una@later.test"})
+        block(null)
+        const again = join("una@later.test/pc")
+        return {joined, before, left, membersLeft, refused, invited, again, membersAgain: members()}
+    },
+    then({joined, before, left, membersLeft, refused, invited, again, membersAgain}) {
+        joined.every((outcome) => outcome == "joined")
+        before == 3
+        left.join() == "tres@other.test/pc"
+        membersLeft == 1
+        refused.reasonCode == "domainBlocked"
+        invited.reasonCode == "domainBlocked"
+        again.outcome == "joined"
+        membersAgain == 2
     }
 })
 

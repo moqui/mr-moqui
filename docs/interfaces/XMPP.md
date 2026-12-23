@@ -196,8 +196,15 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
   nobody. A request to see the user's presence makes no contact until the user accepts it or adds the JID; at most 200
   wait for a user, and a declined one is deleted. Never
-  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked (`moqui.xmpp.XmppRemoteDomain`
-  with a `blockedDate`; no screen yet). A message not taken is dropped, not answered, so a stranger learns nothing.
+  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked. A message not taken is
+  dropped, not answered, so a stranger learns nothing.
+- **Blocking a server.** An administrator blocks a domain, and its subdomains with it, by a `blockedDate` on its
+  `moqui.xmpp.XmppRemoteDomain` row (in the Tools app's entity data edit; no screen of its own yet). It holds both ways: at once
+  nothing from it reaches a user or a room, and its people are out of every room (not told, as nothing goes to it);
+  within 10 seconds, on each node of a cluster, its streams close, none opens, and the calls federation carries with it
+  end. What a user writes in a conversation with someone there fails as `domainBlocked`. Clearing the
+  date or deleting the row lifts it: its people may join the rooms again, by each room's rules. Behind an edge node the
+  local node's block holds for the local node; one on the edge node's own row closes the streams, for every paired node.
 - **Roster and presence** (RFC 6121). Outside JIDs are `moqui.xmpp.XmppRosterItem` rows with their subscription: a
   roster set adds one, a subscription the user sends or receives moves it (`note#RosterSubscription` and
   `receive#RemoteStanza`). A remote contact's presence reaches the user only once the user subscribed to it; the user's

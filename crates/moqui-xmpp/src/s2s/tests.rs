@@ -446,10 +446,9 @@ async fn a_blocked_domain_is_refused_and_its_stanza_returned() {
     let net = Arc::new(Net::default());
     let mut a = node(&net, "a.example", "a", |_| {});
     let mut b = node(&net, "b.example", "b", |_| {});
-    b.s2s.limits.block("example");
+    b.s2s.limits.blocks.set(["example".to_string()]);
     assert!(b.s2s.limits.is_blocked("a.example"));
-    b.s2s.limits.unblock("example");
-    b.s2s.limits.block("a.example");
+    b.s2s.limits.blocks.set(["a.example".to_string()]);
     a.s2s
         .send(message("alice@a.example", "bob@b.example", "let me in"))
         .unwrap();
@@ -464,6 +463,40 @@ async fn a_blocked_domain_is_refused_and_its_stanza_returned() {
         "{error:?}"
     );
     b.quiet().await;
+}
+
+#[tokio::test]
+async fn a_block_closes_the_domains_streams_both_ways_and_lifted_lets_it_federate_again() {
+    let net = Arc::new(Net::default());
+    let mut a = node(&net, "a.example", "a", |_| {});
+    let mut b = node(&net, "b.example", "b", |_| {});
+    a.s2s.send(message("alice@a.example", "bob@b.example", "one")).unwrap();
+    b.next().await;
+    b.s2s.send(message("bob@b.example", "alice@a.example", "two")).unwrap();
+    a.next().await;
+    let open = |b: &Node| count_open(&b.s2s) + b.s2s.outbound_domains().len();
+    assert_eq!(open(&b), 2, "a stream each way");
+    b.s2s.limits.blocks.set(["a.example".to_string()]);
+    for _ in 0..100 {
+        if open(&b) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(open(&b), 0, "both closed");
+    assert!(b
+        .s2s
+        .send(message("bob@b.example", "alice@a.example", "three"))
+        .is_err());
+    assert!(!b.s2s.limits.blocks.set(["A.example.".to_string()]), "the same list");
+    assert!(b.s2s.limits.blocks.set([]));
+    a.s2s.send(message("alice@a.example", "bob@b.example", "four")).unwrap();
+    let (domain, stanza) = b.next().await;
+    assert_eq!((domain.as_str(), body(&stanza).as_str()), ("a.example", "four"));
+}
+
+fn count_open(s2s: &S2s) -> usize {
+    s2s.counters.inbound_open.load(Ordering::Relaxed)
 }
 
 #[tokio::test]

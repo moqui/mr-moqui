@@ -11,7 +11,7 @@
 //
 // Who may write to a user: the user's CHAT_XMPP_REMOTE preference, contacts (the default: a JID the user added or
 // accepted, or one they already have a conversation with; a request the user has not answered is no contact), anyone, or nobody; never a JID or domain the user blocked (XEP-0191), nor a
-// domain an administrator blocked (XmppRemoteDomain). The roster's outside JIDs are XmppRosterItem rows with their
+// domain an administrator blocked (XmppRemoteDomain, its subdomains with it). The roster's outside JIDs are XmppRosterItem rows with their
 // RFC 6121 subscription; presence comes in only from a contact the user subscribed to, and goes out to those subscribed
 // to the user.
 //
@@ -77,9 +77,17 @@ function localDomains() {
   return [domain, named('xmpp-server@rooms-domain', 'rooms.' + domain), named('xmpp-server@upload-domain', 'upload.' + domain)]
 }
 
+/** Whether an administrator blocked `domain`, or one it is a subdomain of. */
 function domainBlocked(domain) {
-  const row = one(DOMAIN, { remoteDomain: domain })
-  return !!(row && row.blockedDate)
+  const labels = String(domain || '').split('.')
+  const domains = labels.map((label, index) => labels.slice(index).join('.')).filter((name) => name)
+  return domains.length > 0 && find(DOMAIN).condition('remoteDomain', 'in', domains).condition('blockedDate', 'not-equals', null).count() > 0
+}
+
+/** domainBlocked that asks each domain once. */
+function blockedOnce() {
+  const known = {}
+  return (domain) => (known[domain] ??= domainBlocked(domain))
 }
 
 /** Whether `userId` blocked `jid` or its domain (XEP-0191). */
@@ -344,6 +352,8 @@ function receiveRemote(p) {
   const fromJid = bare(p.from)
   const toJid = bare(p.to)
   if (!fromJid || domainOf(fromJid) !== String(p.domain || '').toLowerCase()) return { outcome: 'refused', reasonCode: 'badFrom' }
+  // no stream of another server speaks for one of this server's domains
+  if (localDomains().includes(domainOf(fromJid))) return { outcome: 'refused', reasonCode: 'badFrom' }
   if (domainBlocked(domainOf(fromJid))) return { outcome: 'refused', reasonCode: 'domainBlocked' }
   if (!blank(p.chatRoomId)) {
     // to a room: a join or leave in a transaction of its own (this service runs outside one), a message stored as ingest#Event stores it
@@ -415,11 +425,8 @@ function federatedRoom(chatRoomId) {
 
 /** The room's occupants on other servers, those of a blocked domain left out. */
 function occupantsOf(chatRoomId) {
-  const list = rows(OCCUPANT, { chatRoomId })
-  const domains = Array.from(new Set(list.map((row) => domainOf(row.occupantJid))))
-  const blocked = new Set(domains.length ? Array.from(find(DOMAIN).condition('remoteDomain', 'in', domains).condition('blockedDate', 'not-equals', null).list())
-    .map((row) => row.remoteDomain) : [])
-  return list.filter((row) => !blocked.has(domainOf(row.occupantJid))).map(occupantOf)
+  const isBlocked = blockedOnce()
+  return rows(OCCUPANT, { chatRoomId }).filter((row) => !isBlocked(domainOf(row.occupantJid))).map(occupantOf)
 }
 
 const occupantOf = (row) => ({ jid: row.occupantJid, nick: row.nick })
@@ -451,9 +458,8 @@ function removedMembers(p) {
   const externalIds = actors.map((actor) => actor.chatExternalUserId).filter((id) => id)
   const externals = externalIds.length ? Array.from(find(EXTERNAL_USER).condition('chatExternalUserId', 'in', externalIds)
     .condition('chatBridgeId', FEDERATION).list()) : []
-  const open = {}
-  const isOpen = (domain) => (open[domain] ??= !domainBlocked(domain))
-  return { removedList: externals.filter((row) => isOpen(domainOf(row.externalUserId))).map((row) => ({
+  const isBlocked = blockedOnce()
+  return { removedList: externals.filter((row) => !isBlocked(domainOf(row.externalUserId))).map((row) => ({
     chatActorId: actors.find((actor) => actor.chatExternalUserId === row.chatExternalUserId).chatActorId,
     remoteJid: row.externalUserId, name: row.displayName || row.externalUserId })).sort((a, b) => a.name.localeCompare(b.name)) }
 }
@@ -490,6 +496,35 @@ function closeRoom(p) {
     member.update()
   }
   noticeAfterCommit('closed', p.chatRoomId, toList)
+  return {}
+}
+
+/**
+ * Internal (the rule XmppRemoteDomainBlocked, once a domain is blocked): its people, and its subdomains', are out of every
+ * room open to other servers. Nothing goes to the domain any more, so they are not told; they may join by the room's
+ * rules once the domain is unblocked. A user's own conversation with one of them stays, and takes and sends nothing.
+ */
+function domainBlockedNow(p) {
+  const domain = String(p.remoteDomain || '').trim().toLowerCase()
+  if (!domain) return {}
+  const isTheirs = (jid) => domainOf(jid) === domain || domainOf(jid).endsWith('.' + domain)
+  const matching = (entity, field, tail) => ['%@', '%.'].flatMap((head) => Array.from(find(entity)
+    .condition(field, 'like', head + domain + tail).list())).filter((row) => isTheirs(row[field]))
+  const wasDisabled = ec.artifactExecution.disableAuthz()
+  try {
+    for (const row of matching(OCCUPANT, 'occupantJid', '/%')) row.delete()
+    const externalIds = matching(EXTERNAL_USER, 'externalUserId', '').filter((row) => row.chatBridgeId === FEDERATION).map((row) => row.chatExternalUserId)
+    for (const chatExternalUserId of externalIds) {
+      const actor = find('moqui.chat.ChatActor').condition('chatExternalUserId', chatExternalUserId).limit(1).one()
+      for (const member of actor ? rows(MEMBER, { chatActorId: actor.chatActorId, leftDate: null }) : []) {
+        if (one(ROOM, { chatRoomId: member.chatRoomId })?.federationEnabled !== 'Y') continue
+        member.setFields({ leftDate: ec.user.nowTimestamp, removedByUserId: null }, true, null, null)
+        member.update()
+      }
+    }
+  } finally {
+    if (!wasDisabled) ec.artifactExecution.enableAuthz()
+  }
   return {}
 }
 
@@ -693,7 +728,7 @@ const operations = {
   // made when federation starts, so first conversations do not race to make it
   ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
   createFederationBridge,
-  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, inviteRemoteMember, removedMembers,
+  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, domainBlockedNow, inviteRemoteMember, removedMembers,
   remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
   remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),
 }
