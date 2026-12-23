@@ -107,7 +107,7 @@ spec({
     }
 })
 
-feature("v5.0.0-11.5.1: a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in", {
+feature("a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in", {
     when() {
         ec.user.logoutUser()
         const asked = [ONCE, LATE].map((userId) => run("reset#Password", {username: username(userId)}))

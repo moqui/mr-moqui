@@ -46,7 +46,7 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-11.5.1 | 2 | Unguessable values from a CSPRNG, 128 bits or more | Framework | `getrandom` throughout, no UUID tokens: session id and token 160 bits (`session.rs` `random_hex`), login key 240 (`user/login.rs`), generated secrets 256 (`context/conf_env.rs` `generate_secrets`), a reset password 132 (`reset#Password`, `randomString(22)`) | framework spec ResetPassword "v5.0.0-11.5.1: a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in" |
+| v5.0.0-11.5.1 | 2 | Unguessable values from a CSPRNG, 128 bits or more | Framework | `getrandom` throughout, no UUID tokens: session id and token 160 bits (`session.rs` `random_hex`), login key 240 (`user/login.rs`), generated secrets 256 (`context/conf_env.rs` `generate_secrets`), a reset password 132 (`reset#Password`, `randomString(22)`) | framework spec ResetPassword "a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in" |
 | v5.0.0-11.5.2 | 3 | Random numbers stay sound under heavy demand | Framework | random values come from the operating system (`getrandom`, `OsRng`) or aws-lc-rs, with no pool of the framework's own; a failure is an error in session ids, factors, the seal and the vault, never weaker bytes | `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`), `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`); to write: in-process (many threads at once, all values distinct) |
 
 ## V11.6 Public Key Cryptography

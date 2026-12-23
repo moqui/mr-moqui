@@ -168,14 +168,14 @@ feature("a password change ends the account's keys and app passwords when asked,
                 newPasswordVerify: newPassword}, more))
             return {out, ended: ended()}
         }
-        const plain = set(PASSWORD, "Gate-keys-1!")
-        const asked = set("Gate-keys-1!", "Gate-keys-2!", {endCredentials: true})
+        const plain = set(PASSWORD, "Cobalt-river-1!")
+        const asked = set("Cobalt-river-1!", "Cobalt-river-2!", {endCredentials: true})
         sys(() => {
             const user = ec.entity.find(SEC + "UserAccount").condition("userId", KEYS).one()
             user.setFields({resetPassword: ec.user.hashPassword("Mailed-reset-1"), resetPasswordSetDate: ec.user.nowTimestamp}, true, null, null)
             user.update()
         })
-        const reset = set("Mailed-reset-1", "Gate-keys-3!")
+        const reset = set("Mailed-reset-1", "Cobalt-river-3!")
         return {plain, asked, reset}
     },
     then({plain, asked, reset}) {

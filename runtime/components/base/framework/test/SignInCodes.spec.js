@@ -1,6 +1,7 @@
 // The second factor's codes (UserServices, crates/moqui-core/src/user/factor.rs): how long a sent one lasts and that it
 // belongs to the session that asked, how printed ones are stored, and which factors a sign-in offers.
 // The client's view is test/proofs/V6Authentication; a factor that ran out is factor_tests.rs.
+// In-process proofs of OWASP ASVS 5.0.0 v5.0.0-6.5.2, 6.5.5, 6.6.1 and 6.6.2 (docs/security/proofs/V6-Authentication.md).
 // Run: ./moq test framework --spec SignInCodes
 const USER = "SIGNINCODES_SPEC"
 const FACTOR = "moqui.security.UserAuthcFactor"
@@ -37,7 +38,7 @@ spec({
     }
 })
 
-feature("v5.0.0-6.5.5: a sent code lasts ten minutes, or the conf's minutes; an authenticator has no end unless one is given", {
+feature("a sent code lasts ten minutes, or the conf's minutes, and an authenticator has no end unless one is given", {
     when() {
         const life = () => {
             const row = factor(call("create#SingleUseAuthcFactor", {userId: USER, fromFactorId: "UserAccountEmail"}).factorId)
@@ -55,7 +56,7 @@ feature("v5.0.0-6.5.5: a sent code lasts ten minutes, or the conf's minutes; an 
     }
 })
 
-feature("v5.0.0-6.6.2: a sent code is taken in the session that asked for it and not when its attempt is another's; a printed one in any", {
+feature("a sent code is taken in the session that asked for it and not when its attempt is another's, and a printed one in any", {
     when() {
         const sent = call("create#SingleUseAuthcFactor", {userId: USER, fromFactorId: "UserAccountEmail"})
         const own = factor(sent.factorId).attemptHash
@@ -73,7 +74,7 @@ feature("v5.0.0-6.6.2: a sent code is taken in the session that asked for it and
     }
 })
 
-feature("v5.0.0-6.5.2: printed codes are stored as argon2id of one random salt a batch, each good once, and codes stored before still work", {
+feature("printed codes are stored as argon2id of one random salt a batch, each good once, and codes stored before still work", {
     when() {
         const codes = Array.from(call("create#SingleUseAuthcCodes", {userId: USER}).singleUseCodes || [])
         const rows = () => Array.from(sys(() => ec.entity.find(FACTOR).condition({userId: USER, factorTypeEnumId: "UafSingleUse"})
@@ -101,7 +102,7 @@ feature("v5.0.0-6.5.2: printed codes are stored as argon2id of one random salt a
     }
 })
 
-feature("v5.0.0-6.6.1: a sign-in offers a phone only once it was verified, and none when the conf takes no phones", {
+feature("a sign-in offers a phone only once it was verified, and none when the conf takes no phones", {
     when() {
         const sms = call("create#UserAuthcFactorSms", {userId: USER, factorOption: "+15555550177"})
         const offered = () => Array.from(call("get#UserAuthcFactorInfo", {userId: USER}).sendableFactors || [])
