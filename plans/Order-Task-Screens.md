@@ -35,6 +35,10 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   services. A path that reads or writes `customFields` without the services (entity REST, auto services, export, agents' reads) applies
   the group limits too, or leaves the column out.
 - F5. A failed index on a custom field logs an error naming the field and leaves finds working without it.
+- F6. A write may name the type of a key as a find does (`"weight:number-decimal"`): the value is checked against the type and stored in
+  its one form. The services always write that way, from the definition.
+- F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
+  A record made from one of another kind (an invoice from an order, a task from a request) does not. Batch 11 brings the copies in line.
 
 **Tasks**
 
@@ -313,7 +317,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 
 | Batch | Lane | State |
 |---|---|---|
-| 1 | Framework | in review |
+| 1 | Framework | review 1 done, fixing |
 | 2 | Framework | |
 | 3 | Orders | review 1 done, fixing |
 | 4 | Orders | |
