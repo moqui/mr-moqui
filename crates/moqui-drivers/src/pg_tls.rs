@@ -134,19 +134,25 @@ fn warn_open_key(key: &Path) {
     }
 }
 
-/// Whether a key file's mode lets another user than its owner have it. As libpq, a file of root's may be read by its
-/// group, which is how a service gets one it does not own.
+/// Whether a key file's mode lets another user than its owner have it.
 fn open_to_others(key: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        std::fs::metadata(key).is_ok_and(|meta| meta.mode() & if meta.uid() == 0 { 0o037 } else { 0o077 } != 0)
+        std::fs::metadata(key).is_ok_and(|meta| open_mode(meta.mode(), meta.uid()))
     }
     #[cfg(not(unix))]
     {
         let _ = key;
         false
     }
+}
+
+/// [`open_to_others`] of a file's mode and owner. As libpq has it, a file of root's may be read by its group, which is
+/// how a service gets a key it does not own; any other owner's may not, since that group is not the server alone.
+#[cfg(unix)]
+fn open_mode(mode: u32, owner: u32) -> bool {
+    mode & if owner == 0 { 0o037 } else { 0o077 } != 0
 }
 
 /// Every certificate in the PEM file at `path`.
@@ -273,9 +279,22 @@ mod tests {
     /// The mode of a client's key as libpq judges it: its owner's alone.
     #[test]
     fn a_key_that_others_can_read_is_told_apart() {
+        for (mode, owner, open) in [
+            (0o600, 501, false),
+            (0o400, 501, false),
+            (0o640, 501, true),
+            (0o620, 501, true),
+            (0o604, 501, true),
+            (0o600, 0, false),
+            (0o640, 0, false),
+            (0o660, 0, true),
+            (0o644, 0, true),
+        ] {
+            assert_eq!(open_mode(0o100_000 | mode, owner), open, "{mode:o} of {owner}");
+        }
         let key = std::env::temp_dir().join(format!("moqui-open-key-{}", std::process::id()));
         std::fs::write(&key, "k").unwrap();
-        for (mode, open) in [(0o600, false), (0o400, false), (0o644, true), (0o604, true)] {
+        for (mode, open) in [(0o600, false), (0o644, true)] {
             std::fs::set_permissions(&key, std::fs::Permissions::from_mode(mode)).unwrap();
             assert_eq!(open_to_others(&key), open, "{mode:o}");
         }

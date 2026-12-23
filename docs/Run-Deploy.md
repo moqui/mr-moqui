@@ -1219,7 +1219,7 @@ moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=...
 | `user`, `password` | `moqui`, ... | |
 | `sslmode` | | Empty is verified TLS. `verify-full` checks the authority and the name, `verify-ca` the authority only and needs `sslrootcert` (it trusts that file alone, as libpq does; without it the connection is refused), `require` encrypts without checking, and `disable` turns TLS off (for a local dev server only) |
 | `sslrootcert` | `/etc/moqui/db-ca.pem` | A PEM file of the authorities to trust instead of the public ones |
-| `sslcert`, `sslkey` | `/etc/moqui/db-client.pem`, `/etc/moqui/db-client.key` | PEM files of a certificate this server shows a Postgres server (its chain after it) and of its key, read at the start; keep the key file readable by the server's user alone, or the start logs a warning. With `sslmode` `disable` they are an error, since a certificate is shown only over TLS |
+| `sslcert`, `sslkey` | `/etc/moqui/db-client.pem`, `/etc/moqui/db-client.key` | PEM files of a certificate this server shows a Postgres server (its chain after it) and of its key, read at the start; keep the key file readable by the server's user alone (one that root owns may be readable by its group too), or the start logs a warning. With `sslmode` `disable` they are an error, since a certificate is shown only over TLS |
 
 With `sslcert` and `sslkey` the server signs in by certificate in place of an unchanging password: in Postgres's
 `pg_hba.conf` a line such as `hostssl moqui moqui 10.0.0.0/8 cert` takes a certificate of `ssl_ca_file`'s authority whose
