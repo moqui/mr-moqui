@@ -9,7 +9,7 @@
 const W = "org.moqui.resource.WikiServices."
 const userId = "SPEC_WF_USER"
 const DIR = "runtime://tmp/spec-wiki-folder"
-const ROOT = "runtime://tmp/../tmp/spec-wiki-folder"
+const ROOT = "runtime://../" + String(ec.factory.getRuntimePath()).replace(/\/+$/, "").split("/").pop() + "/tmp/spec-wiki-folder"
 const SPACE = "SPWFOLD"
 const FILES = "SPWFILE"
 const GONE = "SPWFGONE"
