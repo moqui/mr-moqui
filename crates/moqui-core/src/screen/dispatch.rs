@@ -313,6 +313,7 @@ fn send_logged_in(logged_in: bool, key: Option<&str>) {
     let mut map = indexmap::IndexMap::default();
     map.insert("loggedIn".to_string(), Value::Bool(logged_in));
     if let Some(device) = key {
+        user::session::set_session_attribute(user::APP_LOGIN, Some("true"));
         let made = if device.trim().is_empty() {
             user::get_login_key(None)
         } else {

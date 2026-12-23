@@ -163,6 +163,9 @@ pub struct WebRequest {
     /// came over none (in process, down the edge link). Which one the caller is on, for the listener services
     /// (plans/archive/Runtime-Config.md §3.6, [`crate::listeners::origin`]).
     pub listener: Option<String>,
+    /// When its head came, epoch millis: when this was made, which the host does before it reads the body. Which session
+    /// the request belongs to is decided by it ([`crate::user::session::bind_request`]).
+    pub arrived_at: i64,
 }
 
 impl WebRequest {
@@ -182,6 +185,7 @@ impl WebRequest {
             visitor_cookie: None,
             via: RequestVia::Direct,
             listener: None,
+            arrived_at: crate::user::now_millis(),
         }
     }
 

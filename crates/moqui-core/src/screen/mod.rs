@@ -336,18 +336,16 @@ fn handle(
     let _no_visit = user::session::NoVisitGuard::set(just_content);
     // what the request decides about its session (a screen may decline one), from before the bind
     let _request_session = user::session::RequestSessionScope::begin();
-    if presented
-        .as_deref()
-        .is_some_and(|id| user::session::moved_on(factory, id))
-    {
-        return Ok(sent_again(request));
-    }
-    let guard = user::bind(
+    let Some(guard) = user::session::bind_request(
         factory,
         session_cookie.as_deref(),
         visitor_cookie.as_deref(),
         request.https,
-    )?;
+        request.arrived_at,
+    )?
+    else {
+        return Ok(sent_again(request));
+    };
     let token_before = peek_token();
     if let Err(err) = user::session::remember_client_ip(&web::client_ip(request)) {
         let mut response = web::json_error_of(&err);
@@ -379,7 +377,7 @@ fn handle(
             }
             stamp_http_log(&mut response);
             // a refused request carries no session cookie: one made for it now is never seen again
-            if presented.as_deref() != Some(guard.session_id().as_str()) {
+            if user::session::session_made_for_request() {
                 user::session::discard_bound_session();
             }
             return Ok(response);
@@ -387,7 +385,7 @@ fn handle(
         Err(err) => {
             let mut response = web::json_error_of(&err);
             stamp_http_log(&mut response);
-            if presented.as_deref() != Some(guard.session_id().as_str()) {
+            if user::session::session_made_for_request() {
                 user::session::discard_bound_session();
             }
             return Ok(response);
@@ -464,7 +462,7 @@ fn handle(
         .is_some_and(|mark| !mark.is_empty())
         .then(|| crate::entity::fence::enter_firm("an act of Assist in the user's page"));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
-    let new_session = presented.as_deref() != Some(guard.session_id().as_str());
+    let new_session = user::session::session_is_new(presented.as_deref());
     let scripts = factory.webapp_scripts();
     // As Java's `ExecutionContextImpl.destroy`, the after-request actions run however the request ended, and before
     // the session work ends.
@@ -503,6 +501,9 @@ fn handle(
     };
     if choice.declined {
         user::session::take_back_request_visit();
+    }
+    if !choice.declined && !choice.discard {
+        user::session::end_over_max_per_user();
     }
     if choice.discard {
         user::session::discard_bound_session();
@@ -1140,13 +1141,14 @@ fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Erro
     };
     Ok(SessionChoice {
         declined,
-        discard: anonymous && new_session && (declined || public),
+        // nor does one made in the place of an id that was replaced: the browser has another cookie by then
+        discard: anonymous && new_session && (declined || public) || user::session::session_ends_with_request(),
     })
 }
 
-/// The answer to a request that was on its way with a session's old id when a re-authentication gave it a new one
-/// ([`user::session::moved_on`]): the same request again, which the browser sends with the cookie it has by then. No
-/// cookie goes with it. The address is this server's own, whatever the path begins with.
+/// The answer to a request that was on its way with a session's old id when that ended ([`user::session::bind_request`]):
+/// the same request again, which the browser sends with the cookie it has by then. No cookie goes with it. The address is
+/// this server's own, whatever the path begins with.
 fn sent_again(request: &WebRequest) -> WebResponse {
     let path = request.path.split('?').next().unwrap_or("");
     let mut location = format!("/{}", path.trim_start_matches(['/', '\\']));
@@ -1185,7 +1187,7 @@ fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool
             // behind an edge node, whose next request (a page's own files, fetched while it streams) can go to another
             // member (plans/archive/Edge-Node2.md §4.4)
-            if parts.presented.as_deref() != Some(parts.cookies.session_id().as_str()) {
+            if user::session::sends_session(parts.presented.as_deref()) {
                 user::session::write_new_first();
             }
             attach_session(
@@ -1215,7 +1217,8 @@ fn attach_session(
     visitor_cookie: Option<&str>,
     token_before: Option<&str>,
 ) -> Result<(), Error> {
-    if presented != Some(cookies.session_id().as_str()) {
+    let sends = user::session::sends_session(presented);
+    if sends {
         response
             .headers
             .push(("Set-Cookie".to_string(), cookies.session_cookie_header()?));
@@ -1226,7 +1229,7 @@ fn attach_session(
         }
     }
     let token_after = user::csrf_token()?;
-    if presented != Some(cookies.session_id().as_str()) || token_before != Some(token_after.as_str()) {
+    if sends || token_before != Some(token_after.as_str()) {
         response
             .headers
             .push(("moquiSessionToken".to_string(), token_after.clone()));

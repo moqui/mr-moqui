@@ -62,6 +62,7 @@ pub(crate) use login::make_access_token;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth;
 pub use login::stamp_value;
+pub(crate) use login::APP_LOGIN;
 pub use login::RENEWED_MARK;
 pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};

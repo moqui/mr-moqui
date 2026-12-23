@@ -30,17 +30,25 @@ use crate::web::WebResponse;
 
 /// A factory with the framework services, two service workers for the async mail, an SMTP server
 /// row, and the seed email templates.
-struct Flow {
+pub(super) struct Flow {
     _env: Env,
-    factory: Arc<ExecutionContextFactory>,
+    pub(super) factory: Arc<ExecutionContextFactory>,
     facade: EntityFacade,
 }
 
 impl Flow {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
+        Self::open_with("")
+    }
+
+    /// One whose conf is `conf`.
+    pub(super) fn open_with(conf: &str) -> Self {
         let env = Env::new();
-        let context =
-            ExecutionContextFactory::test_context_in("", ServicePools::bounded(2, 16), crate::context::framework_dir());
+        let context = ExecutionContextFactory::test_context_in(
+            conf,
+            ServicePools::bounded(2, 16),
+            crate::context::framework_dir(),
+        );
         let facade = crate::testing::open();
         context.factory().set_entity(facade.clone());
         let _entered = context.enter();
@@ -87,7 +95,7 @@ impl Flow {
         value.create(&self.facade).unwrap();
     }
 
-    fn user(&self, username: &str, email: &str) {
+    pub(super) fn user(&self, username: &str, email: &str) {
         let stored = crate::user::hash_password("Secret1!").unwrap();
         let mut account = self.facade.make_value("moqui.security.UserAccount").unwrap();
         account.set("userId", Value::string(username));
@@ -114,7 +122,7 @@ impl Flow {
         out
     }
 
-    fn post(&self, path: &str, body: &str, session: &mut Session) -> WebResponse {
+    pub(super) fn post(&self, path: &str, body: &str, session: &mut Session) -> WebResponse {
         let mut post = request("POST", path);
         post.set_header("content-type", "application/x-www-form-urlencoded");
         post.body = body.as_bytes().to_vec();
@@ -128,7 +136,7 @@ impl Flow {
     }
 
     /// The user the server holds for `session`: empty when nobody is signed in.
-    fn signed_in(&self, session: &Session) -> String {
+    pub(super) fn signed_in(&self, session: &Session) -> String {
         crate::user::session::flush_dirty(&self.factory).unwrap();
         let cookie = session.cookie.as_deref().expect("a session cookie");
         let session_id = crate::user::verify_session_cookie(cookie)
@@ -159,14 +167,14 @@ impl Flow {
 }
 
 /// The session cookie and CSRF token a browser would carry from one response to the next.
-#[derive(Default)]
-struct Session {
-    cookie: Option<String>,
-    token: Option<String>,
+#[derive(Clone, Default)]
+pub(super) struct Session {
+    pub(super) cookie: Option<String>,
+    pub(super) token: Option<String>,
 }
 
 impl Session {
-    fn follow(&mut self, response: &WebResponse) {
+    pub(super) fn follow(&mut self, response: &WebResponse) {
         if let Some(set_cookie) = header_value(response, "Set-Cookie") {
             if let Some(value) = set_cookie
                 .split(';')

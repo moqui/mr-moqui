@@ -30,9 +30,14 @@ credentials) puts the session's own back.
 A re-authentication, and a sign-in at the login form or a provider by the user the session already holds, give the session
 a new id (`user/session.rs` `renew_id`), so a copy of the old cookie gains nothing by it. The session token of the open
 pages stays. The answer with the new cookie may be lost, so the old id stays what it was, without the new sign-in, until
-the first request with the new one; that request ends it on every server. For half a minute after, a request that was
-still on its way with the old id is answered 307 to the same address, and the browser sends it again with its new cookie.
-Open sockets and streams go on with the new id. A client that keeps no cookies sees no change.
+the first request with the new one or for half a minute, whichever is first, then ends on every server. Signing out
+everywhere, a changed password and a closed account end both at once.
+
+A request that began with the old id before that ended, such as a long upload, is served in the session when its body is
+there, as one with no recent sign-in. One that comes with it in the half minute after is answered 307 to the same address,
+and the browser sends it again with its new cookie. A later one is refused, alone: no answer to an old id sets a session
+cookie, so the user stays signed in. A browser that never got the new cookie is signed out after the half minute, and
+signs in again. Open sockets and streams go on with the new id. A client that keeps no cookies sees no change.
 
 The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_millis`, `check_reauth_password`) and
 `user/factor.rs` (`reauthenticate`).

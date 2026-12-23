@@ -77,12 +77,10 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
         Renew::Id => session::renew_id()?,
     }
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
-    session::set_session_attribute(HEADER_LOGIN, None);
-    session::set_session_attribute(KEY_LOGIN, None);
-    // none while the session waits for a second factor, whose finish asks it (internal_login)
-    if let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) {
-        session::end_over_max_per_user(&user_id);
+    for mark in [HEADER_LOGIN, KEY_LOGIN, APP_LOGIN] {
+        session::set_session_attribute(mark, None);
     }
+    session::note_person_signed_in();
     Ok(())
 }
 
@@ -120,6 +118,11 @@ pub fn login_user_with_code_to_come(username: &str, password: &str) -> Result<()
 /// The session attribute that holds the stored hash of the login key that began the session's login. The login goes on
 /// by the session's cookie only while the key is in date ([`key_login_stands`]). A sign-in by a person takes it off.
 pub(crate) const KEY_LOGIN: &str = "moquiKeyLogin";
+
+/// The session attribute of a session an installed app's sign-in made beside the key it asked for (`/rest/login` with
+/// `createLoginKey`): the app goes on by its key, and is a device, not a browser ([`session::end_over_max_per_user`]). A
+/// sign-in by a person in the same session takes it off.
+pub(crate) const APP_LOGIN: &str = "moquiAppLogin";
 
 /// Whether the bound session's login of `user_id` still stands by the key that began it; one no key began does.
 ///
@@ -1113,9 +1116,7 @@ fn internal_login(
                 session::renew_id()?;
             }
             if proved {
-                if let Some(user_id) = &user_id {
-                    session::end_over_max_per_user(user_id);
-                }
+                session::note_person_signed_in();
             }
             Ok(())
         });
@@ -2730,6 +2731,10 @@ fn drop_stamps_of_others(user_id: &str) {
 
 /// The time in the stamp attribute `name` when it is the current user's.
 fn stamp_of(name: &str) -> Option<i64> {
+    // noted after this request began, by whoever had the session's new id then
+    if session::began_before() {
+        return None;
+    }
     let user_id = session::current_user_id().ok().flatten().filter(|id| !id.is_empty())?;
     let text = session::session_attribute(name)?;
     let (millis, owner) = text.split_once(' ')?;

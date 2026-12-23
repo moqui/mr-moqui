@@ -19,7 +19,7 @@
 //! entered, reads see an empty session and writes are dropped.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, MutexGuard};
 use std::time::Duration;
@@ -36,7 +36,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use moqui_lib::sync::{lock, wait};
 use serde_json::Value as Json;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use super::authz::AuthzCheck;
 use super::login::now_millis;
@@ -198,8 +198,32 @@ const VISITOR_MAX_AGE: u64 = 31_536_000;
 /// The attribute of a session with a new id ([`renew_id`]) until the first request with it: the id before, which that
 /// request ends.
 const MOVED_FROM: &str = "moquiMovedFrom";
-/// How long a request still on its way with an old id that ended is sent round again ([`moved_on`]).
-const MOVED_RETRY_MILLIS: i64 = 30_000;
+/// The attribute of a session whose user got a new id for it ([`renew_id`]): `{to, until}`, that id and when this one ends
+/// if the new one was not used before, epoch millis.
+const MOVING: &str = "moquiMoving";
+/// How long a session's old id goes on for a browser that did not get the new one ([`MOVING`]).
+const MOVING_MILLIS: i64 = 30_000;
+/// The attribute with the ids a session had before, each as [`id_hash`], the last [`RENEWED_KEPT`] of them: how a server
+/// that did not see them end, or was started since, knows a late request with one ([`Renewed`]).
+const RENEWED: &str = "moquiRenewedIds";
+const RENEWED_KEPT: usize = 20;
+/// How long after an old id ended a request with it is sent round again ([`Resolved::Again`]).
+const AGAIN_MILLIS: i64 = 30_000;
+/// How long an id that was replaced is remembered when no session here says it had it ([`RENEWED`]).
+const RENEWED_MILLIS: i64 = 3_600_000;
+/// What a session holds while a sign-in is under way in it: the password proved ([`super::pre_authc`]), a provider's
+/// sign-in begun (`service/sso.rs`, `service/sso_app.rs`), and a PASS site's (mr-pass `service/pass/Account.js`, framework
+/// `org/moqui/public/Account.js`), with the visitor signed in there ([`SIGNED_IN`]).
+const SIGN_IN_STEPS: [&str; 8] = [
+    super::pre_authc::PRE_AUTHC,
+    "moquiAuthFlowPending",
+    "moquiAppAuthPending",
+    "moquiAuthFlowAsked",
+    "passSsoState",
+    "passSsoHandoffId",
+    "passSendableFactors",
+    SIGNED_IN,
+];
 /// `sessionId` is dictionary type `id` (`VARCHAR(40)`). Hex encoding uses two characters per byte.
 const SESSION_ID_BYTES: usize = 20;
 /// `sessionToken` is `text-short` (`VARCHAR(63)`). Twenty bytes is forty hex characters.
@@ -245,6 +269,8 @@ pub struct SessionTable {
     expired: Vec<String>,
     /// The last id a bounded flush reached; the next one starts after it ([`flush_dirty_bounded`]).
     flush_cursor: Option<String>,
+    /// The ids that ended because their session has another, by [`id_hash`].
+    renewed: HashMap<String, Renewed>,
 }
 
 impl SessionTable {
@@ -258,8 +284,107 @@ impl SessionTable {
             flushed: Arc::new(Condvar::new()),
             expired: Vec::new(),
             flush_cursor: None,
+            renewed: HashMap::new(),
         }
     }
+
+    /// Whether `id` names a session here that a request may be given now.
+    fn is_live(&self, id: &str) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|live| !live.retired && moving(&live.attributes).is_none_or(|(_, until)| now_millis() < until))
+    }
+
+    /// `id` ended, its session has the id `to` now. One that ended before stays ended since then.
+    fn note_renewed(&mut self, id: &str, to: &str, ending: Ending) {
+        let now = now_millis();
+        let known = self.renewed.entry(id_hash(id)).or_insert_with(|| Renewed {
+            to: to.to_string(),
+            ended_at: None,
+            again_until: 0,
+            follows: true,
+            noted: now,
+        });
+        known.to = to.to_string();
+        known.follows &= ending.follows;
+        if known.ended_at.is_none() {
+            known.ended_at = Some(ending.at);
+            known.again_until = if ending.again { ending.at + AGAIN_MILLIS } else { 0 };
+        }
+    }
+
+    /// The ids the session `id` says it had ([`RENEWED`]), for a server that did not see them end.
+    fn note_renewed_before(&mut self, id: &str) {
+        let Some(live) = self.sessions.get(id) else {
+            return;
+        };
+        let now = now_millis();
+        for hash in renewed_ids(&live.attributes) {
+            self.renewed.entry(hash).or_insert_with(|| Renewed {
+                to: id.to_string(),
+                ended_at: None,
+                again_until: 0,
+                follows: false,
+                noted: now,
+            });
+        }
+    }
+
+    /// The id the session of the ended id `id` has now, and whether what had `id` goes on in it, through every id between.
+    fn renewed_to(&self, id: &str) -> Option<(String, bool)> {
+        let mut known = self.renewed.get(&id_hash(id))?;
+        let mut follows = known.follows;
+        for _ in 0..RENEWED_KEPT {
+            if self.is_live(&known.to) {
+                break;
+            }
+            // one that is still to end by its time says itself where its session goes
+            let Some(next) = self.renewed.get(&id_hash(&known.to)) else {
+                break;
+            };
+            follows &= next.follows;
+            known = next;
+        }
+        let due = self.sessions.get(&known.to).filter(|live| !live.retired);
+        match due.and_then(|live| moving(&live.attributes)) {
+            Some((to, until)) if until <= now_millis() => Some((to, follows)),
+            _ => Some((known.to.clone(), follows)),
+        }
+    }
+}
+
+/// A session id as [`RENEWED`] and [`Renewed`] keep it: the id itself is what a cookie names.
+fn id_hash(id: &str) -> String {
+    hex_encode(&Sha256::digest(id.as_bytes())[..16])
+}
+
+/// [`RENEWED`] of a session's attributes.
+fn renewed_ids(attributes: &BTreeMap<String, Json>) -> Vec<String> {
+    let ids = attributes.get(RENEWED).and_then(Json::as_array);
+    ids.into_iter()
+        .flatten()
+        .filter_map(Json::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Add `id` to the ids the session of `attributes` had ([`RENEWED`]).
+fn add_renewed_id(attributes: &mut BTreeMap<String, Json>, id: &str) {
+    let mut ids = renewed_ids(attributes);
+    let hash = id_hash(id);
+    ids.retain(|known| *known != hash);
+    ids.push(hash);
+    let over = ids.len().saturating_sub(RENEWED_KEPT);
+    attributes.insert(
+        RENEWED.to_string(),
+        Json::Array(ids.into_iter().skip(over).map(Json::String).collect()),
+    );
+}
+
+/// [`MOVING`] of a session's attributes: the id its user got for it, and when this one ends.
+fn moving(attributes: &BTreeMap<String, Json>) -> Option<(String, i64)> {
+    let moving = attributes.get(MOVING)?;
+    Some((moving.get("to")?.as_str()?.to_string(), moving.get("until")?.as_i64()?))
 }
 
 /// An attribute of the `webroot` webapp's `session-config` in the merged conf, trimmed.
@@ -332,8 +457,6 @@ struct LiveSession {
     invalidated: bool,
     /// Previous id after password rotation. Not flushed and not adopted.
     retired: bool,
-    /// Where a retired id's session went, when a re-authentication gave it a new id ([`renew_id`]).
-    moved: Option<Moved>,
     /// Millis of the last request that bound this session.
     last_access: i64,
     /// Millis when `lastUpdatedStamp` was last written or queued for writing.
@@ -348,11 +471,53 @@ struct LiveSession {
     client_ip: Option<String>,
 }
 
-/// The id a session has now, and the millis its old one ended.
+/// An id that ended because its session has another ([`renew_id`], [`rotate_on_password_login`]). While it is known, no
+/// answer to a request with it sets a session cookie, which would take the place of the one the browser has by then.
 #[derive(Clone, Debug)]
-struct Moved {
+struct Renewed {
     to: String,
+    /// When it ended, epoch millis: a request whose head came before that is the session's still, if `follows`. None when
+    /// only the session's list names it ([`RENEWED`]), so it ended before now.
+    ended_at: Option<i64>,
+    /// Until when a request with it is sent round again.
+    again_until: i64,
+    /// Whether what had the old id goes on in the session: after a re-authentication, by its own user. Not after a
+    /// sign-in (the old session was another's, or nobody's), nor when the old id was ended for good.
+    follows: bool,
+    /// When this server learned of it.
+    noted: i64,
+}
+
+/// How an old id ends: what of [`Renewed`] its ending decides.
+#[derive(Clone, Copy, Debug)]
+struct Ending {
     at: i64,
+    again: bool,
+    follows: bool,
+}
+
+/// The session a request is given ([`resolve_id`]).
+enum Resolved {
+    /// The one its cookie names.
+    Own(String),
+    /// The one that had the cookie's id when the request began, under the id it has now.
+    Followed(String),
+    /// One made for it. `replaced` when the cookie's id is one that was replaced: it goes with the request, and its cookie
+    /// is sent only for a sign-in ([`sends_session`]).
+    Made { id: String, replaced: Option<String> },
+    /// None: the browser is to send the request again, with the cookie it has by now.
+    Again,
+}
+
+/// How the bound session stands to the id its request came with.
+#[derive(Clone, Debug, Default)]
+enum Standing {
+    #[default]
+    Plain,
+    /// [`Resolved::Followed`], with the session's id at the bind.
+    Followed(String),
+    /// [`Resolved::Made`] in the place of this id, which was replaced.
+    Replaced(String),
 }
 
 /// What [`flush_id`] writes, copied from the live session under the lock.
@@ -542,13 +707,45 @@ pub fn bind(
     https: bool,
 ) -> Result<SessionGuard, Error> {
     let presented = presented_id(session_cookie)?;
-    // A request with no moqui cookie may come from a client that keeps none, such as a crawler, which
-    // would leave a Visitor and a Visit behind on every request. Its visit starts when the session
-    // cookie comes back or a user logs in.
-    let keeps_cookies = [session_cookie, visitor_cookie]
+    let keeps_cookies = keeps_cookies(session_cookie, visitor_cookie);
+    let found = resolve_id(factory, presented.as_deref(), None)?;
+    bind_resolved(factory, found, keeps_cookies, visitor_cookie, https)
+}
+
+/// [`bind`] for a web request whose head came at `arrived_at` (epoch millis; [`crate::web::WebRequest::arrived_at`]). Which
+/// session it belongs to was decided then, however long its body and its wait for a worker took: one that came with the id
+/// its session had before a re-authentication meanwhile is the session's all the same, with none of the recent sign-in
+/// ([`began_before`]). `None` when the browser is to send it again instead: it was on its way with an id that ended, which
+/// the browser has another for by now.
+///
+/// # Errors
+///
+/// As [`bind`].
+pub fn bind_request(
+    factory: &Arc<ExecutionContextFactory>,
+    session_cookie: Option<&str>,
+    visitor_cookie: Option<&str>,
+    https: bool,
+    arrived_at: i64,
+) -> Result<Option<SessionGuard>, Error> {
+    let presented = presented_id(session_cookie)?;
+    let found = resolve_id(factory, presented.as_deref(), Some(arrived_at))?;
+    let keeps_cookies = match &found {
+        Resolved::Again => return Ok(None),
+        // a visit is of a session that goes on; a sign-in in it starts its own
+        Resolved::Made { replaced: Some(_), .. } => false,
+        _ => keeps_cookies(session_cookie, visitor_cookie),
+    };
+    bind_resolved(factory, found, keeps_cookies, visitor_cookie, https).map(Some)
+}
+
+/// Whether the client keeps cookies. A request with no moqui cookie may come from one that keeps none, such as a crawler,
+/// which would leave a Visitor and a Visit behind on every request. Its visit starts when the session cookie comes back or
+/// a user logs in.
+fn keeps_cookies(session_cookie: Option<&str>, visitor_cookie: Option<&str>) -> bool {
+    [session_cookie, visitor_cookie]
         .iter()
-        .any(|cookie| cookie.is_some_and(|value| !value.trim().is_empty()));
-    bind_presented(factory, presented.as_deref(), keeps_cookies, visitor_cookie, https)
+        .any(|cookie| cookie.is_some_and(|value| !value.trim().is_empty()))
 }
 
 /// Bind this thread to the factory session `id`, already authenticated by the caller with a MAC of its own (the PASS
@@ -556,12 +753,13 @@ pub fn bind(
 /// no session, mints a new one. Its visit starts when the id comes back or a user logs in, as for [`bind`].
 pub fn bind_id(factory: &Arc<ExecutionContextFactory>, id: Option<&str>, https: bool) -> Result<SessionGuard, Error> {
     let id = id.filter(|id| is_session_id(id));
-    bind_presented(factory, id, id.is_some(), None, https)
+    let found = resolve_id(factory, id, None)?;
+    bind_resolved(factory, found, id.is_some(), None, https)
 }
 
-fn bind_presented(
+fn bind_resolved(
     factory: &Arc<ExecutionContextFactory>,
-    presented: Option<&str>,
+    found: Resolved,
     keeps_cookies: bool,
     visitor_cookie: Option<&str>,
     https: bool,
@@ -572,15 +770,23 @@ fn bind_presented(
     if with_session(|session| session.bound_id.is_some()) {
         return Err(Error::new("a web session is already bound"));
     }
-    let (id, created) = resolve_id(factory, presented)?;
+    // the browser has the id it sends: the one before it ends
+    let used = matches!(&found, Resolved::Own(_));
+    let (id, created, standing) = match found {
+        Resolved::Own(id) => (id, false, Standing::Plain),
+        Resolved::Followed(id) => (id.clone(), false, Standing::Followed(id)),
+        Resolved::Made { id, replaced } => (id, true, replaced.map_or(Standing::Plain, Standing::Replaced)),
+        Resolved::Again => return Err(Error::new("no session for a request that is to be sent again")),
+    };
     REQUEST_SESSION.with(|slot| {
         if let Some(request) = slot.borrow_mut().as_mut() {
             request.made = created;
+            request.standing = standing;
         }
     });
     touch_session(factory, &id);
-    if !created {
-        end_id_before(factory, &id);
+    if used {
+        end_id_before(factory, &id, true);
     }
     install_thread(factory, &id)?;
     if created {
@@ -672,7 +878,7 @@ pub fn live_session_user_id(factory: &ExecutionContextFactory, session_id: &str)
     let absolute = absolute_millis(factory);
     let table = lock_sessions(factory);
     let live = table.sessions.get(session_id)?;
-    if live.retired {
+    if !table.is_live(session_id) {
         return Some(None);
     }
     if live.invalidated && !live.dirty_columns.contains(&Column::UserId) {
@@ -832,7 +1038,14 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let new_id = random_hex(SESSION_ID_BYTES)?;
     let new_token = random_hex(SESSION_TOKEN_BYTES)?;
-    let held_user = stage_rotated(&factory, &old_id, &new_id, &new_token)?;
+    // the id the browser sent, which a request still on its way may have: this session's own, one that was replaced
+    // before, or none when the session was made for this request, whose id nobody has
+    let sent = match standing() {
+        Standing::Replaced(id) => Some(id),
+        _ if session_made_for_request() => None,
+        _ => Some(old_id.clone()),
+    };
+    stage_rotated(&factory, &old_id, &new_id, &new_token, sent.as_deref())?;
     {
         // A flush of the old id that is under way would write the row back after the delete.
         let _claim = FlushClaim::wait(&factory, &old_id);
@@ -842,15 +1055,25 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
         }
         retire_old(&factory, &old_id);
     }
-    if held_user {
-        // another server may hold the old session live, and would go on serving the user it was of
-        publish_session_end(&facade, &[&old_id], None);
+    if sent.as_ref() == Some(&old_id) {
+        // another server may hold the old session live, and would go on serving the user it was of; and each is to know
+        // a late request with its id, whose answer must not take the new cookie's place
+        let ending = Ending {
+            at: now_millis(),
+            again: true,
+            follows: false,
+        };
+        lock_sessions(&factory).note_renewed(&old_id, &new_id, ending);
+        publish_session_end(&facade, &[&old_id], Some((&new_id, ending)));
     }
     invalidate(&old_id);
     invalidate(&new_id);
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
         session.csrf_token = Some(new_token);
+        if let Some(sent) = &sent {
+            add_renewed_id(&mut session.attributes, sent);
+        }
         session.dirty_columns.clear();
         session.dirty_json.clear();
     });
@@ -865,13 +1088,14 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
 /// an identity provider), so a copy of the old cookie gains nothing by it (SEC-WEB-05). The user, the attributes and the
 /// session token stay, so the pages that are open go on. What the user proves is noted after it, so on the new id alone.
 ///
-/// The answer that names the new id may be lost, and the sign-in must not end for that: the old id stays what it was until
-/// the first request with the new one, which ends it on every server ([`end_id_before`]). A request that is still on its
-/// way with the old id then is sent round again ([`moved_on`]).
+/// The answer that names the new id may be lost, and the sign-in must not end for that at once: the old id stays what it
+/// was until the first request with the new one, which ends it on every server ([`end_id_before`]), and for
+/// [`MOVING_MILLIS`] at the longest, whether or not anybody comes ([`MOVING`]). A request with the old id then is the
+/// session's if its head came before ([`bind_request`]); its answer never carries a session cookie.
 ///
 /// Nothing with no web session bound, for a session made for this request (a client that keeps no cookies), under a
 /// scoped key's request, and when another request of the same browser moved the session meanwhile (two tabs, a double
-/// click): that one's new id is what the browser has.
+/// click), before this one's bind or since: that one's new id is what the browser has.
 ///
 /// # Errors
 ///
@@ -881,11 +1105,12 @@ pub(crate) fn renew_id() -> Result<(), Error> {
     let (Some(factory), Some(old_id)) = (factory, old_id) else {
         return Ok(());
     };
-    if session_made_for_request() || identity_held() {
+    if session_made_for_request() || identity_held() || began_before() {
         return Ok(());
     }
     sync_bound(&factory);
     let new_id = random_hex(SESSION_ID_BYTES)?;
+    let until = now_millis() + MOVING_MILLIS;
     {
         let mut table = lock_sessions(&factory);
         // moved meanwhile by another request of the browser
@@ -899,6 +1124,8 @@ pub(crate) fn renew_id() -> Result<(), Error> {
         let mut born = old.clone();
         born.attributes
             .insert(MOVED_FROM.to_string(), Json::String(old_id.clone()));
+        born.attributes.remove(MOVING);
+        add_renewed_id(&mut born.attributes, &old_id);
         born.dirty_columns = all_columns();
         born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
@@ -906,8 +1133,8 @@ pub(crate) fn renew_id() -> Result<(), Error> {
         born.revision = next_revision();
         if old.attributes.remove(super::login::REAUTH_PASSWORD).is_some() {
             old.dirty_json.insert(super::login::REAUTH_PASSWORD.to_string());
-            old.revision = next_revision();
         }
+        set_moving(old, &new_id, until);
         table.sessions.insert(new_id.clone(), born);
     }
     with_session(|session| {
@@ -915,17 +1142,82 @@ pub(crate) fn renew_id() -> Result<(), Error> {
         session
             .attributes
             .insert(MOVED_FROM.to_string(), Json::String(old_id.clone()));
+        session.attributes.remove(MOVING);
+        add_renewed_id(&mut session.attributes, &old_id);
     });
-    // written now: the next request may come to another member of the cluster, or after a restart
-    if let Err(err) = flush_id(&factory, &new_id) {
-        tracing::warn!("a session with a new id could not be written yet; the scheduled flush will: {err}");
+    // written now: the next request, with either id, may come to another member of the cluster, or after a restart
+    for id in [&new_id, &old_id] {
+        if let Err(err) = flush_id(&factory, id) {
+            tracing::warn!("a session with a new id could not be written yet; the scheduled flush will: {err}");
+        }
+    }
+    if let Some(facade) = factory.entity() {
+        publish_session_moving(&facade, &old_id, &new_id);
     }
     Ok(())
 }
 
+/// Note on a session that it ends at `until`, for the id `to` its user has now ([`MOVING`]).
+fn set_moving(old: &mut LiveSession, to: &str, until: i64) {
+    old.attributes
+        .insert(MOVING.to_string(), serde_json::json!({ "to": to, "until": until }));
+    old.dirty_json.insert(MOVING.to_string());
+    old.revision = next_revision();
+}
+
+/// Whether the bound session got its id by a re-authentication after this request began ([`bind_request`]): whoever sent
+/// it had the old id alone, which a copied cookie has too, so nothing of the recent sign-in is for it.
+pub(crate) fn began_before() -> bool {
+    matches!(standing(), Standing::Followed(_))
+}
+
+fn standing() -> Standing {
+    REQUEST_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|request| request.standing.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// Whether the answer to this web request, which came with the session `presented`, carries the bound session's cookie: it
+/// has an id the browser was not sent. Never for a request that came with an id that was replaced ([`Renewed`]): the
+/// browser has another cookie by then, and would lose its sign-in to this one. The exception is a request that signs in
+/// itself, or begins to ([`SIGN_IN_STEPS`]), which a browser that never got that other cookie does.
+pub fn sends_session(presented: Option<&str>) -> bool {
+    let bound = with_session(|session| session.bound_id.clone());
+    match standing() {
+        Standing::Plain => presented != bound.as_deref(),
+        Standing::Followed(id) => bound.as_deref() != Some(id.as_str()) && sign_in_under_way(),
+        Standing::Replaced(_) => sign_in_under_way(),
+    }
+}
+
+/// Whether the bound session goes with this web request: made in the place of an id that was replaced, with no sign-in in it
+/// ([`sends_session`]).
+pub fn session_ends_with_request() -> bool {
+    matches!(standing(), Standing::Replaced(_)) && !sign_in_under_way()
+}
+
+/// Whether the bound session is another than the request's own, `presented`: its token was never sent to the client.
+pub fn session_is_new(presented: Option<&str>) -> bool {
+    let bound = with_session(|session| session.bound_id.clone());
+    match standing() {
+        Standing::Followed(id) => bound.as_deref() != Some(id.as_str()),
+        _ => presented != bound.as_deref(),
+    }
+}
+
+fn sign_in_under_way() -> bool {
+    with_session(|session| {
+        !by_program(&session.attributes) && SIGN_IN_STEPS.iter().any(|step| session.attributes.contains_key(*step))
+    })
+}
+
 /// The first request with the id [`renew_id`] gave: the id before it ends, on every server, and so does another new id the
-/// same old one got (a double click), since this is the one the browser kept.
-fn end_id_before(factory: &ExecutionContextFactory, id: &str) {
+/// same old one got (a double click), since this is the one the browser kept. With `follows` what had the old id goes on in
+/// the session ([`Renewed`]).
+fn end_id_before(factory: &ExecutionContextFactory, id: &str, follows: bool) {
     let before = {
         let mut table = lock_sessions(factory);
         let Some(live) = table.sessions.get_mut(id) else {
@@ -943,79 +1235,81 @@ fn end_id_before(factory: &ExecutionContextFactory, id: &str) {
     if other != ended[0] && other != id {
         ended.push(other);
     }
-    for old in &ended {
-        retire_moved(factory, old, id);
+    let ending = Ending {
+        at: now_millis(),
+        again: true,
+        follows,
+    };
+    end_replaced(factory, &ended, id, ending);
+}
+
+/// End the ids `ended` of the session that has the id `to` now, on every server, live and in their rows.
+fn end_replaced(factory: &ExecutionContextFactory, ended: &[String], to: &str, ending: Ending) {
+    for old in ended {
+        lock_sessions(factory).note_renewed(old, to, ending);
+        retire_old(factory, old);
     }
     let Some(facade) = factory.entity() else {
         return;
     };
-    for old in &ended {
+    for old in ended {
         let _claim = FlushClaim::wait(factory, old);
         if let Err(err) = delete_session_row(&facade, old) {
-            // ended on the servers that are up, by the message below; a member that starts later may find the row
+            // ended on the servers that are up, by the message below; a member that starts later may find the row, which
+            // says itself when it ends (MOVING)
             tracing::error!("the row of a session that has a new id was not deleted: {err}");
         }
     }
-    publish_session_end(&facade, &ended.iter().collect::<Vec<_>>(), Some(id));
+    publish_session_end(&facade, &ended.iter().collect::<Vec<_>>(), Some((to, ending)));
 }
 
-/// Retire `id` as [`retire_old`] does, noting the id its session has now. An id this server does not hold is noted too:
-/// a socket opened here may stand on it.
-fn retire_moved(factory: &ExecutionContextFactory, id: &str, to: &str) {
+/// End the old ids whose time is up ([`MOVING`]), whether or not anybody came with the new ones.
+fn end_moving(factory: &ExecutionContextFactory) {
     let now = now_millis();
-    let mut table = lock_sessions(factory);
-    let old = table.sessions.entry(id.to_string()).or_insert_with(|| LiveSession {
-        columns: Columns::default(),
-        username: None,
-        anonymous: false,
-        attributes: BTreeMap::new(),
-        dirty_columns: BTreeSet::new(),
-        dirty_json: BTreeSet::new(),
-        snapshot: None,
-        invalidated: false,
-        retired: true,
-        moved: None,
-        last_access: now,
-        touch_mark: now,
-        touch: false,
-        revision: 0,
-        client_ip: None,
-    });
-    old.dirty_columns.clear();
-    old.dirty_json.clear();
-    old.retired = true;
-    old.moved = Some(Moved {
-        to: to.to_string(),
-        at: now,
-    });
-    old.revision = next_revision();
+    let due: Vec<(String, String, i64)> = lock_sessions(factory)
+        .sessions
+        .iter()
+        .filter(|(_, live)| !live.retired)
+        .filter_map(|(id, live)| moving(&live.attributes).map(|(to, until)| (id.clone(), to, until)))
+        .filter(|(_, _, until)| *until <= now)
+        .collect();
+    for (id, to, until) in due {
+        end_replaced(factory, &[id], &to, moving_ending(until));
+    }
 }
 
-/// Whether `id` ended a moment ago because its session has a new id ([`renew_id`]): a request with it was on its way when
-/// the browser got the new cookie. The caller has the client send it again, with the cookie it holds then, and sends no
-/// cookie of its own, which would take the new one's place.
-pub(crate) fn moved_on(factory: &ExecutionContextFactory, id: &str) -> bool {
-    lock_sessions(factory).sessions.get(id).is_some_and(|live| {
-        live.moved
-            .as_ref()
-            .is_some_and(|moved| (0..MOVED_RETRY_MILLIS).contains(&(now_millis() - moved.at)))
-    })
+/// The ending of an old id whose time was up at `at`: nothing with it is sent round again, since a browser that did not
+/// get the new one would go round with the old.
+fn moving_ending(at: i64) -> Ending {
+    Ending {
+        at,
+        again: false,
+        follows: true,
+    }
 }
 
 /// The id the session `id` has now, for an open socket or stream that stands on it: another one once a re-authentication
-/// gave it a new id and that id was used. The new cookie's holder is who opened the socket, or the user it was of. A new
-/// request or upgrade with the old id is refused all the same.
+/// gave it a new id and the old one ended. The new cookie's holder is who opened the socket, or the user it was of. A new
+/// upgrade with the old id is refused all the same, and nothing goes on past a sign-in or an id ended for good (signing
+/// out everywhere).
 pub fn current_id(factory: &ExecutionContextFactory, id: &str) -> String {
     let table = lock_sessions(factory);
-    let mut at = id;
-    // a few at most: each check of a socket keeps the id it finds
-    for _ in 0..16 {
-        match table.sessions.get(at).and_then(|live| live.moved.as_ref()) {
-            Some(moved) => at = &moved.to,
-            None => break,
-        }
+    if table.is_live(id) {
+        return id.to_string();
     }
-    at.to_string()
+    // ended by its time, before the sweep came to it
+    if let Some((to, _)) = table
+        .sessions
+        .get(id)
+        .filter(|live| !live.retired)
+        .and_then(|live| moving(&live.attributes))
+    {
+        return to;
+    }
+    match table.renewed_to(id) {
+        Some((to, true)) => to,
+        _ => id.to_string(),
+    }
 }
 
 /// The userId of the web session `id`, whether this server holds it live or only its row is there; none for a session that
@@ -1037,6 +1331,9 @@ pub fn session_user_id(factory: &ExecutionContextFactory, id: &str) -> Result<Op
         return Ok(None);
     }
     let base = base_from_row(&row)?;
+    if moving(&base.attributes).is_some_and(|(_, until)| until <= now_millis()) {
+        return Ok(None);
+    }
     Ok(base.columns.user_id)
 }
 
@@ -1180,8 +1477,8 @@ fn end_user_visit_using(
 /// visit of the user. Each `Visit` gets its `thruDate` and each web session (a live one on this node and its
 /// `HttpSession` row) is ended as [`end_user_visit`] ends one, with the session end published to the cluster. The
 /// current request's own session and visit are kept (a logout ends them), under a new id when all the others of its user
-/// ended ([`renew_id`]). The caller checks who may do this; this
-/// function decides nothing about authority. Returns how many web sessions were ended.
+/// ended ([`renew_id`]), and then the id it had ends at once. The caller checks who may do this; this function decides
+/// nothing about authority. Returns how many web sessions were ended.
 ///
 /// # Errors
 ///
@@ -1198,9 +1495,13 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
     let _authz = without_authz();
     let ended = end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)?;
     // the user ends every session but this one (a new password, "sign out everywhere"): a copy of this one's cookie is
-    // another session too, so this one goes on under a new id
+    // another session too, so this one goes on under a new id, and what had the old one does not
     if visit_ids.is_none() && stored_user_id().as_deref() == Some(user_id) {
         renew_id()?;
+        if let Some(id) = with_session(|session| session.bound_id.clone()) {
+            end_id_before(&factory, &id, false);
+            with_session(|session| session.attributes.remove(MOVED_FROM));
+        }
     }
     Ok(ended)
 }
@@ -1349,14 +1650,21 @@ fn end_sessions_using(
         );
     }
     for row in &rows {
-        let current = row.get("visitId").and_then(Value::as_str) == current_visit.as_deref() && current_visit.is_some();
+        // every session means the current visit's other ids too: one a re-authentication gave or left a moment ago
+        let current =
+            !every && current_visit.is_some() && row.get("visitId").and_then(Value::as_str) == current_visit.as_deref();
         if let (Some(id), false) = (row.get("sessionId").and_then(Value::as_str), current) {
             ids.insert(id.to_string());
         }
     }
+    // the current session, by the id it has and, when another request of its browser moved it meanwhile, by its new one
     let bound = with_session(|session| session.bound_id.clone());
+    let now_has = bound.as_deref().map(|id| current_id(factory, id));
     let mut ended_ids = Vec::new();
-    for id in ids.iter().filter(|id| Some(id.as_str()) != bound.as_deref()) {
+    for id in ids
+        .iter()
+        .filter(|id| Some(*id) != bound.as_ref() && Some(*id) != now_has.as_ref())
+    {
         // a flush of the session under way would write the row back after the delete
         let _claim = FlushClaim::wait(factory, id);
         if let Err(error) = delete(facade, id) {
@@ -1374,16 +1682,29 @@ fn end_sessions_using(
 }
 
 /// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again. With
-/// `moved_to` the session has that id now ([`renew_id`]).
-fn publish_session_end(facade: &EntityFacade, ids: &[&String], moved_to: Option<&str>) {
+/// `moved_to` the session has that id now ([`Renewed`]).
+fn publish_session_end(facade: &EntityFacade, ids: &[&String], moved_to: Option<(&str, Ending)>) {
+    let body = match moved_to {
+        Some((to, ending)) => {
+            serde_json::json!({ "sessionIds": ids, "movedTo": to, "again": ending.again, "follows": ending.follows })
+        }
+        None => serde_json::json!({ "sessionIds": ids }),
+    };
+    publish_session(facade, body);
+}
+
+/// Tell every server that the session `id` ends soon, for the id `to` its user has now ([`MOVING`]): one that holds a copy
+/// of it notes that there, so it ends in time whether or not the new id is used.
+fn publish_session_moving(facade: &EntityFacade, id: &str, to: &str) {
+    publish_session(facade, serde_json::json!({ "movingId": id, "movingTo": to }));
+}
+
+fn publish_session(facade: &EntityFacade, body: Json) {
     let message = match crate::entity::uuid_v4() {
         Ok(message_id) => crate::notify::TopicMessage {
             origin_id: crate::notify::origin_id().to_string(),
             message_id,
-            body: match moved_to {
-                Some(to) => serde_json::json!({ "sessionIds": ids, "movedTo": to }),
-                None => serde_json::json!({ "sessionIds": ids }),
-            },
+            body,
         },
         Err(err) => {
             tracing::warn!("session end: not published to the cluster: {err}");
@@ -1408,16 +1729,27 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
         let Some(factory) = weak.upgrade() else {
             return;
         };
-        let ids = message.body.get("sessionIds").and_then(Json::as_array);
-        let moved_to = message.body.get("movedTo").and_then(Json::as_str);
-        for id in ids.into_iter().flatten().filter_map(Json::as_str) {
-            match moved_to {
-                Some(to) => {
-                    let _claim = FlushClaim::wait(&factory, id);
-                    retire_moved(&factory, id, to);
+        let text = |name: &str| message.body.get(name).and_then(Json::as_str);
+        let flag = |name: &str| message.body.get(name).and_then(Json::as_bool).unwrap_or_default();
+        if let (Some(id), Some(to)) = (text("movingId"), text("movingTo")) {
+            let mut table = lock_sessions(&factory);
+            if let Some(live) = table.sessions.get_mut(id).filter(|live| !live.retired) {
+                if moving(&live.attributes).is_none_or(|(known, _)| known != to) {
+                    set_moving(live, to, now_millis() + MOVING_MILLIS);
                 }
-                None => drop_live(&factory, id),
             }
+        }
+        let ids = message.body.get("sessionIds").and_then(Json::as_array);
+        let ending = Ending {
+            at: now_millis(),
+            again: flag("again"),
+            follows: flag("follows"),
+        };
+        for id in ids.into_iter().flatten().filter_map(Json::as_str) {
+            if let Some(to) = text("movedTo") {
+                lock_sessions(&factory).note_renewed(id, to, ending);
+            }
+            drop_live(&factory, id);
         }
     });
     match crate::notify::subscribe(crate::notify::SESSION_END, listener) {
@@ -2546,10 +2878,34 @@ fn presented_id(session_cookie: Option<&str>) -> Result<Option<String>, Error> {
     }
 }
 
-fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Result<(String, bool), Error> {
+/// The session of a request that came with the id `presented`. For a web request, whose head came at `arrived_at`, an id
+/// that was replaced is told from one that is unknown or ended ([`Renewed`]); with none a new session is made for either.
+fn resolve_id(
+    factory: &ExecutionContextFactory,
+    presented: Option<&str>,
+    arrived_at: Option<i64>,
+) -> Result<Resolved, Error> {
+    let mut replaced = None;
     if let Some(id) = presented {
         if adopt_presented(factory, id, pooled(factory))? {
-            return Ok((id.to_string(), false));
+            return Ok(Resolved::Own(id.to_string()));
+        }
+        if let Some(arrived_at) = arrived_at {
+            let known = {
+                let table = lock_sessions(factory);
+                table.renewed.get(&id_hash(id)).cloned().zip(table.renewed_to(id))
+            };
+            if let Some((known, (to, follows))) = known {
+                let began_before = known.ended_at.is_some_and(|ended_at| arrived_at < ended_at);
+                if began_before && follows {
+                    if adopt_presented(factory, &to, pooled(factory))? {
+                        return Ok(Resolved::Followed(to));
+                    }
+                } else if began_before || now_millis() < known.again_until {
+                    return Ok(Resolved::Again);
+                }
+                replaced = Some(id.to_string());
+            }
         }
     }
     let id = random_hex(SESSION_ID_BYTES)?;
@@ -2567,7 +2923,6 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
         snapshot: None,
         invalidated: false,
         retired: false,
-        moved: None,
         last_access: now_millis(),
         touch_mark: 0,
         touch: false,
@@ -2575,7 +2930,7 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
         client_ip: None,
     };
     lock_sessions(factory).sessions.insert(id.clone(), live);
-    Ok((id, true))
+    Ok(Resolved::Made { id, replaced })
 }
 
 fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) -> Result<bool, Error> {
@@ -2584,10 +2939,15 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     let now = now_millis();
     let mut expired = false;
     let mut stale = false;
+    let mut over = None;
     let retired = {
         let mut table = lock_sessions(factory);
         match table.sessions.get(id) {
             Some(live) if live.retired => true,
+            Some(live) if moving(&live.attributes).is_some_and(|(_, until)| until <= now) => {
+                over = moving(&live.attributes);
+                false
+            }
             Some(live)
                 if is_idle(live.last_access, now, timeout)
                     || is_spent(&live.columns, &live.attributes, now, absolute) =>
@@ -2606,6 +2966,10 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         }
     };
     if retired {
+        return Ok(false);
+    }
+    if let Some((to, until)) = over {
+        end_replaced(factory, &[id.to_string()], &to, moving_ending(until));
         return Ok(false);
     }
     let Some(facade) = factory.entity() else {
@@ -2632,6 +2996,10 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     let stamp = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
     if stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) || row_spent(&row, now, absolute)? {
         delete_session_row(&facade, id)?;
+        return Ok(false);
+    }
+    if let Some((to, until)) = moving(&attributes_from_row(&row)?).filter(|(_, until)| *until <= now) {
+        end_replaced(factory, &[id.to_string()], &to, moving_ending(until));
         return Ok(false);
     }
     install_from_row(factory, id)?;
@@ -2723,21 +3091,46 @@ fn max_per_user(factory: &ExecutionContextFactory) -> Option<usize> {
 }
 
 /// Whether a session's user came by a key, an app password or a request header ([`super::login::KEY_LOGIN`],
-/// [`super::login::HEADER_LOGIN`]): a program's or an installed app's, whose requests may make one each. The list of the
-/// account's devices is where those are ended.
+/// [`super::login::HEADER_LOGIN`]), or for an app's key ([`super::login::APP_LOGIN`]): a program's or an installed app's,
+/// whose requests may make one each. The list of the account's devices is where those are ended.
 fn by_program(attributes: &BTreeMap<String, Json>) -> bool {
-    [super::login::KEY_LOGIN, super::login::HEADER_LOGIN]
-        .iter()
-        .any(|mark| attributes.contains_key(*mark))
+    [
+        super::login::KEY_LOGIN,
+        super::login::HEADER_LOGIN,
+        super::login::APP_LOGIN,
+    ]
+    .iter()
+    .any(|mark| attributes.contains_key(*mark))
 }
 
-/// Keep `user_id`, who just signed in here, within [`max_per_user`]: their other sessions used longest ago end, as the
-/// user would end them in the list of their sessions, until this one makes the limit. Sessions another server holds and
-/// has not written yet are not seen; the next sign-in finds them. A failure is logged and the sign-in stands.
-pub(crate) fn end_over_max_per_user(user_id: &str) {
-    let Some(factory) = bound_factory() else {
+/// A person proved who they are in this web request (a password, a second factor's code, an identity provider), which may
+/// make a browser session of theirs: [`end_over_max_per_user`] sees at its end. Nothing outside a web request: a DAV, git
+/// or SSH client's password makes none.
+pub(crate) fn note_person_signed_in() {
+    REQUEST_SESSION.with(|slot| {
+        if let Some(request) = slot.borrow_mut().as_mut() {
+            request.signed_in = true;
+        }
+    });
+}
+
+/// Keep who signed in in this web request, by a browser session its answer keeps, within [`max_per_user`]: their other
+/// browser sessions used longest ago end, as the user would end them in the list of their sessions, until this one makes
+/// the limit. The caller asks it at the end of the request, once it is known whether the session is a browser's or an
+/// app's or program's ([`by_program`]). Sessions another server holds and has not written yet are not seen; the next
+/// sign-in finds them. A failure is logged and the sign-in stands.
+pub(crate) fn end_over_max_per_user() {
+    if !REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.signed_in)) {
+        return;
+    }
+    let (factory, user_id) = with_session(|session| {
+        let browser = session.bound_id.is_some() && !by_program(&session.attributes);
+        (session.factory.clone().filter(|_| browser), session.user_id.clone())
+    });
+    let (Some(factory), Some(user_id)) = (factory, user_id.filter(|id| !id.is_empty())) else {
         return;
     };
+    let user_id = user_id.as_str();
     let Some(max) = max_per_user(&factory) else {
         return;
     };
@@ -2756,8 +3149,10 @@ fn end_oldest_over(
     user_id: &str,
     max: usize,
 ) -> Result<(), Error> {
-    // this session, and an id one of them had until its new id is used ([`renew_id`]), are no other session
+    // this session, and an id one of them had until its new id is used ([`renew_id`]), are no other session; that id ends
+    // with its session
     let mut same = BTreeSet::new();
+    let mut before: BTreeMap<String, String> = BTreeMap::new();
     let moved_from = |attributes: &BTreeMap<String, Json>| attribute_text(attributes.get(MOVED_FROM));
     with_session(|session| {
         same.extend(session.bound_id.clone());
@@ -2782,6 +3177,7 @@ fn end_oldest_over(
         }
         same.extend(moved_from(&attributes));
         if let Some(id) = row.get("sessionId").and_then(Value::as_str) {
+            before.extend(moved_from(&attributes).map(|old| (id.to_string(), old)));
             let used = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
             others.insert(id.to_string(), used.unwrap_or(0));
         }
@@ -2792,6 +3188,7 @@ fn end_oldest_over(
         } else if live.columns.user_id.as_deref() == Some(user_id) {
             others.insert(id.clone(), live.last_access);
             same.extend(moved_from(&live.attributes));
+            before.extend(moved_from(&live.attributes).map(|old| (id.clone(), old)));
         }
     }
     others.retain(|id, _| !same.contains(id));
@@ -2801,10 +3198,12 @@ fn end_oldest_over(
     oldest.sort_unstable();
     let mut ended = Vec::new();
     for (_, id) in oldest.into_iter().take(excess) {
-        let _claim = FlushClaim::wait(factory, &id);
-        delete_session_row(facade, &id)?;
-        retire_old(factory, &id);
-        ended.push(id);
+        for id in before.remove(&id).into_iter().chain([id]) {
+            let _claim = FlushClaim::wait(factory, &id);
+            delete_session_row(facade, &id)?;
+            retire_old(factory, &id);
+            ended.push(id);
+        }
     }
     if !ended.is_empty() {
         tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
@@ -2891,6 +3290,8 @@ fn evict_over_cap(factory: &ExecutionContextFactory, keep: &str) {
 /// rows. The row of a session past the absolute limit goes with the copy a server holds, else when it is presented
 /// ([`adopt_presented`]) or idle.
 fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
+    end_moving(factory);
+    forget_renewed(factory);
     let timeout = session_timeout_millis(factory);
     let absolute = absolute_millis(factory);
     if timeout.is_none() && absolute.is_none() {
@@ -2946,6 +3347,41 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
     cache::on_write(&facade, HTTP_SESSION, "delete", &BTreeMap::new()).map_err(Error::from)
 }
 
+/// `millis` pass for the ids that were replaced and those about to be, as if they had been renewed that much earlier.
+#[cfg(test)]
+pub(crate) fn pass_time_for_renewed(factory: &ExecutionContextFactory, millis: i64) {
+    let mut table = lock_sessions(factory);
+    for known in table.renewed.values_mut() {
+        known.ended_at = known.ended_at.map(|at| at - millis);
+        known.again_until -= millis;
+        known.noted -= millis;
+    }
+    for live in table.sessions.values_mut() {
+        if let Some((to, until)) = moving(&live.attributes) {
+            set_moving(live, &to, until - millis);
+        }
+    }
+}
+
+/// Forget the ids that were replaced, once their session is not here any more ([`RENEWED_MILLIS`]): a session read from its
+/// row says which it had.
+fn forget_renewed(factory: &ExecutionContextFactory) {
+    let past = now_millis() - RENEWED_MILLIS;
+    let mut table = lock_sessions(factory);
+    if table.renewed.values().all(|known| known.noted > past) {
+        return;
+    }
+    let held: BTreeSet<String> = table
+        .sessions
+        .values()
+        .filter(|live| !live.retired)
+        .flat_map(|live| renewed_ids(&live.attributes))
+        .collect();
+    table
+        .renewed
+        .retain(|hash, known| known.noted > past || held.contains(hash));
+}
+
 /// The sessions that expired in memory since the last call, for the listeners' `sessionDestroyed`. A session that
 /// was only in the database when it expired is deleted with no event.
 pub(crate) fn take_expired(factory: &ExecutionContextFactory) -> Vec<String> {
@@ -2974,7 +3410,6 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
         snapshot: Some(snapshot_from_base(&base)),
         invalidated: false,
         retired: false,
-        moved: None,
         // The request adopting it is an access, and eviction must not take it before the bind ends.
         last_access: now_millis(),
         touch_mark: stamp.unwrap_or(0),
@@ -2987,6 +3422,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
         return Ok(());
     }
     table.sessions.insert(id.to_string(), live);
+    table.note_renewed_before(id);
     Ok(())
 }
 
@@ -3179,6 +3615,10 @@ struct RequestSession {
     scoped_login: bool,
     /// This request began a scoped key's hold ([`hold_for_scoped_key`]), which its scope ends.
     held: bool,
+    /// How the session stands to the id the request came with ([`bind_request`]).
+    standing: Standing,
+    /// A person signed in in this request ([`note_person_signed_in`]).
+    signed_in: bool,
 }
 
 /// A `moqui.server.Visit` this request created, with the `moqui.server.Visitor` it created for it, if any.
@@ -3887,7 +4327,8 @@ fn stage_rotated(
     old_id: &str,
     new_id: &str,
     new_token: &str,
-) -> Result<bool, Error> {
+    sent: Option<&str>,
+) -> Result<(), Error> {
     let mut table = lock_sessions(factory);
     let Some(old) = table.sessions.get(old_id) else {
         return Err(Error::new("bound session is missing"));
@@ -3895,11 +4336,11 @@ fn stage_rotated(
     if old.retired {
         return Err(Error::new("bound session is missing"));
     }
-    let held_user = old
-        .snapshot
-        .as_ref()
-        .is_some_and(|snapshot| snapshot.columns.user_id.is_some());
     let mut born = old.clone();
+    if let Some(sent) = sent {
+        add_renewed_id(&mut born.attributes, sent);
+    }
+    born.attributes.remove(MOVING);
     born.columns.session_token = Some(new_token.to_string());
     born.dirty_columns = all_columns();
     born.dirty_json = born.attributes.keys().cloned().collect();
@@ -3908,7 +4349,7 @@ fn stage_rotated(
     born.retired = false;
     born.revision = next_revision();
     table.sessions.insert(new_id.to_string(), born);
-    Ok(held_user)
+    Ok(())
 }
 
 fn retire_old(factory: &ExecutionContextFactory, old_id: &str) {
@@ -4038,7 +4479,6 @@ fn live_from_thread(view: &ThreadView) -> LiveSession {
         snapshot: None,
         invalidated: false,
         retired: false,
-        moved: None,
         last_access: now_millis(),
         touch_mark: 0,
         touch: false,
