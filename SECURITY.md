@@ -41,6 +41,7 @@ The goal for a dependency with a published vulnerability is to fix it, or upgrad
 | High | 30 days |
 | Everything else, an unmaintained or yanked package included | The next release |
 
+An advisory with no score, about half of the RustSec database's, is taken as high unless it says itself how severe it is.
 The time is counted from the day the advisory is published. For a library with no known vulnerability the goal is an update
 at each release ([Before a release](docs/Build-Test.md#before-a-release)).
 
