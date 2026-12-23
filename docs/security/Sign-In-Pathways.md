@@ -95,3 +95,16 @@ character, and refuses, without regard to case:
 
 `user-facade/password@screen` `false` turns off all but the last. A sign-in is never refused by any of this: a password
 set before still signs in, and is checked when it is next changed.
+
+## Second factors
+
+- A code sent by mail or text is good for `user-facade/login@sent-code-minutes` (10), once, and only in the sign-in that
+  asked for it. A printed code is good for a year, once, anywhere.
+- A text message can be redirected to another phone, so the pages where a phone is added say so, and
+  `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
+  only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator
+  sets it up again.
+- A phone is a factor only once it was verified. A factor ends when somebody removes it: one that only passed its end
+  date is kept, because an account that asks for two proofs should not come to ask for one with nobody deciding it.
+- An account whose only factor was printed codes signs in with its password alone once they are all used. Add an
+  authenticator beside them.

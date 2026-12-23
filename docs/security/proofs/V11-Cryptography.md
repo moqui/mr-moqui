@@ -40,7 +40,7 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-11.5.1 | 2 | Unguessable values from a CSPRNG, 128 bits or more | Gap | `getrandom` throughout, no UUID tokens: session id and token 160 bits (`session.rs` `random_hex`), login key 240 (`user/login.rs`), generated secrets 256 (`context/conf_env.rs` `generate_secrets`); not met: `reset#Password` makes a 12-character reset password, 72 bits (`UserServices.xml` `randomString(12)`; seen, not in register) | - |
+| v5.0.0-11.5.1 | 2 | Unguessable values from a CSPRNG, 128 bits or more | Framework | `getrandom` throughout, no UUID tokens: session id and token 160 bits (`session.rs` `random_hex`), login key 240 (`user/login.rs`), generated secrets 256 (`context/conf_env.rs` `generate_secrets`), a reset password 132 (`reset#Password`, `randomString(22)`) | framework spec ResetPassword "v5.0.0-11.5.1: a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in" |
 
 ## V11.6 Public Key Cryptography
 

@@ -134,14 +134,15 @@ const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
     row.create()
 }
 // Consuming the code sets thruDate; a later run puts the same hash back and clears thruDate.
-const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE) => {
+// `attemptHash`: the sign-in a sent code belongs to; none for a printed one.
+const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE, attemptHash = null) => {
     const hashed = ec.user.singleUseCodeHash(code)
     const existing = one("moqui.security.UserAuthcFactor", { factorId })
     if (existing == null) {
         const row = ec.entity.makeValue("moqui.security.UserAuthcFactor")
         row.setFields({
             factorId, userId, factorTypeEnumId: "UafSingleUse", factorOption: hashed,
-            fromDate: ec.user.nowTimestamp, needsValidation: "N",
+            fromDate: ec.user.nowTimestamp, needsValidation: "N", attemptHash,
         }, true, null, null)
         row.create()
         return
@@ -149,6 +150,7 @@ const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE) =>
     existing.userId = userId
     existing.factorTypeEnumId = "UafSingleUse"
     existing.factorOption = hashed
+    existing.attemptHash = attemptHash
     existing.thruDate = null
     existing.needsValidation = "N"
     existing.update()
@@ -243,6 +245,28 @@ spec({
             const mfaProofId = ensureUser({ username: "sec.mfa.proof", password: "Russet-ridge-68!", group: "SEC_NONE_GROUP" })
             for (const [factorId, code] of Object.entries(MFA_PROOF_CODES)) ensureMfa(mfaProofId, factorId, code)
             updateAccount({ userId: mfaProofId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
+            // the once proof (6.5.1) uses its code and a sent code of its own, the attempt proof (6.6.2) is refused a code
+            // sent in another sign-in: all come back on every run
+            const mfaOnceId = ensureUser({ username: "sec.mfa.once", password: "Mango-ridge-89!", group: "SEC_NONE_GROUP" })
+            ensureMfa(mfaOnceId, "SEC_MFA_ONCE", "70316004")
+            // a spare, unused: an account whose printed codes are all used asks for none
+            ensureMfa(mfaOnceId, "SEC_MFA_ONCE_SPARE", "70316014")
+            const mfaAttemptId = ensureUser({ username: "sec.mfa.attempt", password: "Olive-ridge-90!", group: "SEC_NONE_GROUP" })
+            ensureMfa(mfaAttemptId, "SEC_MFA_ATTEMPT_A", "703165", "the digest of another sign-in's attempt")
+            ensureMfa(mfaAttemptId, "SEC_MFA_ATTEMPT_B", "703166")
+            // the reset proof (6.4.3): a password reset#Password would have mailed, and a code
+            const mfaResetId = ensureUser({ username: "sec.mfa.reset", password: "Papaya-ridge-91!", group: "SEC_NONE_GROUP" })
+            ensureMfa(mfaResetId, "SEC_MFA_RESET", "70316007")
+            ensureMfa(mfaResetId, "SEC_MFA_RESET_SPARE", "70316017")
+            updateAccount({
+                userId: mfaResetId, currentPassword: ec.user.hashPassword("Papaya-ridge-91!"), passwordSalt: "",
+                passwordHashType: "argon2", passwordBase64: "N", disabled: "N", successiveFailedLogins: 0,
+                disabledDateTime: null, requirePasswordChange: "N",
+                resetPassword: ec.user.hashPassword("mailedResetPassword22c"), resetPasswordSetDate: ec.user.nowTimestamp,
+            })
+            for (const userId of [mfaOnceId, mfaAttemptId]) {
+                updateAccount({ userId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
+            }
             // the burst proof (6.6.3) locks it with wrong codes sent at once: unlocked on every run
             const mfaBurstId = ensureUser({ username: "sec.mfa.burst", password: "Quince-ridge-67!", group: "SEC_NONE_GROUP" })
             ensureMfa(mfaBurstId, "SEC_MFA_BURST", "70316003")

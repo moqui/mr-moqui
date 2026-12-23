@@ -977,8 +977,11 @@
             peer through no proxy); in-process, only a request made in the server's own process, as the Desktop app's
             window, which its node sets so that another account of the computer needs the secret (SEC-CLI-101).
             initial-admin-secret: the setup secret, when the server's starter chooses it and hands it to its own client
-            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log. -->
-        <login max-failures="3" disable-minutes="5" history-store="true" initial-admin-enabled="false"
+            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log.
+            sent-code-minutes: how long a code sent by email or text message is good for. phone-codes: false takes text
+            messages out of the second factors: none is set up or sent, and an account that has only a phone takes its code
+            by email. -->
+        <login max-failures="3" disable-minutes="5" sent-code-minutes="10" phone-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership

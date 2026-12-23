@@ -372,7 +372,7 @@ pub fn take_factor_code(factor_id: &str, step: Option<i64>) -> Result<bool, Erro
 
 /// Take a single-use code whose `thruDate` was read as `read`, at `now` (epoch millis): one already ended is not taken,
 /// and the update matches only the `thruDate` read, so of two takes that read it only the first ends the code,
-/// whatever the time of each (a printed code ends in a year and a sent one in a day, so the row's own date is not
+/// whatever the time of each (a printed code ends in a year and a sent one in minutes, so the row's own date is not
 /// enough: a later take's update, which the database re-checks once the first commits, would match a date set by the
 /// first after its own `now`).
 fn take_single_use(

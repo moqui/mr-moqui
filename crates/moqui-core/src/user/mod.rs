@@ -51,6 +51,7 @@ pub use factor::{
     second_factor_required, send_login_code, send_reauth_code, send_reauth_email_code, single_use_hash, totp_code_step,
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
+pub(crate) use factor::{code_attempt, match_single_use_code, printed_code_hashes};
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 pub(crate) use filter::apply_view_filters;
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
@@ -121,6 +122,10 @@ pub(crate) struct LoginRules {
     pub(crate) email_expire_hours: i64,
     /// `password/email-require-change`
     pub(crate) email_require_change: bool,
+    /// `login/sent-code-minutes`
+    pub(crate) sent_code_minutes: i64,
+    /// `login/phone-codes`
+    pub(crate) phone_codes: bool,
 }
 
 pub(crate) fn policy_login_rules() -> LoginRules {
@@ -130,6 +135,8 @@ pub(crate) fn policy_login_rules() -> LoginRules {
         history_limit: policy::history_limit(),
         email_expire_hours: policy::email_expire_hours(),
         email_require_change: policy::email_require_change(),
+        sent_code_minutes: policy::sent_code_minutes(),
+        phone_codes: policy::phone_codes(),
     }
 }
 

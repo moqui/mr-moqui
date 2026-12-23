@@ -283,6 +283,14 @@ feature("v5.0.0-6.6.3: wrong codes sent at once are each counted, and the accoun
     },
 })
 
+// A sign-in's second step over REST: the password, then the code. The answer to the code.
+const codeLogin = (username, password, code) => {
+    const s = session()
+    const asked = s.post("/rest/login", { json: { username, password }, accept: "json", csrf: false })
+    assert(asked.status == 200 && asked.json().secondFactorRequired == true, `${username} was not asked for a code: ${asked.status}`)
+    return s.post("/rest/verifyOtp", { form: { code }, accept: "json" })
+}
+
 const SCREEN_USER = "sec.pw.screen"
 const SCREEN_PW = "Zinnia-ridge-88!"
 const newPassword = (password) => changePassword({
@@ -335,6 +343,62 @@ feature("v5.0.0-6.2.5: a new password of lower-case letters alone is taken, and 
         !second.text.includes(markup)
         loggedIn(withMarkup)
         withOld.status == 401
+    },
+})
+
+// The reset password is one ClientFixtures stored as reset#Password does (it is mailed, so no client sees it).
+// Does not prove: the mail itself, nor a reset by an administrator.
+feature("v5.0.0-6.4.3: a reset password changes the password only with the second factor's code", {
+    given() { needsFixtures("the user sec.mfa.reset") },
+    when() {
+        const username = "sec.mfa.reset", oldPassword = "mailedResetPassword22c", fresh = "Tamarind-ridge-92!"
+        const change = (code) => changePassword({ username, oldPassword, newPassword: fresh, newPasswordVerify: fresh, ...code })
+        const signIn = restLogin(username, oldPassword)
+        const without = change({})
+        const wrong = change({ code: "11112222" })
+        const right = change({ code: "70316007" })
+        return { signIn, without, wrong, right, after: restLogin(username, fresh) }
+    },
+    then({ signIn, without, wrong, right, after }) {
+        // the reset password is no sign-in, and no change without the code
+        !loggedIn(signIn)
+        !without.text.toLowerCase().includes("password updated")
+        !wrong.text.toLowerCase().includes("password updated")
+        // the control: with the code it is
+        right.text.toLowerCase().includes("password updated")
+        // and the new password still asks for the second factor
+        after.json().secondFactorRequired == true
+        !loggedIn(after)
+    },
+})
+
+// Does not prove: an authenticator's code (totp.rs a_code_is_taken_for_a_step_after_the_last_one), nor two uses at once.
+feature("v5.0.0-6.5.1: a single-use code signs in once", {
+    given() { needsFixtures("the user sec.mfa.once") },
+    when() {
+        return { first: codeLogin("sec.mfa.once", "Mango-ridge-89!", "70316004"),
+            again: codeLogin("sec.mfa.once", "Mango-ridge-89!", "70316004") }
+    },
+    then({ first, again }) {
+        loggedIn(first)
+        again.status == 403
+        !loggedIn(again)
+    },
+})
+
+// The refused code is right for the user and in date, but its row names another sign-in (UserAuthcFactor.attemptHash).
+// Does not prove: that a sent code is taken in the session that asked, which needs its mail (test/SignInCodes.spec.js).
+feature("v5.0.0-6.6.2: a code sent in one sign-in is refused in another", {
+    given() { needsFixtures("the user sec.mfa.attempt") },
+    when() {
+        return { others: codeLogin("sec.mfa.attempt", "Olive-ridge-90!", "703165"),
+            unbound: codeLogin("sec.mfa.attempt", "Olive-ridge-90!", "703166") }
+    },
+    then({ others, unbound }) {
+        others.status == 403
+        !loggedIn(others)
+        // the control: the same user's other code, of no sign-in in particular
+        loggedIn(unbound)
     },
 })
 

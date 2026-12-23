@@ -149,6 +149,14 @@ along with this software (see the LICENSE.md file). If not, see
             description="How long an account stays locked after too many wrong passwords" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@disable-minutes" sequenceNum="2120"
             operatorNote="Set disable-minutes on user-facade login in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.sentCodeMinutes" title="Minutes a sent code is good for" settingGroup="Sign-in policy"
+            description="How long a sign-in code sent by email or text message may be used" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/login/@sent-code-minutes" sequenceNum="2122"
+            operatorNote="Set sent-code-minutes on user-facade login in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.phoneCodes" title="Codes by text message" settingGroup="Sign-in policy"
+            description="Whether a text message to a phone may be a second factor" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/login/@phone-codes" sequenceNum="2124"
+            operatorNote="Set phone-codes on user-facade login in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.historyStore" title="Sign-in history kept" settingGroup="Sign-in policy"
             description="Whether each sign-in leaves a history row, which Sessions and the new-device notice read" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@history-store" sequenceNum="2130"

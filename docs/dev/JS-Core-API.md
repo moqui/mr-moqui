@@ -169,7 +169,7 @@ the user services call.
 | `logoutLocal()` | Ends this context's login only (Java's `logoutLocal`), writing nothing to the account: the end of a job's `internalLoginUser`, so the person's own sessions go on; true unless it failed |
 | `getLoginKey(expireHours)` | A new login key (an API key) of the signed-in user; an error with nobody signed in |
 | `passwordRules` | The password policy of the conf: `{minLength, minDigits, minOthers}` |
-| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange}` |
+| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, sentCodeMinutes, phoneCodes}` |
 | `hashPassword(password)` | A new argon2 password hash |
 | `passwordsMatch(plain, stored, hashType, salt, base64)` | Whether the plain text matches a stored hash, argon2 or a legacy digest; an empty stored hash never matches |
 | `checkOldPassword(userId, oldPassword)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, one check at a time): true when it is the current password or the reset password while in date. A null or unknown user, a locked or terminated account and a wrong password are all false and take as long; a wrong one counts as a failed login |
@@ -181,8 +181,12 @@ the user services call.
 | `canonicalUsername(username)` | The username's canonical form: Unicode NFKC, trimmed, case folded. Every sign-in finds the account by it (`UserAccount.canonicalUsername`), and no two accounts have one form ([Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)). Changes nothing |
 | `initialAdminLocal` | Whether this request comes from this machine (a loopback peer straight to the listener, no proxy's forwarding header), so the first administrator's form needs no setup secret |
 | `initialAdminAllowed(setupSecret)` | Whether this request may create the first administrator: `initialAdminLocal`, or `setupSecret` is the one-time secret the server wrote to its startup log while no account exists (dashes, spaces and case aside) |
-| `singleUseCodeHash(code)` | The stored form of a single-use code |
 | `passwordRefused(password, userId)` | Why the password may not become the account's, as the message to show, or null: common or breached, a name of the account, the host or the organization in it (`user-facade/password@screen`), or a word of `@refuse-words`. The length and character minimums are `passwordRules`. For a new password only, never a sign-in |
+| `secondFactorRequired(userId)` | Whether the user signs in with a second factor (`get#UserAuthcFactorRequired`): they have one, or are in a group with `requireAuthcFactor`. A factor whose end date went by without anybody removing it counts, and gets the date taken off; a phone never verified does not count |
+| `singleUseCodeHash(code)` | The stored form of a single-use code that was sent |
+| `printedCodeHashes(codes)` | The stored forms of a batch of printed codes, in their order: argon2id with one random salt for the batch |
+| `matchSingleUseCode(code, storedHashes)` | The index of the stored single-use code (`UserAuthcFactor.factorOption`) the code is, or -1; one argon2 hash for each batch of printed codes among them |
+| `codeAttempt(make)` | The digest of this session's sign-in attempt, which a sent code keeps (`UserAuthcFactor.attemptHash`) and is taken in alone; null when no code was sent in the session, unless `make` |
 | `randomCode(width)` | A random number of `width` digits (6) as text, zero padded |
 | `randomString(length)` | Random URL-safe text of the length |
 | `serverGrant(purpose, subject, ttlSeconds)` | A token for the subject, valid `ttlSeconds` (3600; at most 7 days), keyed by a key the server derives for the purpose from its own secret (`webapp-list/webapp[webroot]/session-config@cookie-key`), which no script reads: to sign a value handed to a client (a page's nonce) where `ec.resource.makeGrant` would need a key of the script's own. An error with no purpose or no server secret |
@@ -1488,7 +1492,7 @@ Members Moqui Java does not have.
 |---|---|
 | `ec` | `search`, `llm` |
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
-| `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `passwordRefused`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
+| `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `passwordRefused`, `secondFactorRequired`, `printedCodeHashes`, `matchSingleUseCode`, `codeAttempt`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |

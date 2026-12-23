@@ -158,6 +158,9 @@ pub use self::requests::{form_body, post_form, send_code, sign_in};
 
 #[cfg(feature = "http")]
 mod requests {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
     use super::{send_refusal, signed_in, SignIn, NOT_SECURE, NO_ANSWER, UNREACHABLE, UNTRUSTED};
     use crate::error::Error;
 
@@ -228,12 +231,61 @@ mod requests {
         if !code.is_empty() {
             form.push(("code", code));
         }
-        let (status, value) = post_form(http, &format!("{base}/rest/login"), &form, &[])?;
-        signed_in(status, &value, !code.is_empty())
+        // a code that was sent is good only in the session that asked for it, so it is posted there
+        let sent_in = if code.is_empty() {
+            None
+        } else {
+            code_session(base, username)
+        };
+        let headers: Vec<(&str, &str)> = sent_in.iter().map(|cookie| ("Cookie", cookie.as_str())).collect();
+        let answer = post(http, &format!("{base}/rest/login"), &form, &headers)?;
+        let signed = signed_in(answer.status, &answer.value, !code.is_empty());
+        match (&signed, sent_in) {
+            (Ok(SignIn::Key(_)), _) => keep_code_session(base, username, None),
+            // a password that was right moved the session to a new id: the next try goes there
+            (_, Some(cookie)) => keep_code_session(base, username, Some(with_cookies(&cookie, &answer.cookies))),
+            _ => {}
+        }
+        signed
+    }
+
+    /// The cookies of the sessions codes were sent in, by server and username, until the sign-in: `send_code` and
+    /// `sign_in` are two calls of a dialog that keeps nothing between them, and a code sent for one session is refused
+    /// in another.
+    static CODE_SESSIONS: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
+
+    fn code_session(base: &str, username: &str) -> Option<String> {
+        crate::sync::lock(&CODE_SESSIONS)
+            .get(&(base.to_string(), username.to_string()))
+            .cloned()
+    }
+
+    fn keep_code_session(base: &str, username: &str, cookie: Option<String>) {
+        let key = (base.to_string(), username.to_string());
+        let mut kept = crate::sync::lock(&CODE_SESSIONS);
+        match cookie {
+            Some(cookie) => kept.insert(key, cookie),
+            None => kept.remove(&key),
+        };
+    }
+
+    /// The `Cookie` header `cookie` with what an answer set: each named cookie once, its newest value.
+    fn with_cookies(cookie: &str, set: &str) -> String {
+        let mut values: BTreeMap<&str, &str> = BTreeMap::new();
+        for pair in cookie.split("; ").chain(set.split("; ")) {
+            if let Some((name, value)) = pair.split_once('=') {
+                values.insert(name, value);
+            }
+        }
+        values
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 
     /// Have the server send a code to `factor`: `/rest/login` to pre-authenticate, then `sendOtp` in that session,
-    /// with its cookie and its CSRF token.
+    /// with its cookie and its CSRF token. The session is kept for the [`sign_in`] the code is entered in.
     ///
     /// # Errors
     ///
@@ -245,41 +297,27 @@ mod requests {
         password: &str,
         factor: &str,
     ) -> Result<(), Error> {
-        let url = format!("{base}/rest/login");
-        let response = http
-            .post(&url)
-            .header("Accept", "application/json")
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body(form_body(&[("username", username), ("password", password)]))
-            .send()
-            .map_err(|err| not_answered(&url, &err))?;
-        let status = response.status().as_u16();
-        if status >= 400 {
-            return Err(Error::new(format!("HTTP {status}")));
+        let login = post(
+            http,
+            &format!("{base}/rest/login"),
+            &[("username", username), ("password", password)],
+            &[],
+        )?;
+        if login.status >= 400 {
+            return Err(Error::new(format!("HTTP {}", login.status)));
         }
-        let cookie = response
-            .headers()
-            .get_all("set-cookie")
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .filter_map(|cookie| cookie.split(';').next())
-            .collect::<Vec<_>>()
-            .join("; ");
-        let token = response
-            .headers()
-            .get("x-csrf-token")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_string();
         let (status, value) = post_form(
             http,
             &format!("{base}/rest/sendOtp"),
             &[("factorId", factor)],
-            &[("Cookie", cookie.as_str()), ("X-CSRF-Token", token.as_str())],
+            &[("Cookie", login.cookies.as_str()), ("X-CSRF-Token", login.token.as_str())],
         )?;
         match send_refusal(status, &value) {
             Some(text) => Err(Error::new(text)),
-            None => Ok(()),
+            None => {
+                keep_code_session(base, username, Some(login.cookies));
+                Ok(())
+            }
         }
     }
 
@@ -294,6 +332,24 @@ mod requests {
         form: &[(&str, &str)],
         headers: &[(&str, &str)],
     ) -> Result<(u16, serde_json::Value), Error> {
+        post(http, url, form, headers).map(|answer| (answer.status, answer.value))
+    }
+
+    /// An answer: its status, its body as JSON (`null` when it is not), the cookies it set as a `Cookie` header holds
+    /// them, and its CSRF token.
+    struct Answer {
+        status: u16,
+        value: serde_json::Value,
+        cookies: String,
+        token: String,
+    }
+
+    fn post(
+        http: &reqwest::blocking::Client,
+        url: &str,
+        form: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<Answer, Error> {
         let mut request = http
             .post(url)
             .header("Accept", "application/json")
@@ -306,8 +362,27 @@ mod requests {
             .send()
             .map_err(|err| not_answered(url, &err))?;
         let status = response.status().as_u16();
+        let cookies = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .filter_map(|cookie| cookie.split(';').next())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let token = response
+            .headers()
+            .get("x-csrf-token")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let value = serde_json::from_str(&response.text().unwrap_or_default()).unwrap_or(serde_json::Value::Null);
-        Ok((status, value))
+        Ok(Answer {
+            status,
+            value,
+            cookies,
+            token,
+        })
     }
 
     /// `a=1&b=x%20y`, as a form posts it.

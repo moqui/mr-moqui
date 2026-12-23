@@ -157,12 +157,22 @@ pub(crate) fn disable_minutes() -> i64 {
     conf_number("login", "disable-minutes", 5)
 }
 
-/// `login/@history-store`: unless `false`, each login leaves a `UserLoginHistory` row.
+/// `login/@sent-code-minutes` (10): how long a code sent by email or text message is good for.
+pub(crate) fn sent_code_minutes() -> i64 {
+    conf_number("login", "sent-code-minutes", 10).max(1)
+}
+
+/// `login/@phone-codes`: unless `false`, a text message to a phone may be a second factor.
+pub(crate) fn phone_codes() -> bool {
+    conf_text("login", "phone-codes", "true") != "false"
+}
+
 /// `login/@reauth-email-codes-per-hour` (5): the re-authentication codes mailed to an account's address in an hour.
 pub(crate) fn reauth_email_codes_per_hour() -> i64 {
     conf_number("login", "reauth-email-codes-per-hour", 5).max(0)
 }
 
+/// `login/@history-store`: unless `false`, each login leaves a `UserLoginHistory` row.
 pub(crate) fn login_history_store() -> bool {
     conf_text("login", "history-store", "true") != "false"
 }
@@ -232,6 +242,7 @@ mod tests {
             ("password", "argon2-passes", i64::from(super::argon2_cost().passes)),
             ("login", "max-failures", super::max_failures()),
             ("login", "disable-minutes", super::disable_minutes()),
+            ("login", "sent-code-minutes", super::sent_code_minutes()),
             (
                 "login",
                 "reauth-email-codes-per-hour",
@@ -272,6 +283,10 @@ mod tests {
         assert_eq!(
             shipped(conf, "login", "history-store"),
             super::login_history_store().to_string()
+        );
+        assert_eq!(
+            shipped(conf, "login", "phone-codes"),
+            super::phone_codes().to_string()
         );
         assert_eq!(
             shipped(conf, "password", "screen"),

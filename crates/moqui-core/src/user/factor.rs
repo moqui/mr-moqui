@@ -31,11 +31,14 @@ const USER_GROUP: &str = "moqui.security.UserGroup";
 /// The salt Java hashes single-use codes with. The hash type is the conf password default.
 const SINGLE_USE_SALT: &str = "SaltySalt";
 
-/// `get#UserAuthcFactorRequired`: the user has a factor in date, or is in a group with
-/// `requireAuthcFactor` set. Login asks this before it sets the user.
+/// Whether the user signs in with a second factor: they have one, or are in a group with `requireAuthcFactor` set. The
+/// login asks this before it sets the user; the service `get#UserAuthcFactorRequired` (the screens, `update#Password`)
+/// answers it too (`ec.user.secondFactorRequired`).
 ///
-/// The service `get#UserAuthcFactorRequired` in `framework/service/org/moqui/impl/UserServices.xml` stays for the
-/// screens and `update#Password`, and is the same rule: change both together.
+/// A factor is a row in date that no code was sent from (`fromFactorId`), and not a phone number never verified: nobody
+/// showed that they get its messages, and no code is sent to it at a sign-in. A factor whose end date went by without
+/// anybody removing it is given back first ([`keep_lapsed`]), so an account never falls back to its password alone
+/// because a year passed.
 ///
 /// # Errors
 ///
@@ -43,13 +46,14 @@ const SINGLE_USE_SALT: &str = "SaltySalt";
 pub fn second_factor_required(user_id: &str) -> Result<bool, Error> {
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
     let facade = entity_facade()?;
-    let now = now_value();
-    let factors = facade
+    keep_lapsed(&facade, user_id)?;
+    if facade
         .find(AUTHC_FACTOR)?
         .eq("userId", Value::string(user_id))
-        .condition(date_filter(&now))
-        .count()?;
-    if factors > 0 {
+        .condition(standing_factor(&now_value()))
+        .count()?
+        > 0
+    {
         return Ok(true);
     }
     let groups: Vec<Value> = user_group_ids(Some(user_id))?.into_iter().map(Value::String).collect();
@@ -59,6 +63,102 @@ pub fn second_factor_required(user_id: &str) -> Result<bool, Error> {
         .eq("requireAuthcFactor", Value::string("Y"))
         .count()?;
     Ok(required > 0)
+}
+
+/// A factor in date that counts as one: not a code that was sent, and not a phone number that was never verified.
+fn standing_factor(now: &Value) -> Condition {
+    Condition::and(vec![
+        date_filter(now),
+        Condition::is_null("fromFactorId"),
+        Condition::or(vec![
+            Condition::is_null("factorTypeEnumId"),
+            Condition::not_equals("factorTypeEnumId", Value::string("UafSms")),
+            Condition::is_null("needsValidation"),
+            Condition::not_equals("needsValidation", Value::string("Y")),
+        ]),
+    ])
+}
+
+/// The span the services and the account pages once gave a new factor, without anybody asking for an end: 365 days, give
+/// or take one.
+const DEFAULT_SPAN_MILLIS: i64 = 365 * DAY_MILLIS;
+const DAY_MILLIS: i64 = 24 * HOUR_MILLIS;
+/// A factor removed by hand has its end date and its row written together; one whose date went by was last written
+/// before. This much apart tells them.
+const REMOVED_WITHIN_MILLIS: i64 = 60_000;
+
+/// Take the end date off the factors of `user_id` that lapsed: verified, their end date gone by, and not removed.
+/// `create#UserAuthcFactorTotp` used to end each authenticator a year out, and the account pages every factor, with no
+/// word to its owner, after which the password alone signed in. The app still makes its codes and the mailbox still
+/// gets them, so giving the factor back asks for the second factor again and locks nobody out.
+///
+/// An end somebody chose (another span than that default year) is kept while the account has another factor, and never
+/// takes the last one. Printed codes, a spare for a factor, are given back only when nothing else is left.
+///
+/// Rows do not say how they ended, and need not: a removal (`invalidate#UserAuthcFactorEntry`, or an administrator's)
+/// writes the end date when it happens, as a code's use does, so the row's last update is at that date or after, while
+/// a lapsed row was last written before it (a rewrap of the encrypted fields keeps `lastUpdatedStamp`). A row with no
+/// such stamp counts as lapsed only with the default span.
+fn keep_lapsed(facade: &crate::entity::EntityFacade, user_id: &str) -> Result<(), Error> {
+    let now = now_value();
+    let ended = facade
+        .find(AUTHC_FACTOR)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_null("fromFactorId"))
+        .condition(Condition::less_equal("thruDate", now.clone()))
+        .use_cache(false)
+        .list()?;
+    let millis = |row: &crate::entity::EntityValue, name: &str| row.get(name).and_then(super::login::value_millis);
+    let text = |row: &crate::entity::EntityValue, name: &str| {
+        row.get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    // the ones with the default span, the ones somebody chose the end of, and the printed codes
+    let mut lapsed: [Vec<crate::entity::EntityValue>; 3] = Default::default();
+    for row in ended.into_values() {
+        let Some(thru) = millis(&row, "thruDate") else {
+            continue;
+        };
+        let default_span =
+            millis(&row, "fromDate").is_some_and(|from| (thru - from - DEFAULT_SPAN_MILLIS).abs() <= DAY_MILLIS);
+        let removed = millis(&row, "lastUpdatedStamp").map_or(!default_span, |at| at > thru - REMOVED_WITHIN_MILLIS);
+        if removed || text(&row, "needsValidation") == "Y" {
+            continue;
+        }
+        match (text(&row, "factorTypeEnumId") == "UafSingleUse", default_span) {
+            (false, true) => lapsed[0].push(row),
+            (false, false) => lapsed[1].push(row),
+            (true, true) => lapsed[2].push(row),
+            // a single-use code of another span was handed over for a while, not printed
+            (true, false) => {}
+        }
+    }
+    if lapsed.iter().all(Vec::is_empty) {
+        return Ok(());
+    }
+    let mut others = facade
+        .find(AUTHC_FACTOR)?
+        .eq("userId", Value::string(user_id))
+        .condition(standing_factor(&now))
+        .condition(Condition::not_equals("factorTypeEnumId", Value::string("UafSingleUse")))
+        .count()?
+        > 0;
+    for (kind, rows) in lapsed.into_iter().enumerate() {
+        if kind > 0 && others {
+            break;
+        }
+        others |= !rows.is_empty();
+        for mut row in rows {
+            let factor_id = text(&row, "factorId");
+            row.set("thruDate", Value::Null);
+            row.update(facade)?;
+            tracing::warn!(
+                "The second factor {factor_id} of user {user_id} passed its end date and was kept: remove it to end it"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The `date-filter` of the factor finds: from is null or not after now, thru is null or after now.
@@ -135,6 +235,67 @@ pub fn totp_uri(label: &str, issuer: &str, secret: &str) -> Option<String> {
 /// Returns an error when the conf names a hash type this port does not have.
 pub fn single_use_hash(code: &str) -> Result<String, Error> {
     simple_hash(code, SINGLE_USE_SALT, "", false)
+}
+
+/// The stored forms of printed codes (`create#SingleUseAuthcCodes`): argon2id with one random salt for the batch. A
+/// printed code lasts a year and has eight digits, so whoever read the table could find it from a fast hash at once.
+///
+/// # Errors
+///
+/// Returns an error when the random source or the hash fails.
+pub(crate) fn printed_code_hashes(codes: &[String]) -> Result<Vec<String>, Error> {
+    super::password::hash_batch(codes)
+}
+
+/// The digits of a printed code.
+const PRINTED_CODE_DIGITS: usize = 8;
+
+/// The index in `stored` (single-use factors' `factorOption`) of the one `code` is the code of: a sent code's
+/// [`single_use_hash`] (a printed one's too, made before they were argon2id), or a printed code's argon2id hash, which is
+/// only made for a code that reads as one.
+///
+/// # Errors
+///
+/// Returns an error when the conf names a hash type this port does not have.
+pub(crate) fn match_single_use_code(code: &str, stored: &[String]) -> Result<Option<usize>, Error> {
+    let fast = single_use_hash(code)?;
+    if let Some(index) = stored
+        .iter()
+        .position(|hash| moqui_lib::codec::constant_time_eq(hash.as_bytes(), fast.as_bytes()))
+    {
+        return Ok(Some(index));
+    }
+    if code.len() != PRINTED_CODE_DIGITS || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(None);
+    }
+    Ok(super::password::batch_match(code, stored))
+}
+
+/// The session attribute of the sign-in attempt codes are sent for: a random value, kept as long as the session.
+const CODE_ATTEMPT: &str = "moquiCodeAttempt";
+
+/// The digest of this session's sign-in attempt, kept with a code that is sent (`UserAuthcFactor.attemptHash`): the
+/// code is taken only in the session that asked for it (OWASP ASVS v5.0.0-6.6.2), so one asked for in another's sign-in
+/// and read out to them is no use there. With `make` a session without one gets one; else it is `None`. A request
+/// signed in by a login key (the Desktop and Mobile apps') may have no session to keep one: its key is the attempt.
+///
+/// # Errors
+///
+/// Returns an error when the random source or the hash fails.
+pub(crate) fn code_attempt(make: bool) -> Result<Option<String>, Error> {
+    if let Some(key_id) = super::session::login_key_id() {
+        return single_use_hash(&format!("login key {key_id}")).map(Some);
+    }
+    let attempt = match super::session::session_attribute(CODE_ATTEMPT) {
+        Some(attempt) => attempt,
+        None if make => {
+            let attempt = random_string(32)?;
+            super::session::set_session_attribute(CODE_ATTEMPT, Some(&attempt));
+            attempt
+        }
+        None => return Ok(None),
+    };
+    single_use_hash(&attempt).map(Some)
 }
 
 /// `new SecureRandom().nextInt(bound).toString().padLeft(width, '0')`, with `bound` the largest
@@ -263,12 +424,17 @@ pub struct SendableFactor {
 /// A login outside an HTTP request that takes a second factor's code as `/rest/login` does: [`super::login_user`],
 /// then, when the account needs a factor, `validate#ExternalUserAuthcCode` on `code` and [`super::internal_login_user`]
 /// on the user it verified. With no code, or one that is not valid, the answer names the factors and logs no one in.
+/// `attempt` is what [`send_login_code`] answered when it sent the code: each call has its own context, so the attempt a
+/// sent code is good in comes with it.
 ///
 /// # Errors
 ///
 /// Returns the login errors (a wrong password, a locked account) and the service errors.
-pub fn login_with_code(username: &str, password: &str, code: &str) -> Result<CodeLogin, Error> {
+pub fn login_with_code(username: &str, password: &str, code: &str, attempt: Option<&str>) -> Result<CodeLogin, Error> {
     super::login_user(username, password)?;
+    if attempt.is_some() {
+        super::session::set_session_attribute(CODE_ATTEMPT, attempt);
+    }
     let pending = super::session::session_attribute_flag(super::AUTHC_FACTOR_REQUIRED);
     match super::signin_core::after_password(super::signin_core::path::SSH_DIALOG, pending) {
         super::signin_core::AfterPassword::SignedIn => {
@@ -535,12 +701,12 @@ pub fn send_reauth_email_code() -> Result<(), Error> {
     }
     super::session::set_session_attribute(REAUTH_CODE_SENT, Some(&now.to_string()));
     let username = super::current_username()?.unwrap_or_default();
-    // a code for a re-authentication is good for minutes, not the day a sign-in's code is
+    // never longer than ten minutes, whatever login@sent-code-minutes gives a sign-in's code
     let parameters = std::collections::BTreeMap::from([
         ("username".to_string(), Value::string(username)),
         (
             "thruDate".to_string(),
-            super::login::stamp_value(now + REAUTH_EMAIL_CODE_MILLIS),
+            super::login::stamp_value(now + REAUTH_EMAIL_CODE_MILLIS.min(super::policy::sent_code_minutes() * 60_000)),
         ),
     ]);
     factor_service_with(SEND_ACCOUNT_EMAIL_CODE, &parameters).map(|_| ())
@@ -548,7 +714,7 @@ pub fn send_reauth_email_code() -> Result<(), Error> {
 
 /// The factor id a code to the account's own `emailAddress` comes from (`send#AuthcCodeUserAccountEmail`).
 const ACCOUNT_EMAIL_FACTOR: &str = "UserAccountEmail";
-/// How long a re-authentication's mailed code is good for: ten minutes.
+/// The longest a re-authentication's mailed code is good for: ten minutes.
 const REAUTH_EMAIL_CODE_MILLIS: i64 = 10 * 60 * 1000;
 const HOUR_MILLIS: i64 = 60 * 60 * 1000;
 
@@ -556,17 +722,18 @@ const HOUR_MILLIS: i64 = 60 * 60 * 1000;
 const SEND_ACCOUNT_EMAIL_CODE: &str = "org.moqui.impl.UserServices.send#AuthcCodeUserAccountEmail";
 
 /// Send a code to `factor_id` for a login the password starts here, as `/rest/login` then `sendOtp` do in one
-/// session.
+/// session. The answer is the attempt the code is good in, for [`login_with_code`].
 ///
 /// # Errors
 ///
 /// Returns the login errors, an error when the account needs no code, and the service's errors.
-pub fn send_login_code(username: &str, password: &str, factor_id: &str) -> Result<(), Error> {
+pub fn send_login_code(username: &str, password: &str, factor_id: &str) -> Result<String, Error> {
     super::login_user(username, password)?;
     if !super::session::session_attribute_flag(super::AUTHC_FACTOR_REQUIRED) {
         return Err(Error::new("This account needs no authentication code"));
     }
-    factor_service(SEND_CODE, &[("factorId", factor_id)]).map(|_| ())
+    factor_service(SEND_CODE, &[("factorId", factor_id)])?;
+    super::session::session_attribute(CODE_ATTEMPT).ok_or_else(|| Error::new("The code was not sent"))
 }
 
 /// A factor service's out-parameters; the errors it left are the error, and are cleared.
@@ -610,3 +777,7 @@ fn list_of(value: Option<&Value>) -> &[Value] {
         _ => &[],
     }
 }
+
+#[cfg(test)]
+#[path = "factor_tests.rs"]
+mod row_tests;
