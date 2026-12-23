@@ -121,11 +121,17 @@ function unusable(userId, at, memberRows, proposed, context) {
     if (!groupIds.includes(ADMIN_GROUP)) return "NOT_ADMINISTRATOR"
     groupIds.push("ALL_USERS")
     const groups = groupIds.map(groupId => groupFlags(groupId, proposed, context.groups))
-    // what a sign-in asks (crates/moqui-core/src/user/factor.rs sign_in_factors), less the factors the change ends. A
-    // group's requirement is met by a factor of their own only: a code by email needs a mail server that works.
+    // what a sign-in asks now (crates/moqui-core/src/user/factor.rs sign_in_factors), less the factors the change ends and
+    // those past their end at the moment checked. A group's requirement is met by a factor of their own only: a code by
+    // email needs a mail server that works.
     const signIn = ec.user.signInFactors(userId)
     const endedFactors = new Set(Array.from(proposed.endedFactorIds || []).map(String))
-    const factor = signIn.factorIds.some(factorId => !endedFactors.has(factorId))
+    const openFactors = new Set(
+        rows("moqui.security.UserAuthcFactor", {userId})
+            .filter(row => open(row, at))
+            .map(row => String(row.factorId))
+    )
+    const factor = signIn.factorIds.some(factorId => openFactors.has(factorId) && !endedFactors.has(factorId))
     const noWay = signIn.required && !signIn.factorIds.length && !signIn.accountEmail
     if (!factor && (noWay || groups.some(group => group.requireAuthcFactor === "Y"))) return "FACTOR_REQUIRED"
     if (context.clientIp) {

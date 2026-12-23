@@ -112,7 +112,9 @@ set before still signs in, and is checked when it is next changed.
   cannot sign in.
 - One code is sent each half minute to an address or phone, and `user-facade/login@sent-codes-per-hour` (10) an hour for an
   account, wherever it signs in: the sign-in page, a program, SSH, a PASS site. The code by email that confirms who is
-  signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`).
+  signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`). Somebody who
+  knows the password can use up the hour's codes, again each hour, and so keep the owner from a sent code; an
+  authenticator or a printed code still signs in.
 - A PASS site sends codes too, from its own pages and for a site on another server (`send#SessionCode`): only after the
   right password, to an address shown in part, and with the same answer whether or not a sign-in waits.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and

@@ -496,6 +496,33 @@ feature("the last administration path is refused with a reason", {
     }
 })
 
+// ADMIN asks a factor, and the only one of john.doe, its one administrator here, ends in five days: when another membership ends
+// on day three there is still a path, on day ten none.
+feature("a factor that ends before the other administrators do is no administration path from then on", {
+    when() {
+        const now = Date.now(), day = 86400000
+        const john = "EX_JOHN_DOE"
+        ec.artifactExecution.disableAuthz()
+        make("moqui.security.UserAuthcFactor", {factorId: "SPEC_ACC_ENDS", userId: john, factorTypeEnumId: "UafTotp", factorOption: "x",
+            needsValidation: "N", fromDate: new Date(now - day), thruDate: new Date(now + 5 * day)})
+        ec.artifactExecution.enableAuthz()
+        const othersEnd = days => ({
+            groups: {ADMIN: {requireAuthcFactor: "Y"}},
+            memberships: [{userGroupId: "ADMIN", userId: adminId, fromDate: new Date(now), thruDate: new Date(now + days * day)}]
+        })
+        const [before, after] = as("john.doe", () => [3, 10].map(days =>
+            invoke("org.moqui.admin.IdentityServices.check#AdministrationPath", {proposed: othersEnd(days)})))
+        ec.artifactExecution.disableAuthz()
+        find("moqui.security.UserAuthcFactor", {factorId: "SPEC_ACC_ENDS"}).deleteAll()
+        ec.artifactExecution.enableAuthz()
+        return {before, after}
+    },
+    then({before, after}) {
+        before.allowed == true
+        after.allowed == false && after.reasonCode == "ADMINISTRATION_PATH" && after.pathsAfter == 0
+    }
+})
+
 feature("a membership change is seen at once by the session it changes", {
     when() {
         // the access administrator's own membership of a group of plain grants (SEC-ADM-06)
