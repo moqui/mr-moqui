@@ -244,7 +244,9 @@ servers whether a local node is up or away, and the stanzas cross the link on th
   back to its sender as `resource-constraint` (to try again) and presence is dropped, so mail and the pairing's other
   work keep the rest. It answers the domains' ping and disco#info itself. Each paired node
   replicates its users, its rooms open to other servers and its JMP numbers (set `xmppJids`), so a stanza to anyone else
-  is not found at the edge node, up or away. While the node is away: messages and subscriptions wait on the queue and
+  goes no further than the edge node, up or away: to a room or number that is not there it is answered
+  `item-not-found`, and to a username that is not there it is dropped with no answer, as a message its user does not
+  take is. While the node is away: messages and subscriptions wait on the queue and
   arrive in order, once; an iq to a JID and a room join are refused `recipient-unavailable`; other presence is not kept.
   Nothing is sent out, as the local node is the source. `send#QueuedStanza` sends a node's `xmppOut` only from that
   pairing's domains.

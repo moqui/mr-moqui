@@ -20,8 +20,10 @@
 //!   ([`EdgeRoutes::refresh`] keeps [`S2s::set_domains`] current). The edge node's certificates (`runtime/cert`) and
 //!   dialback secret are the domains' s2s identity.
 //! - **Known JIDs.** Each paired node replicates its users, its rooms open to other servers and its JMP numbers (set
-//!   [`JID_SET`]); a stanza to any other JID of its domains is not found here, the node up or away. Until a node's set
-//!   has been sent whole, a stanza is queued and the node decides.
+//!   [`JID_SET`]); a stanza to any other JID of its domains goes no further, the node up or away: to a room or number it
+//!   is answered not found, and to a username it is dropped with no answer, as the node drops what a user does not take,
+//!   so a stranger is not told who has an account. Until a node's set has been sent whole, a stanza is queued and the
+//!   node decides.
 //! - **In, queued** (`xmppIn`, keyed by the local bare JID, so each user's, room's and number's keep their order): a
 //!   message, and presence while the node is up (subscriptions while it is away too). The node's
 //!   `XmppServices.receive#QueuedStanza` routes it as from its own streams. A stanza queued twice (the same id from
@@ -172,6 +174,12 @@ impl KnownJids {
     }
 }
 
+/// Whether `localpart` of a users' domain (`room` false) is a username's, not a number's: another server is not told
+/// whether there is such a user, while a room or number that is not here is answered not found.
+fn is_username(localpart: &str, room: bool) -> bool {
+    !room && !localpart.starts_with('+')
+}
+
 /// A stanza for a paired node, to check against the copies and queue.
 struct Work {
     node: String,
@@ -294,7 +302,7 @@ impl EdgeRoutes {
         }
     }
 
-    /// Check `work` against the copies and queue it for its node, or answer it not found.
+    /// Check `work` against the copies and queue it for its node, or answer it not found, or drop it ([`is_username`]).
     fn queue(&self, known: &mut KnownJids, work: Work) {
         let Some(factory) = self.factory.upgrade() else {
             return;
@@ -308,7 +316,8 @@ impl EdgeRoutes {
         known.rebuild(&facade);
         let to = jids::parse(&attr(&work.stanza, "to"));
         let localpart = to.as_ref().and_then(|to| to.node.clone()).unwrap_or_default();
-        if known.find(&work.node, &localpart, work.room) == Known::No {
+        let unknown = known.find(&work.node, &localpart, work.room) == Known::No;
+        if unknown && !is_username(&localpart, work.room) {
             if work.stanza.name() == "message" && attr(&work.stanza, "type") != "error" {
                 self.reply(stanza_error(&work.stanza, "cancel", "item-not-found", None));
             }
@@ -336,6 +345,8 @@ impl EdgeRoutes {
             .map_or(0, |payload| u64::try_from(payload.len()).unwrap_or(u64::MAX));
         let settings = moqui_core::edge::settings(&factory);
         let queued = match queue::has_room_within(&facade, &settings, &work.node, bytes, QUEUE_PERCENT) {
+            // no such user: gone with no word, as the node does with a message its user does not take
+            Ok(true) if unknown => return,
             Ok(true) => queue::enqueue(&factory, &facade, Some(&work.node), &item).map_err(|err| err.to_string()),
             Ok(false) => Err("its queue is past its share for stanzas".to_string()),
             Err(err) => Err(err.to_string()),

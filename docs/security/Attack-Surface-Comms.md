@@ -763,7 +763,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   `edge@xmpp-s2s-port`). The edge node's 5269 takes any server's stream for its paired nodes' domains, with the same
   stream checks, limits and dialback as above, under its own certificates and dialback secret. What names a JID its
   pairing does not replicate (`xmppJids`: users not disabled, rooms open to other servers, numbers with messaging) is
-  answered `item-not-found` or dropped there, so a stranger cannot fill the queue with stanzas for invented users once
+  answered `item-not-found` (a room or number) or dropped with no answer (a username, so nobody is told which names have an account) there, so a stranger cannot fill the queue with stanzas for invented users once
   the set is whole; before it is, stanzas are queued and the local node decides as above. Each item names the
   authenticated domain, and the local node's `receive#QueuedStanza` takes only the queue's own call (the edge user, an
   item with its receipt), from the domain the item names, never one of the local node's own or a blocked one. Outbound, `send#QueuedStanza` refuses a stanza not from the sending pairing's domains, so one
