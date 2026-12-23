@@ -58,9 +58,9 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.security.UserLoginHistory"/>
     </statement>
     <statement id="d9m4k">
-        <text>Correspondent's address is verified by a challenge before an account is made for it.</text>
+        <text>User Account someone opens for themselves can be used only once their address is verified by a
+            challenge.</text>
         <link type="designs" ref="story/SignIn#a75ic"/>
-        <link type="designs" ref="story/SignIn#atkjj"/>
         <link type="implements" artifact="entity:moqui.security.public.RegistrationChallenge"/>
         <link type="implements" artifact="entity:moqui.security.public.VerifiedAddress"/>
     </statement>

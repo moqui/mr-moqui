@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The pages before the first application (webroot/Login.xml and those beside it).</description>
     <activity id="aehpb" actors="framework:Administrator">
-        <condition>When the instance has no account yet</condition>
+        <condition>When the instance has no account yet and its setup is turned on</condition>
         <action>creates the first administrator's account</action>
     </activity>
     <activity id="aq3p6" actors="framework:User">
@@ -40,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
         <action>changes it</action>
     </activity>
     <activity id="abo71" actors="framework:User">
-        <condition>Before a change of how an account is signed in to, or after their session ended</condition>
+        <condition>Before a change of how an account is signed in to or another act that needs a recent sign-in, or
+            after their session ended</condition>
         <action>confirms who they are again</action>
     </activity>
     <activity id="as9lv" actors="framework:User">

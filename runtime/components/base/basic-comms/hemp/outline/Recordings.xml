@@ -32,16 +32,17 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e2z2l" kind="button" label="Transcribe, Save the transcript">
             <response>who said what is written down in the background, and can be saved as a page</response>
             <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="designs" ref="story/MeetInCalls#ae4ky"/>
             <link type="designs" ref="framework:story/CallRouting#aeasi"/>
         </element>
         <element id="eyld3" kind="button" label="Export video, Export audio, Download">
             <response>one file is made and put into the user's own files</response>
-            <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="designs" ref="story/MeetInCalls#ae4ky"/>
             <link type="designs" ref="framework:story/CallRouting#ayywu"/>
         </element>
         <element id="eq6ib" kind="button" label="Delete">
             <shows>only for who recorded it</shows>
-            <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="designs" ref="story/MeetInCalls#avudx"/>
         </element>
     </section>
 </screen-outline>

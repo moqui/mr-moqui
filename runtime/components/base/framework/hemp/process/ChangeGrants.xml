@@ -22,8 +22,10 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#Grants"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#MatrixChanges"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#GrantProposal"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.create#Group"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.store#Group"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.store#Membership"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.end#Membership"/>
     <link type="implements" artifact="service:org.moqui.admin.AccessServices.get#GrantReview"/>
     <trigger>A security administrator changes what a group may do.</trigger>
     <step id="t7xs7"><text>Answer what each change would add or end, for how many members, and which the

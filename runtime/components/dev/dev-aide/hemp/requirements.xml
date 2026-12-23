@@ -14,16 +14,15 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>What holds across the stories of Team develops a site, from the decisions of
-        plans/archive/design-dev-aide.md and plans/Dev-HEMP.md.</description>
+    <description>What holds across the stories of Team develops a site, from the decisions Dev AIDE was built by.</description>
     <requirement id="r39a7">
         <text>Development tools give their users the server's own rights, so they are on a dev instance only, never
             on a production one.</text>
         <link type="requires" ref="story/SetUpInstance#ayz3m"/>
     </requirement>
     <requirement id="rzykr">
-        <text>Whoever views changes nothing; whoever extends changes the site component only; an agent has no more
-            rights than the person it works for.</text>
+        <text>Whoever views changes nothing; whoever extends writes the files of the site component only, though
+            what they run has the server's own rights; an agent has no more rights than the person it works for.</text>
         <link type="requires" ref="story/SetUpInstance#ayz3m"/>
         <link type="requires" ref="story/BuildScreens#ap9wp"/>
         <link type="requires" ref="story/DelegateToAgents#ajb8g"/>
@@ -53,7 +52,8 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="requires" ref="story/WriteLogic#apmk4"/>
     </requirement>
     <requirement id="r0pko">
-        <text>Everything but the drawing of boards can be done in a terminal, some of it in a simpler form.</text>
+        <text>Finding, editing, trying, committing and publishing can be done in a terminal, some of it in a simpler
+            form; boards, merge requests, sessions and the rarer git work are in the browser.</text>
         <link type="requires" ref="story/EditFiles#abl10"/>
         <link type="requires" ref="story/FindArtifacts#a8oye"/>
         <link type="requires" ref="story/BuildScreens#af77n"/>
@@ -61,8 +61,9 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="requires" ref="story/WriteLogic#aturr"/>
     </requirement>
     <requirement id="rhefc">
-        <text>What comes from others' repositories and servers is information for an agent, not instructions, unless
-            the administrator says so.</text>
+        <text>What comes from others' repositories and servers is information for an agent, not instructions, but
+            for the AGENTS.md of the repositories whose components are loaded and of those an administrator names; an
+            administrator may end it for each.</text>
         <link type="requires" ref="story/SetUpInstance#amm8r"/>
         <link type="requires" ref="story/DelegateToAgents#a8lor"/>
     </requirement>

@@ -41,9 +41,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Mute, camera on or off, Raise your hand, React</interaction>
             <link type="designs" ref="story/MeetInCalls#aubxh"/>
         </element>
-        <element id="e6tvu" kind="button" label="Share the screen, This tab, Whiteboard, Add Assist presenter">
-            <interaction>a screen, window, tab or board chosen; Annotate, or Snapshot to board; a host has Assist
-                present</interaction>
+        <element id="e6tvu" kind="button" label="Share the screen, This tab, Whiteboard">
+            <interaction>a screen, window, tab or board chosen; Annotate, or Snapshot to board</interaction>
             <response>the others see it on the stage; those who may draw on it</response>
             <link type="designs" ref="story/MeetInCalls#a2rt7"/>
             <link type="designs" ref="story/DrawOnBoards#a6jmy"/>
@@ -60,14 +59,26 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/CallTui.xml#TranscriptSave"/>
         </element>
     </section>
-    <section id="s2l8e" title="For the hosts">
+    <section id="s2l8e" title="People and recording">
         <element id="e5qkp" kind="table" label="Participants">
             <shows>who is in the call, and which guests wait</shows>
-            <interaction>Let in, Turn away, Remove from the call, Add people; who can present</interaction>
+            <interaction>Let in or Turn away, for anyone in the call; Add people; Remove from the call and who can
+                present, for a host</interaction>
             <link type="designs" ref="story/MeetInCalls#a5fvs"/>
             <link type="designs" ref="story/MeetInCalls#ahm5d"/>
-            <link type="designs" ref="framework:story/CallRouting#a50oj"/>
+            <link type="designs" ref="framework:story/CallRouting#aie63"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/CallTui.xml#People"/>
+        </element>
+        <element id="ehqp7" kind="form" label="Add Assist presenter, Assist">
+            <shows>for a host, whether an agent presents or listens, and what was asked of it</shows>
+            <interaction>who presents and who may direct it chosen; Pause, Stop or End; what others ask approved or
+                refused</interaction>
+            <link type="designs" ref="story/MeetInCalls#acgdr"/>
+            <link type="designs" ref="story/MeetInCalls#at8z0"/>
+            <link type="designs" ref="framework:story/AgentWork#apw6m"/>
+            <link type="designs" ref="framework:story/AgentWork#a83ig"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#startPresenter:any"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Calls.xml#requestPresenter:any"/>
         </element>
         <element id="ezom7" kind="button" label="Record, Pause, Stop recording">
             <shows>to everyone, that the call is recorded and by whom</shows>
@@ -92,6 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>a call moved goes on here and ends on the other device; a call that is ended is over for
                 all</response>
             <link type="designs" ref="story/MeetInCalls#a5cpt"/>
+            <link type="designs" ref="story/MeetInCalls#ap3pt"/>
             <link type="designs" ref="story/MeetInCalls#a1k72"/>
             <link type="designs" ref="framework:story/CallRouting#avs34"/>
         </element>

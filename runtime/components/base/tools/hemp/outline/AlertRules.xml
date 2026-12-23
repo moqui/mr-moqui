@@ -89,7 +89,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eowis" kind="table" label="Shared contact points, silences and mute timings">
             <shows>each one with the rules that use it</shows>
             <interaction>one made, changed, copied or deleted</interaction>
-            <response>every rule that names it follows</response>
+            <response>every rule that names it follows, and a silence with labels also holds for the rules that
+                match them; one that a rule still names is not deleted</response>
             <link type="designs" ref="story/WatchAlerts#ayiyb"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedContactPoints"/>
             <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedSilences"/>

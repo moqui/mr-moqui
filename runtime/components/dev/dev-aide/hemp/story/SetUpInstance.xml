@@ -28,11 +28,12 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="afu8s" actors="SoftwareDeveloper">
         <action>records each directory to work in, its name and whether it is read only</action>
     </activity>
-    <activity id="a3tds" actors="Administrator">
-        <action>records for each repository whether it is developed here or taken from its maintainers</action>
+    <activity id="a3tds" actors="SoftwareDeveloper">
+        <condition>If the instance takes a repository's releases as they come</condition>
+        <action>records that the repository is its maintainers' and not developed here</action>
     </activity>
     <activity id="amm8r" actors="Administrator">
-        <action>records for each repository whether agents follow the instructions its owners wrote in it</action>
+        <action>decides for each repository whether agents follow the instructions its owners wrote in it</action>
     </activity>
     <break/>
     <activity id="auih6" actors="SoftwareDeveloper">
@@ -56,9 +57,9 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If the team has a group server</condition>
         <action>connects the instance to it and confirms what the connection sets up</action>
     </activity>
-    <activity id="ayzs4" actors="SoftwareDeveloper">
-        <condition>If a repository's host needs a credential</condition>
-        <action>records an access token for that host</action>
+    <activity id="ayzs4" actors="Administrator">
+        <condition>If a repository of a shared instance needs a credential</condition>
+        <action>records an access token for it, or for one developer's use of it</action>
     </activity>
     <activity id="a191y" actors="Administrator">
         <condition>If several developers share the instance</condition>

@@ -68,7 +68,7 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("requestRecovery", input || {})</script>
     </actions>
   </service>
-  <!-- hemp: framework:process/AccountRecovery -->
+  <!-- hemp: framework:process/SignInUser -->
   <service verb="issue" noun="Delegation" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>
       <parameter name="input" type="Map"/>

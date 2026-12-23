@@ -19,12 +19,10 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/Operate#a2c8h"/>
     <link type="designs" ref="story/Operate#ak2ks"/>
     <link type="designs" ref="story/WorkByTheClock#a6tmm"/>
-    <link type="designs" ref="story/WorkByTheClock#a6cjv"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceServices.create#AppInstance"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceServices.provision#AppInstance"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceServices.request#InstanceDeploy"/>
     <link type="implements" artifact="service:org.moqui.dev.InstanceServices.reconcile#AppInstances"/>
-    <link type="implements" artifact="service:org.moqui.dev.InstanceServices.rotate#DueCredentials"/>
     <link type="implements" artifact="service:org.moqui.dev.ComponentServices.preview#ComponentDeploy"/>
     <link type="implements" artifact="service:org.moqui.dev.ComponentServices.deploy#Component"/>
     <trigger>An operator creates an instance, or deploys a version to one.</trigger>

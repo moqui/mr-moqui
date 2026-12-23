@@ -74,12 +74,14 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- hemp: webroot:outline/ConfirmAgain#eby7g -->
     <transition name="appCode" read-only="true" require-session-token="false">
         <actions>
             <service-call name="org.moqui.sso.AuthServices.confirm#AppLogin"/>
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- hemp: webroot:outline/ConfirmAgain#eby7g -->
     <transition name="appCodeConfirm" method="post">
         <parameter name="allow"/><parameter name="password"/><parameter name="code"/><parameter name="pendingId"/>
         <parameter name="signOut"/>

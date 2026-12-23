@@ -55,7 +55,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>takes part in a call or opens a shared file by a link, with no account</description>
     </actor>
     <actor name="Correspondent" nature="person">
-        <description>writes to, texts or calls the organization or one of its users from outside it</description>
+        <description>deals with the organization or one of its users from outside it: writes, texts, calls or opens
+            an account</description>
     </actor>
     <actor name="Agent" nature="system">
         <description>a language model that works for a user under the user's own rights, on the tools an

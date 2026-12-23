@@ -25,6 +25,12 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="ah3lq" actors="BusinessAnalyst ExpertUser UIDesigner SystemArchitect SoftwareDeveloper" detail="story/HempProcess">
         <action>take each business need from requirements through design to a reviewed implementation</action>
     </activity>
+    <activity id="ar8bk" actors="BusinessAnalyst ExpertUser UIDesigner SystemArchitect SoftwareDeveloper">
+        <action>read in the book how a step is done</action>
+    </activity>
+    <activity id="ap6cv" actors="BusinessAnalyst ExpertUser UIDesigner SystemArchitect SoftwareDeveloper">
+        <action>review how far each phase of a component has come</action>
+    </activity>
     <activity id="aw1ma" actors="SoftwareDeveloper" detail="story/PickUpTask">
         <action>picks up a task</action>
     </activity>

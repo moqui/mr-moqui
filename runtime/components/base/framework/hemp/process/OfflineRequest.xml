@@ -17,7 +17,6 @@ along with this software (see the LICENSE.md file). If not, see
     <description>docs/ui/Mobile-Client.md.</description>
     <link type="designs" ref="story/ClientsAndEdge#ag3qy"/>
     <link type="designs" ref="story/ClientsAndEdge#ay3th"/>
-    <link type="designs" ref="story/ClientsAndEdge#aw2ga"/>
     <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.claim#ClientRequest"/>
     <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.store#ClientRequest"/>
     <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.upload#Chunk"/>

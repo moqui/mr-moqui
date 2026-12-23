@@ -49,8 +49,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountFolders"/>
         </element>
         <element id="em2zm" kind="form" label="Options">
-            <interaction>the name, how far back mail is taken in and how often; the size a mailbox kept here may
-                have</interaction>
+            <interaction>the name, how far back mail is taken in, whose mail it is, and whether it is put on
+                records; the size a mailbox kept here may have</interaction>
             <link type="designs" ref="story/MailAccounts#ajwpc"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountOptionsEdit"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Account.xml#AccountQuotaEdit"/>

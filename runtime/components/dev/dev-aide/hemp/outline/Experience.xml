@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Experience Stories" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Experience Story (plans/Dev-HEMP.md §3, §4): a component's experience stories, one per
-        actor, and an actor's story in paragraphs, each linking the activities it tells of.</description>
+    <description>Requirements › Experience Story: a component's experience stories, one per actor, and an actor's
+        story in paragraphs, each linking the activities it tells of.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Experience.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Experience/Links.xml"/>
     <link type="code" file="src/hemp/read/files.rs"/>

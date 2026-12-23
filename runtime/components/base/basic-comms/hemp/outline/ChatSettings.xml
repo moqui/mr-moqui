@@ -34,15 +34,17 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#AddAllowed"/>
         </element>
         <element id="eyz0v" kind="table" label="Blocked people">
-            <interaction>a person or number blocked or unblocked</interaction>
+            <interaction>a user blocked or unblocked</interaction>
+            <response>their messages are hidden, their calls do not ring, and they cannot write to the user
+                directly; they are not told</response>
             <link type="designs" ref="story/TalkInRooms#ar9be"/>
-            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="designs" ref="framework:story/Chat#avwwg"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#BlockedList"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#AddBlocked"/>
         </element>
         <element id="eva3a" kind="form" label="Privacy">
-            <interaction>whether pictures of the screen are blocked, and whether one-time codes in texts are deleted
-                after a day</interaction>
+            <interaction>whether the Android app blocks pictures of the screen, and whether one-time codes in texts
+                are deleted after a day</interaction>
             <link type="designs" ref="story/EncryptedChat#ar2kq"/>
             <link type="designs" ref="story/EncryptedChat#aip1t"/>
             <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Chat.xml#ChatPrivacy"/>

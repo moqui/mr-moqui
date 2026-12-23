@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('emptyTrash', context))</script></actions>
     </service>
 
-    <!-- hemp: framework:process/SaveFile -->
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="Trash" transaction="ignore">
         <description>Delete for good what has been in a trash, the root trash and every drive's, longer than daysToKeep
             (for the purge_ResourceTrash_daily ServiceJob), and a folder of the root trash with no row as old. One that

@@ -16,12 +16,10 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <link type="designs" ref="story/Mail#adv50"/>
     <link type="designs" ref="story/Mail#abdb5"/>
-    <link type="designs" ref="story/Mail#ac8li"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.poll#EmailServer"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.save#EcaEmailMessage"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.deliver#EdgeMail"/>
     <link type="implements" artifact="service:org.moqui.EmailServices.process#EmailEca"/>
-    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.unsubscribe#Message"/>
     <trigger>Mail comes for an address of the instance: read from a server, or received by its own or by its edge
         node.</trigger>
     <step id="trgp9"><text>Store the message, or give it to the account of its address.</text></step>

@@ -401,7 +401,7 @@ pub fn file_kind(kind: ArtifactKind) -> Option<&'static str> {
 }
 
 /// The index kind of the file of `kind` at `location`: [`file_kind`], or `code` for a file the index reads only for its
-/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, client JavaScript).
+/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript).
 #[must_use]
 pub fn file_kind_at(kind: ArtifactKind, location: &str) -> Option<&'static str> {
     if super::hemp::is_tag_scanned(kind, location) {
@@ -449,8 +449,11 @@ pub fn extract_with(info: &FileInfo<'_>, text: &str, model: &dyn RecordModel) ->
         ArtifactKind::Script => out.script_file(text),
         ArtifactKind::Skill => out.skill_file(text),
         ArtifactKind::Data if !info.path.ends_with(".xml") => {}
-        // a template directory's other files are no widget templates
-        ArtifactKind::ScreenText if !info.path.ends_with(".xml") || !text.contains("<widget-templates") => {}
+        // a template directory's other files are no widget templates: an XML include has its tags read
+        ArtifactKind::ScreenText if !info.path.ends_with(".xml") => {}
+        ArtifactKind::ScreenText if !text.contains("<widget-templates") => {
+            return Ok(super::hemp::scanned_file(info, text));
+        }
         _ => {
             let root = MNode::parse_text(info.path, text).map_err(|err| err.to_string())?;
             out.tags = super::hemp::xml_tags(text);

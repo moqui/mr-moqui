@@ -40,6 +40,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="awwaz" actors="DatabaseAdministrator">
         <action>compares the tables, indexes and keys with the entity definitions</action>
     </activity>
+    <activity id="ab4ub" actors="DatabaseAdministrator">
+        <condition>If something is only missing</condition>
+        <action>has the missing tables, columns, indexes and keys created at once</action>
+    </activity>
     <activity id="ajczn" actors="DatabaseAdministrator">
         <condition>If they differ</condition>
         <action>has the statements planned that bring them in line</action>

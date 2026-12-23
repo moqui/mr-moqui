@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eh8aq" kind="form" label="Accounts">
             <shows>the account of the operating system each user's sessions run as</shows>
             <interaction>one set or removed</interaction>
-            <link type="designs" ref="story/KeepOperating#aaj5y"/>
+            <link type="designs" ref="story/KeepOperating#ats6b"/>
             <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#StoreOsAccount"/>
             <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#TerminalOsAccountList"/>
         </element>

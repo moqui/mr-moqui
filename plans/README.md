@@ -33,6 +33,8 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   [Security-Review2](Security-Review2.md).
 - [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs are done and
   their findings fixed (2026-12-22); the reading units are next.
+- [HEMP-Code-Findings.md](HEMP-Code-Findings.md) lists the code faults, open decisions and outdated texts of Mantle, Marble,
+  BOSS and PASS found by reading while their HEMP sets were written (2026-12-22); none is fixed or run yet.
 
 **UI review plans**
 

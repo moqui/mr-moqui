@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/Chat#aqzq1"/>
     <link type="designs" ref="story/Chat#a1863"/>
     <link type="designs" ref="story/Chat#aja9j"/>
+    <link type="designs" ref="story/Chat#avwwg"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.send#Message"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.append#Event"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.create#Room"/>
@@ -29,9 +30,11 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.chat.ChatScheduleServices.deliver#ScheduledMessage"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatCommandServices.run#ChatCommand"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatExpiryServices.expire#DueMessages"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBlockServices.block#ChatUser"/>
     <trigger>A member writes in a room, or the time of a message they wrote comes.</trigger>
     <step id="tf6f1"><text>Check that they are a member and the room is not archived; for one written earlier, check
         again now.</text></step>
+    <step id="tz99m"><text>Hide it from who blocked its sender, and tell them nothing of it.</text></step>
     <step id="t6h6k"><text>Add it to the room's timeline with the next number.</text></step>
     <step id="thv4m"><text>Bring it to the members' open pages; tell on their devices those who are not there and
         want to hear of it.</text></step>

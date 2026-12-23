@@ -57,7 +57,11 @@ along with this software (see the LICENSE.md file). If not, see
         <action>records an address to be tried regularly and reviews how each try went</action>
     </activity>
     <activity id="adxc7" actors="framework:Operator">
-        <action>records which other programs send figures or are read, and ends a program's key</action>
+        <action>records which other programs send figures or are read</action>
+    </activity>
+    <activity id="a51be" actors="framework:Operator">
+        <condition>If a program is to send no more</condition>
+        <action>ends its key</action>
     </activity>
     <activity id="aj3ca" actors="framework:Operator">
         <condition>If more detail is needed for a while</condition>

@@ -17,7 +17,6 @@ along with this software (see the LICENSE.md file). If not, see
     <description>Kinds, statuses, units and places that every application's data uses.</description>
     <statement id="d3l52">
         <text>Enumeration is a value of one type, and can have a parent.</text>
-        <link type="designs" ref="story/RunApplications#abwm5"/>
         <link type="designs" ref="story/SystemMessages#a6oyy"/>
         <link type="implements" artifact="entity:moqui.basic.Enumeration"/>
         <link type="implements" artifact="entity:moqui.basic.EnumerationType"/>
@@ -31,7 +30,6 @@ along with this software (see the LICENSE.md file). If not, see
     </statement>
     <statement id="d1ecd">
         <text>Unit is of a dimension and is converted to others, currencies by date.</text>
-        <link type="designs" ref="story/RunApplications#abwm5"/>
         <link type="implements" artifact="entity:moqui.basic.Uom"/>
         <link type="implements" artifact="entity:moqui.basic.UomConversion"/>
     </statement>

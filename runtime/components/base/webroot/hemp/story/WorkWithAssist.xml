@@ -63,6 +63,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="awion" actors="framework:User">
         <action>reviews what the Agent remembers of them, and corrects it</action>
     </activity>
+    <activity id="at4zy" actors="framework:User">
+        <condition>If the Agent did something they will want again</condition>
+        <action>saves how it was done as a skill, and shares it for review</action>
+    </activity>
     <activity id="ai6pk" actors="framework:User">
         <action>says whether an answer was of use</action>
     </activity>

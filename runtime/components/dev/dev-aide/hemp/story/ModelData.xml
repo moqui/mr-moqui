@@ -44,6 +44,10 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="a2939" actors="SoftwareDeveloper">
         <action>loads the records that changed in the file</action>
     </activity>
+    <activity id="ah5wq" actors="SoftwareDeveloper">
+        <condition>If every record is wanted as the file has it</condition>
+        <action>loads the whole file</action>
+    </activity>
     <activity id="agz0j" actors="SoftwareDeveloper">
         <condition>If a record changed both in the file and in the database</condition>
         <action>chooses for each such record which one to keep</action>

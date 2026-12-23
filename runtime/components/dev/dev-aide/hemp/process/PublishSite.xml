@@ -27,5 +27,6 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="tpi4i"><text>Commit them with the message, the current task's line and a line for each activity left
         chosen.</text></step>
     <step id="td0iv"><text>Push to the root's publish branch, or the branch it tracks.</text></step>
-    <step id="t10lw"><text>Where the root publishes to a branch of its own, open a merge request.</text></step>
+    <step id="t10lw"><text>Where that is a publish branch and the repository is hosted on a group server, open a
+        merge request into the current branch; else say why none was opened.</text></step>
 </process-outline>

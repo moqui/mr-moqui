@@ -26,6 +26,6 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="framework:story/PrintAndConvert#a83io"/>
     <link type="implements" artifact="rest:/moqui"/>
     <format>JSON</format>
-    <transport>REST over HTTPS at /rest/s1/moqui, with a sign-in or a key; a key may be limited to git or to
-        terminals.</transport>
+    <transport>REST over HTTPS at /rest/s1/moqui, with a sign-in or a key; a key may be limited to one kind of work,
+        such as git or terminals.</transport>
 </system-interface>

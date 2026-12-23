@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/UseTerminal#aojok"/>
         </element>
         <element id="ed8m4" kind="button" label="Notify">
-            <link type="designs" ref="story/UseTerminal#aojok"/>
+            <link type="designs" ref="story/UseTerminal#a3lq5"/>
         </element>
         <element id="eexmn" kind="form" label="Share">
             <shows>with whom, and whether to watch or also to work</shows>
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="ezy8q" kind="table" label="Recordings">
             <interaction>recording played or downloaded</interaction>
-            <link type="designs" ref="story/UseTerminal#agv16"/>
+            <link type="designs" ref="story/UseTerminal#ahk7u"/>
         </element>
     </section>
 </screen-outline>

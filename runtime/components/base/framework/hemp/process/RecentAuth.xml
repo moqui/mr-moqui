@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-outline title="Confirm who is signed in" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>The rule for actions that make or end a credential or sign-in factor, or change another's account
-        (docs/security/Recent-Auth.md).</description>
+    <description>The rule for actions that make or end a credential or sign-in factor, change another's account, or
+        open a vault (docs/security/Recent-Auth.md).</description>
     <link type="designs" ref="story/SignIn#aqbd3"/>
     <link type="designs" ref="story/SignIn#ax6sv"/>
     <link type="designs" ref="story/SignIn#aph84"/>

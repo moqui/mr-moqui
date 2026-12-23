@@ -99,8 +99,12 @@ Overview to see its set, start from its summary story, and check it with `moqui 
 | `basic-comms` | `Communicate` | Comms |
 | `webroot` | `UseApplications` | Sign-in, the page around the applications, the Assist drawer, the terminal |
 | `agent-code`, `demo` | `CodeWithAgents`, `TryDemo` | What is built of Agent Code; what a public demo takes away |
+| `mr-mantle` | `RunOrganization` | The business processes of a common company with their actors, and what the services, rules and entities do for them |
+| `mr-marble`, `mr-boss` | `RunBusiness`, `RunSuite` | The screens of Marble ERP and of BOSS's apps, which design Mantle's activities |
+| `mr-pass` | `UsePublicSite` | The public pages for visitors, members, customers and suppliers |
 
-A story of an application may link to the framework's; the framework's never link up to an application's. The packages
+A story of an application may link to the framework's and to Mantle's; those never link up to an application's, and Marble,
+BOSS and PASS do not link to one another. An activity of business in general belongs in Mantle's set. The packages
 for a server leave the sets out ([Run-Deploy](../Run-Deploy.md)).
 
 ### The Overview
@@ -314,7 +318,7 @@ only, its actions shown disabled with the reason.
 A **built-for link** (`implements`, `prototype`, `spec`, `code`) is written with its tag in the target in one change set
 by `src/hemp/built.rs` (`link#HempBuilt`, `unlink#HempBuilt`; Add to data model calls it too): `<!-- hemp: <component>:<ref> -->`
 before the element of the artifact in an XML file (the root for a screen or a data file), a `// hemp:` line in Rust or
-JavaScript (`<!-- -->` in a `.qvue`). A `code` link names a file of the component by its path (`src/pack.rs`,
+JavaScript (`<!-- -->` in a `.qvue` or an XML include, `<#-- -->` in a `.fancy` template). A `code` link names a file of the component by its path (`src/pack.rs`,
 `service/demo/PublicText.js`) or a Rust file of the framework's crates (`crate://moqui-host/src/smtp.rs`). It is refused
 for a usage type (`maps`, `existing`, written by `add#HempLink` with no tag), an ECA rule with no `id`, a row (a job, a
 document), and a target in a file the user may not write: an upstream file is never tagged. The services are in

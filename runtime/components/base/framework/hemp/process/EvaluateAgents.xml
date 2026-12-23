@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Evaluate agents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/AgentWork#ar1qy"/>
+    <link type="designs" ref="story/AgentWork#asn4g"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentEvalServices.start#Experiment"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentEvalServices.advance#Experiments"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentEvalServices.score#LiveRuns"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.review#AgentLesson"/>
+    <trigger>An administrator compares agents, or wants to know how they do every day.</trigger>
+    <step id="t8r5r"><text>Run each case of the set with the agent as often as asked, refusing what the agent would
+        write unless that was allowed.</text></step>
+    <step id="tseot"><text>Score each result with the set's scorers, and end the experiment when all are
+        done.</text></step>
+    <step id="twok4"><text>Every few minutes, score a share of each agent's finished runs with the scorers attached
+        to it.</text></step>
+    <step id="t81y2"><text>Use a lesson for its author alone until an administrator approves it for
+        others.</text></step>
+</process-outline>

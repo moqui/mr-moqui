@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/EditFiles#aefbw"/>
     <link type="designs" ref="story/EditFiles#am0v7"/>
     <link type="designs" ref="story/DelegateToAgents#abwem"/>
+    <link type="designs" ref="story/SetUpInstance#a7z0m"/>
     <link type="implements" artifact="service:org.moqui.devaide.WorkspaceServices.save#File"/>
     <link type="code" file="src/workspace.rs"/>
     <link type="code" file="src/confine.rs"/>
@@ -30,6 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="tahll"><text>Compare the file's hash with the one it was read at; when it differs, write nothing and
         answer both texts.</text></step>
     <step id="t6dkb"><text>Refuse a story whose detail links would make a loop.</text></step>
+    <step id="tn4kc"><text>For a hosted repository's branch, commit the file to the branch as the user instead, and
+        reload nothing.</text></step>
     <step id="tm6hl"><text>Write the file, keeping its line endings, and record who wrote it with the hashes before
         and after.</text></step>
     <step id="ty4n0"><text>Reload what the file defines: its services, screen, rules, REST API or entities. A file

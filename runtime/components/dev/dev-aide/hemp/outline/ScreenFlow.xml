@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Screen Flow Diagram" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>User Interface Design › Screen Flow Diagram (plans/Dev-HEMP.md §7.2, H26): derived from a component's
-        outlines, never edited; a transition is changed on its element in Screen Outlines.</description>
+    <description>User Interface Design › Screen Flow Diagram: derived from a component's outlines, never edited; a
+        transition is changed on its element in Screen Outlines.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Flow.xml"/>
     <link type="code" file="src/hemp/outline/flow.rs"/>
     <section id="sl1ne" title="Head">

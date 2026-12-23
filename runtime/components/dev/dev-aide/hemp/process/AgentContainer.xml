@@ -24,6 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
     <trigger>An agent runs specs or a command.</trigger>
     <step id="tgaf5"><text>Copy the files git lists of the framework and the components needed, the conversation's
         worktrees in place of their main trees; leave out settings, secrets and repositories' own data.</text></step>
+    <step id="tq3ve"><text>Where no container runs for agents, run specs on this machine as the server's user, one
+        run at a time, once the developer approved the changed files; run no command.</text></step>
     <step id="tcegt"><text>Start a container with no network, a read-only system, a user that is not root and the
         limits of the settings; a run past the count waits.</text></step>
     <step id="tl831"><text>Run the command and answer its result, what it printed and the files it

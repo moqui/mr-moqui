@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/CallRouting#a7845"/>
     <link type="designs" ref="story/CallRouting#az3t7"/>
     <link type="designs" ref="story/CallRouting#a50oj"/>
+    <link type="designs" ref="story/CallRouting#aie63"/>
     <link type="designs" ref="story/CallRouting#a344o"/>
     <link type="designs" ref="story/CallRouting#avs34"/>
     <link type="implements" artifact="service:org.moqui.call.CallServices.start#Call"/>

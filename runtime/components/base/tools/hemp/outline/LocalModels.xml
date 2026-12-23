@@ -58,6 +58,10 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
     </section>
     <section id="s8jh4" title="Set up">
+        <element id="ewyo4" kind="button" label="Make a model for agents">
+            <response>the local model stands among the models that agents and features are given &gt; Models</response>
+            <link type="designs" ref="story/ServeModels#a27jv"/>
+        </element>
         <element id="e8o5t" kind="table" label="Compare variants">
             <shows>the variants of the model side by side, and where each would load</shows>
             <link type="designs" ref="story/ServeModels#a4m97"/>

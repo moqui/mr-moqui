@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="a0x3p" actors="CallAgent" detail="story/AnswerQueues">
         <action>answers the calls of a queue</action>
     </activity>
-    <activity id="a0xd7" actors="framework:User" detail="story/DrawOnBoards">
+    <activity id="a0xd7" actors="framework:User framework:Guest" detail="story/DrawOnBoards">
         <action>draw on a board together</action>
     </activity>
     <activity id="ar10d" actors="CommsAdministrator" detail="story/ConnectNetworks">

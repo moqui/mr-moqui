@@ -23,12 +23,16 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="az3t7" actors="User">
         <action>answers a call or declines it</action>
     </activity>
-    <activity id="a50oj" actors="Host Guest">
-        <condition>If the call has a link</condition>
-        <action>let a guest in, who joins by it</action>
+    <activity id="a50oj" actors="Guest">
+        <condition>If they have the call's link</condition>
+        <action>asks to join by it</action>
+    </activity>
+    <activity id="aie63" actors="User Host">
+        <condition>If a guest is waiting</condition>
+        <action>let them in</action>
     </activity>
     <activity id="a344o" actors="User">
-        <action>shares a screen, a file or a board in the call</action>
+        <action>shows the others their screen, an application's screen or a board</action>
     </activity>
     <activity id="avs34" actors="User Host">
         <action>leave the call, or end it for all</action>

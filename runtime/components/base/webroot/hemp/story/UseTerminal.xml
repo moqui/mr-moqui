@@ -27,13 +27,19 @@ along with this software (see the LICENSE.md file). If not, see
         <action>comes back to a terminal left running</action>
     </activity>
     <activity id="aojok" actors="framework:User">
-        <action>names a terminal, and asks to be told when it needs them</action>
+        <action>names a terminal</action>
+    </activity>
+    <activity id="a3lq5" actors="framework:User">
+        <action>asks to be told when a terminal needs them</action>
     </activity>
     <activity id="an6m9" actors="framework:User">
         <action>lets another user watch or work in it, and ends that</action>
     </activity>
     <activity id="agv16" actors="framework:User">
-        <action>records a terminal, and plays the recording</action>
+        <action>records a terminal</action>
+    </activity>
+    <activity id="ahk7u" actors="framework:User">
+        <action>plays a recording or downloads it</action>
     </activity>
     <activity id="ayq86" actors="framework:User">
         <action>ends it</action>
