@@ -3239,12 +3239,15 @@ fn run_as_system(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `ec.artifactExecution.runAsLogin(username, body)`: `body()` logged in as the user, as `internalLoginUser` does, in a
 /// fresh execution context that shares the caller's transaction ([`crate::user::in_own_scope`]). Authorization is on
 /// there whatever the caller disabled, and nothing is inherited from the caller's artifact stack (an `anonymous-all`
-/// service's grant), so `body` may do what the user may. A user who cannot log in is an `AuthenticationRequired` error and
-/// `body` does not run.
+/// service's grant), so `body` may do what the user may, less what the caller's session is narrowed by (what its user
+/// turned off for agents, a narrow credential's scope: `user/withhold.rs`), as the caller's async work is. A user who
+/// cannot log in is an `AuthenticationRequired` error and `body` does not run.
 /// Only a service's own code may call it, as `runAsSystem`, and the shim passes `body` in the same way.
 fn run_as_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::system_scope_allowed("runAsLogin").map_err(|err| HostError::message(err.message()))?;
     let username = call.text_or_empty(0);
+    // the caller's origin with its session's narrowing, set after the login, which starts the scope's session without one
+    let origin = crate::service::pool::current_origin();
     let ran = crate::user::in_own_scope(|| {
         // the login may run nested scripts (the entity ECA rules of the account), so the engine is lent for it
         let mut login = Ok(());
@@ -3258,6 +3261,7 @@ fn run_as_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
             )),
             _ => HostError::Context(err),
         })?;
+        with_ec(|ec| ec.set_agent_origin(origin.clone()))?;
         call.ops.call_back(1, Vec::new())
     });
     match ran {
