@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use moqui_db::model::{EntityDefinition, MemberEntity};
+use moqui_db::model::{EntityDefinition, MemberEntity, Relationship};
 use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -116,7 +116,8 @@ fn extra_conditions(target: &Target<'_>) -> Result<Vec<Condition>, Error> {
     let Applicable { filters, of_member } = applicable_filters()?;
     let filtered = filtered_entities(&filters);
     if of_member && target.name().starts_with(DOCUMENT_PREFIX) {
-        if let Some(name) = target.with(&facade, |view| unheld_member(&facade, view, &filtered))? {
+        let scoped = scoped_entities(&filters);
+        if let Some(name) = target.with(&facade, |view| unheld_member(&facade, view, &scoped))? {
             return Err(Error::new(format!(
                 "no filter holds the records of {name} to the user's organizations"
             )));
@@ -126,7 +127,10 @@ fn extra_conditions(target: &Target<'_>) -> Result<Vec<Condition>, Error> {
     // A set often gives several members of a view the same map (an order's header, parts and items), and a map may read
     // the database, so each expression runs once for the find.
     let mut maps = HashMap::new();
-    for (allow_missing, filter) in filters {
+    for AppliedFilter {
+        allow_missing, filter, ..
+    } in filters
+    {
         if let Some(condition) = one_filter(&facade, target, &filter, allow_missing, &filtered, &mut maps)? {
             extra.push(condition);
         }
@@ -134,13 +138,21 @@ fn extra_conditions(target: &Target<'_>) -> Result<Vec<Condition>, Error> {
     Ok(extra)
 }
 
-/// The entities a filter of this find names: a document's members among them are held, and a view's member may be filtered
-/// through another that is (`filter-through`).
-fn filtered_entities(filters: &[(bool, EntityValue)]) -> BTreeSet<String> {
+/// The entities a filter of this find names: a view's member may be filtered through another that is (`filter-through`).
+fn filtered_entities(filters: &[AppliedFilter]) -> BTreeSet<String> {
+    entities_of(filters.iter())
+}
+
+/// The entities a filter by organization names, of a set with an `organizationScope`: a document's members among them are
+/// held. A filter of another set keeps back some kinds of record, of every organization alike.
+fn scoped_entities(filters: &[AppliedFilter]) -> BTreeSet<String> {
+    entities_of(filters.iter().filter(|applied| applied.by_organization))
+}
+
+fn entities_of<'a>(filters: impl Iterator<Item = &'a AppliedFilter>) -> BTreeSet<String> {
     filters
-        .iter()
-        .filter(|(_, filter)| !text(filter, "filterMap").is_empty())
-        .map(|(_, filter)| text(filter, "entityName"))
+        .filter(|applied| !text(&applied.filter, "filterMap").is_empty())
+        .map(|applied| text(&applied.filter, "entityName"))
         .collect()
 }
 
@@ -160,44 +172,45 @@ pub(crate) fn document_unheld_entity(id: &str) -> Result<Option<String>, Error> 
     if !of_member {
         return Ok(None);
     }
-    let filtered = filtered_entities(&filters);
-    Target::Named(&view).with(&facade, |view| unheld_member(&facade, view, &filtered))
+    let scoped = scoped_entities(&filters);
+    Target::Named(&view).with(&facade, |view| unheld_member(&facade, view, &scoped))
 }
 
-/// The member of a data document's view whose records no filter holds. A member is held by a filter on its entity, or as a
-/// record's own: the one record another member names by its key (a type, a product, a party), or a part of another member's
-/// record (its key holds that record's key). The entity the document starts from may be a part too, of a filtered record the
-/// document reads (an entry of a transaction); an entity of the framework has no organization.
+/// The member of a data document's view whose records no filter by organization (`scoped`) holds. A member is held by a
+/// filter on its entity, or as a record's own: the one record another member names by its key (a type, a product, a party),
+/// or a part of another member's record (its key holds that record's key). The entity the document starts from may be a part
+/// too, of a filtered record the document reads (an entry of a transaction); an entity of the framework has no organization.
+///
+/// The key of a party holds nothing but the party ([`is_party`]): most parties are shared by every organization, and what is
+/// kept by a party's key is not (an employee's tax setup, a reminder of a task, a vote). Only the party's own person or
+/// organization, a record the party's definition names as its one, is held with it.
 fn unheld_member(
     facade: &EntityFacade,
     view: &EntityDefinition,
-    filtered: &BTreeSet<String>,
+    scoped: &BTreeSet<String>,
 ) -> Result<Option<String>, moqui_lib::error::Error> {
-    let keys = |name: &str| -> Result<Vec<String>, moqui_lib::error::Error> {
-        facade.with_entity(name, |entity, _, _| {
-            Ok(entity.pk_field_names().into_iter().map(str::to_string).collect())
-        })
-    };
-    // each field of `whole`'s key joined to a key field of `part`: (field of whole, field of part)
-    let part_of = |whole: &[String], part: &[String], joined: &[(&str, &str)]| {
-        whole.iter().all(|field| {
+    // whether the join holds each key field of `whole` in a key field of `part`: (field of whole, field of part)
+    let part_of = |whole: &str, part: &str, joined: &[(&str, &str)]| -> Result<bool, moqui_lib::error::Error> {
+        let part_key = key_fields(facade, part)?;
+        let within = key_fields(facade, whole)?.iter().all(|field| {
             joined
                 .iter()
-                .any(|(of_whole, of_part)| of_whole == field && part.iter().any(|key| key == of_part))
-        })
+                .any(|(of_whole, of_part)| of_whole == field && part_key.iter().any(|key| key == of_part))
+        });
+        Ok(within && (!is_party(facade, whole)? || names_one(facade, whole, part)?))
     };
     for member in &view.member_entities {
-        if filtered.contains(&member.entity_name) {
+        if scoped.contains(&member.entity_name) {
             continue;
         }
-        let key = keys(&member.entity_name)?;
         let from = member.join_from_alias.as_deref().and_then(|alias| view.member(alias));
         let held = if let Some(from) = from {
             let joined: Vec<(&str, &str)> = join_fields(member).collect();
-            let one = key
+            let one = key_fields(facade, &member.entity_name)?
                 .iter()
                 .all(|field| joined.iter().any(|(_, related)| related == field));
-            one || part_of(&keys(&from.entity_name)?, &key, &joined)
+            (one && !kept_by_party(facade, &member.entity_name)?)
+                || part_of(&from.entity_name, &member.entity_name, &joined)?
         } else {
             let mut held = member.entity_name.starts_with("moqui.");
             for whole in &view.member_entities {
@@ -205,10 +218,10 @@ fn unheld_member(
                     break;
                 }
                 if whole.join_from_alias.as_deref() == Some(member.entity_alias.as_str())
-                    && filtered.contains(&whole.entity_name)
+                    && scoped.contains(&whole.entity_name)
                 {
                     let joined: Vec<(&str, &str)> = join_fields(whole).map(|(from, to)| (to, from)).collect();
-                    held = part_of(&keys(&whole.entity_name)?, &key, &joined);
+                    held = part_of(&whole.entity_name, &member.entity_name, &joined)?;
                 }
             }
             held
@@ -218,6 +231,87 @@ fn unheld_member(
         }
     }
     Ok(None)
+}
+
+fn key_fields(facade: &EntityFacade, name: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
+    facade.with_entity(name, |entity, _, _| {
+        Ok(entity.pk_field_names().into_iter().map(str::to_string).collect())
+    })
+}
+
+/// Whether the entity's records are the organizations themselves, with the people and companies they deal with (the owner of
+/// a party is a party), or the one record of a party its definition names: its person or its organization.
+fn is_party(facade: &EntityFacade, name: &str) -> Result<bool, moqui_lib::error::Error> {
+    if owns_its_kind(facade, name)? {
+        return Ok(true);
+    }
+    for whole in keyed_by(facade, name)? {
+        if owns_its_kind(facade, &whole)? && names_one(facade, &whole, name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn owns_its_kind(facade: &EntityFacade, name: &str) -> Result<bool, moqui_lib::error::Error> {
+    facade.with_entity(name, |entity, _, _| {
+        Ok(entity
+            .relationships
+            .iter()
+            .any(|owner| to_one(owner) && owner.title.as_deref() == Some("Owner") && owner.related == entity.full_name))
+    })
+}
+
+/// Whether a record of the entity is kept by a party's key: its own key holds the key of a party it relates to, and the
+/// party's definition does not name it as its one record.
+fn kept_by_party(facade: &EntityFacade, name: &str) -> Result<bool, moqui_lib::error::Error> {
+    let mut kept = false;
+    for whole in keyed_by(facade, name)? {
+        if is_party(facade, &whole)? {
+            if names_one(facade, &whole, name)? {
+                return Ok(false);
+            }
+            kept = true;
+        }
+    }
+    Ok(kept)
+}
+
+/// The other entities whose key is in this one's own key, as its relationships state.
+fn keyed_by(facade: &EntityFacade, name: &str) -> Result<BTreeSet<String>, moqui_lib::error::Error> {
+    facade.with_entity(name, |entity, _, _| {
+        Ok(entity
+            .relationships
+            .iter()
+            .filter(|one| to_one(one) && one.related != entity.full_name && by_key(entity, one))
+            .map(|one| one.related.clone())
+            .collect())
+    })
+}
+
+/// Whether the definition of `whole` names `part` as its one record, by its key.
+fn names_one(facade: &EntityFacade, whole: &str, part: &str) -> Result<bool, moqui_lib::error::Error> {
+    facade.with_entity(whole, |entity, _, _| {
+        Ok(entity
+            .relationships
+            .iter()
+            .any(|one| to_one(one) && one.related == part && by_key(entity, one)))
+    })
+}
+
+/// Whether the relationship's fields on the entity are all in the entity's key.
+fn by_key(entity: &EntityDefinition, relationship: &Relationship) -> bool {
+    let key = entity.pk_field_names();
+    !relationship.key_pairs.is_empty()
+        && relationship
+            .key_pairs
+            .iter()
+            .all(|(field, _)| key.contains(&field.as_str()))
+}
+
+/// A relationship to one record that the entity's own definition states, not the reverse of another entity's.
+fn to_one(relationship: &Relationship) -> bool {
+    !relationship.is_auto_reverse && relationship.relationship_type.starts_with("one")
 }
 
 /// A member's join, as (field of the member it is joined from, field of its own).
@@ -237,7 +331,7 @@ pub fn find_filters_for_user(entity_name: &str) -> Result<Vec<EntityValue>, Erro
     }
     let facade = entity_facade()?;
     let mut found = Vec::new();
-    for (_, filter) in with_user_context(applicable_filters)?.filters {
+    for AppliedFilter { filter, .. } in with_user_context(applicable_filters)?.filters {
         let filter_entity = text(&filter, "entityName");
         let applies = facade
             .with_entity(entity_name, |entity, _, _| Ok(applies_to(entity, &filter_entity)))
@@ -249,13 +343,19 @@ pub fn find_filters_for_user(entity_name: &str) -> Result<Vec<EntityValue>, Erro
     Ok(found)
 }
 
-/// The `EntityFilter` records of every filter set the authorizing record names whose apply conditions pass, each with
-/// its set's `allowMissingAlias`, and whether one of the sets holds the user to their organizations (`organizationScope`
-/// Member).
+/// The `EntityFilter` records of every filter set the authorizing record names whose apply conditions pass, and whether
+/// one of the sets holds the user to their organizations (`organizationScope` Member).
 #[derive(Default)]
 struct Applicable {
-    filters: Vec<(bool, EntityValue)>,
+    filters: Vec<AppliedFilter>,
     of_member: bool,
+}
+
+/// An `EntityFilter` record with its set's `allowMissingAlias`, and whether the set has an `organizationScope`.
+struct AppliedFilter {
+    allow_missing: bool,
+    by_organization: bool,
+    filter: EntityValue,
 }
 
 fn applicable_filters() -> Result<Applicable, Error> {
@@ -282,7 +382,11 @@ fn applicable_filters() -> Result<Applicable, Error> {
             }
             applicable.of_member |= set.of_member;
             for filter in &set.filters {
-                applicable.filters.push((set.allow_missing, filter.clone()));
+                applicable.filters.push(AppliedFilter {
+                    allow_missing: set.allow_missing,
+                    by_organization: set.by_organization,
+                    filter: filter.clone(),
+                });
             }
         }
     }
@@ -295,6 +399,7 @@ struct FilterSet {
     authz_apply_cond: String,
     set_apply_cond: String,
     allow_missing: bool,
+    by_organization: bool,
     of_member: bool,
     filters: Vec<EntityValue>,
 }
@@ -367,6 +472,7 @@ fn read_filter_sets(authz_id: &str) -> Result<Vec<FilterSet>, Error> {
             authz_apply_cond: text(authz_filter, "applyCond"),
             set_apply_cond: text(&set, "applyCond"),
             allow_missing: text(&set, "allowMissingAlias") == "Y",
+            by_organization: !text(&set, "organizationScope").is_empty(),
             of_member: text(&set, "organizationScope") == "Member",
             filters: filters.into_values(),
         });
