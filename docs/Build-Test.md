@@ -1466,7 +1466,7 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `./moq accept-all`, only with the user's permission (AGENTS.md).
 - **In CI.** A server that hosts the repository runs the suites as pipelines ([Pipelines](interfaces/Pipelines.md)):
   the `ci.xml` at this repository's root runs the lints and `./moq test-framework` on every push and merge request,
-  `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, in the `moqui-build` image. `#[cfg(windows)]` is
+  `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, each a job of its own, in the `moqui-build` image. `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
   push to master and on a pull request. A component's own
