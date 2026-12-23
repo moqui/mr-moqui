@@ -81,7 +81,7 @@ use std::time::Instant;
 use moqui_lib::object::Value;
 
 use crate::context::{Error, ExecutionContextFactory};
-use crate::user::{self, login_user};
+use crate::user;
 use crate::web::{self, WebRequest, WebResponse};
 
 pub use agent_tools::{AgentSkill, AgentTool};
@@ -336,6 +336,12 @@ fn handle(
     let _no_visit = user::session::NoVisitGuard::set(just_content);
     // what the request decides about its session (a screen may decline one), from before the bind
     let _request_session = user::session::RequestSessionScope::begin();
+    if presented
+        .as_deref()
+        .is_some_and(|id| user::session::moved_on(factory, id))
+    {
+        return Ok(sent_again(request));
+    }
     let guard = user::bind(
         factory,
         session_cookie.as_deref(),
@@ -1138,6 +1144,24 @@ fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Erro
     })
 }
 
+/// The answer to a request that was on its way with a session's old id when a re-authentication gave it a new one
+/// ([`user::session::moved_on`]): the same request again, which the browser sends with the cookie it has by then. No
+/// cookie goes with it. The address is this server's own, whatever the path begins with.
+fn sent_again(request: &WebRequest) -> WebResponse {
+    let path = request.path.split('?').next().unwrap_or("");
+    let mut location = format!("/{}", path.trim_start_matches(['/', '\\']));
+    if let Some(query) = request.raw_query.as_deref().filter(|query| !query.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    let mut response = WebResponse::new(307, Vec::new());
+    response.headers.push(("Location".to_string(), location));
+    response
+        .headers
+        .push(("Cache-Control".to_string(), "no-store".to_string()));
+    response
+}
+
 /// What a request's head hook needs of it ([`head_hook`]).
 struct HeadParts {
     factory: Arc<ExecutionContextFactory>,
@@ -1267,7 +1291,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
     if let Some(header) = request.header("authorization") {
         if let Some((username, password)) = web::basic_credentials(header) {
             // A password login that still needs a second factor leaves nobody logged in.
-            match login_user(&username, &password) {
+            match user::login_request_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {
@@ -1287,7 +1311,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         let username = text_of(in_body("authUsername"));
         let password = text_of(in_body("authPassword"));
         if !username.is_empty() && !password.is_empty() {
-            match login_user(&username, &password) {
+            match user::login_request_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {

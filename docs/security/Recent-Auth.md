@@ -25,6 +25,15 @@ never count. A logout drops it, and it belongs to its user: another user's login
 first user coming back by a key or an internal login has none. A login for one piece of work (a service called with
 credentials) puts the session's own back.
 
+### The session's id
+
+A re-authentication, and a sign-in at the login form or a provider by the user the session already holds, give the session
+a new id (`user/session.rs` `renew_id`), so a copy of the old cookie gains nothing by it. The session token of the open
+pages stays. The answer with the new cookie may be lost, so the old id stays what it was, without the new sign-in, until
+the first request with the new one; that request ends it on every server. For half a minute after, a request that was
+still on its way with the old id is answered 307 to the same address, and the browser sends it again with its new cookie.
+Open sockets and streams go on with the new id. A client that keeps no cookies sees no change.
+
 The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_millis`, `check_reauth_password`) and
 `user/factor.rs` (`reauthenticate`).
 
@@ -35,7 +44,7 @@ The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_mil
 | Service | What |
 | --- | --- |
 | `check#RecentAuth` | `recent` within `maxAgeSeconds` (300 by default), `authAgeSeconds`, and how the user confirms who they are: `method` `password` (with `secondFactor`) or `sso` (an account without a password: `authFlowId`, `authFlowList`). With `required`, not recent is an error |
-| `reauthenticate#User` | The signed-in user's password, then the code of their second factor. A wrong password or code counts as a failed login. A checked password waits five minutes for its code, which may then come alone. The login, the session and its id do not change |
+| `reauthenticate#User` | The signed-in user's password, then the code of their second factor. A wrong password or code counts as a failed login. A checked password waits five minutes for its code, which may then come alone. The user and the session stay; the session gets a new id and keeps its token, so open pages go on ([below](#the-sessions-id)) |
 | `send#ReauthCode` | A code to the user's own email or SMS factor, once the password was checked; one each half minute in a session |
 | `require#RecentAuth` | Refuses unless the user signed in within the last five minutes: the error "Confirm it is you: sign in again to do this", `reasonCode` `reauthRequired`, and the response header `X-Moqui-Reauth: required`. A caller with authorization disabled (a job, a setup service) passes. It guards the caller's own credentials and factors, and an administrator's actions on another account |
 

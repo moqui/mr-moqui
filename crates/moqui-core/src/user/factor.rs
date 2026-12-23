@@ -487,8 +487,8 @@ fn code_needed(wrong: bool) -> Result<CodeLogin, Error> {
 }
 
 /// Confirm the signed-in user again, for an action that needs a recent sign-in (`check#RecentAuth`): the account's
-/// password, then the code of its second factor when it has one. Nothing about the login changes: the session keeps its
-/// user and id. A wrong password or code counts as a failed login. A password checked here is remembered for five
+/// password, then the code of its second factor when it has one. The session keeps its user and its token, and moves to a
+/// new id once all of it was right ([`super::session::renew_id`]). A wrong password or code counts as a failed login. A password checked here is remembered for five
 /// minutes, so the code may come in a later request without it. On success the session's last sign-in is now.
 ///
 /// # Errors
@@ -509,6 +509,7 @@ pub fn reauthenticate(password: &str, code: &str) -> Result<CodeLogin, Error> {
         if !validated.get("verified").is_some_and(truthy) {
             return Err(Error::new(CODE_NOT_VALID));
         }
+        super::session::renew_id()?;
         super::login::note_recent_auth(&user_id);
         return Ok(CodeLogin::LoggedIn);
     }
@@ -533,6 +534,7 @@ pub fn reauthenticate(password: &str, code: &str) -> Result<CodeLogin, Error> {
             return code_needed(true);
         }
     }
+    super::session::renew_id()?;
     super::login::note_recent_auth(&user_id);
     // the password and the code: a strong sign-in (login.rs LAST_STRONG_AUTH)
     if second_factor {

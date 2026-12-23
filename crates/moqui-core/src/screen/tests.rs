@@ -1632,6 +1632,65 @@ fn a_parameter_named_context_reaches_a_rest_service() {
     assert_eq!(response.status, 200, "{}", response.body_text());
 }
 
+/// ASVS 7.2.4: once a re-authentication's new session cookie is used, a request that was on its way with the old one is
+/// sent round again to the same address of this server, with no cookie that would take the new one's place and nothing
+/// of the page. The browser sends it with the cookie it has by then.
+#[test]
+fn a_request_with_the_id_before_a_reauthentication_is_sent_round_again() {
+    let world = World::open("");
+    world.user("admin", None);
+    let root = webroot().to_string_lossy().into_owned();
+    let cookie_of = |response: &crate::web::WebResponse| {
+        header_value(response, "Set-Cookie").map(|cookie| {
+            let pair = cookie.split(';').next().unwrap();
+            pair.split_once('=').unwrap().1.to_string()
+        })
+    };
+    let mut login = request("POST", "/rest/login");
+    login.set_header("content-type", "application/x-www-form-urlencoded");
+    login.body = b"username=admin&password=secret".to_vec();
+    let response = serve_at(&world.factory, login.clone(), &root);
+    let old = cookie_of(&response).expect("session cookie");
+    let token = header_value(&response, "moquiSessionToken").unwrap();
+    let ask = |session: &str, method: &str, path: &str| {
+        let mut asked = request(method, path);
+        asked.session_cookie = Some(session.to_string());
+        asked.set_header("moquiSessionToken", &token);
+        asked
+    };
+    login.session_cookie = Some(old.clone());
+    let response = serve_at(&world.factory, login, &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let new = cookie_of(&response).expect("a new session cookie for the same user's sign-in");
+    assert_ne!(new, old);
+    // not used yet: the old cookie is taken
+    assert_eq!(
+        serve_at(&world.factory, ask(&old, "GET", "/ReAuth/check"), &root).status,
+        200
+    );
+    let response = serve_at(&world.factory, ask(&new, "GET", "/ReAuth/check"), &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    for (method, path, query, to) in [
+        ("GET", "/ReAuth/check", None, "/ReAuth/check"),
+        (
+            "POST",
+            "/ReAuth/password",
+            Some("a=1&b=%2F"),
+            "/ReAuth/password?a=1&b=%2F",
+        ),
+        ("GET", "//other.example/x", None, "/other.example/x"),
+        ("GET", "/\\other.example/x", None, "/other.example/x"),
+    ] {
+        let mut asked = ask(&old, method, path);
+        asked.raw_query = query.map(str::to_string);
+        let response = serve_at(&world.factory, asked, &root);
+        assert_eq!(response.status, 307, "{path}");
+        assert_eq!(header_value(&response, "Location").as_deref(), Some(to));
+        assert_eq!(cookie_of(&response), None, "{path}");
+        assert_eq!(response.body_text(), "", "{path}");
+    }
+}
+
 /// SEC-WEB-84: a re-authentication at an identity provider starts only by a POST with the session token: a signed-in
 /// session's POST of `/sso/reauth` without it, and a GET, are refused before anything runs.
 #[test]

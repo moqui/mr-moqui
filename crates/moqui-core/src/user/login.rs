@@ -69,11 +69,29 @@ const HOUR_MILLIS: f64 = 60.0 * 60.0 * 1000.0;
 /// rotates and keeps what it proved ([`pre_authc`]) with `moquiAuthcFactorRequired`,
 /// and this returns `Ok` with no current user, as Java's `loginUser` returns false without an
 /// error. The code then comes through `validate#ExternalUserAuthcCode` and [`internal_login_user`].
+///
+/// A session that already holds this user moves to a new id too, and keeps its session token ([`session::renew_id`]).
 pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
-    if password_login(username, password)? {
-        session::rotate_on_password_login()?;
+    match password_login(username, password)? {
+        Renew::Whole => session::rotate_on_password_login()?,
+        Renew::Id => session::renew_id()?,
     }
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
+    session::set_session_attribute(HEADER_LOGIN, None);
+    session::set_session_attribute(KEY_LOGIN, None);
+    Ok(())
+}
+
+/// [`login_user`] for a password the request itself carries (HTTP Basic, the `authUsername` parameters), as a program sends
+/// it with each one: a session that already holds this user keeps its id.
+///
+/// # Errors
+///
+/// Returns the [`login_user`] errors.
+pub fn login_request_user(username: &str, password: &str) -> Result<(), Error> {
+    if password_login(username, password)? == Renew::Whole {
+        session::rotate_on_password_login()?;
+    }
     session::set_session_attribute(HEADER_LOGIN, None);
     session::set_session_attribute(KEY_LOGIN, None);
     Ok(())
@@ -151,9 +169,18 @@ impl Drop for LocalLogin {
     }
 }
 
-/// The password check and login of [`login_user`]. True when the session id should rotate: the password was right
-/// and the session did not already hold this user. Credentials that are not valid are noted for the web protection.
-fn password_login(username: &str, password: &str) -> Result<bool, Error> {
+/// What of the bound session a right password renews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Renew {
+    /// Its id and session token: it held another user or none.
+    Whole,
+    /// Its id: it held this user, whose open pages keep the token.
+    Id,
+}
+
+/// The password check and login of [`login_user`], and what the session renews for it. Credentials that are not valid
+/// are noted for the web protection.
+fn password_login(username: &str, password: &str) -> Result<Renew, Error> {
     let checked = if username.is_empty() || password.is_empty() {
         // A blank form tried no password, so it is not a failure web protection counts.
         pre_authc::clear();
@@ -233,7 +260,7 @@ fn noting_invalid<T>(result: Result<T, Error>) -> Result<T, Error> {
     result
 }
 
-fn check_password_login(username: &str, password: &str) -> Result<bool, Error> {
+fn check_password_login(username: &str, password: &str) -> Result<Renew, Error> {
     pre_authc::clear();
     if username.is_empty() || password.is_empty() {
         return Err(Error::new(INVALID_LOGIN));
@@ -255,17 +282,19 @@ fn check_password_login(username: &str, password: &str) -> Result<bool, Error> {
         save_history(&text_field(&account, "userId"), false);
         return Err(err);
     }
+    let renew = if session::current_user_id()?.as_deref() == Some(text_field(&account, "userId").as_str()) {
+        Renew::Id
+    } else {
+        Renew::Whole
+    };
     // Once the account passes the gate every outcome is kept in the login history, a pending second factor as one
     // that did not log in.
-    let outcome = authenticate(&facade, &account, username, password, now);
+    let outcome = authenticate(&facade, &account, password, now);
     save_history(
         &text_field(&account, "userId"),
-        matches!(outcome, Ok(Checked::LoggedIn { .. })),
+        matches!(outcome, Ok(Checked::LoggedIn)),
     );
-    outcome.map(|checked| match checked {
-        Checked::SecondFactor => true,
-        Checked::LoggedIn { rotate } => rotate,
-    })
+    outcome.map(|_| renew)
 }
 
 /// The account gate in front of a password compare: the account `find` reads, when it is there and [`gate_account`]
@@ -553,20 +582,14 @@ fn reset_password_ok(facade: &EntityFacade, account: &EntityValue, plain: &str, 
 
 /// What [`authenticate`] ended with.
 enum Checked {
-    /// The password was right and the user waits for a second factor; the session id rotates.
+    /// The password was right and the user waits for a second factor.
     SecondFactor,
-    /// The user is logged in; `rotate` when the session did not already hold this user.
-    LoggedIn { rotate: bool },
+    /// The user is logged in.
+    LoggedIn,
 }
 
 /// The password and post-password checks of [`check_password_login`].
-fn authenticate(
-    facade: &EntityFacade,
-    account: &EntityValue,
-    username: &str,
-    password: &str,
-    now: i64,
-) -> Result<Checked, Error> {
+fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, now: i64) -> Result<Checked, Error> {
     // A legacy hash checks in microseconds; the argon2 burn keeps it as slow as an unknown user, so
     // the time does not tell which usernames exist.
     if legacy_hash(account) {
@@ -587,8 +610,6 @@ fn authenticate(
         session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
         return Ok(Checked::SecondFactor);
     }
-    // A request repeating Basic credentials for the user its session already holds keeps its id.
-    let same_user = session::current_username()?.as_deref() == Some(username);
     finish_login(
         facade,
         account,
@@ -599,7 +620,7 @@ fn authenticate(
         Credential::Password,
     )?;
     note_recent_auth(&user_id);
-    Ok(Checked::LoggedIn { rotate: !same_user })
+    Ok(Checked::LoggedIn)
 }
 
 /// Record the login in `UserLoginHistory` (`login/@history-store`): the time and visit are taken now, and a worker then
@@ -1077,10 +1098,17 @@ fn internal_login(
             // before the sign-in does not carry it (SEC-WEB-05). A queued worker has no session of its own, and a
             // session the server made for this request was never anyone else's.
             // a scoped key's login is held for its request, never the session's ([`session::hold_for_scoped_key`])
-            if queued || before == user_id || session::session_made_for_request() || session::identity_held() {
+            if queued || session::session_made_for_request() || session::identity_held() {
                 return Ok(());
             }
-            session::rotate_on_password_login()
+            if before != user_id {
+                return session::rotate_on_password_login();
+            }
+            // its own user proved again who they are: a second factor's code, or an identity provider
+            if matches!(credential, Credential::FactorFinish | Credential::Sso) {
+                return session::renew_id();
+            }
+            Ok(())
         });
     (user_id, result)
 }

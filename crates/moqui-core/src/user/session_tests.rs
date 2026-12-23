@@ -919,6 +919,186 @@ fn every_sign_in_moves_a_brought_session_to_a_new_id() {
     assert_eq!(made.session_id(), id);
 }
 
+/// The session of ada, signed in by the login form in an earlier request, and its cookie.
+fn signed_in_ada(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> (String, String) {
+    create_user(facade, "ada", "Secret1!");
+    let guard = bind(factory, None, None, false).unwrap();
+    login::login_user("ada", "Secret1!").unwrap();
+    set_session_attribute("kept", Some("yes"));
+    flush_dirty(factory).unwrap();
+    (guard.session_id(), guard.session_cookie_header().unwrap())
+}
+
+/// ASVS 7.2.4: a re-authentication gives the session a new id and keeps its user, attributes and session token, so the
+/// pages that are open go on. The old id is what it was until the new one is used, so an answer that is lost ends no
+/// sign-in, and it has no part of the recent sign-in; the first request with the new id ends it, live and in its row.
+#[test]
+fn a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (old_id, old_cookie) = signed_in_ada(&factory, &facade);
+    let old_auth = {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), old_id);
+        session_attribute(login::LAST_AUTH)
+    };
+    let reauthenticated = |password: &str| {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        let token = csrf_token().unwrap();
+        let answer = crate::user::factor::reauthenticate(password, "");
+        assert_eq!(csrf_token().unwrap(), token, "the open pages' token stays");
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        (
+            answer.is_ok(),
+            guard.session_id(),
+            guard.session_cookie_header().unwrap(),
+        )
+    };
+    let (taken, id, _) = reauthenticated("wrong");
+    assert!(!taken);
+    assert_eq!(id, old_id, "a refused one keeps the id");
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let (taken, lost_id, _) = reauthenticated("Secret1!");
+    assert!(taken);
+    assert_ne!(lost_id, old_id);
+    // on disk at once: the next request may come to another server
+    let row = load_session(&facade, &lost_id);
+    assert_eq!(text(&row, "userId"), "ada");
+    assert!(text(&row, "attributes").contains("kept"));
+
+    // the answer with the new cookie was lost: the browser's old one is signed in as before, and not recently
+    {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), old_id);
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        assert_eq!(session_attribute(login::LAST_AUTH), old_auth);
+    }
+    assert!(!moved_on(&factory, &old_id));
+    let (_, new_id, new_cookie) = reauthenticated("Secret1!");
+    assert_ne!(new_id, lost_id);
+    {
+        let guard = bind(&factory, Some(cookie_value(&new_cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), new_id);
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        assert_eq!(session_attribute("kept").as_deref(), Some("yes"));
+        assert_eq!(session_attribute(MOVED_FROM), None);
+        assert_ne!(session_attribute(login::LAST_AUTH), old_auth);
+    }
+    // the old id has ended, and a request still on its way with it is sent round again
+    assert!(moved_on(&factory, &old_id));
+    assert!(load_session_optional(&facade, &old_id).is_none());
+    assert_eq!(session_user_id(&factory, &old_id).unwrap(), None);
+    assert_eq!(session_user_id(&factory, &new_id).unwrap().as_deref(), Some("ada"));
+    assert_eq!(current_id(&factory, &old_id), new_id, "an open socket goes on");
+    let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+    assert_ne!(guard.session_id(), old_id);
+    assert!(current_username().unwrap().is_none());
+    drop(guard);
+    flush_dirty(&factory).unwrap();
+    assert!(load_session_optional(&facade, &old_id).is_none(), "not written back");
+}
+
+/// Two re-authentications of one page (a double click, two tabs) each give the session an id; the browser keeps the one
+/// that came last, and its first use ends the other, whichever was used first.
+#[test]
+fn of_two_new_ids_the_one_the_browser_uses_stays() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (old_id, old_cookie) = signed_in_ada(&factory, &facade);
+    let renewed = || {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        renew_id().unwrap();
+        // once more in the same request changes nothing
+        let id = guard.session_id();
+        renew_id().unwrap();
+        assert_eq!(guard.session_id(), id);
+        (id, guard.session_cookie_header().unwrap())
+    };
+    let (first, first_cookie) = renewed();
+    let (second, second_cookie) = renewed();
+    assert_ne!(first, second);
+    let user_with = |cookie: &str| {
+        let _guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        current_username().unwrap()
+    };
+    assert_eq!(user_with(&first_cookie).as_deref(), Some("ada"));
+    // the second answer reaches the browser after a request with the first one's cookie went out
+    assert_eq!(user_with(&second_cookie).as_deref(), Some("ada"));
+    assert!(moved_on(&factory, &old_id) && moved_on(&factory, &first));
+    assert_eq!(current_id(&factory, &old_id), second);
+    assert_eq!(current_id(&factory, &first), second);
+    assert!(load_session_optional(&facade, &first).is_none());
+    assert_eq!(user_with(&first_cookie), None);
+    assert_eq!(user_with(&second_cookie).as_deref(), Some("ada"));
+}
+
+/// A sign-in at the login form by the user the session already holds, and that user's second factor or identity provider,
+/// move it to a new id and keep its token; a password a program sends with each request keeps the id. A new password, and
+/// signing out everywhere else, move the session they are asked from.
+#[test]
+fn a_sign_in_by_the_sessions_own_user_moves_it_and_keeps_its_token() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (_, mut cookie) = signed_in_ada(&factory, &facade);
+    create_user(&facade, "bob", "Secret1!");
+    let mut moved = |what: &str, work: &dyn Fn()| {
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        let (id, token) = (guard.session_id(), csrf_token().unwrap());
+        work();
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"), "{what}");
+        assert_eq!(csrf_token().unwrap(), token, "{what}");
+        cookie = guard.session_cookie_header().unwrap();
+        guard.session_id() != id
+    };
+    assert!(moved("the login form", &|| login::login_user("ada", "Secret1!").unwrap()));
+    assert!(!moved("a program's password", &|| {
+        login::login_request_user("ada", "Secret1!").unwrap();
+    }));
+    assert!(moved("an identity provider", &|| login::login_external_user(
+        "ada", None
+    )
+    .unwrap()));
+    assert!(!moved("an internal login", &|| login::internal_login_user("ada").unwrap()));
+    assert!(moved("every other session ends", &|| {
+        end_user_sessions("ada", None).unwrap();
+    }));
+    assert!(!moved("some of them end", &|| {
+        end_user_sessions("ada", Some(&["OTHER".to_string()])).unwrap();
+    }));
+    assert!(!moved("another user's end", &|| {
+        end_user_sessions("bob", None).unwrap();
+    }));
+    // another user's sign-in still changes both
+    let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let (id, token) = (guard.session_id(), csrf_token().unwrap());
+    login::login_user("bob", "Secret1!").unwrap();
+    assert_ne!(guard.session_id(), id);
+    assert_ne!(csrf_token().unwrap(), token);
+}
+
+/// Another server moved the session: its copy here ends, and a socket open here goes on with the new id.
+#[test]
+fn a_session_moved_on_another_server_ends_here_and_its_sockets_follow() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (held, _) = signed_in_ada(&factory, &facade);
+    let message = crate::notify::TopicMessage {
+        origin_id: "another-server".to_string(),
+        message_id: crate::entity::uuid_v4().unwrap(),
+        body: serde_json::json!({ "sessionIds": [held, "never-seen-here"], "movedTo": "the-new-id" }),
+    };
+    crate::cluster::apply_remote(&facade, crate::notify::SESSION_END, &message).unwrap();
+    for old in [held.as_str(), "never-seen-here"] {
+        assert!(moved_on(&factory, old));
+        assert_eq!(current_id(&factory, old), "the-new-id");
+        assert_eq!(session_user_id(&factory, old).unwrap(), None);
+    }
+}
+
 /// SEC-WEB-06: a logout ends the session with its attributes; the request goes on with a new empty one of no user and
 /// no visit, and the old id names nothing.
 #[test]

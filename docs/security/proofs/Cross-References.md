@@ -184,7 +184,7 @@ listed under both.
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
+| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication gives the session a new id (7.2.4). |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
@@ -198,7 +198,7 @@ listed under both.
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
 |  | [v5.0.0-6.8.2](V6-Authentication.md) | Gap | part: `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`) |  |
 |  | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
@@ -381,10 +381,10 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.3](V7-Session-Management.md) | Application | part: `PasswordChangeGate` (spec) |  |
 |  | [v5.0.0-7.4.5](V7-Session-Management.md) | Framework | `AdminSessions` (spec) |  |
-| [5.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindings) Session Bindings | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) | A re-authentication keeps the session id (7.2.4). The session secret is 160 bits, over the 64 that 5.1 asks. |
+| [5.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindings) Session Bindings | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) | A re-authentication gives the session a new id (7.2.4). The session secret is 160 bits, over the 64 that 5.1 asks. |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.4](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
