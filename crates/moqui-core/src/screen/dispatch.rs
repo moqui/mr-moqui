@@ -144,6 +144,7 @@ fn finish_entity(started: Instant, result: Result<Value, Error>) {
 }
 
 fn service_rest(call: &Call<'_>) -> Result<bool, Error> {
+    user::session::note_page(false);
     if let Some(error) = call.login_error {
         web::send_json_error(401, error);
         return Ok(true);
@@ -313,6 +314,7 @@ fn send_logged_in(logged_in: bool, key: Option<&str>) {
     let mut map = indexmap::IndexMap::default();
     map.insert("loggedIn".to_string(), Value::Bool(logged_in));
     if let Some(device) = key {
+        user::session::note_app_signed_in();
         let made = if device.trim().is_empty() {
             user::get_login_key(None)
         } else {

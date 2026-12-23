@@ -468,6 +468,51 @@ fn an_sso_sign_in_counts_from_its_auth_time() {
     assert_eq!(sign_in_time(&prompting, &none, false, started, now), None);
 }
 
+/// ASVS 10.2.2: the session says which provider the browser was sent to, and each provider answers at an address of its
+/// own. An answer at another one's, or at none's, is refused before any code is sent, and the sign-in is over.
+#[test]
+fn an_answer_at_another_providers_address_is_refused() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for flow in ["HOME", "PARTNER"] {
+        let id = ("authFlowId", Value::string(flow));
+        seed(
+            &facade,
+            "moqui.security.sso.AuthFlow",
+            &[id.clone(), ("authFlowTypeEnumId", Value::string("AftOauth"))],
+        );
+        seed(
+            &facade,
+            "moqui.security.sso.OauthFlow",
+            &[id, ("clientId", Value::string("c"))],
+        );
+    }
+    let answer = |at: Option<&str>| {
+        set_session_attribute(
+            super::PENDING,
+            Some(&serde_json::json!({"authFlowId": "HOME", "pending": "{}"}).to_string()),
+        );
+        let parameters = at
+            .map(|flow| ("authFlowId".to_string(), Value::string(flow)))
+            .into_iter()
+            .collect();
+        let refused = super::callback(&parameters, &facade).unwrap_err().message().to_string();
+        assert_eq!(session_attribute(super::PENDING), None, "one answer for each sign-in");
+        refused
+    };
+    for at in [Some("PARTNER"), Some("home"), None] {
+        let refused = answer(at);
+        assert!(
+            refused.contains("came back at the address of another one"),
+            "{at:?}: {refused}"
+        );
+        assert!(refused.contains("/sso/callback/HOME"), "{at:?}: {refused}");
+    }
+    // the control: at its own address the answer goes on to the provider's client, which core's tests have none of
+    assert_eq!(answer(Some("HOME")), crate::sso::SSO_UNAVAILABLE);
+}
+
 fn groups_of(facade: &EntityFacade, user_id: &str) -> Vec<String> {
     let mut groups: Vec<String> = active_members(facade, user_id)
         .unwrap()
@@ -980,4 +1025,70 @@ fn the_sso_linked_service_hears_of_a_sign_in_once_and_not_of_a_manual_link() {
     assert_eq!(field(&account(&facade, &user_id), "externalUserId"), "9999");
     assert_eq!(calls().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ASVS 6.8.4: what a flow requires of the provider's sign-in is asked for and checked, a claim that is missing refused;
+/// a flow that requires nothing takes any.
+#[test]
+fn a_provider_sign_in_weaker_or_older_than_the_flow_requires_is_refused() {
+    use super::{asked_of_provider, check_assurance};
+    use crate::sso::{FlowConfig, FlowKind, OidcConfig};
+    let now = 1_800_000_000_000_i64;
+    let config = OidcConfig {
+        required_acr: "urn:example:gold  urn:example:silver".into(),
+        required_amr: "mfa hwk".into(),
+        max_sign_in_minutes: Some(30),
+        ..OidcConfig::default()
+    };
+    let flow = |config: &OidcConfig| FlowConfig {
+        auth_flow_id: "OIDC".into(),
+        kind: FlowKind::Oidc(config.clone()),
+        deny_internal: false,
+    };
+    let profile = |acr: Option<&str>, amr: &[&str], minutes_ago: Option<i64>| {
+        let mut profile = SsoProfile::default();
+        if let Some(acr) = acr {
+            profile.attributes.insert("acr".into(), Value::string(acr));
+        }
+        if !amr.is_empty() {
+            let amr = amr.iter().map(|one| Value::string(*one)).collect();
+            profile.attributes.insert("amr".into(), Value::List(amr));
+        }
+        if let Some(minutes) = minutes_ago {
+            let at = Value::I64(now / 1000 - minutes * 60);
+            profile.attributes.insert("auth_time".into(), at);
+        }
+        profile
+    };
+    let said = |config: &OidcConfig, profile: &SsoProfile| {
+        check_assurance(&flow(config), profile, now).map_err(|err| err.message().to_string())
+    };
+    let silver = Some("urn:example:silver");
+    assert_eq!(said(&config, &profile(silver, &["pwd", "mfa"], Some(29))), Ok(()));
+    for (refused, why) in [
+        (
+            profile(Some("urn:example:bronze"), &["mfa"], Some(1)),
+            "acr urn:example:bronze",
+        ),
+        (profile(None, &["mfa"], Some(1)), "acr none"),
+        (profile(silver, &["pwd"], Some(1)), "amr pwd"),
+        (profile(silver, &[], Some(1)), "amr none"),
+        (profile(silver, &["mfa"], Some(32)), "more than 30 minutes ago"),
+        (profile(silver, &["mfa"], None), "no auth_time"),
+    ] {
+        let said = said(&config, &refused).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+    assert_eq!(said(&OidcConfig::default(), &profile(None, &[], None)), Ok(()));
+
+    let asked = |config: &OidcConfig, reauth: bool| -> Vec<String> {
+        asked_of_provider(config, reauth)
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect()
+    };
+    let acr = "acr_values=urn:example:gold urn:example:silver";
+    assert_eq!(asked(&config, false), ["max_age=1800", acr]);
+    assert_eq!(asked(&config, true), ["prompt=login", "max_age=0", acr]);
+    assert!(asked(&OidcConfig::default(), false).is_empty());
 }

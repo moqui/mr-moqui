@@ -70,7 +70,7 @@
         });
     }
     async function fetchJson(url, options) {
-        const reply = await fetch(localUrl(url), Object.assign({ credentials: "same-origin", redirect: "error" }, options));
+        const reply = await moqui.fetchHere(localUrl(url), Object.assign({ credentials: "same-origin" }, options));
         if (!reply.ok) throw Error("Request failed (" + reply.status + ")");
         const data = await reply.json();
         if (data.error || (data.errors && data.errors.length)) throw Error(String(data.error || data.errors));
@@ -376,7 +376,7 @@
                 }
                 const target = this.filesUrl.includes("{name}") ? this.filesUrl.replace("{name}", encodeURIComponent(name)) :
                     this.filesUrl + encodeURIComponent(name);
-                const response = await fetch(localUrl(target), {redirect: "error"});
+                const response = await moqui.fetchHere(localUrl(target));
                 if (!response.ok) throw Error(this.t("Image attachment unavailable"));
                 let blob = await response.blob();
                 const mimeType = imageTypes.includes(blob.type) ? blob.type : ref.mimeType;

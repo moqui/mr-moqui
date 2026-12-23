@@ -1155,6 +1155,58 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 What each rule refuses, and which second factor a sign-in asks for, is in
 [Sign-in pathways](security/Sign-In-Pathways.md#what-a-new-password-may-not-be).
 
+### Session limits
+
+How long a sign-in lasts and how many an account may have at once. The first three are attributes of
+`webapp-list/webapp[webroot]/session-config` (in the environment `moqui_conf__webapp_list__webapp__WEBROOT__session_config__...`);
+a change of the conf file holds from the next reload, for the sessions that are open too.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `session-config@timeout` | 60 | Minutes with no request (and nothing typed in a terminal) after which a session ends; 0 never |
+| `session-config@absolute-hours` | empty: none | Hours after its sign-in at which a session ends however much it is used; a fraction is allowed |
+| `session-config@max-per-user` | empty: none | The most browser sessions one account may have; a sign-in over it ends those used longest ago |
+| `user-facade/login-key@device-expire-hours` | 2160 | How long an installed app stays signed in with no use; the app renews it before it runs out |
+
+At a limit the session ends on every server of the cluster: the next request is answered as one of nobody, so a page goes to the
+sign-in page and comes back after it, an open socket or stream closes at its next check, and what a form held and had not sent is
+lost. The sign-in page says so once, to a browser whose session `absolute-hours` or `max-per-user` ended in the last day; one
+that ended for want of use is not told apart from an old cookie.
+
+**What the absolute limit counts from**: the sign-in itself (a password with its second factor, an identity provider, a key). A
+new session id, confirming who you are for a guarded action, the sign-in page once more in the same browser and Login as leave it
+where it is; signing out and in again starts it anew. An installed app's key keeps the time of the sign-in that made it through
+every renewal, so the app asks for a sign-in when the limit passes, as a browser does; a login key a session made for its own
+account ends with that sign-in too. On a PASS site the visitor's delegation ends twelve hours after the sign-in, or at this
+limit when it is less, and the site's own session at the limit of the server it runs on. A key made for one service, an access
+token, an app password, the MCP server's OAuth connection and an SSH connection are credentials with an end of their own, not
+sessions, and keep it.
+
+**Why these defaults.** An hour without use is what NIST SP 800-63B (revision 4) suggests as the most for a sign-in with two
+factors (AAL2), and is enough for a screen left open over a break. There is no absolute limit by default because a day of work in
+an ERP is long and a session that ends in the middle of it loses what was typed; that departs from the same document, which
+suggests a new sign-in after at most 24 hours at AAL2 and 12 at AAL3 (30 days at AAL1). What stands in its place: actions that
+matter ask who you are again when the sign-in is older than five minutes ([Recent sign-in](security/Recent-Auth.md)), a password
+change and "sign out everywhere" end every other session, and a disabled account's sessions end at their next request. An
+installed app keeps its sign-in for 90 days of no use because it is one person's own device, listed under their Devices and ended
+there. Where accounts sign in with two factors, or the data asks for it, set `absolute-hours` to 24 or 12, and `timeout` to 15 for
+AAL3.
+
+**Several sessions at once** are allowed, with no limit by default: a person has a computer, a phone and a second browser. Each is
+in the account's own list of sessions and devices, where they end it, and an administrator with the right to ends an account's.
+`max-per-user` counts the sessions a person's sign-in on a page of this server made, a visitor's on a PASS site it serves too,
+and only such a sign-in ends one. Not counted are an app's sign-in, which is a device; a program's key or password (with each
+web request, or of a git, SSH or WebDAV client); a sign-in at a REST service, as the server of a PASS site elsewhere asks for
+its visitor; and an administrator's Login as. A session another server of the cluster made in the last seconds may not be
+counted until the next sign-in. SSH connections and terminals have limits of their own (`ssh-server@max-sessions-per-user`,
+`terminal@max-sessions-per-user`).
+
+**With an identity provider**, this server's session and the provider's are two: the limits above end this server's, and the
+provider then decides whether to ask again or to answer from its own session. An OpenID provider can be asked for a sign-in no
+older than some minutes (`OidcFlow.maxSignInMinutes`, empty by default;
+[How strong a sign-in at a provider was](security/Sign-In-Pathways.md#how-strong-a-sign-in-at-a-provider-was)). Signing out here goes to the provider's sign-out
+page when it has one; signing out there does not end a session here, which goes on to its own limits.
+
 ## Database and search
 
 ### Embedded Postgres

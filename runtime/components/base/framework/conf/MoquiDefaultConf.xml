@@ -822,13 +822,17 @@
                 <url-pattern>/dashboard/*</url-pattern>
             </servlet>
 
-            <!-- timeout: minutes without a request before a web session expires, 0 never. max: the most web sessions kept in
+            <!-- timeout: minutes without a request before a web session expires, 0 never. absolute-hours: hours after its
+                sign-in at which a session ends however much it is used, and with it the login keys made in it (an installed
+                app's, renewed or not); a fraction is allowed, empty or 0 sets none. max-per-user: the most browser sessions
+                one account may have, a sign-in over it ending those used longest ago; empty or 0 sets none. What each is for:
+                docs/Run-Deploy.md, Session limits. max: the most web sessions kept in
                 memory; over it the sessions used longest ago are written and dropped, and reload from HttpSession when
                 they come back; 0 keeps every session. flush: eventual, or guarantee to write a changed session before
                 the response. cookie-key: the HMAC key of the session cookie, 32 random bytes in base64, generated at the
                 first start into runtime/.env (moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key) and
                 the same on every member of a cluster. -->
-            <session-config timeout="60" flush="eventual" max="10000" cookie-key="CHANGEME"/>
+            <session-config timeout="60" absolute-hours="" max-per-user="" flush="eventual" max="10000" cookie-key="CHANGEME"/>
 
             <!-- Notification Message Endpoint: the html and qvt clients of a signed in user connect to it; enabled="false"
                 turns it off. timeout: milliseconds with nothing from the client before the socket closes. -->
@@ -1569,8 +1573,9 @@
         {email}; empty for autoconfig.{domain}, the domain's .well-known URL and the Thunderbird ISPDB. dns-server: the
         DNS server (host:port) for its SRV lookups; empty for the first in /etc/resolv.conf. tls-ca-file: a PEM file of
         more certificate authorities to trust, for a mail server with its own.
-        oauth-redirect-uri: the callback a sign-in provider sends the browser back to, exactly as registered there; empty
-        for the webroot webapp's URL from this conf (its http-host, https-enabled and ports) and /emailOAuth/callback.
+        oauth-redirect-uri: the address the sign-in providers send the browser back to; empty for the webroot webapp's URL
+        from this conf (its http-host, https-enabled and ports) and /emailOAuth/callback. Each provider's own is this with
+        / and its id (EopGoogle, EopMicrosoft), which is what is registered there.
         It is never taken from a request.
         capture-sends: true makes send#EmailMessage keep the message in memory instead of connecting, for specs (the
         MailCapture tool; docs/Build-Test.md); refused on a server that is not a test run.

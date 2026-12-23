@@ -343,11 +343,12 @@ function factorsOffered() {
         })),
     }
 }
-/* A code for the sign-in or the password change whose password this session proved, and good in it alone
-   (UserAuthcFactor.attemptHash). Nothing waiting, a factor that is not offered and a mail that fails answer alike; a
-   limit is told, which only who gave the right password reaches. */
+/* A code for the sign-in or the password change whose password this session proved, or for a form of a signed-in account
+   that asks for its password and a code, and good there alone (UserAuthcFactor.attemptHash). Nothing waiting, a factor that
+   is not offered and a mail that fails answer alike; a limit is told, which only who gave the right password or is signed
+   in reaches. */
 function sendSessionCode(p) {
-    if (ec.user.preAuthenticated('passwordChange')) {
+    if (ec.user.userId || ec.user.preAuthenticated('passwordChange')) {
         const out = ec.service
             .sync()
             .name('org.moqui.impl.UserServices.send#ExternalAuthcCode')
@@ -402,6 +403,16 @@ function registeredClient(p) {
     )
         fail('Unauthorized', ec.l10n.localize('Unregistered deployment or site'))
 }
+/* How long a delegation lasts from its sign-in however much it is used: twelve hours, or the server's absolute session
+   limit (session-config absolute-hours) when that is less. */
+function delegationMillis() {
+    const hours = Number(
+        ec.factory.getConfValue(
+            'webapp-list/webapp[webroot]/session-config@absolute-hours',
+        ) || 0,
+    )
+    return (hours > 0 && hours < 12 ? hours : 12) * 3600000
+}
 function issueDelegation(p) {
     const ua = ec.user.userId
         ? ec.entity
@@ -413,7 +424,7 @@ function issueDelegation(p) {
     if (!ua) fail('AuthenticationRequired', ec.l10n.localize('Complete authentication first'))
     registeredClient(p)
     const token = ec.user.randomString(64),
-        expiresAt = now() + 15 * 60000
+        expiresAt = now() + Math.min(15 * 60000, delegationMillis())
     create('DelegatedSession', {
         delegatedSessionId: ec.user.randomString(32),
         userId: ua.userId,
@@ -441,7 +452,16 @@ function authenticateDelegation(token, clientId, siteId) {
         clientId,
         siteId,
     }).one()
-    if (!v || v.revokedDate || ec.user.timestampMillis(v.expireDate) <= now())
+    // from its issue, which is the sign-in: every sign-in on a frontend gets one of its own
+    const cap = v?.createdDate
+        ? ec.user.timestampMillis(v.createdDate) + delegationMillis()
+        : 0
+    if (
+        !v ||
+        v.revokedDate ||
+        ec.user.timestampMillis(v.expireDate) <= now() ||
+        cap <= now()
+    )
         fail('AuthenticationRequired', ec.l10n.localize('Session expired'))
     const ua = ec.entity
         .find('moqui.security.UserAccount')
@@ -474,11 +494,8 @@ function authenticateDelegation(token, clientId, siteId) {
             fail('AuthenticationRequired', ec.l10n.localize('Session expired'))
         }
     }
-    // Activity in the last third of the lifetime slides the expiry, never past twelve hours from issue.
-    const expires = ec.user.timestampMillis(v.expireDate),
-        cap = v.createdDate
-            ? ec.user.timestampMillis(v.createdDate) + 12 * 3600000
-            : expires
+    // Activity in the last third of the lifetime slides the expiry, never past the cap.
+    const expires = ec.user.timestampMillis(v.expireDate)
     if (expires - now() < 5 * 60000 && expires < cap) {
         const renewed = ec.entity
             .find(prefix + 'DelegatedSession')
@@ -561,7 +578,8 @@ function startSso(p) {
     ec.service
         .sync()
         .name('org.moqui.sso.AuthServices.login#User')
-        .parameters({ authFlowId: row.authFlowId, returnTo })
+        // the site's page is another site to this server, and so is any that has a handoff of its own: the user is asked
+        .parameters({ authFlowId: row.authFlowId, returnTo, askFirst: true })
         .call()
     return { started: true }
 }
@@ -680,6 +698,15 @@ function execute(op, p) {
                     fail('Unprocessable', passwordIssues(told))
                 }
                 return out
+            }
+            // the addresses and phones a page can have a code sent to beside a form that asks for one
+            if (p.action === 'factors') {
+                const required = ec.service
+                    .sync()
+                    .name('org.moqui.impl.UserServices.get#UserAuthcFactorRequired')
+                    .parameters({ userId: ua.userId })
+                    .call()?.secondFactorRequired
+                return { sendableFactors: required ? factorsOffered().sendableFactors : [] }
             }
             if (p.action === 'endVisit')
                 return ec.service

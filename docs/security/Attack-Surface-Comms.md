@@ -606,9 +606,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   `check#PlainPassword`, `check#Credential` and the four FAST token services are `authenticate="false"` and run with
   authorization disabled (`Caller::Internal`). App passwords are made in BasicComms Settings, Chat apps ([The BasicComms
   app](#the-basiccomms-app)), with the scope `xmpp`; SCRAM (`get_scram_credentials`) and PLAIN
-  (`login_app_password(.., "xmpp")`) take only a row made for `xmpp` or one made before scopes. Chat apps lists exactly
-  those rows, as `docs/interfaces/XMPP.md` says. A row made before the SCRAM fields existed is left out of SCRAM, so it
-  signs in by PLAIN over TLS only; the screen lists it with no note of that.
+  (`login_app_password(.., "xmpp")`) take only a row made for `xmpp`. Chat apps lists exactly
+  those rows, as `docs/interfaces/XMPP.md` says.
   Only a TCP connection without TLS must STARTTLS (`session/auth.rs`). A WebSocket whose request was not HTTPS in this
   process is taken: it is offered SCRAM-SHA-256 without PLAIN, and its stanzas go in the clear unless a proxy in front
   ends TLS. PLAIN's authzid must be the authcid. `issue#FastToken` stores the mechanism the client asked for, and
