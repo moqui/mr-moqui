@@ -1,6 +1,6 @@
 # Security proofs: completing the set
 
-Status 2026-12-23: approved; Batch 0 is done, A1, B1 and C1 are under way. It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
+Status 2026-12-23: approved; Batch 0 and C1 are merged, B1 is in review, A1 and C2 are under way. It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
 the clients, and the items other plans left to the proofs. The lost-factor design is [Factor-Recovery](Factor-Recovery.md).
 
 ## Context
