@@ -8,7 +8,7 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-5.1.1 | 2 | Documented upload types, sizes and safe serving | Application | none; the framework's own uploads: sizes in Attack-Surface-Files and -Web, any type, served by the inert-type and sandbox rule (map) | PASS: to write: black-box |
+| v5.0.0-5.1.1 | 2 | Documented upload types, sizes and safe serving | Application | none; the framework's own uploads: sizes in Attack-Surface-Files and -Web, any type, served by the inert-type and sandbox rule (map) | PASS: mr-pass V5FileHandling "v5.0.0-5.1.1: a forum upload of an undocumented type or an empty one is refused" |
 
 ## V5.2 File Upload and Content
 
@@ -16,7 +16,7 @@ table, and what a status claims, is in the [index](README.md).
 | --- | --- | --- | --- | --- | --- |
 | v5.0.0-5.2.1 | 1 | Upload size bounded to what server handles | Gap | SEC-RTE-82 (a multipart body holds up to the 2 GiB `max-upload` in memory); limits: `webapp-list/webapp[webroot]/web-protection/requests@max-upload`, `@max-body`, `@max-spool`, DAV `max-file` | - |
 | v5.0.0-5.2.2 | 1 | Upload extension and content match expected type | Application | `web/multipart.rs` `is_executable` under `webapp-list/webapp[webroot]@upload-executable-allow` false; image services decode by bytes; no extension-to-content check | - |
-| v5.0.0-5.2.3 | 2 | Archive size and entry limits before expanding | Gap | SEC-DAT-91 (loader holds nested zips and whole documents unbounded); `script/host/archive.rs` `resource_extract_archive` stops at 4 GiB / 1M entries while expanding | PASS: to write: in-process |
+| v5.0.0-5.2.3 | 2 | Archive size and entry limits before expanding | Gap | SEC-DAT-91 (loader holds nested zips and whole documents unbounded); `script/host/archive.rs` `resource_extract_archive` stops at 4 GiB / 1M entries while expanding | PASS: mr-pass SourceRules "v5.0.0-5.2.3: PASS unpacks no archive a visitor sends, only an operator's import" |
 
 ## V5.3 File Storage
 
@@ -29,6 +29,6 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-5.4.1 | 2 | Download name set by server in Content-Disposition | Framework | `web/mod.rs` `attachment_disposition`, `send_resource_response` (the given name or the location's last segment) | V5FileHandling "v5.0.0-5.4.2: a quote in a requested file name stays inside one Content-Disposition"; PASS: to write: black-box |
-| v5.0.0-5.4.2 | 2 | Served file names encoded against header injection | Framework | `web/mod.rs` `attachment_disposition`: `"`, `\`, `;` and controls replaced, `filename*=utf-8''` percent-encoded; mail attachments not read | V5FileHandling "v5.0.0-5.4.2: a quote in a requested file name stays inside one Content-Disposition"; PASS: to write: black-box |
+| v5.0.0-5.4.1 | 2 | Download name set by server in Content-Disposition | Framework | `web/mod.rs` `attachment_disposition`, `send_resource_response` (the given name or the location's last segment) | V5FileHandling "v5.0.0-5.4.2: a quote in a requested file name stays inside one Content-Disposition"; PASS: mr-pass V5FileHandling "v5.0.0-5.4.1: a download's file name is the server's, whatever the request names" |
+| v5.0.0-5.4.2 | 2 | Served file names encoded against header injection | Framework | `web/mod.rs` `attachment_disposition`: `"`, `\`, `;` and controls replaced, `filename*=utf-8''` percent-encoded; mail attachments not read | V5FileHandling "v5.0.0-5.4.2: a quote in a requested file name stays inside one Content-Disposition"; PASS: mr-pass V5FileHandling "v5.0.0-5.4.2: a file's uploaded name cannot add a header or a parameter to its download" |
 | v5.0.0-5.4.3 | 2 | Untrusted files scanned for malware | Gap | no scan hook for drives, DAV, SFTP or `upload#PublicShare` (map) | - |

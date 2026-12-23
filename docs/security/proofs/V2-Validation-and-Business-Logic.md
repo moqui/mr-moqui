@@ -10,7 +10,7 @@ table, and what a status claims, is in the [index](README.md).
 | --- | --- | --- | --- | --- | --- |
 | v5.0.0-2.1.1 | 1 | Documented format rules for each input item | Application | service XML `parameter` type, `required` and checks (`matches`, `number-range`, `text-email`, `credit-card`, `time-range`) are the declared rules; `service/validate.rs` `apply_check` | - |
 | v5.0.0-2.1.2 | 2 | Documented rules for consistency across related fields | Application | no declarative cross-field rule; service actions or SECA `pre-validate` | - |
-| v5.0.0-2.1.3 | 2 | Documented business limits, per user and overall | Application | `org.moqui.public.AccountServices.record#Attempt` windows and `ArtifactTarpit` rows are the builder's to document; web protection limits in Attack-Surface-Web (map) | PASS: to write: black-box |
+| v5.0.0-2.1.3 | 2 | Documented business limits, per user and overall | Application | `org.moqui.public.AccountServices.record#Attempt` windows and `ArtifactTarpit` rows are the builder's to document; web protection limits in Attack-Surface-Web (map) | PASS: mr-pass V2Validation "v5.0.0-2.1.3: account recovery holds its documented limit of three requests an address" |
 
 ## V2.2 Input Validation
 

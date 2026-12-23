@@ -1,0 +1,172 @@
+# Security proofs: completing the set
+
+Status 2026-12-23: approved, under way (Batch 0). It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
+the clients, and the items other plans left to the proofs. The lost-factor design is [Factor-Recovery](Factor-Recovery.md).
+
+## Context
+
+The ASVS proofs for levels 1 and 2 are written wherever a requirement holds (`plans/Proofs-Initial.md`, P1 to P8). What
+is left is 78 Gap rows in the framework's matrix, 53 in PASS's and 52 in BOSS's, the MASVS client gaps, level 3 (not
+graded), and work noted in other plans. Three readers checked the gaps against today's code on 2026-12-23: about 20
+framework rows and most of PASS's and BOSS's own rows already hold and need only a proof or a citation. The rest need a
+fix, mostly under 300 lines.
+
+**Outcome:** every row of the three ASVS matrices, at levels 1 to 3, is either met with a proof, a named setting, the
+builder's, N/A, or a Gap with a stated reason and size. The proofs also run from an address that is not loopback.
+
+### The owner's decisions (2026-12-23)
+
+| Topic | Decision |
+| --- | --- |
+| Level 3 | Grade it, prove what holds, build small and medium fixes, list large ones for the owner |
+| On by default | Password screening (and no digit or symbol rule), stricter CSP, HSTS `includeSubDomains` |
+| Off by default | Absolute session limit: a setting, so its rows become Configuration |
+| Proof budgets | Raise at the end to the measured time, rounded up, with a dated note |
+| Patching | Critical 14 days, high 30 days, the rest by the next release |
+| Java encryption formats | Refused by default; a setting turns them on for a migration; an error at start names old values |
+| Large items in scope | Malware scan hook, least-privilege database role, BOSS method declarations, lost-factor recovery |
+| Sign-out | Clear drafts and outbox, ask first when text is unsent, keep chat keys except on a shared device |
+
+## How the work runs
+
+- **Agents.** I coordinate, merge and keep the matrices' counts. At most three agents run at once, reviewers included.
+- **Trees.** Each lane has a worktree I make under `target/sec-wt/<batch>`, with a worktree of each component it changes
+  and the rest linked (not the Agent tool's isolation, which deletes component work). I merge to `master` in the main
+  checkout. No feature branches otherwise; the owner pushes.
+- **Machine limits.** Only 58 GB of disk is free and `target/debug` is 171 GB. First I run `./moq tidy-cargo`. The second
+  Rust tree starts only if there is room for it; otherwise the two Rust lanes take turns. Builds use `-j 4`,
+  `MOQ_GPL_HELPER=0` and `MOQ_ML_HELPER=0`. The third lane changes no Rust and uses a copied binary.
+- **Each batch, in order:**
+  1. The implementer re-reads each row before relying on it, then fixes, writes the proof and updates the row, in one commit per topic.
+  2. Before each commit: the specs touched, `cargo test -p <crate> <module>` and clippy on that crate.
+  3. A fresh reviewer agent gets the diff and the requirement ids, not our conclusions. It checks that the code meets
+     the whole requirement, that each proof fails when the control is taken out, that each refusal has a positive
+     control, and that nothing users see changed without a note.
+  4. Findings are fixed, I merge, and the focused tests run again on the merge.
+- **Between batches** I fetch and merge `origin/master` here and in the components.
+- **Proof rules** stay as they are: a feature starts with its id (`v5.0.0-6.2.4: ...`); black-box where a client can see
+  it, in-process otherwise; `needsFixtures` where it needs fixture users; no screen sweeps.
+
+## Batches
+
+### 0. Baseline and level 3 grading (three read-only agents, then me)
+
+- Run the three proof suites once for a baseline: `./moq test-client <component> --serve --proofs`.
+- Grade the 92 or so level 3 rows for the framework, PASS and BOSS, by chapter: V1 to V5 and V15; V6 to V10; V11 to V14,
+  V16 and V17. Each gets a status, evidence and size. Rows go in the existing chapter files with `L` = 3.
+- Correct the rows that already hold and the old "to write" markers that point at finished PASS proofs.
+- Add a test in `crates/moqui-host/src/test_client/proofs_tests.rs`: the README's count table matches the chapter files,
+  and each Rust test a row names exists. Both have drifted.
+
+### Lane A (Rust: sign-in, sessions, database)
+
+- **A1, passwords and codes.** 6.2.4, 6.2.5, 6.2.11, 6.2.12, 6.1.2, 6.4.3, 6.5.1, 6.5.2, 6.5.5, 6.6.1, 6.6.2, 11.5.1.
+  - One check beside `password_acceptable` (`crates/moqui-core/src/user/policy.rs`), called there and by
+    `update#PasswordInternal`: an offline common and breached list, a conf word list, and the user's own names.
+  - `min-digits` and `min-others` default to 0. Sent codes last 10 minutes and work only in the sign-in that asked.
+    Printed codes get Argon2id with a random salt. Do not change `single_use_hash`, which other tokens use.
+  - The list needs a license that suits CC0. **The owner is asked before it is downloaded, with its source and size.**
+- **A2, sessions and single sign-on** (after B1, which shares `session.rs`). 7.1.1, 7.1.2, 7.2.4, 7.3.2, 7.5.1, 7.6.1, 7.6.2,
+  6.3.4, 6.8.2, 6.8.4, 10.1.1, 10.2.2, 10.4.3, 10.5.1, 10.5.3.
+  - `session-config@absolute-hours`, empty by default, held across device key renewals. A new session id on
+    re-authentication, keeping the page's session token so open pages still work.
+  - `crates/moqui-host/src/sso.rs`: check the issuer (with Azure's tenant template), and refuse a wrong `iss`. A sign-in
+    another site starts asks first. The mail client checks its ID token's signature.
+  - Per-provider `acr`/`amr` and second-factor rules are settings, off by default.
+- **A3, least-privilege database role.** 13.2.2. Application pools of the embedded cluster stop using the superuser
+  (`crates/moqui-drivers/src/embedded.rs` `driver_for`). Existing clusters migrate at start, with a tested way back and
+  a clear error if it fails. Tested on a copy of a cluster, never on a live one.
+
+### Lane B (Rust: web edge, data, configuration)
+
+- **B1, web edge and logs.** 1.2.2, 3.3.1, 3.3.3, 3.4.1, 3.4.3, 3.4.4, 3.4.6, 3.5.3, 4.1.1, 4.1.2, 5.2.1, 13.4.2, 14.2.1, 14.3.1,
+  14.3.3, 7.4.4, 16.2.1, 16.3.1, 16.3.3, 16.4.1.
+  - A layer in `crates/moqui-host/src/http.rs` fills in missing security headers on every route, refusals included.
+  - The default CSP adds `object-src 'none'; base-uri 'none'` and
+    `script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'`. The two `unsafe` words stay: html mode has
+    inline scripts and the qvt client compiles templates. BOSS's request form adds Google's host when reCAPTCHA is on. A
+    Chromium check looks for policy violations on one page per app, and on the desktop client, which starts to receive the policy.
+  - `__Host-` cookies over https, reading the old device cookie for a time so paired devices stay signed in.
+  - Passwords in a query string stop signing in. Log lines escape control characters; every sign-in attempt is logged.
+- **B2, cryptography, data and supply chain.** 1.2.3, 1.3.6, 5.2.3, 5.3.2, 11.2.2, 11.2.3, 11.3.1 to 11.3.3, 11.4.1, 12.3.4,
+  13.2.1, 13.3.2, 14.2.2, 14.2.4, 15.1.2, 15.2.1, 15.2.2, 17.3.1, 17.3.2.
+  - The Java format switch, read by `field_rw.rs`; `docs/dev/Moqui-Java-Migration.md` turns it on for a migration.
+  - An optional outbound host allowlist, Postgres client certificates, a legacy SIP MD5 switch, RSA-3072 for new DKIM keys.
+  - A software inventory (CycloneDX) in the release build, `cargo deny` in `ci.xml`, and a check of the patching deadlines.
+- **B3, malware scan hook.** 5.4.3. A clamd client called before a file is kept by drives, DAV, SFTP and public shares. Off
+  by default; when on and the scanner is down, uploads are refused. Reuse PASS's quarantine rules where they fit.
+
+### Lane C (no Rust: specs, applications, documents)
+
+- **C1, the items planned elsewhere.**
+  - `./moq test-limits`: serves the fixtures under a conf with web protection on, on an address that is not loopback, and
+    runs the proofs that skip today: 2.4.1, 6.3.1, 13.4.4 and 15.3.4, plus tests of the other limits (uploads, bans, anonymous
+    git, tarpits). Linux uses a private network namespace. macOS uses this machine's own network address, so the test
+    server, with its known test passwords, is reachable on the local network for the run. It is a CI nightly and
+    `release-test` step, not part of `test-framework`, since the limits need a minute to pass.
+  - Agent Code: only phase P0 is built, so only its gates get tests now: scope, permission, the access ceiling, approval by
+    someone other than the owner, the outside agent's environment, and the sandbox frame. Existing tests are cited, not
+    repeated. Pairing, links, guests and `AgentCodeHost` threads are named in `plans/agent-code/16-Phases.md` as part of
+    the phase that builds each.
+- **C2, PASS and BOSS.** Proofs for the rows that hold, and the small fixes: state checked against country, Sign out in
+  every PASS header, a PASS session list, a recent sign-in to end BOSS sessions, html text encoding, test services
+  guarded, refusals logged with the user, calendar password limits.
+- **C3, documents and clients.** 11.1.1, 11.1.2, 15.1.1, 16.1.1, 17.2.1 and the applications' 2.1.x, 5.1.1, 8.1.2 and 14.1.x: the
+  patching deadlines in `SECURITY.md`, a key policy, a log and event inventory, data classification, input rules, and
+  session limits with their reasons. Then the clients' Android static and Rust tests, and a new reading of MASVS-AUTH-2,
+  whose N/A is wrong now that `KeyVault.kt` uses biometrics. Checks that need a phone go in `plans/Testing-Needed.md`.
+- **C4, BOSS method declarations.** 3.5.3. Declare about 1,900 transitions in groups by app, each checked for what it
+  writes, then a lint that refuses an undeclared one.
+
+### D. Level 3 fixes
+
+Small and medium level 3 gaps, grouped by the files they touch and given to the lane that knows them. Large ones, such as
+passkeys, are listed with a size for the owner.
+
+### E. Lost-factor recovery
+
+6.4.4. I write a two-page design for PASS customers and BOSS staff while the lanes run and **stop for the owner's approval**.
+Then one agent builds it. The rest does not wait for it.
+
+### F. Close
+
+- Update both README tables, `Cross-References.md`, `Certifier-Guide.md`, the attack surface maps the changes touch,
+  `docs/Run-Deploy.md`, `Proofs-Initial.md` (P9 onward) and `Remaining-Work.md`.
+- `ReleaseNotes.md`: what a deployer or user will notice, chiefly the password rules, CSP, HSTS on subdomains, Java
+  formats, the database role, shorter code lifetimes and the end of passwords in query strings.
+- A last reviewer reads all three matrices against the merged code, then the budgets are set.
+
+## Order
+
+| Step | Lane A | Lane B | Lane C |
+| --- | --- | --- | --- |
+| 1 | Batch 0 | Batch 0 | Batch 0 |
+| 2 | A1 | B1 | C1 |
+| 3 | A2 | B2 | C2 |
+| 4 | A3 | B3 | C3 |
+| 5 | D | D | C4, then D |
+| 6 | E, once approved | F | F |
+
+A reviewer takes the slot of the lane whose batch it reviews.
+
+## Verification
+
+- **Each commit:** focused specs and crate tests, as above.
+- **Each merge that changes Rust:** `cargo lint` and `cargo lint-min`; `scripts/check-packages.sh` when features or
+  dependencies change; the typegen golden when a host member is added.
+- **At the end:** `./moq test-framework`, `./moq test-apps`, `./moq test-clients`, `./moq test-limits`, `moqui lint --screens`
+  and `--scripts`, and `./moq compat-check` for the entity changes. JavaScript tests need Zed's Node 24 on the PATH.
+- **By hand, in the browser:** sign in, change a password, sign out with a draft, and open one page of each app under the
+  new policy.
+- **Evidence:** `proofs.md` from the fixtures run and from the non-loopback run.
+- **Not run unless the owner asks:** acceptance suites. A browser sweep after the CSP change would be worth it, and I will ask
+  then. The Android Gradle check cannot run here (Java 11 only) and will be reported as not run.
+
+## Risks
+
+- **CSP and HSTS** can break a deployment's own scripts or its plain-http subdomains. Both are one conf line to undo.
+- **Java formats and the database role** affect existing data. Each gets an upgrade test from today's state.
+- **Level 3 is not sized yet.** After Batch 0 I report the counts and the large items, then continue.
+
+Not included: porting the Java Spock security suite, and the rest of the Security-Review2 list (fuzzing, the entry point
+baseline, the localization lint, gitleaks).
