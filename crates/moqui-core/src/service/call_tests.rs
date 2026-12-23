@@ -1588,7 +1588,7 @@ fn a_write_from_outside_takes_the_custom_fields_the_user_may_change() {
     let nested = BTreeMap::from([
         ("testId".to_string(), Value::string("PARENT")),
         (
-            "moqui.test.TestCustom".to_string(),
+            "likes".to_string(),
             Value::List(vec![Value::Map(
                 given("NESTED", map("shut", text())).into_iter().collect(),
             )]),
@@ -1598,10 +1598,7 @@ fn a_write_from_outside_takes_the_custom_fields_the_user_may_change() {
         super::sync_checked(CREATE, &given("A", map("shut", text())), &behalf),
         "for an agent",
     );
-    refused(
-        super::sync_checked("create#moqui.test.TestEntity", &nested, &behalf),
-        "a nested record",
-    );
+    refused(super::sync_checked(CREATE, &nested, &behalf), "a nested record");
     assert!(!there("A") && !there("NESTED"));
     let generic = super::CallOptions {
         generic: true,
@@ -1654,10 +1651,7 @@ fn a_write_from_outside_takes_the_custom_fields_the_user_may_change() {
         super::prepare_async(service, parameters).map(|_| BTreeMap::new())
     };
     refused(queue(CREATE, &given("D", map("shut", text()))), "one it queues");
-    refused(
-        queue("create#moqui.test.TestEntity", &nested),
-        "a nested record it queues",
-    );
+    refused(queue(CREATE, &nested), "a nested record it queues");
     queue(CREATE, &given("D", map("open", text()))).unwrap();
 }
 

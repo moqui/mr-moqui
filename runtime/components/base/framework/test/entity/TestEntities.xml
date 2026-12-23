@@ -72,6 +72,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="testId" type="id" is-pk="true"/>
         <field name="testMedium" type="text-medium"/>
         <field name="extraMap" type="json"/>
+        <!-- records that are written with it, under it -->
+        <relationship type="many" title="Like" related="moqui.test.TestCustom" short-alias="likes">
+            <key-map field-name="testId" related="testMedium"/></relationship>
     </entity>
     <entity entity-name="TestCustomLocked" package="moqui.test" custom-fields="true" optimistic-lock="true">
         <field name="testId" type="id" is-pk="true"/>

@@ -2208,7 +2208,8 @@ fn nested_field_refusal(
         .iter()
         .filter(|(key, value)| !reserved(key) && matches!(value, Value::Map(_) | Value::List(_)))
         .find_map(|(key, value)| {
-            let link = link_for(facade, noun, key).ok().flatten()?;
+            // the links that a call writes through ([`nest`]), which is never a load
+            let link = link_for(facade, noun, key, false).ok().flatten()?;
             nested_maps(value)
                 .iter()
                 .find_map(|child| nested_field_refusal(facade, "store", &link.entity, child, depth + 1))
