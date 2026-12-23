@@ -503,6 +503,12 @@ Framework fixes for defects the review of the BOSS apps found worked around in t
 | entity condition | `contains`, `not-contains` and `begins` are find operators (scripts, `econdition`, view and document conditions): the text taken as typed, its `%`, `_` and `!` escaped (and `[` on SQL Server), written `LIKE ? ESCAPE '!'`. Java has no such find operators, and its `text-find` `contains` and `begins` put the user's text into a `LIKE` pattern unescaped, as this port's text-find did | A search for "50%" or "A_1" found too much, and an escape by backslash in a `like` pattern found nothing on SQLite, which has no default escape; `!` is the one literal every database reads the same. `like_escape` in `moqui-db/src/sql/condition.rs`; text-find in `entity/search_form.rs` |
 | `fts-style` | Only `none`, `postgres-tsvector` and `mysql-fulltext`, and the `mssql` and `oracle` profiles are `none`. Java's `FtsSql` and `FtsDdl` also write H2's, SQL Server's and Oracle Text's (`h2-native`, `mssql-contains`, `oracle-text`) | This port has drivers for Postgres and MySQL only, and those styles fell back to `LIKE` here while the XSD said they used the index; it now names only what is made |
 
+## Bulk changes by a map (2026-12-23)
+
+| Area | Difference | Rationale / where documented |
+|---|---|---|
+| entity find | `deleteAll`, `updateAll`, `purge` (Rust and scripts) and `entity-delete-by-condition` refuse, before a row is read, a find whose `condition(map)` names a field the entity does not have. A read leaves the name out, as Java does everywhere. A find by the context or a search form's input is refused when it has none of the entity's fields and the find has no other condition, and so is an entity-auto `delete#` with `*` in its key when names the entity does not have are all that is given beside it | A mistyped name took every row. docs/dev/JS-Core-API.md, EntityFind; `moqui lint --scripts` finds one in a literal map (`bulk-map-unknown-field`) |
+
 ## Form defaults (Big-Reviews1 4.3 and 4.4, 2026-12-17)
 
 The rules are in `moqui-lib/src/form_defaults.rs` and `formDefaults` of `ScreenSupport.js`, read by every renderer, and in force (`FORM_DEFAULTS_V2`); `mr-xml-form.xsd` documents each. The sweep wrote the old value on the 188 sites that relied on it (`skip-form="false"`, `header-dialog="false"`, `server-search="false"`, `min-length="1"`, `:server-min-length="1"` on hand-written pickers), and `align="right"` on 4 number columns shown only in a `conditional-field`; `moqui lint --report-defaults` lists the sites where the answers differ.
