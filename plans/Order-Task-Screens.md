@@ -335,7 +335,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 |---|---|---|
 | 1 | Framework | merged 2026-12-23 |
 | 2 | Framework | building |
-| 3 | Orders | fixed, payments in review 4 |
+| 3 | Orders | review 4 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
@@ -346,6 +346,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box | building |
+| 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 3 and 13 |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
