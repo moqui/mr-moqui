@@ -1538,6 +1538,19 @@ mod cluster {
         let text = std::fs::read_to_string(&path).map_err(|err| Error::new("read postmaster.pid").with_source(err))?;
         let mut lines = text.lines();
         let pid_line = lines.next().unwrap_or("").trim();
+        // a standalone backend writes its pid negative: initdb's, or a person's `postgres --single`. Left by one that is
+        // gone the file holds nothing, and the postmaster takes its place (as Postgres itself does); a live one has the
+        // data directory to itself.
+        if let Some(standalone) = pid_line.strip_prefix('-').and_then(|pid| pid.parse::<u32>().ok()) {
+            if process_live(standalone) {
+                return Err(Error::new(format!(
+                    "{} is in use by the standalone Postgres process {standalone}: the first start of another server \
+                     that is making it, or a `postgres --single`. Start again when it has ended",
+                    data_dir.display()
+                )));
+            }
+            return Ok(None);
+        }
         let pid: u32 = pid_line
             .parse()
             .map_err(|_| Error::new(format!("postmaster.pid pid {pid_line:?} is not a pid")))?;

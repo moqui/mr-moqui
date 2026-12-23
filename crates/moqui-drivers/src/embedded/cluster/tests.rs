@@ -732,6 +732,34 @@ fn a_lock_copied_from_another_live_cluster_is_not_adopted() {
     drop(cluster);
 }
 
+/// A lock file with a negative pid is a standalone backend's (initdb's own, `postgres --single`): one of a process that is
+/// gone, as a first start killed at the wrong moment leaves, does not stop the next start; one of a live process does,
+/// and says whose it is.
+#[test]
+fn a_standalone_backends_lock_stops_a_start_only_while_the_process_lives() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let lock = cluster.data_dir().join("postmaster.pid");
+    let data = cluster.data_dir().display().to_string();
+    drop(driver);
+    drop(cluster);
+    let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let left = format!("-{}\n{data}\n1766500000\n0\n\n", child.id());
+    std::fs::write(&lock, &left).unwrap();
+    let err = start_error(&dir);
+    assert!(
+        err.message()
+            .contains(&format!("standalone Postgres process {}", child.id())),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), left);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (_cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    driver.connect_postgres().unwrap();
+}
+
 /// A postmaster whose owner process is gone, as one a killed node leaves, is taken over: the next start keeps the same
 /// postmaster, names itself the owner and stops it on drop.
 #[test]
