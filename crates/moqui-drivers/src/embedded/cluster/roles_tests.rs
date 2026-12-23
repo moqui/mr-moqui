@@ -47,6 +47,22 @@ fn refused(conn: &mut PostgresConn, sql: &str) -> String {
     }
 }
 
+/// The entries of `dump` that only this cluster's roles, or a superuser, can restore.
+fn foreign_entries(cluster: &EmbeddedCluster, dump: &Path) -> Vec<String> {
+    let contents = super::super::tool_output(
+        cluster,
+        "pg_restore",
+        &["--list".to_string(), dump.display().to_string()],
+    )
+    .unwrap();
+    assert!(contents.contains(" TABLE DATA "), "{contents}");
+    contents
+        .lines()
+        .filter(|line| line.contains(" ACL ") || line.contains("pg_stat_statements"))
+        .map(str::to_string)
+        .collect()
+}
+
 fn options(app: &str) -> StartOptions {
     StartOptions {
         passwords: ClusterPasswords {
@@ -266,12 +282,20 @@ fn a_restore_gives_the_applications_role_all_of_a_dump_the_superuser_owned() {
     let mut own = cluster.app_driver(DATABASE).connect_postgres().unwrap();
     run(&mut own, "CREATE TABLE own_row (n int)");
     run(&mut own, "INSERT INTO own_row VALUES (7)");
+    run(&mut own, "CREATE SCHEMA extra");
+    run(&mut own, "CREATE TABLE extra.own_other (n serial)");
+    run(&mut own, "INSERT INTO extra.own_other VALUES (8)");
+    run(&mut own, "SELECT setval('extra.own_other_n_seq', 8)");
     let own_dump = dir.join("own.dump");
     cluster.save_database(DATABASE, &own_dump).unwrap();
+    // nor does it name a role of this cluster, or an extension only a superuser may make, to a restore elsewhere
+    assert_eq!(foreign_entries(&cluster, &own_dump), Vec::<String>::new());
     cluster.load_database("moqui_from_own", &own_dump).unwrap();
     let mut restored = cluster.app_driver("moqui_from_own").connect_postgres().unwrap();
     run(&mut restored, &format!("SET ROLE {READER_ROLE}"));
     assert_eq!(text(&mut restored, "SELECT n FROM own_row"), "7");
+    assert_eq!(text(&mut restored, "SELECT n FROM extra.own_other"), "8");
+    assert_eq!(text(&mut restored, "SELECT last_value FROM extra.own_other_n_seq"), "8");
     // and back over the one it came from, which has the extension
     cluster.load_database(DATABASE, &own_dump).unwrap();
 
@@ -597,16 +621,13 @@ fn a_superuser_of_an_external_server_is_told_apart() {
 }
 
 #[test]
-fn a_restores_list_leaves_out_an_extension_with_its_comment_and_grants() {
+fn a_restores_list_leaves_out_an_extension_with_its_comment() {
     let contents = "; Archive created at 2026-12-23\n\
         2; 3079 16386 EXTENSION - pg_trgm \n\
         4021; 0 0 COMMENT - EXTENSION pg_trgm \n\
         3; 3079 16500 EXTENSION - uuid-ossp \n\
         4022; 0 0 COMMENT - EXTENSION \"uuid-ossp\" \n\
         5; 3079 16501 EXTENSION - pg_stat_statements \n\
-        4023; 0 0 ACL public FUNCTION pg_stat_statements_reset(userid oid, dbid oid) postgres\n\
-        4024; 0 0 ACL public FUNCTION pg_statements(n integer) moqui_app\n\
-        4025; 0 0 ACL public TABLE pg_stat_statements_kept moqui_app\n\
         215; 1259 16600 TABLE public extension postgres\n";
     let untrusted = ["uuid-ossp", "dblink", "pg_stat_statements"].map(str::to_string);
     let (list, left_out) = without_extensions(contents, &untrusted);
@@ -614,7 +635,7 @@ fn a_restores_list_leaves_out_an_extension_with_its_comment_and_grants() {
         left_out,
         vec!["uuid-ossp".to_string(), "pg_stat_statements".to_string()]
     );
-    assert!(!list.contains("uuid-ossp") && !list.contains("pg_stat_statements_reset"));
-    assert_eq!(list.lines().count(), 6, "{list}");
+    assert!(!list.contains("uuid-ossp") && !list.contains("pg_stat_statements"));
+    assert_eq!(list.lines().count(), 4, "{list}");
     assert_eq!(extension_of("215; 1259 16600 TABLE public extension postgres"), None);
 }

@@ -426,7 +426,9 @@ The final write cutoff and the recovery from it ([§9 step 9](../../plans/archiv
    this snapshot (`--create`) in one private directory, which `java-audit` reads as its `--key-maps`. Each row gets the
    ID the rehearsal gave it: the Java ID, or one made from its Java key. Move the result to the production database:
    both of the target's databases (`moqui save-db` dumps the transactional `moqui` one; the content database,
-   `moqui_content`, with PostgreSQL's `pg_dump` and `pg_restore`), with the target's seal and keyring, under which the
+   `moqui_content`, with PostgreSQL's `pg_dump` and `pg_restore`; on an external server restore both as the role that
+   owns the database there, with `pg_restore --no-owner --no-privileges`, since the embedded cluster's roles are not
+   there), with the target's seal and keyring, under which the
    import sealed the encrypted fields ([Run-Deploy](../Run-Deploy.md)).
 4. **Reconcile** the target with the frozen source as the rehearsal did: the counts and outcomes of every set, history,
    active grants, each organization's posted ledger, invoices and payments open by book, and every source table's

@@ -51,6 +51,14 @@ mod cluster {
     const PGVECTOR_CONTROL: &str = "share/extension/vector.control";
     const PGVECTOR_TRUSTED: &str = "trusted = true";
     const CLI_MAX_CONNECTIONS: u32 = 20;
+    /// What every `pg_dump` of the server's is asked for: an archive that a plain `pg_restore --no-owner` takes on any
+    /// server. It names no role of this cluster, whose grants a restore here makes again, and leaves out the extension
+    /// that is the superuser's to make, which a start makes where the datasource has it on.
+    pub(crate) const DUMP_ARGS: [&str; 3] = [
+        "--format=custom",
+        "--no-privileges",
+        "--exclude-extension=pg_stat_statements",
+    ];
 
     /// One theseus postmaster. The install and data directory stay under the caller's path.
     pub struct EmbeddedCluster {
@@ -233,7 +241,7 @@ mod cluster {
         /// Returns an error when `pg_dump` is missing or exits non-zero.
         pub fn save_database(&self, database: &str, dump: &Path) -> Result<(), Error> {
             let mut args = connect_args(self, database);
-            args.push("--format=custom".to_string());
+            args.extend(DUMP_ARGS.map(str::to_string));
             args.push("--file".to_string());
             args.push(dump.display().to_string());
             // pg_dump opens the file it is given as it is, so it takes the process umask unless made first
@@ -250,7 +258,7 @@ mod cluster {
         /// Returns an error when `pg_dump` is missing or exits non-zero, or the dump cannot be written.
         pub fn save_database_sealed(&self, database: &str, dump: &Path, recipient: &Recipient) -> Result<(), Error> {
             let mut args = connect_args(self, database);
-            args.push("--format=custom".to_string());
+            args.extend(DUMP_ARGS.map(str::to_string));
             private_dump(dump)?;
             let bin = tool_bin(&self.server.settings().binary_dir(), "pg_dump");
             crate::backup::run_bounded_to(&bin, &args, &self.app_password, Duration::MAX, Some((dump, recipient)))
@@ -268,7 +276,8 @@ mod cluster {
         /// `pg_restore --format=custom` of a dump from [`Self::save_database`] into `database`, which is created when
         /// it is missing. The restore is [`APP_ROLE`]'s: whoever owned the tables dumped, the role owns them here, and
         /// nothing in a dump runs as the superuser. An extension only the superuser may make is left out
-        /// ([`roles::restorable_list`]).
+        /// ([`roles::restorable_list`]), and so are the grants: the read-only role's come with the tables, by the
+        /// database's default privileges ([`roles::let_reader_read`]).
         ///
         /// # Errors
         ///
@@ -280,6 +289,7 @@ mod cluster {
             args.push("--clean".to_string());
             args.push("--if-exists".to_string());
             args.push("--no-owner".to_string());
+            args.push("--no-privileges".to_string());
             let dir = self.data_dir.parent().unwrap_or(&self.data_dir);
             let list = roles::restorable_list(self, dir, database, dump)?;
             if let Some(list) = &list {
@@ -2015,14 +2025,14 @@ mod cluster {
 #[cfg(all(feature = "embedded-postgres", unix))]
 pub use cluster::remove_scratch_socket;
 #[cfg(feature = "embedded-postgres")]
-pub(crate) use cluster::DATABASE;
-#[cfg(feature = "embedded-postgres")]
 pub use cluster::{archive, pgvector, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{
     database_dump_path, load_save, load_save_with, save_db, save_db_to, shared_install_dir, sibling_dumps, ClusterRole,
     EmbeddedCluster, StartOptions, ToolTarget, APP_ROLE, REPLICATION_ROLE, SCRATCH_MARK,
 };
+#[cfg(feature = "embedded-postgres")]
+pub(crate) use cluster::{DATABASE, DUMP_ARGS};
 
 /// The files beside the data that keep the roles' passwords of a cluster with no seal, as `pgpass` keeps the
 /// superuser's.

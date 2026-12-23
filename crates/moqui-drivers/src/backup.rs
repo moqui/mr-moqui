@@ -38,7 +38,7 @@ use moqui_lib::age::{Encryptor, Recipient};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::embedded::ToolTarget;
+use super::embedded::{ToolTarget, DUMP_ARGS};
 use super::entity_db::EntityDb;
 use super::postgres::{PostgresConn, PostgresDriver};
 
@@ -231,7 +231,7 @@ fn dump_one(
     let partial = dir.join(format!("{name}.partial"));
     let bin = tool_bin(&target.bin_dir, "pg_dump");
     let mut args = connect_args(target);
-    args.push("--format=custom".to_string());
+    args.extend(DUMP_ARGS.map(str::to_string));
     args.extend(exclude_data_args(exclude_table_data));
     // sealed, the archive comes on pg_dump's stdout and only its sealed bytes are written (SEC-CLI-114)
     if recipient.is_none() {

@@ -29,8 +29,7 @@ What needs more than the owner of a database, and who does it:
 |---|---|---|
 | `CREATE EXTENSION` `pg_trgm`, `unaccent` (search) | A trusted extension: the database's owner | `moqui_app`, when the search opens |
 | `CREATE EXTENSION vector` (vector fields, semantic search) | pgvector does not mark itself trusted; the install that the server unpacks does (`embedded.rs`, `trust_pgvector`) | `moqui_app`, at the first use |
-| `CREATE EXTENSION pg_stat_statements` | Superuser, and `shared_preload_libraries` | The start, when the datasource's `pg-stat-statements` is on, with a grant for `moqui_app` to reset its counts; a restore leaves both out of the dump (`roles.rs`, `restorable_list`) |
-| `pgstattuple`, `amcheck` (exact bloat, integrity, on the Tools screens) | Superuser to make | No one: the screens say that the extension is not created |
+| `CREATE EXTENSION pg_stat_statements` | Superuser, and `shared_preload_libraries` | The start, when the datasource's `pg-stat-statements` is on, with a grant for `moqui_app` to reset its counts; a dump has neither, and a restore leaves out an extension of this kind in any dump (`embedded.rs`, `DUMP_ARGS`; `roles.rs`, `restorable_list`) |
 | Making a database | `CREATEDB` | The superuser, at a start or a restore. Tenants' and instances' databases are on servers of their own, made with the login the instance's host has |
 | Physical backup | `REPLICATION` | `moqui_replication` |
 | Slots, publications, subscriptions | `REPLICATION`, or a superuser | Nothing makes one: edges replicate over their own link, and a cluster of servers shares an external database |

@@ -41,6 +41,14 @@ fn temp_dir() -> PathBuf {
     }
 }
 
+/// The archive `bytes`, which has the table `table`, grants nothing to the cluster's read-only role: its contents, not
+/// compressed, name each grant, which another server's restore would fail on.
+fn assert_names_no_role(bytes: &[u8], table: &str) {
+    let text = String::from_utf8_lossy(bytes);
+    assert!(text.contains(table));
+    assert!(!text.contains("moqui_sql_reader"));
+}
+
 fn request(mode: BackupMode, backup_dir: PathBuf, daily: u32) -> BackupRequest {
     BackupRequest {
         mode,
@@ -323,6 +331,7 @@ fn another_database_of_the_cluster_is_archived_under_its_own_prefix() {
     assert_eq!(siblings[0].0, "moqui_content");
     let content_archive = siblings[0].1.clone();
     assert!(outcome.keep.iter().any(|kept| kept.name.starts_with("moqui_content-")));
+    assert_names_no_role(&std::fs::read(&content_archive).unwrap(), "content_kept");
 
     let mut conn = content.connect_postgres().unwrap();
     conn.execute("DROP TABLE content_kept", &[]).unwrap();
@@ -463,6 +472,7 @@ fn a_sealed_backup_holds_no_plain_dump_and_restores_with_its_key() {
         .read_to_end(&mut opened)
         .unwrap();
     assert!(opened.starts_with(b"PGDMP"));
+    assert_names_no_role(&opened, "sealed_kept");
     let plain = base.join("opened.dump");
     std::fs::write(&plain, &opened).unwrap();
     let mut conn = content.connect_postgres().unwrap();

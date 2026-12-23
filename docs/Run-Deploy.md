@@ -1406,7 +1406,9 @@ screen does not edit this seed job's schedule.
   A `.tar.gz` holds the backup directory's contents at the top. Changing `mirrorEncrypt` sends every archive again in
   the new form and leaves the old-form objects alone.
 - **Restore**: restore a dump with `moqui load-save` while the server is stopped. What it makes is `moqui_app`'s,
-  whoever owned it in the dump. It also restores the content dump
+  whoever owned it in the dump. A dump has no grants and no `pg_stat_statements`: the cluster gives its read-only role
+  what a restore makes, and the next start makes the extension. On another Postgres `pg_restore --no-owner` takes the
+  dump as [the role that owns the database](#the-databases-role). `load-save` also restores the content dump
   of the same name beside it (`moqui_content-<stamp>-d.dump` for `moqui-<stamp>-d.dump`). A sealed dump takes
   `--identity <file>` (or `-` for stdin), the identity of its recipient; each sealed dump is decrypted whole into an
   owner-only file under `runtime/db` before anything is restored, and that file is deleted after. A physical backup is put

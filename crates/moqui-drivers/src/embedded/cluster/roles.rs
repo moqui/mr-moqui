@@ -357,47 +357,24 @@ pub(super) fn restorable_list(
     Ok(Some(super::TempFile(path)))
 }
 
-/// `contents`, a `pg_restore --list`, without the entries of the extensions `names`, and those of them it had. A grant
-/// on a function of one of them ([`create_pg_stat_statements`] gives one, which `pg_dump` keeps apart from the
-/// extension) goes with it.
+/// `contents`, a `pg_restore --list`, without the entries of the extensions `names`, and those of them it had.
 fn without_extensions(contents: &str, names: &[String]) -> (String, Vec<String>) {
     let mut left_out: Vec<String> = Vec::new();
-    for name in contents.lines().filter_map(extension_of) {
-        if names.iter().any(|other| other == name) && !left_out.iter().any(|other| other == name) {
-            left_out.push(name.to_string());
+    let mut list = String::with_capacity(contents.len());
+    for line in contents.lines() {
+        match extension_of(line).filter(|name| names.iter().any(|other| other == name)) {
+            Some(name) => {
+                if !left_out.iter().any(|other| other == name) {
+                    left_out.push(name.to_string());
+                }
+            }
+            None => {
+                list.push_str(line);
+                list.push('\n');
+            }
         }
     }
-    let of_one_left_out = |line: &str| {
-        extension_of(line).is_some_and(|name| left_out.iter().any(|other| other == name))
-            || granted_function(line).is_some_and(|function| {
-                left_out.iter().any(|name| {
-                    function
-                        .strip_prefix(name.as_str())
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
-                })
-            })
-    };
-    let mut list = String::with_capacity(contents.len());
-    for line in contents.lines().filter(|line| !of_one_left_out(line)) {
-        list.push_str(line);
-        list.push('\n');
-    }
     (list, left_out)
-}
-
-/// The function whose grants `line` of a `pg_restore --list` restores
-/// (`4030; 0 0 ACL public FUNCTION pg_stat_statements_reset(userid oid, ...) postgres`).
-fn granted_function(line: &str) -> Option<&str> {
-    let (_, entry) = line.split_once("; ")?;
-    let mut words = entry.split_whitespace().skip(2);
-    if words.next()? != "ACL" {
-        return None;
-    }
-    let _schema = words.next()?;
-    if words.next()? != "FUNCTION" {
-        return None;
-    }
-    words.next()?.split('(').next()
 }
 
 /// The extension that `line` of a `pg_restore --list` makes (`2; 3079 16386 EXTENSION - pg_trgm`) or comments on
