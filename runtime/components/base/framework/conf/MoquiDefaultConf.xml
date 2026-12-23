@@ -955,11 +955,11 @@
         <artifact-execution type="AT_SERVICE" authz-enabled="true" tarpit-enabled="true"/>
         <!-- NOTE: entity tarpit disabled by default for performance and tracking overhead reasons -->
         <!-- write-filters: how a write is held to the entity filters (EntityFilter) of the grant that authorizes it, which
-            every find is held to: log (it goes on, with a warning in the log), refuse (an update or a delete of a row outside
-            them fails as one of a row that is not there, a create or a changed field as one the user is not authorized for) or
+            every find is held to: refuse (an update or a delete of a row outside them fails as one of a row that is not there,
+            a create or a changed field as one the user is not authorized for), log (it goes on, with a warning in the log) or
             off. An update or a delete is held to them by the row as it is stored, a create or a changed field by the row as
             it is written. -->
-        <artifact-execution type="AT_ENTITY" authz-enabled="true" tarpit-enabled="false" write-filters="log"/>
+        <artifact-execution type="AT_ENTITY" authz-enabled="true" tarpit-enabled="false" write-filters="refuse"/>
         <artifact-execution type="AT_LLM" authz-enabled="true" tarpit-enabled="true"/>
         <!-- Clone, fetch and push of git repositories (GitRepository.repositoryId), and the get#Git* services. The git
             server refuses to serve when this is not enabled. -->

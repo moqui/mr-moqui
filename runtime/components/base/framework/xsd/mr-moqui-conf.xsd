@@ -1155,7 +1155,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="authz-enabled" type="boolean" default="true"/>
             <xs:attribute name="tarpit-enabled" type="boolean" default="true"/>
-            <xs:attribute name="write-filters" default="log">
+            <xs:attribute name="write-filters" default="refuse">
                 <xs:annotation><xs:documentation>For AT_ENTITY: how a write is held to the entity filters (EntityFilter) of
                     the grant that authorizes it, as every find is. An update or a delete is held to them by the row as it
                     is stored, a create, or an update of a field they read, by the row as it is written. log: it goes on,
