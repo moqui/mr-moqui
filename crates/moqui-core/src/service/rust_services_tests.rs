@@ -88,6 +88,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::mesh_admin::disable_address_admin",
         "moqui_core::service::mesh_admin::enable_address_admin",
         "moqui_core::service::mesh_admin::end_admin_trust",
+        "moqui_core::service::mesh_admin::end_device_command_key",
         "moqui_core::service::mesh_admin::find_mesh_admins",
         "moqui_core::service::mesh_admin::get_my_mesh_admin",
         "moqui_core::service::mesh_admin::get_where",
