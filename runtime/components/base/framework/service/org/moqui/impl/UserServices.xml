@@ -83,7 +83,8 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <auto-parameters entity-name="moqui.security.UserAccount" include="nonpk"><exclude field-name="currentPassword"/>
                 <exclude field-name="resetPassword"/><exclude field-name="passwordSalt"/><exclude field-name="passwordHashType"/>
-                <exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/><exclude field-name="hasLoggedOut"/>
+                <exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/>
+                <exclude field-name="hasLoggedOut"/><exclude field-name="accessEndedDate"/>
                 <exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/>
             </auto-parameters>
             <parameter name="deferIdentityLink" type="Boolean" default="false"><description>Public registration defers application identity provisioning until verified membership.</description></parameter>
@@ -126,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
             <auto-parameters entity-name="moqui.security.UserAccount" include="nonpk">
                 <exclude field-name="currentPassword"/><exclude field-name="resetPassword"/><exclude field-name="passwordSalt"/>
                 <exclude field-name="passwordHashType"/><exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/>
-                <exclude field-name="hasLoggedOut"/><exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/></auto-parameters>
+                <exclude field-name="hasLoggedOut"/><exclude field-name="accessEndedDate"/><exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/></auto-parameters>
         </in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>

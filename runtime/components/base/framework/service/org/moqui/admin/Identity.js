@@ -688,7 +688,8 @@ function revokeAccountAccess(p) {
 
 // Each kind of an account's access ended on its own (one that fails is logged and named in failed, the others still end):
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
-// no row names yet signs out at its next request (the session refresh); the others by endCredential, all of the kind or
+// no row names yet signs out at its next request (the session refresh), and accessEndedDate, which ends the SSH
+// connections signed in by its password (user/standing.rs); the others by endCredential, all of the kind or
 // the one credentialId. Who may do it is the caller's to check.
 function endAccess(userId, kinds, credentialId, markLoggedOut) {
     const counts = {}
@@ -702,7 +703,7 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
                     .disableAuthz().call()
                 if (markLoggedOut) {
                     const value = ec.entity.makeValue(ACCOUNT)
-                    value.setFields({userId, hasLoggedOut: "Y"}, true, null, null)
+                    value.setFields({userId, hasLoggedOut: "Y", accessEndedDate: ec.user.nowTimestamp}, true, null, null)
                     value.update()
                 }
             } else counts[kind] = endCredential(userId, kind, credentialId)
@@ -757,8 +758,8 @@ function revokeOwnAccess(p) {
 // ===== revoke#AllAccess (plans/archive/Sealed-Secrets.md §3.12, S15) =====
 // Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
 // The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
-// that asks kept so its operator can go on; with the pushes of the browsers whose sessions end), loginKeys (access
-// tokens, device and sign-in keys, MCP clients' grants), appPasswords (XMPP's sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
+// that asks kept so its operator can go on; with the pushes of the browsers whose sessions end, and the SSH connections
+// signed in by a password), loginKeys (access tokens, device and sign-in keys, MCP clients' grants), appPasswords (XMPP's sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
 // delegated sessions), ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
 // (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
 // job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
@@ -829,7 +830,9 @@ function endEverywhere(kind, me, pausedJobNames) {
         // the caller's own other visits; the one asking is kept
         const others = rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId)
         if (others.length) ended += Number(UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId)))
-        endRows(ACCOUNT, row => row.userId !== me && row.hasLoggedOut !== "Y", {hasLoggedOut: "Y"})
+        // the caller too is signed out of an SSH connection by password, as one by key is (sshKeys)
+        endRows(ACCOUNT, row => row.userId !== me, {hasLoggedOut: "Y", accessEndedDate: now})
+        find(ACCOUNT, {userId: me}).updateAll({accessEndedDate: now})
         endBrowserPushes(me)
         return ended
     }

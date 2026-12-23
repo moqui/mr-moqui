@@ -128,6 +128,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
                 push: one("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "SPEC_RVA_PUSH"}) == null,
                 job: one("moqui.service.job.ServiceJob", {jobName: JOB}).paused == "Y",
                 loggedOut: one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y",
+                accessEnded: one("moqui.security.UserAccount", {userId: targetId}).accessEndedDate != null,
                 operatorIn: one("moqui.security.UserAccount", {userId: operatorId}).hasLoggedOut != "Y"
             }
         } finally {
@@ -147,6 +148,6 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
         after.key && after.grant && after.app && after.push && after.ssh && after.fast && after.ingest && after.delegation && after.job
         // the web session itself is ended at commit (end_user_sessions), which the spec rolls back: counted here
         revoked.revokedCounts.sessions >= 1
-        after.loggedOut && after.operatorIn
+        after.loggedOut && after.accessEnded && after.operatorIn
     }
 })

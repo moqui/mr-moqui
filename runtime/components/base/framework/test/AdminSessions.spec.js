@@ -327,6 +327,7 @@ feature("revoke#OwnAccess signs the account out everywhere and ends its keys and
         one("moqui.security.UserAppPassword", {appPasswordId: "SPEC_SES_SELF_APP"}).revokedDate != null
         one("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SELF_SSH"}).thruDate == null
         one("moqui.security.UserAccount", {userId: selfId}).hasLoggedOut == "Y"
+        one("moqui.security.UserAccount", {userId: selfId}).accessEndedDate != null
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_4"}) != null
     }
 })

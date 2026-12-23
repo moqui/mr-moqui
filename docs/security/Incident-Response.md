@@ -39,9 +39,15 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      (ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, with a sign-in in the last five minutes) ends every
      session, login, API and device key, app password, SSH key, SIP device, XMPP FAST token, shared-device credential,
      PASS delegation, CI runner, pool and job token, Monitor ingest key, share and chat invite link, and call link and
-     guest, and pauses every agent trigger and service job. It answers the jobs it paused, to resume after. It leaves
-     account passwords and second factors: an attacker who knows a password signs in again, so reset those of the
-     accounts the incident touched. `revoke#AccountAccess` does the same for one account.
+     guest, and pauses every agent trigger and service job. Open SSH connections, by key or by password and the
+     caller's own too, close within a minute, and browsers get no more pushes; the browser session that asks stays. It
+     answers the jobs it paused, to resume after. It leaves account passwords and second factors: an attacker who knows
+     a password signs in again, so reset those of the accounts the incident touched (a new password also ends the
+     account's sessions and its SSH connections by password).
+   - `revoke#AccountAccess` ends less, for one account: its sessions (with SSH connections by password and browser
+     pushes), login, API and device keys, app passwords, SSH keys and SIP devices, and it pauses the agent triggers that
+     run as it. The links it made (`end#AccountFileLinks` for file links), its PASS delegations, CI tokens and Monitor
+     ingest keys, and the service jobs go on.
 2. **Preserve.** Take a disk snapshot, and copy the logs (and the decrypt log, once there is one) off the host,
    before anything changes. Do not clean a compromised host: it is evidence.
 3. **Scope.** Which secrets were read, and by whom, in the window: the audit log (`org.moqui.admin.AuditServices.find#Changes`), the access
