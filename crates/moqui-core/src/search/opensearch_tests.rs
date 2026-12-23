@@ -365,6 +365,36 @@ fn query_strings_compile_to_query_string_and_nested() {
 }
 
 #[test]
+fn words_that_leave_fields_out_name_the_other_fields() {
+    let mapping = sales();
+    let words = |names: &[&str]| {
+        let fields = TextFields::AllBut(names.iter().map(ToString::to_string).collect());
+        query_json(
+            &mapping,
+            &Query::Text {
+                terms: "12".into(),
+                fields,
+                kind: TextMatch::Prefix,
+            },
+        )
+    };
+    let query = words(&["itemSaleTotal", "issuances"]);
+    let fields = &query["query_string"]["fields"];
+    let expected = [
+        "orderId",
+        "productId",
+        "itemTypeEnumId",
+        "placedDate",
+        "statusId",
+        "combinedName",
+    ];
+    assert_eq!(fields, &json!(expected));
+    assert!(words(&["itemSaleTotal"])
+        .to_string()
+        .contains("issuances.issuedSaleTotal"));
+}
+
+#[test]
 fn reads_bucket_responses() {
     let mapping = sales();
     let aggs = Agg::map_from_value(&moqui_lib::json::from_json(

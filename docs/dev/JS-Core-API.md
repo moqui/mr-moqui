@@ -1283,7 +1283,7 @@ is `documentType` (one id, a comma separated list or a list) or `indexName`.
 |---|---|
 | `search(options)` | `{indexName, documentType, query, queryString, filter, sort, offset, limit, highlight, rank, consistency, freshTimeout}` gives `{hits: [{documentId, id, score, body, highlights}], total, totalRelation}`. `retrieval: "hybrid"` or `"semantic"` with `text`, `k`, `weights`, `fuzzyBelow` and `qualityBoost` fuses branches |
 | `aggregate(options)` | `{documentType, filter, aggs, consistency, freshTimeout}` gives a result by aggregation name |
-| `parseQuery(text)` | A query tree from a query string |
+| `parseQuery(text)` | A query tree from a query string. Its words (`{text: {terms, fields, match}}`, as `near` and `fuzzy`) look in `fields`: `"all"`, a list of names, or `{not: [names]}`, every field but those and their child lists, which then neither match nor score (what the user may not see) |
 | `elasticQuery(mapOrJson)` | A query tree from an Elasticsearch query |
 | `indexDocuments(documents)` | Indexes a list of documents; the count |
 | `getDocument(documentType, id)` | A document, or null |
