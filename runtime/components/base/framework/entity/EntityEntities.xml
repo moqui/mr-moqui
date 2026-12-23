@@ -45,7 +45,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changeOperation" type="text-short"/>
         <!-- not in Java: the rows written in one database transaction share it, whatever records they are of, and no other
             transaction's rows on any server have it: one save of several records. A write outside a transaction has one of
-            its own. It is empty when the source of a data load has none. Not a key of anything, and not in time order. -->
+            its own. It is empty when the source of a data load has none. Not a key of anything, and not in time order. It
+            counts the server's transactions: a service that shows history to a user gives a number for each group, not
+            the id. -->
         <field name="changedInTransactionId" type="id"/>
         <!-- index for common query looking for changes to a certain field on a certain entity -->
         <index name="ENTAUDLOG_FLD1PK"><index-field name="changedEntityName"/><index-field name="changedFieldName"/>

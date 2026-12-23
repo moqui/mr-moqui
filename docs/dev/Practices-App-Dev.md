@@ -263,6 +263,7 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
   write share a `changeId` and a `changedDate`, and the rows of one transaction, whatever records they are of, a
   `changedInTransactionId`: group by it for what one save changed (it is empty on a row a data load brought without one).
+  It counts the server's transactions, so a service that shows history to a user gives a number for each group, not the id.
   Read who changed a record's children (a budget's items) from its rows rather than keeping a field for it.
 - **Audit identity.** On an association with a sequenced period id, mark each public business identifier
   `audit-identity="true"` to keep its value on the audit rows of a change. Use `enable-audit-log` separately
