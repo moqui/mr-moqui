@@ -1043,7 +1043,11 @@ impl Outgoing {
         match answer.kind {
             Kind::Result => {
                 let ours = answer.to;
-                self.asked.remove(&ours);
+                // an answer counts for a request this stream made and waits for
+                if self.asked.remove(&ours).is_none() {
+                    tracing::debug!("XMPP s2s: {} answered dialback not asked of it", self.domain);
+                    return None;
+                }
                 if answer.answer == "valid" {
                     if self.authed.insert(ours) {
                         Counters::add(&self.s2s.counters.outbound_dialback);
