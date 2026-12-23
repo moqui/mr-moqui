@@ -615,7 +615,7 @@ impl Column {
         }
     }
 
-    /// An error for a json field as a whole, a map: a condition compares one key of it.
+    /// An error for a json field as a whole, a map: a condition compares one key of it, and an order sorts by one.
     fn comparable(&self) -> Result<(), Error> {
         if self.json.is_none() && self.java_type.as_deref() == Some(JSON_JAVA_TYPE) {
             return Err(compared_whole(&self.sql));
@@ -1048,6 +1048,7 @@ impl<'a> Writer<'a> {
                 self.push(", ");
             }
             let column = columns(&entry.field)?;
+            column.comparable()?;
             let (first, then) = match &column.json {
                 Some(json) => (json.ordered.as_str(), json.tie_break(self.dialect)),
                 None => (column.sql.as_str(), None),

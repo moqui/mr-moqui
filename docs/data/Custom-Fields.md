@@ -65,8 +65,9 @@ A given value that is not of the type is an error. A name of the field that is n
 as a condition of its own; in a map of conditions, an order and a selection it is left out, as any name that is not a field
 is. The field itself is a map, which no condition compares: a value for it is an error in a condition and in a map of
 conditions alike, for a read and a change, other than null, which asks whether the row has no values. Compare its keys,
-`{"customFields.severity": "low"}`. A find by the context's names, or by a search form's input, leaves the field out, as
-the context has whatever a service or a form put there.
+`{"customFields.severity": "low"}`. Nor is it an order, which would tell of the values of every key: an `order-by` of the
+field is an error. A find by the context's names, or by a search form's input, leaves the field out, as the context has
+whatever a service or a form put there, and so does the input's `orderByField`.
 
 A bulk change (`deleteAll`, `updateAll`, `purge`, `entity-delete-by-condition`) is refused, before it reads a row, when
 a map given as its condition names a field or key the entity does not have, or when the context or the input had a value
