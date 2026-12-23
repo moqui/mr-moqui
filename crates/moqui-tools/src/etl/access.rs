@@ -255,11 +255,13 @@ pub fn may_read_encrypted() -> bool {
     moqui_core::user::has_permission("ADMIN_BACKUP_DOWNLOAD").unwrap_or(false)
 }
 
-/// The service target's verb and noun, and whether it is an entity-auto service (`verb#Entity`, no path).
+/// The service target's verb and noun, and whether it is an entity-auto service (`verb#Entity`, no path), of the
+/// service that a call of `name` runs, however it is written ([`moqui_core::service::call::whole_name`]).
 #[must_use]
 pub fn service_target_parts(name: &str) -> (String, String, bool) {
+    let name = moqui_core::service::call::whole_name(name);
     let Some((path_verb, noun)) = name.split_once('#') else {
-        return (String::new(), name.to_string(), false);
+        return (String::new(), name, false);
     };
     let verb = path_verb.rsplit('.').next().unwrap_or(path_verb).to_string();
     (verb, noun.to_string(), !path_verb.contains('.'))
@@ -335,6 +337,22 @@ mod tests {
         assert_eq!(expand_location("plain").unwrap(), "plain");
         for refused in ["x/${ec.user.userId}", "x/${date", "x/${1+1}"] {
             assert!(expand_location(refused).is_err(), "{refused}");
+        }
+    }
+
+    /// A target's parts are those of the service its call runs, in each way a service name is written.
+    #[test]
+    fn a_service_target_is_read_as_the_service_it_runs() {
+        let uom = ("store".to_string(), "moqui.basic.Uom".to_string(), true);
+        for name in ["store#moqui.basic.Uom", "store-moqui.basic.Uom"] {
+            assert_eq!(service_target_parts(name), uom, "{name}");
+        }
+        let person = ("create".to_string(), "Person".to_string(), false);
+        for name in [
+            "mantle.party.PartyServices.create#Person",
+            "mantle.party.PartyServices.create-Person",
+        ] {
+            assert_eq!(service_target_parts(name), person, "{name}");
         }
     }
 

@@ -451,6 +451,8 @@ pub(crate) struct RunAs {
     /// The binary sudo runs as root (`terminal@run-as-exec`, a copy only root can change); `None` is this one.
     pub exec: Option<String>,
     pub account: String,
+    /// Where the program's spec is written for it ([`super::runas::RunSpec::write`]).
+    pub specs: PathBuf,
 }
 
 impl RunAs {
@@ -463,6 +465,7 @@ impl RunAs {
             sudo: setting("run-as-sudo").unwrap_or_else(|| "sudo".to_string()),
             exec: setting("run-as-exec"),
             account,
+            specs: factory.runtime_dir().join("tmp").join("term-run-as"),
         }
     }
 }
@@ -477,7 +480,7 @@ pub(crate) struct Launch {
     pub cols: u16,
     pub rows: u16,
     /// As another account, by `sudo` and `term-exec --run-as`: the program, its environment and its directory then go
-    /// in the helper's arguments, and the account's own shell stands for the shell profile's.
+    /// in a file the helper's arguments name, and the account's own shell stands for the shell profile's.
     pub run_as: Option<RunAs>,
     /// The directory the profile or the opening asked for, for another account (whose home it is otherwise).
     pub asked_directory: Option<PathBuf>,
@@ -547,8 +550,25 @@ impl Launch {
         self.argv.join(" ")
     }
 
-    /// Start it on a pty, as a session's program.
-    /// The helper that starts the program: `term-exec` itself, or `sudo` and `term-exec --run-as` for another account.
+    /// The environment the helper is started with: the program's own, or for another account the one `sudo` has (the
+    /// program's is in the spec, [`super::runas`]).
+    pub fn helper_env(&self) -> Vec<(String, String)> {
+        match &self.run_as {
+            None => self.env.clone(),
+            Some(_) => super::runas::sudo_environment(),
+        }
+    }
+
+    /// Where the helper is started: the program's directory, or for another account `/`, as the account enters its own.
+    pub fn helper_directory(&self) -> &Path {
+        match &self.run_as {
+            None => &self.directory,
+            Some(_) => Path::new("/"),
+        }
+    }
+
+    /// The helper that starts the program: `term-exec` itself, or `sudo` and `term-exec --run-as` for another account,
+    /// with the program's spec written to a file for that one start.
     pub fn helper(&self) -> std::io::Result<(String, Vec<String>)> {
         match &self.run_as {
             None => exec::helper("term-exec"),
@@ -564,11 +584,18 @@ impl Launch {
                         .unwrap_or_default(),
                     account_shell: self.account_shell,
                 };
-                super::runas::helper(&run_as.sudo, run_as.exec.as_deref(), &run_as.account, &spec)
+                let file = spec.write(&run_as.specs)?;
+                let helper = super::runas::helper(&run_as.sudo, run_as.exec.as_deref(), &run_as.account, &file)?;
+                crate::edge::handle().spawn(async move {
+                    tokio::time::sleep(super::runas::SPEC_KEPT).await;
+                    let _ = tokio::fs::remove_file(file).await;
+                });
+                Ok(helper)
             }
         }
     }
 
+    /// Start it on a pty, as a session's program.
     pub fn start(&self) -> std::io::Result<Program> {
         let _runtime = crate::edge::handle().enter();
         let helper = self.helper()?;
@@ -576,8 +603,8 @@ impl Launch {
             &helper,
             &self.argv,
             self.arg0.as_deref(),
-            &self.directory,
-            &self.env,
+            self.helper_directory(),
+            &self.helper_env(),
             self.cols,
             self.rows,
         )?;
