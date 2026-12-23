@@ -1579,7 +1579,10 @@ fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     login_user("ada", "Secret1!").unwrap();
     assert_eq!(session::current_username().unwrap().as_deref(), Some("ada"));
     logout().unwrap();
+    // A password change asks the address as a sign-in does.
+    assert!(check_old_password("ada", "Secret1!").unwrap().is_some());
     from("192.168.0.4");
+    assert!(check_old_password("ada", "Secret1!").unwrap().is_none());
     // SEC-WEB-90: refused before the password is compared, with the invalid login error, so the right password and a
     // wrong one get the same answer there and neither names the address
     let refused = login_user("ada", "Secret1!").unwrap_err().to_string();
