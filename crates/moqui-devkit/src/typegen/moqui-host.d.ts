@@ -1860,6 +1860,10 @@ interface MoquiLlmFacade {
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
         allowInTransaction?: boolean | "Y";
+        /** Only an endpoint marked local takes the call. */
+        localOnly?: boolean;
+        /** false: the content log keeps no text of the call. */
+        logContent?: boolean;
     }): {
         text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
@@ -1874,7 +1878,7 @@ interface MoquiLlmFacade {
         model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
-        allowInTransaction?: boolean | "Y";
+        allowInTransaction?: boolean | "Y"; localOnly?: boolean; logContent?: boolean;
     }, onText: (textSoFar: string) => boolean | void): {
         text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
@@ -1886,7 +1890,33 @@ interface MoquiLlmFacade {
     embed(texts: string[] | string, options: { model?: string; feature?: string; allowInTransaction?: boolean | "Y" }): {
         vectors: number[][]; dimension: number; modelId: string; modelName: string;
     };
+    /**
+     * An image of `prompt` for the current user (the `ImageGenerate` permission) by the model bound to `image`, as the
+     * bytes of a PNG; a refusal throws. `onStep` returning false stops the model: then null.
+     */
+    generateImage(options: {
+        prompt: string; width?: number; height?: number; seed?: number; images?: Uint8Array | Uint8Array[]; purpose?: string;
+        timeoutSeconds?: number; allowInTransaction?: boolean | "Y";
+    }, onStep?: (step: number, steps: number) => boolean | void): {
+        image: Uint8Array; mediaType: string; width: number; height: number; seed: number | null; steps: number | null;
+        modelName: string; providerLabel: string; local: boolean; truncated: boolean;
+    } | null;
+    /**
+     * What a call would take, with none made: `inputTokens` estimated from `text` (added to those given), and `cost`
+     * with all of `maxOutput` written, null for a model with no prices.
+     */
+    estimate(options: {
+        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough"; localOnly?: boolean;
+        text?: string; inputTokens?: number; maxOutput?: number;
+    }): {
+        modelId: string; modelName: string; isLocal: boolean; contextWindow: number | null; inputTokens: number;
+        cost: number | null;
+    };
+    /** Text of others as a prompt should have it, marked as untrusted. */
+    untrusted(from: string, text: string): string;
     isEnabled(): boolean;
+    /** Whether an agent's run made this call, by a tool of it, and no person or job. */
+    inAgentRun(): boolean;
     /** The summary of `text` (the `summarize` AI task). */
     summarize(text: string, options?: { maxWords?: number; allowInTransaction?: boolean | "Y" }): string;
     /** The label of `text` among `labels` (the `classify` AI task). */
@@ -2822,6 +2852,8 @@ interface MoquiMlFunctional {
     embedding(input: MoquiTensor, weight: MoquiTensor): MoquiTensor;
     gelu(x: MoquiTensor, approximate?: "none" | "tanh" | { approximate?: "none" | "tanh" }): MoquiTensor;
     silu(x: MoquiTensor): MoquiTensor;
+    /** `silu(gate) * up`, in one step on a GPU. */
+    silu_mul(gate: MoquiTensor, up: MoquiTensor): MoquiTensor;
     relu(x: MoquiTensor): MoquiTensor;
     sigmoid(x: MoquiTensor): MoquiTensor;
     tanh(x: MoquiTensor): MoquiTensor;
@@ -2837,7 +2869,7 @@ interface MoquiMlFunctional {
     interpolate(x: MoquiTensor, options: { size?: number | number[]; scale_factor?: number | number[]; mode?: "nearest" | "linear" | "bilinear" | "trilinear"; align_corners?: boolean }): MoquiTensor;
     interpolate(x: MoquiTensor, size?: number | number[] | null, scale_factor?: number | number[] | null, mode?: string, align_corners?: boolean): MoquiTensor;
     /** Fused attention: `(b, h, s, d)` or `(h, s, d)`; grouped-query heads; a float or boolean mask; causal top left (`is_causal`) or bottom right (a step over a cache). */
-    scaled_dot_product_attention(q: MoquiTensor, k: MoquiTensor, v: MoquiTensor, attn_mask?: MoquiTensor | null | { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number }, options?: { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number; enable_gqa?: boolean } | number, is_causal?: boolean, scale?: number): MoquiTensor;
+    scaled_dot_product_attention(q: MoquiTensor, k: MoquiTensor, v: MoquiTensor, attn_mask?: MoquiTensor | null | { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number }, options?: { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number; half?: boolean; enable_gqa?: boolean } | number, is_causal?: boolean, scale?: number): MoquiTensor;
     /** Rotary embedding of `x (b, h, s, d)`; cos and sin per pair (`rope_cos_sin`) or Hugging Face's full width. Ours. */
     rope(x: MoquiTensor, cos: MoquiTensor, sin: MoquiTensor, options?: { style?: "half" | "interleaved"; layout?: "pairs" | "full" }): MoquiTensor;
     /** `[cos, sin]`, `(positions, rot / 2)`; positions a count (0 to n - 1) or a list. Ours. */
@@ -3002,6 +3034,11 @@ interface MoquiMl {
     read_text(file: string): string;
     /** A JSON file of the model's directory (a checkpoint's `config.json`), parsed. */
     read_json(file: string): any;
+    /**
+     * An image a call came with (a PNG, JPEG, GIF or WebP file) as `(1, 3, height, width)` of -1 to 1: brought to at most
+     * `max_area` pixels, never enlarged for it, and cut at its middle to sides that are whole multiples of `multiple`.
+     */
+    read_image(bytes: Uint8Array, options?: MoquiMlPlace & { max_area?: number; multiple?: number }): MoquiTensor;
     // memory
     /** Runs `fn`; every tensor made meanwhile is freed when it returns, except those in its result (in arrays and plain objects). */
     scope<T>(fn: () => T): T;

@@ -100,6 +100,11 @@ pub fn group_norm(
     check_affine("group_norm", bias, c, &operands)?;
     let xf = upcast("group_norm", x)?;
     let compute = || -> tensor::Result<Tensor> {
+        if let (Some(w), Some(b)) = (weight, bias) {
+            if let Some(out) = group_norm_fused(&xf, groups, w, b, eps)? {
+                return out.to_dtype(x.dtype());
+            }
+        }
         let g = xf.contiguous()?.reshape((n, groups, ()))?;
         let count = g.dim(2)? as f64;
         let mean = (g.sum_keepdim(2)? / count)?;
@@ -121,6 +126,16 @@ pub fn group_norm(
         out.to_dtype(x.dtype())
     };
     compute().op("group_norm", &operands)
+}
+
+/// The group norm in candle's fused launches, on CUDA in f32; None elsewhere.
+fn group_norm_fused(x: &Tensor, groups: usize, w: &Tensor, b: &Tensor, eps: f64) -> tensor::Result<Option<Tensor>> {
+    let (w, b) = (w.to_dtype(x.dtype())?, b.to_dtype(x.dtype())?);
+    let (Some(x), Some(w), Some(b)) = (x.as_candle(), w.as_candle(), b.as_candle()) else {
+        return Ok(None);
+    };
+    let out = candle_nn::fused::group_norm(x, groups, w, b, eps).map_err(tensor::Error::from)?;
+    out.map(Tensor::from_candle).transpose()
 }
 
 fn check_affine(op: &str, t: Option<&Tensor>, size: usize, operands: &[(&str, &Tensor)]) -> Result<()> {

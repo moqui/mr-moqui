@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Making an image with the model bound to the image feature, or changing one with image-edit's (docs/ai/Built-In-Models.md, "Images"): a prompt, a size and
+    a seed, images to change when the model takes them, the model's steps as they are done, Cancel, and Save to the user's
+    own drive. Images.qvue asks ../make, which
+    streams the steps and then the image (ImageServices stream#Image), so a page that goes away stops the model; ../save
+    writes the image it holds to Files with its model and seed as the version's note. Each needs the ImageGenerate
+    permission. Images.tui.json: the terminal says where to do it. -->
+<!-- hemp: tools:outline/LocalModels -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Images" default-menu-index="4" render-modes="vue,qvue,tui" server-static="vue,qvue">
+
+    <!-- whether an image can be made now, by whom, and whether this user may -->
+    <transition name="provider" method="get" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const found = ec.factory.hasFeature('llm') ? ec.service.sync().name('org.moqui.agent.ImageServices.get#ImageProvider').call() : null
+            ec.web.sendJsonResponse({mayMake: ec.user.hasPermission('ImageGenerate'), available: !!found?.available,
+                providerLabel: found?.providerLabel || null, local: !!found?.local, maxImages: found?.maxImages || 0,
+                editProviderLabel: found?.editProviderLabel || null,
+                errorText: found ? found.errorText || null : 'This server was built without the agent runtime'})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="make" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            if (!ec.user.hasPermission('ImageGenerate')) ec.web.sendJsonError(403, 'Making images needs the ImageGenerate permission')
+            else {
+                // the images to change: image1, image2 and so on
+                const files = [1, 2, 3, 4].map(n => ec.web.secureRequestParameters['image' + n]).filter(file => typeof file?.getInputStream === 'function')
+                // the service's own limit, looked at before a file is read
+                if (files.reduce((sum, file) => sum + Number(file.size), 0) > 23 * 1024 * 1024) ec.web.sendJsonError(413, 'The images are over 23 MB together')
+                else ec.service.sync().name('org.moqui.agent.ImageServices.stream#Image').parameters({prompt: prompt || '',
+                    width: width || null, height: height || null, seed: seed || null, purpose: 'System Images',
+                    imageList: files.map(file => file.getInputStream().readAllBytes())}).call()
+            }
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- an image the page holds, kept in the Images folder of the user's own drive, with that drive's quota and versions -->
+    <transition name="save" method="post">
+        <actions><script><![CDATA[
+            const refuse = (status, text) => ec.web.sendJsonError(status, text)
+            const file = ec.web.secureRequestParameters.file
+            if (!ec.user.hasPermission('ImageGenerate')) refuse(403, 'Making images needs the ImageGenerate permission')
+            else if (!file || typeof file.getInputStream !== 'function') refuse(400, 'There is no image to save')
+            else {
+                const files = 'org.moqui.resource.FileServices.'
+                const drive = ec.service.sync().name(files + 'ensure#PersonalDrive').call()
+                // the name is the prompt's first words
+                const words = String(prompt || '').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim()
+                const out = drive?.driveId && !ec.message.hasError() ? ec.service.sync().name(files + 'upload#Resource').parameters({
+                    driveId: drive.driveId, path: 'Images', fileList: [file], relativePathList: [(words || 'Image') + '.png'],
+                    conflictPolicy: 'keepBoth', versionNote: ec.l10n.localize('Made by an AI model') + ': ' +
+                        String(modelName || '').slice(0, 100) + (seed ? ', ' + ec.l10n.localize('seed') + ' ' + String(seed).slice(0, 10) : '')
+                }).call() : null
+                const saved = Array.from(out?.uploadedList || [])[0]
+                if (saved && saved.outcome !== 'failed' && !ec.message.hasError()) ec.web.sendJsonResponse({driveId: drive.driveId, path: saved.path})
+                else refuse(400, ec.message.getErrorsString() || saved?.error || 'The image was not saved')
+            }
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+
+    <widgets>
+        <render-mode>
+            <text type="qvue" location="component://tools/screen/System/Llm/Models/Images.qvue" template="false"/>
+            <text type="tui" location="component://tools/screen/System/Llm/Models/Images.tui.json" template="fancy"/>
+        </render-mode>
+    </widgets>
+</screen>

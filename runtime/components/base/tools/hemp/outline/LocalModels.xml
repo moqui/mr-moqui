@@ -19,6 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/BuiltIn.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/BuiltInModel.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Helpers.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/Images.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/Videos.xml"/>
     <section id="scapc" title="Built-in models">
         <element id="esv1l" kind="table" label="Hardware">
             <shows>the memory and the graphics processors models can use, and what is free</shows>
@@ -55,6 +57,30 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the script may run; after a change of the file it must be confirmed again</response>
             <link type="designs" ref="story/ServeModels#aj2jp"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#ConfirmScript_${localModelId}"/>
+        </element>
+    </section>
+    <section id="simgs" title="Images">
+        <element id="eimgm" kind="form" label="Make image">
+            <shows>the model that makes them, and the steps as they are done</shows>
+            <interaction>a prompt, a size and a seed given, then Make image; Cancel, Download or Save to Files</interaction>
+            <response>the image, with the model and the seed that make it again</response>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/Images.xml#make:post"/>
+        </element>
+    </section>
+    <section id="svids" title="Videos">
+        <element id="evidm" kind="form" label="Make video">
+            <shows>the model that makes them, and the sizes and lengths it makes</shows>
+            <interaction>a prompt, a size, a length and a seed given, then Make video</interaction>
+            <response>the video joins the list below; it is made whether or not the page stays open</response>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/Videos.xml#request:post"/>
+        </element>
+        <element id="evidl" kind="table" label="Your videos">
+            <shows>each with how far it is, or the video itself from the user's own files, or why it was not made</shows>
+            <interaction>Cancel, Use again, Download or Remove from this list</interaction>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/Videos.xml#videos:get"/>
         </element>
     </section>
     <section id="s8jh4" title="Set up">

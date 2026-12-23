@@ -33,5 +33,5 @@ tracing = "0.1"
 # For this crate built by itself with `speech`: an app names its own patches, as cargo takes them from the workspace it builds.
 [patch.crates-io]
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
-candle-core = { git = "https://github.com/moqui/candle", rev = "a907b157a160487e18bbb47833143f5be6eb4307" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "a907b157a160487e18bbb47833143f5be6eb4307" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }

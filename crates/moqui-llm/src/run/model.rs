@@ -66,6 +66,27 @@ pub(crate) struct Standing {
     /// Its conversation, or its manager's, has words of a run that kept to local models
     /// (`AgentConversation.localOnly`, [`started_local`]).
     held: bool,
+    /// Its conversation, or its manager's, is private: a local model takes its calls while one can ([`crate::private`]).
+    private: bool,
+    /// It was private and its user took that back, which holds it to local models: any of them, as before.
+    was_private: bool,
+}
+
+/// What the calls of a run keep to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    /// Nothing: its model is where its binding says.
+    Free,
+    /// Local endpoints, by a rule: with none the run fails.
+    Local,
+    /// Local endpoints while one can take them, as its conversation is private.
+    Private,
+}
+
+impl Keeps {
+    pub(crate) fn is_local(self) -> bool {
+        self != Keeps::Free
+    }
 }
 
 impl Standing {
@@ -81,9 +102,14 @@ impl Standing {
 
     /// What a run of the conversation goes by, called by the run `parent` where that is another than made it.
     fn in_conversation(facade: &EntityFacade, conversation_id: &str, parent: Option<String>) -> Result<Self, Error> {
-        let (named, mut held) = conversation_of(facade, conversation_id)?;
+        let (named, mut held, mut marked) = conversation_of(facade, conversation_id)?;
         let Some(parent) = parent.or(named) else {
-            return Ok(Self { manager: None, held });
+            return Ok(Self {
+                manager: None,
+                held,
+                private: marked == Some(true),
+                was_private: marked == Some(false),
+            });
         };
         let gone = || {
             Error::new(
@@ -93,17 +119,69 @@ impl Standing {
         };
         let run = load_run(facade, &parent)?.ok_or_else(gone)?;
         let agent = AgentDef::load(facade, &run.agent_id)?.ok_or_else(gone)?;
-        held |= conversation_of(facade, &run.conversation_id)?.1;
+        let (_, managers_held, managers_mark) = conversation_of(facade, &run.conversation_id)?;
+        held |= managers_held;
+        marked = marked.max(managers_mark);
         Ok(Self {
             manager: Some(Manager { run, agent }),
             held,
+            private: marked == Some(true),
+            was_private: marked == Some(false),
         })
     }
 
     /// Whether the calls of a run of `agent` keep to endpoints marked local: by its own rule, its manager's or its
-    /// conversation's.
+    /// conversation's, or as a private one's do while a local model can take them.
     pub(crate) fn keeps_local(&self, registry: &Registry, agent: &AgentDef) -> bool {
+        self.ruled_local(registry, agent) || (self.private && self.private_model(registry, agent, None).is_some())
+    }
+
+    /// [`Self::keeps_local`] by a rule, which no missing model lifts.
+    fn ruled_local(&self, registry: &Registry, agent: &AgentDef) -> bool {
         self.held || keeps_local_under(registry, agent, self.manager.as_ref().map(|manager| &manager.agent))
+    }
+
+    /// The model of a run of `agent` whose user picked `chose`, held to local endpoints when `local_only`.
+    fn model(
+        &self,
+        registry: &Registry,
+        agent: &AgentDef,
+        chose: Option<Tier>,
+        local_only: bool,
+    ) -> Result<Target, Error> {
+        match &self.manager {
+            Some(manager) => {
+                let found = of_worker_held(registry, agent, &manager.agent, manager.run.tier, local_only);
+                // a tier picked in the worker's own conversation is for its own runs
+                at_tier(registry, agent, chose, local_only, found)
+            }
+            None => of_agent_held(registry, agent, chose, local_only),
+        }
+    }
+
+    /// The model elsewhere that takes the calls of a private conversation, when no local one can and no rule forbids it.
+    fn elsewhere_only(&self, registry: &Registry, agent: &AgentDef) -> Option<Target> {
+        if self.ruled_local(registry, agent) || self.private_model(registry, agent, None).is_some() {
+            return None;
+        }
+        self.model(registry, agent, None, false).ok()
+    }
+
+    /// The local model that takes the calls of a private conversation: what its binding has there, else any, which stands
+    /// in for the one bound and says so.
+    fn private_model(&self, registry: &Registry, agent: &AgentDef, chose: Option<Tier>) -> Option<Target> {
+        self.model(registry, agent, chose, true).ok().or_else(|| {
+            let bound = self.model(registry, agent, chose, false).ok();
+            let tier = bound.as_ref().map_or_else(Tier::default, |target| target.model.tier);
+            let reasoning = bound.as_ref().map(|target| target.reasoning).unwrap_or_default();
+            registry.any_local(tier, reasoning).map(|mut target| {
+                if let Some(bound) = bound {
+                    target.fell_back_from = Some(bound.fell_back_from.unwrap_or(bound.model.id));
+                    target.feature = bound.feature;
+                }
+                target
+            })
+        })
     }
 }
 
@@ -135,15 +213,23 @@ pub(crate) fn manager_of(facade: &EntityFacade, conversation_id: &str) -> Result
     Ok(conversation_of(facade, conversation_id)?.0)
 }
 
-/// The run that made a conversation, for a worker's, and whether it is held to local models.
-fn conversation_of(facade: &EntityFacade, conversation_id: &str) -> Result<(Option<String>, bool), Error> {
+/// The run that made a conversation, for a worker's, whether it is held to local models, and whether it is private
+/// (false: it was).
+fn conversation_of(
+    facade: &EntityFacade,
+    conversation_id: &str,
+) -> Result<(Option<String>, bool, Option<bool>), Error> {
     let row = facade
         .find(CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))
         .disable_authz()
         .one()?;
-    Ok(row.map_or((None, false), |row| {
-        (text_of(&row, "parentRunId"), flag_of(&row, "localOnly") == Some(true))
+    Ok(row.map_or((None, false, None), |row| {
+        (
+            text_of(&row, "parentRunId"),
+            flag_of(&row, "localOnly") == Some(true),
+            flag_of(&row, "isPrivate"),
+        )
     }))
 }
 
@@ -205,17 +291,33 @@ pub(crate) fn of_run(
     agent: &AgentDef,
     run: &RunRow,
 ) -> Result<(Target, bool), Error> {
+    of_run_kept(registry, facade, agent, run).map(|(target, keeps)| (target, keeps.is_local()))
+}
+
+/// [`of_run`], with what its calls keep to.
+///
+/// # Errors
+///
+/// As [`of_run`].
+pub(crate) fn of_run_kept(
+    registry: &Registry,
+    facade: &EntityFacade,
+    agent: &AgentDef,
+    run: &RunRow,
+) -> Result<(Target, Keeps), Error> {
     let standing = quietly(|| Standing::of(facade, run))?;
-    let local_only = standing.keeps_local(registry, agent);
-    let target = match &standing.manager {
-        Some(manager) => {
-            let found = of_worker_held(registry, agent, &manager.agent, manager.run.tier, local_only);
-            // a tier picked in the worker's own conversation is for its own runs
-            at_tier(registry, agent, run.tier, local_only, found)
-        }
-        None => of_agent_held(registry, agent, run.tier, local_only),
-    };
-    let target = target.map_err(|error| {
+    let ruled = standing.ruled_local(registry, agent);
+    if !ruled && standing.private {
+        return match standing.private_model(registry, agent, run.tier) {
+            Some(target) => Ok((target, Keeps::Private)),
+            None => Ok((standing.model(registry, agent, run.tier, false)?, Keeps::Free)),
+        };
+    }
+    let found = standing.model(registry, agent, run.tier, ruled).or_else(|error| {
+        let any = (standing.held && standing.was_private).then(|| standing.private_model(registry, agent, run.tier));
+        any.flatten().ok_or(error)
+    });
+    let target = found.map_err(|error| {
         if !standing.held {
             return error;
         }
@@ -224,7 +326,41 @@ pub(crate) fn of_run(
              new conversation ({error})"
         ))
     })?;
-    Ok((target, local_only))
+    Ok((target, if ruled { Keeps::Local } else { Keeps::Free }))
+}
+
+/// Where the calls of `run` would go but for its conversation being private, for one whose local model does not answer.
+pub(crate) fn elsewhere(registry: &Registry, facade: &EntityFacade, agent: &AgentDef, run: &RunRow) -> Option<Target> {
+    let standing = quietly(|| Standing::of(facade, run)).ok()?;
+    let target = standing.model(registry, agent, run.tier, false).ok()?;
+    (!target.endpoint.local).then_some(target)
+}
+
+/// Where the calls of a conversation go once it is private and no local model can take them; None while one can, when its
+/// rule holds it to local ones, and when no model can be told.
+///
+/// # Errors
+///
+/// Returns an error when what it goes by cannot be read.
+pub(crate) fn private_elsewhere(
+    registry: &Registry,
+    facade: &EntityFacade,
+    conversation_id: &str,
+    agent: &AgentDef,
+) -> Result<Option<Target>, Error> {
+    let standing = Standing::in_conversation(facade, conversation_id, None)?;
+    Ok(standing.elsewhere_only(registry, agent))
+}
+
+/// [`private_elsewhere`] for a conversation of `agent` that has not started.
+pub(crate) fn private_elsewhere_new(registry: &Registry, agent: &AgentDef) -> Option<Target> {
+    let standing = Standing {
+        manager: None,
+        held: false,
+        private: true,
+        was_private: false,
+    };
+    standing.elsewhere_only(registry, agent)
 }
 
 /// Whether the runs of a conversation keep to local endpoints.

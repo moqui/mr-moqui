@@ -333,3 +333,61 @@ fn no_queries_or_no_value_width_give_an_empty_result() {
     let narrow = scaled_dot_product_attention(&d(random(&[1, 2, 1, 4], 22)), &k, &v, &SdpaOptions::default()).unwrap();
     assert_eq!(narrow.dims(), &[1, 2, 1, 0]);
 }
+
+#[test]
+fn queries_in_blocks_match_all_of_them_at_once() {
+    let (b, hq, hkv, sq, skv, d) = (2, 4, 2, 23, 29, 16);
+    let q = on_test_device(&random(&[b, hq, sq, d], 1));
+    let k = on_test_device(&random(&[b, hkv, skv, d], 2));
+    let v = on_test_device(&random(&[b, hkv, skv, d], 3));
+    let per_query = on_test_device(&random(&[1, 1, sq, skv], 4));
+    let per_key = on_test_device(&random(&[b, 1, 1, skv], 5));
+    let cases = [
+        ("plain", None, Causal::None),
+        ("causal", None, Causal::TopLeft),
+        ("over a cache", None, Causal::BottomRight),
+        ("a mask by query", Some(&per_query), Causal::TopLeft),
+        ("a mask by key", Some(&per_key), Causal::None),
+    ];
+    for (what, attn_mask, causal) in cases {
+        let opts = SdpaOptions {
+            attn_mask,
+            causal,
+            scale: None,
+            half: false,
+        };
+        let whole = general_path(&q, &k, &v, &opts).unwrap();
+        // room for five queries' scores, then for less than one's
+        for bytes in [b * hq * skv * 4 * 5, 1] {
+            let blocks = general_path_within(&q, &k, &v, &opts, bytes).unwrap();
+            assert_close(&blocks, &whole, 1e-5, 1e-5, what);
+        }
+    }
+    let three = general_path_within(
+        &q.get(0).unwrap(),
+        &k.get(0).unwrap(),
+        &v.get(0).unwrap(),
+        &SdpaOptions::default(),
+        1,
+    )
+    .unwrap();
+    assert_eq!(three.dims(), [hq, sq, d]);
+}
+
+#[test]
+fn half_products_match_the_general_path() {
+    let (b, hq, hkv, sq, skv, d) = (2, 4, 2, 70, 41, 64);
+    let q = on_test_device(&random(&[b, hq, sq, d], 1));
+    let k = on_test_device(&random(&[b, hkv, skv, d], 2));
+    let v = on_test_device(&random(&[b, hkv, skv, d], 3));
+    for causal in [Causal::None, Causal::TopLeft, Causal::BottomRight, Causal::Offset(3)] {
+        let whole = SdpaOptions {
+            causal,
+            ..Default::default()
+        };
+        let half = SdpaOptions { half: true, ..whole };
+        let want = general_path(&q, &k, &v, &whole).unwrap();
+        let got = scaled_dot_product_attention(&q, &k, &v, &half).unwrap();
+        assert_close(&got, &want, 5e-3, 5e-3, &format!("{causal:?}"));
+    }
+}

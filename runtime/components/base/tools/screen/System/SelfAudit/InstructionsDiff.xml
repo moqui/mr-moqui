@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The site's own instructions of the self audit beside the shipped ones, as a diff: InstructionsDiff.qvue. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Changes" default-menu-include="false" render-modes="vue,qvue,tui">
+    <transition name="texts" read-only="true">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.agent.SelfAuditServices.get#Instructions').call()
+            ec.web.sendJsonResponse({shippedText: out.shippedText, instructionText: out.instructionText})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <widgets>
+        <render-mode><text type="qvue" location="component://tools/screen/System/SelfAudit/InstructionsDiff.qvue" template="false"/><text type="tui" template="false">[]</text></render-mode>
+    </widgets>
+</screen>

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Making a video with the model bound to the video feature (docs/ai/Built-In-Models.md, "Making videos"): a prompt, a size, a
+    length and a seed, and the user's videos of the last month, those being made with their progress and Cancel, those done
+    playing from the file in their own drive. Each is a job (org.moqui.agent.VideoServices), so a page that goes away stops
+    nothing. Asking for one needs the VideoGenerate permission; the rest answers for the user's own videos only.
+    Videos.tui.json: the terminal says where to do it. -->
+<!-- hemp: tools:outline/LocalModels -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Videos" default-menu-index="5" render-modes="vue,qvue,tui" server-static="vue,qvue">
+
+    <!-- whether a video can be made now, by whom and of what sizes, and whether this user may -->
+    <transition name="provider" method="get" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const found = ec.factory.hasFeature('llm') ? ec.service.sync().name('org.moqui.agent.VideoServices.get#VideoProvider').call() : null
+            ec.web.sendJsonResponse({mayMake: ec.user.hasPermission('VideoGenerate'), available: !!found?.available,
+                providerLabel: found?.providerLabel || null, sizeList: found?.sizeList || [], maxSeconds: found?.maxSeconds || 0,
+                errorText: found ? found.errorText || null : 'This server was built without the agent runtime'})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="videos" method="get" read-only="true">
+        <actions><script>ec.web.sendJsonResponse({videoList: ec.service.sync().name('org.moqui.agent.VideoServices.get#Videos').call()?.videoList || []})</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="request" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.hasPermission('VideoGenerate')) ec.web.sendJsonError(403, 'Making videos needs the VideoGenerate permission')
+            else {
+                const out = ec.service.sync().name('org.moqui.agent.VideoServices.request#Video').parameters({prompt: prompt || '',
+                    width: width || null, height: height || null, seconds: seconds || null, seed: seed || null}).call() || {}
+                if (out.reasonCode || ec.message.hasError()) ec.web.sendJsonError(400, out.errorText || ec.message.getErrorsString())
+                else ec.web.sendJsonResponse({video: out.video})
+            }
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="cancel" method="post">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.agent.VideoServices.cancel#Video').parameter('llmVideoId', llmVideoId || '').call() || {}
+            if (out.reasonCode || ec.message.hasError()) ec.web.sendJsonError(400, out.errorText || ec.message.getErrorsString())
+            else ec.web.sendJsonResponse({video: out.video})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="remove" method="post">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.agent.VideoServices.delete#Video').parameter('llmVideoId', llmVideoId || '').call() || {}
+            if (out.reasonCode || ec.message.hasError()) ec.web.sendJsonError(400, out.errorText || ec.message.getErrorsString())
+            else ec.web.sendJsonResponse({})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- the file of one of the user's own videos, to play in the page or to download -->
+    <transition name="file" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.agent.VideoServices.get#VideoFile').parameter('llmVideoId', llmVideoId || '').call() || {}
+            if (!out.location) ec.web.sendJsonError(404, out.errorText || 'There is no such video')
+            else ec.web.sendResourceResponse(out.location, download !== 'true', out.fileName)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+
+    <widgets>
+        <render-mode>
+            <text type="qvue" location="component://tools/screen/System/Llm/Models/Videos.qvue" template="false"/>
+            <text type="tui" location="component://tools/screen/System/Llm/Models/Videos.tui.json" template="fancy"/>
+        </render-mode>
+    </widgets>
+</screen>

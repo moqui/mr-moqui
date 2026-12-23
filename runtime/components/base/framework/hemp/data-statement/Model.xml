@@ -52,4 +52,10 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="implements" artifact="entity:moqui.llm.LlmCall"/>
         <link type="implements" artifact="entity:moqui.llm.LlmUsageDaily"/>
     </statement>
+    <statement id="dvq7m">
+        <text>Video asked of a model has who asked, the words, size and length, how far it is, and where its file was
+            saved.</text>
+        <link type="designs" ref="story/AgentWork#aqdt9"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmVideo"/>
+    </statement>
 </data-concept>

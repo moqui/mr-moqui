@@ -58,6 +58,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminListenerServicesADMIN" artifactGroupId="AdminListenerServices" userGroupId="ADMIN"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_VIEW"/>
 
+    <!-- self audits (System › Self Audit): visitors share this group's login, and an audit reads what the others asked Assist
+        (component://tools/data/SelfAuditSecurityData.xml) -->
+    <moqui.security.ArtifactAuthz artifactAuthzId="SELF_AUDIT_ADMIN" artifactGroupId="SELF_AUDIT" userGroupId="ADMIN"
+            authzTypeEnumId="AUTHZT_DENY" authzActionEnumId="AUTHZA_ALL"/>
+
     <!-- ADMIN permissions ended: the search store and OpenSearch Dashboards proxies
         (component://framework/data/MoquiSetupData.xml), another user's password without the old one, SFTP and git over
         SSH should SSH be turned back on, telemetry ingest, report files written on the server, and recovery actions and
@@ -102,6 +107,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_WIKI_ANY_HTML" userGroupId="ADMIN" userPermissionId="WIKI_ANY_HTML" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0114" userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0120" userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1282" userGroupId="ADMIN" userPermissionId="ImageGenerate" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1283" userGroupId="ADMIN" userPermissionId="VideoGenerate" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0" thruDate="1265184000000"/>
     <!-- handing another user's shared drives, shared mail accounts and report schedules to a new owner (framework
         SecurityTypeData.xml, ReportSetupData.xml): every visitor signs in as john.doe, so a hand-over moves another visitor's

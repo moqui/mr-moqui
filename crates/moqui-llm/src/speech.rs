@@ -98,15 +98,18 @@ pub fn speech_feature(asked: &str) -> Result<&'static str, SpeechError> {
     }
 }
 
-/// The feature a request for `asked` (a [`speech_feature`]) goes to, by what is bound: `transcribe-live` falls back to
-/// `transcribe` when it is unbound. `None` when neither is.
+/// The feature a request for `asked` goes to, by what is bound: `transcribe-live` falls back to `transcribe` when it is
+/// unbound, and `image-edit` to `image`. `None` when neither is.
 pub fn bound_feature(asked: &'static str, bound: impl Fn(&str) -> bool) -> Option<&'static str> {
     if bound(asked) {
         Some(asked)
-    } else if asked == LIVE_FEATURE && bound(FEATURE) {
-        Some(FEATURE)
     } else {
-        None
+        let instead = match asked {
+            LIVE_FEATURE => FEATURE,
+            crate::imagine::EDIT_FEATURE => crate::imagine::FEATURE,
+            _ => return None,
+        };
+        bound(instead).then_some(instead)
     }
 }
 
@@ -124,7 +127,7 @@ pub fn local_model_of(factory: &ExecutionContextFactory, feature: &str) -> Optio
 }
 
 /// The model bound to `feature` (as [`bound_feature`] picks it; `speak` is text to speech's,
-/// [`crate::speak::FEATURE`]). Not configured when the facade is off or nothing is bound (a fallback model is a chat
+/// [`crate::speak::FEATURE`], `image` and `image-edit` those of [`crate::imagine`], and `video` [`crate::video`]'s). Not configured when the facade is off or nothing is bound (a fallback model is a chat
 /// model, not a speech one, so it is not used). The call worker (moqui-host `rtc/worker`) resolves its two models here.
 ///
 /// # Errors
@@ -141,10 +144,12 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
         return quietly(|| llm.resolve_feature(&facade, SUMMARIZE_FEATURE))
             .map_err(|error| SpeechError::new("notConfigured", error.message()));
     }
-    let asked = if feature.trim() == crate::speak::FEATURE {
-        crate::speak::FEATURE
-    } else {
-        speech_feature(feature)?
+    let asked = match feature.trim() {
+        crate::speak::FEATURE => crate::speak::FEATURE,
+        crate::imagine::FEATURE => crate::imagine::FEATURE,
+        crate::imagine::EDIT_FEATURE => crate::imagine::EDIT_FEATURE,
+        crate::video::FEATURE => crate::video::FEATURE,
+        other => speech_feature(other)?,
     };
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     let registry = quietly(|| llm.registry(&facade));
@@ -154,8 +159,11 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
             format!("no model is bound to the {asked} feature"),
         ));
     };
-    quietly(|| llm.resolve_feature(&facade, feature))
-        .map_err(|error| SpeechError::new("notConfigured", error.message()))
+    quietly(|| llm.resolve_feature(&facade, feature)).map_err(|error| {
+        // there may be a model that a private conversation's words do not go to
+        let private = run::model::context_run().is_some_and(|run_id| crate::private::run_is_private(&facade, &run_id));
+        SpeechError::new(if private { "refused" } else { "notConfigured" }, error.message())
+    })
 }
 
 /// The provider [`transcribe`] (or, for `speak`, [`crate::speak::speak`]) would use for `feature` (empty is

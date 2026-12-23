@@ -118,8 +118,14 @@ fn bed(name: &str) -> Bed {
     } else {
         ""
     };
+    let video = if name == "video" {
+        r#"<endpoint id="local" protocol="local" url="" local="true"/><model id="v" endpoint="local" name="fake:video"/>
+            <bind feature="video" model="v"/>"#
+    } else {
+        ""
+    };
     let conf = format!(
-        r#"<moqui-conf>{authz}<llm-facade>
+        r#"<moqui-conf>{authz}<llm-facade>{video}
             <endpoint id="{endpoint}" protocol="fake"/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
@@ -341,7 +347,10 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
             ("enum_find", Classification::Read),
             ("enum_sneaky", Classification::Read),
             ("enum_update", Classification::Write),
-            // the framework's own add-on tools: a rule of the Constitution (AS32), Save as skill (phase 13.14)
+            // the framework's own add-on tools: an image and a video model's, a rule of the Constitution (AS32), Save as skill
+            // (phase 13.14)
+            ("make_image", Classification::Read),
+            ("make_video", Classification::Write),
             ("rule", Classification::Read),
             ("save_skill", Classification::Read),
             ("test_lazy", Classification::Read),
@@ -607,6 +616,67 @@ fn a_write_waits_for_its_approval_and_runs_with_its_arguments() {
     assert_eq!(done.status, ApprovalStatus::Executed);
     let text = results(&bed).pop().unwrap();
     assert!(text.starts_with("The user approved enum_update, and it ran."), "{text}");
+}
+
+/// `make_video` asks for what it would make, whole, and nothing is asked of the model before the user approves.
+#[test]
+fn a_video_is_asked_about_when_it_can_be_made() {
+    let bed = bed("video");
+    let _entered = bed.ctx.enter();
+    let videos = || bed.facade.find("moqui.llm.LlmVideo").unwrap().list().unwrap();
+    let make = |parameters: Json| json!({"name": "make_video", "parameters": parameters});
+    let refused = |parameters: Json| {
+        let step = tool_step("r0", "run_tool", make(parameters));
+        let run_id = start(&bed, USER, vec![step, fake::Reply::text("No.")]);
+        assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+        results(&bed).pop().unwrap()
+    };
+    // without the permission, and of a size its model does not make: no card
+    let why = refused(json!({"prompt": "A fox runs"}));
+    assert!(why.contains("VideoGenerate"), "{why}");
+    let from = moqui_core::user::now_value();
+    row(
+        &bed.facade,
+        "moqui.security.UserGroup",
+        &[("userGroupId", "LAZY_VIDEO")],
+    );
+    for (entity, name, value) in [
+        ("moqui.security.UserGroupMember", "userId", USER),
+        (
+            "moqui.security.UserGroupPermission",
+            "userPermissionId",
+            "VideoGenerate",
+        ),
+    ] {
+        let mut given = bed.facade.make_value(entity).unwrap();
+        given.set("userGroupId", Value::string("LAZY_VIDEO"));
+        given.set(name, Value::string(value));
+        given.set("fromDate", from.clone());
+        given.create(&bed.facade).unwrap();
+    }
+    let why = refused(json!({"prompt": "A fox runs", "size": "1280x704"}));
+    assert!(why.contains("832 by 480"), "{why}");
+
+    let (run_id, approval_id) = paused(&bed, make(json!({"prompt": "A fox runs", "seconds": 2})));
+    let pending = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    assert_eq!(pending.classification, Classification::Write);
+    assert_eq!(
+        pending.args,
+        json!({"prompt": "A fox runs", "size": "832x480", "seconds": "2"})
+    );
+    assert!(videos().is_empty(), "nothing is asked for before the decision");
+    decide(&bed, &approval_id, &Decision::Approve { arguments: None });
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let owners: Vec<_> = videos()
+        .iter()
+        .map(|video| crate::text_of(video, "userId").unwrap_or_default())
+        .collect();
+    assert_eq!(owners, [USER]);
+    let done = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    assert_eq!(done.status, ApprovalStatus::Executed);
+    // no word of a page its user, who is no administrator, cannot open
+    let said = results(&bed).pop().unwrap();
+    assert!(said.contains("Videos folder") && !said.contains("System"), "{said}");
 }
 
 #[test]

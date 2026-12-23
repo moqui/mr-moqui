@@ -295,6 +295,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.user.NotificationTopic topic="AgentRun" description="Agent Run" typeString="info" showAlert="N"
             persistOnSend="N" receiveNotifications="Y"/>
     <!-- What a background run needs a person for, or has finished: kept in the user's notifications -->
+    <!-- A video its user asked for is in their Files, or was not made (org.moqui.agent.VideoServices) -->
+    <moqui.security.user.NotificationTopic topic="VideoMade" inboxEnumId="NinUpdates" description="A video you asked for"
+            typeString="info" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" titleTemplate="${title}"/>
     <moqui.security.user.NotificationTopic topic="AgentInbox" inboxEnumId="NinNotifications" description="Agent Inbox"
             typeString="info" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" titleTemplate="${title || 'Agent'}"/>
 
@@ -307,6 +310,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="A2aServerUse" description="Call agents over the A2A server"/>
     <moqui.security.UserPermission userPermissionId="McpServerUse" description="Call tools over the MCP server"/>
     <moqui.security.UserPermission userPermissionId="AgentSkillAuthor" description="Save skills drafted by an agent (save_skill, Save as skill)"/>
+    <moqui.security.UserPermission userPermissionId="ImageGenerate" description="Make images with the model bound to the image feature"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1282" userGroupId="ADMIN" userPermissionId="ImageGenerate" fromDate="0"/>
+    <moqui.security.UserPermission userPermissionId="VideoGenerate" description="Make videos with the model bound to the video feature"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1283" userGroupId="ADMIN" userPermissionId="VideoGenerate" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0031" userGroupId="ADMIN" userPermissionId="AgentUse" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0027" userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0030" userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0"/>
@@ -467,6 +474,11 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Removes the MCP server's OAuth clients no grant uses after a day, and the grants that ended -->
     <moqui.service.job.ServiceJob jobName="clean_McpOAuth_hourly" description="Remove unused MCP OAuth clients and ended grants"
             serviceName="org.moqui.agent.McpOAuthServices.clean#McpOAuth" cronExpression="0 10 * * * ?" paused="N"/>
+
+    <!-- Videos made by a model: those a stopped server left are begun again or marked failed, those that wait are taken up, old rows go -->
+    <moqui.service.job.ServiceJob jobName="expire_Videos" description="Fail videos that will not end, take up waiting ones, delete old requests"
+            serviceName="org.moqui.agent.VideoServices.expire#Videos" cronExpression="0 3/10 * * * ?" paused="N"
+            errorHistoryOnly="Y"/>
 
     <!-- ========== Triggers ========== -->
     <!-- The record changes of document triggers: store#AgentTrigger links each trigger's DataDocument to this feed, whose

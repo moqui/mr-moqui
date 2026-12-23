@@ -819,7 +819,7 @@ for your approval, …) and the composer.
 | Up, Down, PgUp, PgDn | On the cards: the next card. In the transcript: scroll |
 | `o` | The conversation's canvas in the browser (the screen's address with `?assist=`) |
 | Alt+X | Stop the run; what it wrote so far stays |
-| F10 | New conversation, History, Tasks (what waits for the user across surfaces), Agent, Follow on or off, Mode, Settings |
+| F10 | New conversation, History, Tasks (what waits for the user across surfaces), Agent, Follow on or off, Mode, Private (keeps the conversation [out of analysis](../ai/Assist.md#private-conversations); the title then begins with `Private`), Settings |
 | Esc | The keys back to the screen; F2 again closes the pane |
 
 A message is a turn with `surface=tui`, a client id made once per session, a message id per message, the page version

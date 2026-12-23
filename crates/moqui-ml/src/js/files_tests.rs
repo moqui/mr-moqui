@@ -13,8 +13,50 @@
  */
 
 //! `read_text` and `read_json`: a model's own files, and nothing outside its directory.
+//! `read_image`: the picture a request came with.
 
 use super::super::test_util::runtime_with;
+
+/// An image a request came with, as a tensor of -1 to 1: its size cut to whole multiples or brought within an area, and
+/// what is no image is refused as the request's fault.
+#[test]
+fn a_script_reads_an_image_it_is_given() {
+    use image::ImageEncoder;
+    let js = runtime_with(64 * 1024 * 1024, None);
+    let png = |width: u32, height: u32| {
+        // red grows to the right by 2 a pixel, green downward by 3
+        let rgb: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).flat_map(move |x| [(x * 2) as u8, (y * 3) as u8, 255]))
+            .collect();
+        let mut file = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut file)
+            .write_image(&rgb, width, height, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        format!("new Uint8Array({file:?})")
+    };
+    let read = |image: &str, options: &str| js.text(&format!("`${{ec.ml.read_image({image}, {options}).shape}}`"));
+    assert_eq!(read(&png(40, 36), "{}"), "1,3,36,40");
+    // cut at its middle, not resampled: 4 columns and 2 rows go on each side
+    let cut = js.text(&format!(
+        "const c = ec.ml.read_image({}, {{multiple: 16}}); const at = (ch, y, x) => Math.round((c.select(1, ch)\
+         .select(1, y).select(1, x).item() + 1) * 127.5); `${{c.shape}} ${{at(0, 0, 0)}} ${{at(1, 0, 0)}} ${{at(2, 5, 5)}}`",
+        png(40, 36)
+    ));
+    assert_eq!(cut, "1,3,32,32 8 6 255");
+    assert_eq!(read(&png(120, 60), "{max_area: 1024, multiple: 16}"), "1,3,16,32");
+    assert_eq!(
+        read(&png(5, 80), "{multiple: 16}"),
+        "1,3,80,16",
+        "a side under one multiple is enlarged"
+    );
+    assert!(js
+        .error("ec.ml.read_image(new Uint8Array([1, 2, 3]))")
+        .contains("image refused: "));
+    assert!(js.error("ec.ml.read_image('a.png')").contains("not a Uint8Array"));
+    assert!(js
+        .error("ec.ml.read_image(new Uint8Array(1), {max_area: 100, multiple: 16})")
+        .contains("max_area"));
+}
 
 #[test]
 fn a_script_reads_its_models_text_and_json_files_and_nothing_else() {

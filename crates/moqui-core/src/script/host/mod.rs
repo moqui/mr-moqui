@@ -104,6 +104,8 @@ pub enum ArgKind {
     OptTexts,
     /// A function, called back through [`EngineOps::call_back`].
     Callback,
+    /// [`ArgKind::Callback`], optional; null or undefined is none.
+    OptCallback,
     /// An optional additional context: an object's entries (a map or an entity value's fields), else none.
     Context,
     /// A whole number (QuickJS's `js_i64`): an integer, else `limit is not an integer` for a fraction and `limit is not a
@@ -151,7 +153,7 @@ impl ArgKind {
             Self::Bool | Self::OptBool => "bool",
             Self::Int | Self::OptInt => "i32",
             Self::OptNumber | Self::Number => "f64",
-            Self::Callback => "function",
+            Self::Callback | Self::OptCallback => "function",
             Self::Whole | Self::OptWhole => "i64",
             Self::Value
             | Self::OptValue

@@ -164,6 +164,21 @@ pub(crate) fn kept_to(facade: &EntityFacade, conversation_id: &str) -> Result<Op
     Ok(row.and_then(|row| crate::text_of(&row, "sentToEndpoint")))
 }
 
+/// [`kept_to`] of the conversation of the agent run that the current context works for: a service or a script that a run
+/// calls holds to it as the run does. None for a person's own session.
+///
+/// # Errors
+///
+/// Returns an error when the run or its conversation cannot be read.
+pub(crate) fn kept_by_origin(facade: &EntityFacade) -> Result<Option<String>, Error> {
+    let origin = ExecutionContext::with_current(|ec| ec.agent_origin()).flatten();
+    let Some(run_id) = origin.and_then(|origin| origin.run_id) else {
+        return Ok(None);
+    };
+    let run = load_run(facade, &run_id)?.ok_or_else(|| Error::new(format!("run {run_id} is gone")))?;
+    kept_to(facade, &run.conversation_id)
+}
+
 /// Whether a new run of the agent `agent_id` in the conversation could not go on with it: it keeps to an endpoint
 /// ([`kept_to`]) and the agent's model is at another elsewhere by now. Not so when no model can be told, which the run says.
 ///
@@ -391,7 +406,13 @@ pub(crate) fn closed(facade: &EntityFacade, conversation_id: &str) -> bool {
     };
     let read = quietly(|| -> Result<bool, Error> {
         let registry = crate::facade(&factory).registry(facade);
-        let keeps_local = || model::conversation_keeps_local(&registry, facade, conversation_id);
+        // a private one is closed to an agent elsewhere though its own calls go there for want of a local model
+        let keeps_local = || {
+            Ok::<_, Error>(
+                model::conversation_keeps_local(&registry, facade, conversation_id)?
+                    || crate::private::of(facade, conversation_id)?.is_some(),
+            )
+        };
         let Some(run_id) = &origin.run_id else {
             return keeps_local();
         };

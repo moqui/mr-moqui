@@ -49,8 +49,15 @@ pub use moqui_helper::proto::EXIT_VERSION;
 /// engine (plans/archive/ML-Burn-Engine.md). Version 3 reads the configure's
 /// `files_locations` ([`FILES_LOCATIONS`]); a helper before it cannot read a model kept in one. Version 4 says its
 /// status once its engine is ready after the configure ([`READY_STATUS`]), with an integrated GPU's probe. Version 5
-/// takes images with a chat request ([`IMAGES`]).
-pub const PROTOCOL: (u32, u32) = (1, 5);
+/// takes images with a chat request ([`IMAGES`]). Version 6 makes images and videos ([`MAKES_IMAGES`]).
+pub const PROTOCOL: (u32, u32) = (1, 6);
+
+/// The first protocol version whose helper has the modes `image` and `video` (`types::Request::GenerateImage`, `GenerateVideo`). An
+/// earlier one cannot read a message that names either, so the server sends it none ([`message::makes_images`]).
+pub const MAKES_IMAGES: u32 = 6;
+
+/// How long an image or a video may take. Its calls have a deadline of their own: a GPU makes one in seconds, a CPU in many minutes.
+pub const IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// The first protocol version whose helper takes the images of a chat request (`types::Request::Generate`). The server
 /// sends an earlier one none, and says so to the caller ([`message::takes_images`]).

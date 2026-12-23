@@ -34,7 +34,8 @@
 //!   Qwen4's `reasoning_effort`) go to its script and say whether it thinks, else medium or more thinks; none asked is
 //!   none.
 //! - **Speech** in PCM streams as the model speaks; WAV and Ogg Opus are made whole. **Rerank** scores each document
-//!   with a classify model's yes or no to the query (P(yes), the reranker's own score).
+//!   with a classify model's yes or no to the query (P(yes), the reranker's own score). An **image** is made whole,
+//!   within a time of its own ([`moqui_ml_proto::IMAGE_TIMEOUT`]), as a PNG that says a model made it.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,12 +50,14 @@ use moqui_ml::session::{
 use moqui_ml_api::answer::{self as api, chat_whole, ChatChunks, Collected, Finish, ResponseEvents, Shaper};
 use moqui_ml_api::audio::{self, SpeechFormat, TextFormat};
 use moqui_ml_api::chat::{self, Ask};
+use moqui_ml_api::edits;
+use moqui_ml_api::making::{self, Making};
 use moqui_ml_api::request::{self as api_request, Kind};
 use moqui_ml_api::rerank::{self, Rerank};
 use moqui_ml_api::script::{self, CallIds, Generated, ScriptText};
 use moqui_ml_api::{embeddings, ApiError};
 use moqui_ml_proto::image;
-use serde_json::{json, Value as Json};
+use serde_json::{json, Map, Value as Json};
 use tokio::sync::mpsc;
 
 use super::server::{Cut, Out};
@@ -229,9 +232,14 @@ fn read_call(state: &State, kind: Option<Kind>, content_type: Option<&str>, body
             let fields = api_request::parse_body(body)?;
             Call::Rerank(rerank::read(&Json::Object(fields))?)
         }
-        Some(Kind::Transcriptions) => {
-            let content_type = audio::check_form_type(content_type)?;
-            let form = super::form::read(content_type, body)?;
+        Some(form_kind @ (Kind::Transcriptions | Kind::ImageEdits)) => {
+            let content_type = audio::check_form_type(form_kind, content_type)?;
+            let text = if form_kind == Kind::ImageEdits {
+                edits::FORM
+            } else {
+                audio::FORM
+            };
+            let form = super::form::read(content_type, body, text)?;
             let files: Vec<audio::FilePart<'_>> = form
                 .files
                 .iter()
@@ -240,6 +248,11 @@ fn read_call(state: &State, kind: Option<Kind>, content_type: Option<&str>, body
                     size: file.bytes.len() as u64,
                 })
                 .collect();
+            if form_kind == Kind::ImageEdits {
+                edits::check_parts(&form.fields, &files)?;
+                let images = form.files.iter().map(|file| body[file.bytes.clone()].to_vec());
+                return Ok(Call::Api(edits::read(&form.fields, images.collect())?));
+            }
             let file = &form.files[audio::check_parts(&form.fields, &files, state.limits.audio_bytes)?];
             let bytes = body[file.bytes.clone()].to_vec();
             Call::Api(audio::read_transcription(&form.fields, bytes, &file.content_type)?)
@@ -256,6 +269,7 @@ fn mode_of(kind: Option<Kind>) -> Mode {
         Some(Kind::Embeddings) => Mode::Embed,
         Some(Kind::Transcriptions) => Mode::Stt,
         Some(Kind::Speech) => Mode::Tts,
+        Some(Kind::Images | Kind::ImageEdits) => Mode::Image,
     }
 }
 
@@ -301,6 +315,7 @@ fn run(state: &State, model: &Offered, call: Call, caller: &str, reply: &Reply) 
             Kind::Embeddings => embed_call(state, model, &request, caller, reply),
             Kind::Transcriptions => transcribe_call(state, model, &request, caller, reply),
             Kind::Speech => speech_call(state, model, &request, caller, reply),
+            Kind::Images | Kind::ImageEdits => image_call(state, model, &request, caller, reply),
         },
     }));
     match ran {
@@ -326,6 +341,9 @@ fn server_error(message: &str) -> ApiError {
 fn engine_error(error: &SessionError) -> ApiError {
     if let Some(why) = image::refusal(&error.to_string()) {
         return bad_image(why, "messages");
+    }
+    if let Some(why) = image::making_refusal(&error.to_string()) {
+        return ApiError::invalid(Some("size"), "invalid_value", why);
     }
     if error.to_string().contains(image::BUSY) {
         return ApiError::new(503, "server_error", Some("model_busy"), None, image::BUSY);
@@ -397,7 +415,10 @@ fn run_call(
             session.stop();
         }
     };
-    let timeout = state.engine.config().call_timeout;
+    let timeout = match &request {
+        Request::GenerateImage { .. } => moqui_ml_proto::IMAGE_TIMEOUT,
+        _ => state.engine.config().call_timeout,
+    };
     reply.arm(timeout);
     std::thread::scope(|scope| {
         let (done, ended) = std::sync::mpsc::channel::<()>();
@@ -840,6 +861,65 @@ fn speech_call(state: &State, model: &Offered, request: &api_request::Request, c
         Err(error) if !reply.started() => reply.refuse(&engine_error(&error)),
         // the audio so far went out: the body is left unended, so it is not taken as whole
         _ => reply.abort(),
+    }
+}
+
+/// `POST /v1/images/generations` and `/v1/images/edits`: one image, made whole.
+fn image_call(state: &State, model: &Offered, request: &api_request::Request, caller: &str, reply: &Reply) {
+    let ask = Making::of(&request.fields, &request.images);
+    let session = match open(state, model, caller, json!({}), None, reply) {
+        Ok(session) => session,
+        Err(error) => return reply.refuse(&error),
+    };
+    let mut options = Map::new();
+    for (name, value) in [("width", ask.width), ("height", ask.height), ("seed", ask.seed)] {
+        if let Some(value) = value {
+            options.insert(name.to_string(), json!(value));
+        }
+    }
+    let generate = Request::GenerateImage {
+        prompt: ask.prompt.to_string(),
+        options: Json::Object(options),
+        images: ask.images.to_vec(),
+    };
+    match run_call(state, &session, generate, reply, false, &mut |_| !reply.gone()) {
+        // the client went away
+        Ok(Response::Image { stopped: true, .. }) => {}
+        Ok(Response::Image {
+            pixels,
+            width,
+            height,
+            result,
+            ..
+        }) => {
+            let seed = result["seed"].as_u64().and_then(|seed| u32::try_from(seed).ok());
+            let mark = making::Mark {
+                model: &model.spec.id,
+                seed,
+            };
+            match making::png(&pixels, width, height, &mark) {
+                Ok(png) => {
+                    let tokens = result["tokens"].as_u64().unwrap_or(0);
+                    reply.json(200, &making::answer(&png, width, height, seed, tokens));
+                }
+                Err(problem) => {
+                    tracing::warn!(model = %model.spec.id, "{problem}");
+                    reply.refuse(&server_error("the image was not encoded"));
+                }
+            }
+        }
+        Ok(other) => reply.refuse(&unexpected(model, &other)),
+        Err(error) => reply.refuse(&image_error(&error)),
+    }
+}
+
+/// [`engine_error`] of an image, naming the image to edit when that is what was refused.
+fn image_error(error: &SessionError) -> ApiError {
+    let text = error.to_string();
+    match (image::refusal(&text), image::making_refusal(&text)) {
+        (Some(why), _) => bad_image(why, "image"),
+        (_, Some(why)) if why.contains("images") => ApiError::invalid(Some("image"), "invalid_value", why),
+        _ => engine_error(error),
     }
 }
 

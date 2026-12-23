@@ -326,11 +326,17 @@ fn write_call(
             .filter(|class| !class.is_empty())
             .map_or(Value::Null, Value::string),
     );
+    // what a provider says of a call may quote it, so the words of a private conversation are in neither
+    let run_id = call.run_id.clone().or_else(crate::run::model::context_run);
+    let private = run_id.is_some_and(|run_id| crate::private::run_is_private(facade, &run_id));
     row.set(
         "errorText",
-        call.error_text.as_ref().map_or(Value::Null, |error| {
-            Value::string(redact(error, &content_log.redact_keys))
-        }),
+        call.error_text
+            .as_ref()
+            .filter(|_| !private)
+            .map_or(Value::Null, |error| {
+                Value::string(redact(error, &content_log.redact_keys))
+            }),
     );
     row.set("attempt", Value::I64(i64::from(call.attempt)));
     row.set("inputTokens", count(call.usage.input));
@@ -345,7 +351,7 @@ fn write_call(
         row.set("cost", Value::Decimal(cost));
         row.set("currencyUomId", Value::string(&prices.currency));
     }
-    if content_log.enabled {
+    if content_log.enabled && !private {
         let keep = |body: &Option<String>| match body {
             None => Value::Null,
             Some(body) if content_log.redact => Value::string(redact(body, &content_log.redact_keys)),
@@ -730,6 +736,41 @@ pub fn daily_totals_between(
             .condition(Condition::less("usageDate", Value::Date(to)))
             .disable_authz(),
     )
+}
+
+/// Clear the content of the calls made for a run of `user_id` that went on from `from` to `thru`: its own, and those beside
+/// its steps, which name no run, so any other call of the user's in that time that names none loses its content too.
+///
+/// # Errors
+///
+/// Returns an error when the update fails.
+pub(crate) fn clear_run_content(
+    facade: &EntityFacade,
+    run_id: &str,
+    user_id: &str,
+    from: Option<Value>,
+    thru: Option<Value>,
+) -> Result<(), Error> {
+    let mut beside = vec![
+        Condition::is_null("agentRunId"),
+        Condition::equals("userId", Value::string(user_id)),
+    ];
+    beside.push(from.map_or_else(
+        || Condition::is_null("callId"),
+        |from| Condition::greater_equal("startDate", from),
+    ));
+    if let Some(thru) = thru {
+        beside.push(Condition::less_equal("startDate", thru));
+    }
+    facade
+        .find(LLM_CALL)?
+        .condition(Condition::or(vec![
+            Condition::equals("agentRunId", Value::string(run_id)),
+            Condition::and(beside),
+        ]))
+        .disable_authz()
+        .update_all(["requestJson", "responseJson", "errorText"].map(|field| (field.to_string(), Value::Null)))?;
+    Ok(())
 }
 
 /// Clear the request and response content of the calls that started more than `retention_days` before `now_millis`.

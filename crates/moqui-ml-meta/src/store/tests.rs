@@ -1059,3 +1059,16 @@ fn a_transfer_waiting_for_a_shared_file_can_be_cancelled() {
     let err = store.fetch(&model, &FakeFetch::new(&[]), &mut |_| false).unwrap_err();
     assert!(matches!(err, StoreError::Cancelled { .. }));
 }
+
+/// A file whose setting keeps it on the CPU takes nothing of the GPU, and is counted on a CPU as any other.
+#[test]
+fn a_gpu_need_leaves_out_a_file_kept_on_the_cpu() {
+    let encoder = FileLoad {
+        device_setting: Some("encoder_device".to_string()),
+        ..FileLoad::default()
+    };
+    assert!(encoder.on_cpu(&serde_json::json!({"encoder_device": "cpu"})));
+    assert!(!encoder.on_cpu(&serde_json::json!({"encoder_device": "cuda:1"})));
+    assert!(!encoder.on_cpu(&serde_json::json!({})));
+    assert!(!FileLoad::default().on_cpu(&serde_json::json!({"encoder_device": "cpu"})));
+}

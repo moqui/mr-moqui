@@ -1246,6 +1246,7 @@
         <bind feature="summarize" reasoning="none"/>
         <bind feature="classify" reasoning="none"/>
         <bind feature="ai-field" reasoning="low"/>
+        <bind feature="self-audit" reasoning="low"/>
         <limits max-concurrent-runs="8" run-queue="64" max-steps="100" user-max-steps="400" max-run-seconds="1800"
                 user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" plan-ttl-minutes="240"
                 lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"
@@ -1262,7 +1263,13 @@
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->
-        <retention run-days="90" conversation-days="365"/>
+        <!-- private-days: a conversation its user made private goes this many days after its last message, or after it was made
+            private when that is later (docs/ai/Assist.md, Private conversations); 0 keeps it as any other -->
+        <retention run-days="90" conversation-days="365" private-days="7"/>
+        <!-- self audits (docs/ai/Self-Audit.md): how long one is kept, 0 for always; and where a person files its reports: the
+            page of a new issue, and the private address for security problems. Nothing is sent there by the server -->
+        <self-audit days="365" issue-url="https://github.com/moqui/mr-moqui/issues/new/choose"
+                security-address="moqui-board@googlegroups.com"/>
         <!-- a model whose window is under compact-below-tokens gets the Constitution's rule ids, titles and levels with its
             instructions, and reads a rule's text with the rule tool (plans/archive/LLM-A2A-Assist2.md AS32); 0 never -->
         <constitution compact-below-tokens="49152"/>
@@ -2200,6 +2207,7 @@
         <load-data location="component://framework/data/SecurityTypeData.xml"/>
         <load-data location="component://framework/data/AgentTypeData.xml"/>
         <load-data location="component://framework/data/AgentEvalData.xml"/>
+        <load-data location="component://framework/data/SelfAuditData.xml"/>
         <load-data location="component://framework/data/DevToolsSecurityData.xml"/>
         <load-data location="component://framework/data/UnitData.xml"/>
         <load-data location="component://framework/data/MoquiSetupData.xml"/>

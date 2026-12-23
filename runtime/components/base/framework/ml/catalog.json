@@ -831,6 +831,594 @@
       }
     },
     {
+      "id": "z-image-turbo-q4_k_m",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "Z-Image-Turbo (Q4_K_M)",
+      "description": "Images from a prompt, in English or Chinese, also with words written in them, for a GPU of 8 GB: 1024 by 1024 in about 7 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/z_image.js",
+      "settings": {
+        "transformer_file": "z-image-turbo-Q4_K_M.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "gpu_working_mb": 3584
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 0.2 seconds more an image, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 7.2 GB for 1536 by 1536, 9.3 GB for 2048 by 2048."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/Z-Image-Turbo-GGUF",
+      "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+      "files": [
+        {
+          "path": "z-image-turbo-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/resolve/b40f712c569ecfff42f2307dcc43399ae1d71318/z-image-turbo-Q4_K_M.gguf",
+          "sha256": "4ab6bceb1f0b82c9e725f123848018eac662a6fc1d467c019e13e701afb7b55c",
+          "size": 3850130496
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+          "size": 167666902,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/config.json",
+          "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd",
+          "size": 805
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Z-Image-Turbo by Tongyi-MAI, Alibaba (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "z-image-turbo-q8_0",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "Z-Image-Turbo (Q8_0)",
+      "description": "Images from a prompt, in English or Chinese, also with words written in them, for a GPU of 16 GB: the weights at 8 bits, closest to the original. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/z_image.js",
+      "settings": {
+        "transformer_file": "z-image-turbo-Q8_0.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "gpu_working_mb": 3584
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 0.2 seconds more an image, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 11.5 GB for 1536 by 1536, 12.6 GB for 2048 by 2048."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/Z-Image-Turbo-GGUF",
+      "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+      "files": [
+        {
+          "path": "z-image-turbo-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/resolve/b40f712c569ecfff42f2307dcc43399ae1d71318/z-image-turbo-Q8_0.gguf",
+          "sha256": "f163d60b0eb427469510b8226243d196574a18139a2e40c017409cfbda95ecfe",
+          "size": 7224707136
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+          "size": 167666902,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/config.json",
+          "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd",
+          "size": 805
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Z-Image-Turbo by Tongyi-MAI, Alibaba (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "flux2-klein-4b-q4_k_m",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FLUX.2 klein 4B (Q4_K_M)",
+      "description": "Images from a prompt in English, and changes to images it is given, faster than Z-Image but less exact with written words and counts, for a GPU of 8 GB: 1024 by 1024 in about 5 seconds on an RTX 5070 Ti, and a change to one in about 8. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/flux2_klein.js",
+      "settings": {
+        "transformer_file": "flux-2-klein-4b-Q4_K_M.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "max_images": 2,
+        "gpu_working_mb": 4096
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 1.5 to 8 seconds more an image, by the CPU, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 5.0 GB for 1024 by 1024, 5.6 GB for 1536 by 1536."
+        },
+        {
+          "name": "max_images",
+          "title": "Most images to change",
+          "type": "integer",
+          "min": 1,
+          "max": 4,
+          "description": "How many images one call may give it. Each more is about 3 seconds and up to 1 GB of the GPU's memory: 9.1 GB for four with an image of 1536 by 1536."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/FLUX.2-klein-4B-GGUF",
+      "revision": "a09d5bb51ac4000ccd9643d10e9db3ed14200508",
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q4_K_M.gguf",
+          "sha256": "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15",
+          "size": 2604311104
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "size": 168120878,
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json",
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "size": 821
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "FLUX.2 klein 4B by Black Forest Labs (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en"
+      ],
+      "working_memory_mb": 6144
+    },
+    {
+      "id": "flux2-klein-4b-q8_0",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FLUX.2 klein 4B (Q8_0)",
+      "description": "Images from a prompt in English, and changes to images it is given, faster than Z-Image but less exact with written words and counts, for a GPU of 16 GB: 1024 by 1024 in about 3 seconds on an RTX 5070 Ti, and a change to one in about 6. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/flux2_klein.js",
+      "settings": {
+        "transformer_file": "flux-2-klein-4b-Q8_0.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "gpu",
+        "vae_tile": 1024,
+        "max_side": 1536,
+        "max_images": 4,
+        "gpu_working_mb": 6144
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 1.5 to 8 seconds more an image, by the CPU, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 10.7 GB for up to 1536 by 1536."
+        },
+        {
+          "name": "max_images",
+          "title": "Most images to change",
+          "type": "integer",
+          "min": 1,
+          "max": 4,
+          "description": "How many images one call may give it. Each more is about 3 seconds and up to 1 GB of the GPU's memory: 13.1 GB for four with an image of 1536 by 1536."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/FLUX.2-klein-4B-GGUF",
+      "revision": "a09d5bb51ac4000ccd9643d10e9db3ed14200508",
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q8_0.gguf",
+          "sha256": "24a812e8f9b640e21c784164ea48571d8017ca22873696f4badeeabb006d509c",
+          "size": 4300644928
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "size": 168120878,
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json",
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "size": 821
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "FLUX.2 klein 4B by Black Forest Labs (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en"
+      ],
+      "working_memory_mb": 6144
+    },
+    {
+      "id": "fastwan2.2-5b-q6_k",
+      "mode": "video",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FastWan2.2 5B (Q6_K)",
+      "description": "Short silent videos from a prompt, up to 5 seconds of 832 by 480, for a GPU of 8 GB: 3.4 seconds in about 9 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/wan_video.js",
+      "settings": {
+        "transformer_file": "FastWan2.2-TI2V-5B-q6_k.gguf",
+        "encoder_device": "cpu",
+        "width": 832,
+        "height": 480,
+        "max_pixels": 399360,
+        "max_frames": 121,
+        "gpu_working_mb": 3328
+      },
+      "settings_offered": [
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "files": [
+        {
+          "path": "FastWan2.2-TI2V-5B-q6_k.gguf",
+          "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q6_k.gguf",
+          "sha256": "416a87e30f2328dbefd7666ac90b395ead74f443748ff31c83483ac4ac6121cc",
+          "size": 4210247200
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+          "size": 3655145312,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/resolve/3e187042a324f6f5fb68fd22110a78725253de8f/tokenizer/tokenizer.json",
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef",
+          "size": 16837459
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/YiYiXu/taew2_2-diffusers/resolve/2b4de064728e915926a856b26a668147525d0ffb/diffusion_pytorch_model.safetensors",
+          "sha256": "a2104c680fc345cf4c7f486144b55e36663d93158654278fc86c318f7e84f356",
+          "size": 45686592,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "FastWan2.2-TI2V-5B by FastVideo, Hao AI Lab (Apache-2.0), from Wan2.2 by the Wan team, Alibaba (Apache-2.0), as Green-Sky's GGUF, with its UMT5-XXL text encoder by Google (Apache-2.0) as city96's GGUF, and the TAEW2.2 decoder by Ollin Boer Bohan (MIT)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 3328
+    },
+    {
+      "id": "fastwan2.2-5b-q8_0",
+      "mode": "video",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FastWan2.2 5B (Q8_0)",
+      "description": "Short silent videos from a prompt, up to 5 seconds of 1280 by 704, for a GPU of 16 GB: 5 seconds in about 30 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/wan_video.js",
+      "settings": {
+        "transformer_file": "FastWan2.2-TI2V-5B-q8_0.gguf",
+        "encoder_device": "cpu",
+        "width": 1280,
+        "height": 704,
+        "max_pixels": 901120,
+        "max_frames": 121,
+        "gpu_working_mb": 6656
+      },
+      "settings_offered": [
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "files": [
+        {
+          "path": "FastWan2.2-TI2V-5B-q8_0.gguf",
+          "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q8_0.gguf",
+          "sha256": "b62f50ff87c4dfa2910c6883d45015e05b709366581698b302e259e7f25c9208",
+          "size": 5412844128
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+          "size": 3655145312,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/resolve/3e187042a324f6f5fb68fd22110a78725253de8f/tokenizer/tokenizer.json",
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef",
+          "size": 16837459
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/YiYiXu/taew2_2-diffusers/resolve/2b4de064728e915926a856b26a668147525d0ffb/diffusion_pytorch_model.safetensors",
+          "sha256": "a2104c680fc345cf4c7f486144b55e36663d93158654278fc86c318f7e84f356",
+          "size": 45686592,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "FastWan2.2-TI2V-5B by FastVideo, Hao AI Lab (Apache-2.0), from Wan2.2 by the Wan team, Alibaba (Apache-2.0), as Green-Sky's GGUF, with its UMT5-XXL text encoder by Google (Apache-2.0) as city96's GGUF, and the TAEW2.2 decoder by Ollin Boer Bohan (MIT)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 6656
+    },
+    {
       "id": "muse-glimmer-1.5-30b-int4",
       "comparison_group": "muse-glimmer-1.5-30b",
       "mode": "chat",

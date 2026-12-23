@@ -41,7 +41,7 @@ use crate::channel_body::{ChannelBody, Chunk};
 use crate::guard::Event;
 use crate::http::{read_body, secure_request, ClientAddr, Closing, HttpState, TlsConnection};
 
-/// The largest request body (embeddings of many texts).
+/// The largest request body (embeddings of many texts), but of a route that takes images ([`gateway::max_body`]).
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// How a call's thread answers: a whole reply, or the start of a body written as it comes (an event stream, or audio)
@@ -237,8 +237,10 @@ pub(crate) async fn handle(
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<usize>().ok());
-    if declared.is_some_and(|length| length > MAX_BODY) {
-        return refused(413, &format!("the request is over {MAX_BODY} bytes"));
+    let path = parts.uri.path().strip_prefix("/llm/v1").unwrap_or_default().to_string();
+    let max_body = gateway::max_body(&path).unwrap_or(MAX_BODY);
+    if declared.is_some_and(|length| length > max_body) {
+        return refused(413, &format!("the request is over {max_body} bytes"));
     }
     let headers: Vec<(String, String)> = parts
         .headers
@@ -247,7 +249,7 @@ pub(crate) async fn handle(
         .collect();
     let mut gateway_request = HttpRequest {
         method: parts.method.as_str().to_string(),
-        path: parts.uri.path().strip_prefix("/llm/v1").unwrap_or_default().to_string(),
+        path,
         query: Vec::new(),
         headers,
         body: Vec::new(),
@@ -263,7 +265,7 @@ pub(crate) async fn handle(
             return response;
         }
     }
-    let limit = if small { PRE_AUTH_BODY } else { MAX_BODY };
+    let limit = if small { PRE_AUTH_BODY } else { max_body };
     gateway_request.body = match read_body(&state, body, limit).await {
         Ok(body) => body.to_vec(),
         Err(refusal) => return refusal.response(),
