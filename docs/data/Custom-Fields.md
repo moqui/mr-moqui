@@ -1,0 +1,244 @@
+# Custom Fields
+
+Named values in one column of a record, for fields an application's users define: the `json` field type, how a find reads
+one key of it, how an update changes only the keys given, and the indexes. An entity with `custom-fields="true"` has such
+a field, `customFields`, audited and indexed.
+
+```xml
+<entity entity-name="OrderHeader" package="mantle.order" custom-fields="true">
+```
+
+```js
+order.set("customFields", {severity: "high", "weight:number-decimal": "2.50", colour: null}).update()
+const heavy = ec.entity.find("mantle.order.OrderHeader").condition("customFields.severity", "high")
+    .condition("customFields.weight:number-decimal", "greater", 2).orderBy("-customFields.weight:number-decimal").list()
+```
+
+The entity layer checks the names and the kinds of values. It knows no definitions: which keys an entity has, their
+options and who may see or set them are the services' to check, so a path that reads or writes the field with no such
+service (the entity REST calls, an entity-auto service, a data file) checks none of that.
+
+## The field
+
+A `type="json"` field holds a flat map: no map inside it, and no list but one of texts. Its value in JavaScript is a map,
+or null when it has no values.
+
+| Database | Column |
+|---|---|
+| Postgres | `JSONB` |
+| MySQL, MariaDB | `JSON` |
+| SQLite | `TEXT` |
+| The others | A long text, stored and read only: a find of a key and a merge are an error |
+
+A key is a lower-case letter, then letters and digits, at most 60 characters. Anything else is refused before a statement
+is made: a key is in the text of the SQL, and every value is bound.
+
+| Value | Stored as |
+|---|---|
+| Text, an id | A string. An empty one is no value |
+| A whole number | A number, within 2^53 |
+| A decimal | A string in one form: `2.5`, not `2.50` |
+| A date | `2026-12-31` |
+| A date and time | In UTC, always as `2026-12-31T14:30:00.000Z`, so it sorts as text |
+| True, false | `Y`, `N` |
+| Several values | A list of strings, without empty ones |
+
+A key with no value is not stored, so an absent key is null. A whole number past 2^53 that is given as a number, and a
+decimal of more digits than are kept (28 of a fraction, about 28 in all), are refused, never rounded. (The body of a REST
+request is read before the field gets it, a number in it to 28 digits: send a longer one as text, with its type.)
+
+A json field cannot be a primary key, encrypted, not-null or localized, and has no default.
+
+## Reading one key
+
+A find names a key `customFields.severity`, or with the type it compares as `customFields.weight:number-decimal`. That
+name is the same in a condition (JavaScript, a map of conditions, `econdition`), an `order-by`, a `select-field` and a
+`searchFormMap` or `search-form-inputs` parameter (`customFields.weight:number-decimal_from`, `customFields.severity_op`).
+
+| Type | Compares |
+|---|---|
+| None, or a text or id type | As text |
+| `number-integer`, `number-decimal`, `number-rate`, `number-float`, `currency-amount`, `currency-precise` | As a number. A stored value that is not one is null |
+| `date`, `date-time` | As a date or a moment |
+
+A given value that is not of the type is an error. A name of the field that is not a key (`customFields.a-b`) is an error
+as a condition of its own; in a map of conditions, an order and a selection it is left out, as any name that is not a field
+is. The field itself is a map, which no condition compares: a value for it is an error in a condition and in a map of
+conditions alike, for a read and a change, other than null, which asks whether the row has no values. Compare its keys,
+`{"customFields.severity": "low"}`. A find by the context's names, or by a search form's input, leaves the field out, as
+the context has whatever a service or a form put there.
+
+A bulk change (`deleteAll`, `updateAll`, `purge`, `entity-delete-by-condition`) is refused, before it reads a row, when
+a map given as its condition names a field or key the entity does not have, or when the context or the input had a value
+for the field itself: it would take more rows than was asked ([JS-Core-API](../dev/JS-Core-API.md#entityfind)).
+
+The rules of the comparisons:
+
+- **Null.** A row without the key is in no comparison and in no negation of one, as a null column is: `not-equals` finds
+  only rows that have another value, and so does a search form's `_not`. `is-null` finds the row.
+- **Several values.** `equals` finds a list that has the value, and `in` a list that has any of them; `not-equals` and
+  `not-in` leave those out. A `like`, a range and an order read the list's JSON text.
+- **Long texts.** Every comparison is of the whole text. An order is too, but on MySQL and MariaDB: there texts with the
+  same first 255 characters come in any order.
+- **An order by a text key** goes on past the 255 characters its index has, so a find of the first 20 rows also reads and
+  sorts every row that has the last of their values: on a large table, all of one colour. Name a short type for a key of
+  a few values or an id, which is ordered by the index alone: `customFields.color:id`. Types that need no such second part
+  are the numbers, the dates, `id`, `id-long` and `text-indicator`.
+- **Dates.** As for a date field: digits alone are epoch milliseconds, so `2026` under `date` is a moment in 1970, and a
+  moment under `date` is its day in UTC. Dates before the year 0 do not sort right on Postgres.
+- **Ignoring case**, a text with `ß`, which is two letters in upper case, is found inside a list and in a cached find, and
+  not by the database as a value alone.
+- **A text of 29 to 40 digits** under a number type is a number to Postgres, and null in a cached list and in JavaScript,
+  which keep about 28.
+- **Text on MySQL and MariaDB.** A text that ends with spaces equals the one without them.
+- **Numbers on SQLite** are compared as doubles, about 15 digits.
+- **Order.** Text sorts by the database's collation, and rows without a value come where the database puts nulls, as for
+  any field.
+
+A selected key is in the row by its name without the type: `row.get("customFields.weight")`, as the type's value.
+
+A view entity's alias can be one key, with a type of its own or the name's:
+
+```xml
+<alias name="severity" entity-alias="OH" field="customFields.severity"/>
+<alias name="weightTotal" entity-alias="OI" field="customFields.weight:number-decimal" function="sum"/>
+```
+
+A data document takes a key as the last part of a field path, `customFields.severity` or
+`parts:customFields.weight:number-decimal`, named in the document by the key when the field has no `fieldNameAlias`. A
+change of any key of the field feeds the document.
+
+## Writing
+
+**Name the type of a key that is compared as a number or a date**, as a find names it: `{"weight:number-decimal": "2.50",
+"seen:date-time": ec.user.nowTimestamp}`. The value is checked against the type and stored in its one form, any spelling of
+a number, and a date or a date and time as its text, a date object or a script's epoch milliseconds. One that does not fit
+is an error that names the key and the type. The row and the audit log have the plain key, `weight`; a map with both `weight`
+and `weight:number-decimal` is an error. The services that write by a field's definition always name the type.
+
+| Type | Takes | Stores |
+|---|---|---|
+| `number-integer` | A whole number within 2^53, or its text | A number |
+| The other number types | A number, or its text | A decimal's string |
+| `date`, `date-time` | A date or a date and time, its text, or epoch milliseconds | Its text |
+| `text-indicator` | True, false, `Y`, `N` | `Y`, `N` |
+| The text and id types | Any one value, or a list of them | A string, or a list of strings |
+
+A key without a type is stored as the kind of value given: a text as it is, so a decimal given as `"2.50"` stays that, and
+a script's date-time, which is the text of its epoch milliseconds, stays those digits. An equality as a number or a date
+does not find such a value on every database.
+
+- **Create** stores the map without its null keys, or null when none is left.
+- **Update** changes the keys in the map given and leaves the others; a key given as null goes. The database merges it in
+  the update statement, so two transactions that change different keys of a record keep both. That is so for
+  `value.update()`, `updateAll`, `store` and `createOrUpdate`, entity-auto services and a data load.
+- There is no way to replace the whole map. The field set to null or to an empty map changes nothing, and the value goes on
+  holding what it held.
+- A value whose primary key was changed since it was read writes all the keys it holds to the row it now names. Its own
+  key set again, as the fields of a form or a service's parameters have it, is no change.
+- After `set` and after the update, the value holds the merged map: of a value that was read with the field, the record's.
+  One that was made, or read without the field, does not know the record's other keys and holds only those given; a null
+  given for a key it does not hold still removes it. Until the write, a removed key is in the map as null; a value in Rust
+  keeps it there after its update too, until it is read again (`refresh`) or the field is set. A change made inside the
+  map (`order.customFields.severity = "low"`) is not a change of the value: set the field.
+
+An `optimistic-lock` entity checks its `lastUpdatedStamp` as for any update. An update that gives the field reads the
+stored row first, for the audit log and to leave out what does not change. One that does not give it reads nothing more.
+A delete of an entity with an audited json field reads the row.
+
+**Audit log.** With `enable-audit-log`, as `customFields` has, each changed key is a row of `EntityAuditLog` with the
+`changedFieldName` `customFields.severity` and the old and new value (a list as its JSON text). A create and a delete have
+a row for each key. The rows a transaction wrote, of whatever records, share a `changedInTransactionId`, which counts the
+server's transactions: a service that shows history to a user gives a number for each group, not the id.
+
+## Indexes
+
+Finds need none of these; they make them fast on a large table.
+
+- **`method="gin"`** on an entity's `index`, with the json field as its one field: every key and value, on Postgres. It
+  serves an equality and `in` on any key. It is partial (`IS NOT NULL`), so rows with no values are not in it. Other
+  databases have no index over a whole document, and none is made there. `custom-fields="true"` adds it, named `CF_` and
+  the table's name.
+- **One key's index**, made and dropped while the server runs. It serves the key's ranges and order, and off Postgres its
+  equality:
+
+  ```js
+  ec.entity.addJsonKeyIndex("mantle.order.OrderHeader", "customFields.weight:number-decimal")
+  ec.entity.dropJsonKeyIndex("mantle.order.OrderHeader", "customFields.weight:number-decimal")
+  ```
+
+  Both answer true when the index is there, or gone. Two servers that change one index at once take turns, and both answer
+  true. When the database cannot make one, the server logs it with the field's name and answers false, and finds go on
+  without it. Text and date keys have one index, number keys another. They check no permission; the service that calls them
+  does.
+
+  **No transaction may be open**, the caller's or one suspended around it: the change waits for every transaction that has
+  used the table, on Postgres for any of the database that holds a snapshot, so it would wait for its own caller. Both
+  refuse with an error that says so. Give the service `transaction="ignore"`, which begins none, and have it run once the
+  transaction that asks for it is over:
+
+  ```xml
+  <service verb="index" noun="OrderField" transaction="ignore">
+      <in-parameters><parameter name="fieldName" required="true"/></in-parameters>
+      <actions><script>
+          if (!ec.entity.addJsonKeyIndex("mantle.order.OrderHeader", fieldName)) ec.logger.warn("No index on " + fieldName)
+      </script></actions>
+  </service>
+  ```
+
+  ```js
+  // in the service that saves the field's definition
+  ec.service.special().name("my.FieldServices.index#OrderField")
+      .parameters({fieldName: "customFields.weight:number-decimal"}).registerOnCommit()
+  ```
+
+  Called from a service with a transaction, a `transaction="ignore"` service runs inside that transaction, and
+  `requireNewTransaction(true)` only suspends it: neither will do.
+
+  A change waits a minute at most in all, for another server's turn and for the transactions that have used the table;
+  then it logs and answers false. The time the database takes to build the index on a large table is not in the minute,
+  and on Postgres a build that has begun waits for the transactions it then finds, each no longer than what was left of
+  the minute. Finds and writes of the table go on meanwhile there. On MySQL and MariaDB every statement on a table waits
+  behind one that waits for its lock, so the change asks for the lock for two seconds at a time with a second between, and
+  another session's statement is held up no longer than that.
+
+  A build that fails is taken back. On Postgres what is left of it can stay when that has to wait too, an invalid index:
+  every write keeps it up and no find reads it. The next `addJsonKeyIndex` of the key makes it again, and the next start
+  drops it (add it again then); both log it.
+
+| Database | One key's index |
+|---|---|
+| Postgres | An index on the key's expression, made `CONCURRENTLY` |
+| MySQL, MariaDB | A generated column that is not stored and its index, made while the table is read and written, but for a moment's lock at its start and end |
+| SQLite | An index on the expression |
+
+A text's index has its first 255 characters; where those are the same, the find reads the rows for the rest. The schema
+check knows these indexes and columns and does not report them. MySQL and MariaDB 11.8 use the index for a find of the
+key; MariaDB 11.4 does not, so there it only costs.
+
+## The `customFields` field
+
+`custom-fields="true"` is for an `entity` or an `extend-entity`. Whatever takes an entity's fields without naming them
+leaves `customFields` out, so that it is read and written only where someone decided how:
+
+- a view's `alias-all` (add `<alias name="customFields" entity-alias="OH"/>`);
+- a service's `auto-parameters` (declare `<parameter name="customFields" type="Map"/>`, and check it);
+- a form's `auto-fields-entity` and `auto-fields-service`, which leave out every json field.
+
+An entity-auto service, the entity REST calls, a data file and an export take it, as they take every field. In a data
+file it is JSON: the text of an XML attribute or a CSV cell, an object in a JSON file. A load merges it as any update.
+
+A row with no custom field spends no room on it: a null column is a bit, and the row is not in the index.
+
+## Tests
+
+`moqui_entity::testing::json_fields` holds the checks every database runs: the browser's SQLite in `cargo test -p
+moqui-browser --lib json_fields`, and Postgres, with the plans that use the indexes, in `cargo test -p moqui-host --test it
+json_fields`. For MySQL or MariaDB, name a server and an empty database:
+
+```
+MOQUI_TEST_MYSQL=user:pass@127.0.0.1:3306/scratch MOQUI_TEST_MYSQL_DIALECT=mysql8 \
+    cargo test -p moqui-host --test it json_fields_on_mysql -- --ignored
+```
+
+`MOQUI_TEST_MYSQL_DIALECT` is `mysql` for MariaDB and MySQL 5.7. The test drops and makes its tables in that database.

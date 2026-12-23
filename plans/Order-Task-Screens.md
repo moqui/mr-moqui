@@ -333,13 +333,13 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 
 | Batch | Lane | State |
 |---|---|---|
-| 1 | Framework | fixed, in review 3 |
-| 2 | Framework | |
-| 3 | Orders | review 2 done, fixing |
+| 1 | Framework | merged 2026-12-23 |
+| 2 | Framework | building |
+| 3 | Orders | review 3 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | review 2 done, fixing |
-| 7 | Tasks | |
+| 6 | Tasks | done, merges with the first commit of 7 |
+| 7 | Tasks | building |
 | 8 | Tasks | |
 | 9 | Tasks | |
 | 10 | Tasks | |

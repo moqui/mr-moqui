@@ -22,6 +22,7 @@ use status_check::check_status;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use moqui_db::json_field::JsonKey;
 use moqui_db::model::{EntityDefinition, KeyMap};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, Value};
@@ -2252,10 +2253,10 @@ fn run_entity(
     let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
         !reserved(key)
-            && entity
-                .field(key)
-                .is_some_and(|f| call.trusted_load || !f.is_creation_stamp())
-            && !matches!(value, Value::Map(_) | Value::List(_))
+            && entity.field(key).is_some_and(|f| {
+                (call.trusted_load || !f.is_creation_stamp())
+                    && (f.is_json() || !matches!(value, Value::Map(_) | Value::List(_)))
+            })
             && !(drop_stamp && key == "lastUpdatedStamp")
     };
     let pk_names = crate::entity::cache::pk_field_names(facade, noun)?;
@@ -2384,8 +2385,10 @@ fn run_entity(
 }
 
 /// `EntityAutoServiceRunner.deleteEntity`: every primary key field is needed, and `*` in one or more of them deletes
-/// each record that matches the other fields given. Java deletes only the named records, not nested ones: deleting
-/// children after the parent would break their foreign keys, and before it would delete rows the caller never named.
+/// each record that matches the other fields, and keys of a json field, given; it is refused when names the entity does
+/// not have are all that is given beside the `*`, as a mistyped name would take every record. Java deletes only the named
+/// records, not nested ones: deleting children after the parent would break their foreign keys, and before it would
+/// delete rows the caller never named.
 fn delete_entity(
     facade: &EntityFacade,
     noun: &str,
@@ -2405,16 +2408,33 @@ fn delete_entity(
     let wildcard = |name: &str| parameters.get(name).and_then(Value::as_str) == Some("*");
     if pk_names.iter().any(|name| wildcard(name)) {
         let fields = facade.with_entity(noun, |entity, _, _| {
-            Ok(entity.fields.iter().map(|field| field.name.clone()).collect::<Vec<_>>())
+            let mut fields: Vec<String> = entity.fields.iter().map(|field| field.name.clone()).collect();
+            // `customFields.severity`: one that is no key is an error of the find
+            let key = |name: &&String| JsonKey::split(name).is_some_and(|(field, _)| entity.is_json_field(field));
+            fields.extend(parameters.keys().filter(key).cloned());
+            Ok(fields)
         })?;
         let mut find = facade.find(noun)?;
-        for field in fields {
-            if wildcard(&field) {
+        let mut narrowed = false;
+        for field in &fields {
+            if wildcard(field) {
                 continue;
             }
-            if let Some(value) = parameters.get(&field).filter(|value| !is_empty(value)) {
-                find = find.eq(&field, value.clone());
+            if let Some(value) = parameters.get(field).filter(|value| !is_empty(value)) {
+                find = find.eq(field, value.clone());
+                narrowed = true;
             }
+        }
+        let unknown: Vec<&str> = parameters
+            .iter()
+            .filter(|(name, value)| !is_empty(value) && !reserved(name) && !fields.contains(name))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if !narrowed && !unknown.is_empty() {
+            return Err(LibError::new(format!(
+                "{noun} does not have {}: nothing given narrows which records to delete",
+                unknown.join(", ")
+            )));
         }
         for row in find.list()?.iter() {
             row.delete(facade)?;

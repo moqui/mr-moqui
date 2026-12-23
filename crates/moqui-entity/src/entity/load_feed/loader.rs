@@ -25,6 +25,7 @@ use base64::alphabet;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
 use base64::Engine;
+use moqui_db::json_field;
 use moqui_db::model::Relationship;
 use moqui_lib::error::Error;
 use moqui_lib::node::MNode;
@@ -38,7 +39,7 @@ use super::{error_chain, with_load_slot, DataFileService, LoadFailure, LoadOptio
 use crate::entity::facade::EntityFacade;
 use crate::entity::fk::fk_scope;
 use crate::entity::value::EntityValue;
-use crate::entity::FieldMap;
+use crate::entity::{field_rw, FieldMap};
 use crate::transaction::TransactionAttribute;
 
 pub(super) struct Record {
@@ -580,6 +581,7 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
         children,
     } = record;
     let shape = shape_of(facade, &entity)?;
+    unknown_transaction(&shape, &mut fields);
     inherit_pk_fields(facade, &entity, ancestor, &mut fields)?;
     prepare_fields(facade, &shape, &mut fields, options.only_create)?;
     // `prepare_fields` may have assigned a sequenced primary key. Children need that value.
@@ -616,6 +618,14 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
     Ok(total)
 }
 
+/// An audit log row in the data is of a transaction of its source, not the load's: with none named it is null, so the
+/// create does not name the load's.
+fn unknown_transaction(shape: &Shape, fields: &mut FieldMap) {
+    if shape.full_name == field_rw::AUDIT_ENTITY && !fields.contains_key(field_rw::AUDIT_TRANSACTION) {
+        fields.insert(Arc::from(field_rw::AUDIT_TRANSACTION), Value::Null);
+    }
+}
+
 /// A record as a load's error names it, its entity and primary key: `moqui.basic.Enumeration [enumId=X]`.
 fn record_label(shape: &Shape, fields: &FieldMap) -> String {
     let key: Vec<String> = shape
@@ -637,8 +647,9 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
     if super::check::checking() {
         return super::check::check_record(facade, &record, options.restrict_sensitive_entities);
     }
-    let Record { entity, fields, .. } = record;
+    let Record { entity, mut fields, .. } = record;
     let entity = entity.as_str();
+    unknown_transaction(&*shape_of(facade, entity)?, &mut fields);
     facade
         .transactions_for(entity)?
         .run(TransactionAttribute::UseOrBegin, options.timeout, || {
@@ -754,6 +765,11 @@ fn convert_with(shape: &Shape, fields: &mut FieldMap) -> Result<(), Error> {
         let Some(value) = fields.get_mut(name.as_str()).filter(|value| !value.is_null()) else {
             continue;
         };
+        if java == json_field::JSON_JAVA_TYPE {
+            *value = json_field::document(name, value)
+                .map_err(|err| Error::new(format!("{} of {}", err.message(), shape.full_name)))?;
+            continue;
+        }
         // Already of the type, so `convert_text` would copy it, unless it is the text `null`.
         if is_java_type(value, java) && !matches!(value, Value::String(text) if text == "null") {
             continue;
@@ -909,7 +925,9 @@ pub(super) fn shape_of(facade: &EntityFacade, entity_name: &str) -> Result<Arc<S
 fn read_shape(facade: &EntityFacade, entity_name: &str) -> Result<Shape, Error> {
     facade.with_entity(entity_name, |entity, dialect, model| {
         // The names a value of the entity shares, so a record's fields and the value written share them too.
-        let shared = (!entity.is_view).then(|| crate::entity::sql_cache::read_shape(facade, entity, dialect));
+        let shared = (!entity.is_view)
+            .then(|| crate::entity::sql_cache::read_shape(facade, entity, dialect))
+            .transpose()?;
         let mut fields = HashMap::new();
         for field in &entity.fields {
             let name = shared
