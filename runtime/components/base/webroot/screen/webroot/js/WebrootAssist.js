@@ -69,7 +69,7 @@
 
     const assist = {
         labels: { assist: "Assist", askAssist: "Ask {name}", newConversation: "New conversation", history: "History", tasks: "Tasks",
-            send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
+            send: "Send", stop: "Stop", close: "Close", undock: "Undock", private: "Private", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
             editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should {name} do instead?",
             preview: "Preview effects", previewNote: "a slower simulation", risk: "Risk", riskFrom: "says skill", previewHidden: "(hidden)", arguments: "Arguments",
             hiddenOne: "1 hidden character in this", hiddenMany: "{count} hidden characters in this",
@@ -488,6 +488,8 @@
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
                 mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
+                // whether it is private: as the server has it, and as chosen before the first message (js/WebrootAssistPrivate.js)
+                privacy: null, privateNew: false, privatePosting: false,
                 // this very conversation: what answers after another took its place is not for it
                 key: {} };
         },
@@ -622,6 +624,7 @@
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
             if (assist.modes) assist.modes.snapshot(state, data, ctx);
+            if (assist.privacy) assist.privacy.snapshot(state, data);
             if (assist.workers) assist.workers.snapshot(state, data);
             state.status = assist.statusOf(state);
             return state;
@@ -2256,12 +2259,14 @@
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
+            if (assist.privacy) assist.privacy.toTurn(convo, params);
             if (assist.auto) assist.auto.toTurn(item, params);
             const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
                 if (convo.key !== key) return json;
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
+                if (assist.privacy) assist.privacy.turnAnswered(convo, params);
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 // a queued message's input id, and an earlier send's run, come from the conversation
                 // A run that ended before this answer has no stream; the conversation carries its persisted failure reason.
@@ -2615,6 +2620,8 @@
             const ours = (payload.conversationId && String(payload.conversationId) === convo.conversationId) || (payload.runId && convo.runs[String(payload.runId)]);
             // another tab chose a mode: the conversation is read, whatever this tab streams
             if (ours && payload.event === "mode.chosen" && assist.modes) { if (assist.modes.heard(convo, payload.mode)) assist.refresh(); return; }
+            // another tab made it private, or took that back
+            if (ours && payload.event === "private.changed" && assist.privacy) { assist.privacy.heard(convo, payload.private); return; }
             // another tab ended a leave, or took a call back
             if (ours && (payload.event === "grants.changed" || payload.event === "approval.takenBack")) { assist.refresh(); return; }
             if (ours && !(assist.stream && assist.stream.runId === String(payload.runId))) assist.refresh();
@@ -3264,7 +3271,7 @@
             const text = assist.speakableText(rows.map((row) => row.text).join("\n\n"));
             if (!text || !moqui.speech || !moqui.speech.speak) { assist.followUp(); return; }
             S().listen.state = "speaking";
-            const reading = moqui.speech.speak(text, { language: assist.language() || undefined });
+            const reading = moqui.speech.speak(text, { language: assist.language() || undefined, held: assist.besidePrivate() });
             reading.done.catch((err) => console.info("Assist listening: the answer was not read", err))
                 .finally(() => { if (S().listen.on) assist.followUp(); });
         },
@@ -3277,10 +3284,14 @@
             // whether this device has its own speech to text model (moqui.speech, the apps' shell): asked here first, again as
             // the drawer opens and at each Dictate (checkDeviceDictation)
             if (S().deviceDictation === undefined) assist.checkDeviceDictation();
-            return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe }),
+            // the browser's recognizer sends the audio to its vendor, which a private conversation does not
+            return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe,
+                browserDictation: features.browserDictation && !assist.besidePrivate() }),
                 { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition),
                     device: !!S().deviceDictation });
         },
+        // what a call beside a private conversation says of it, else null (js/WebrootAssistPrivate.js)
+        besidePrivate() { return assist.privacy ? assist.privacy.beside() : null; },
         // the page's language ("en"), for transcribe and the browser's recognizer
         language() {
             const doc = root.document;
@@ -3358,6 +3369,8 @@
             form.append("audio", blob, "dictation." + ext);
             const language = assist.language().split(/[-_]/)[0].toLowerCase();
             if (language) form.append("language", language);
+            const beside = assist.besidePrivate();
+            Object.keys(beside || {}).forEach((name) => form.append(name, String(beside[name])));
             return assist.upload("transcribe", form).then((json) => {
                 dictation.busy = false;
                 S().draft = assist.insertDictation(S().draft, json.text);
@@ -3426,7 +3439,7 @@
             const opts = options || {};
             const built = assist.textActionParams(action, text, { maxChars: assist.limits().maxTextActionChars, language: opts.language, field: opts.field });
             if (!built.ok) return Promise.reject({ status: 0, errors: built.error });
-            return assist.call("textAction", built.params, "POST").catch((err) => { assist.turnOff("textActions", err); throw err; });
+            return assist.call("textAction", Object.assign(built.params, assist.besidePrivate()), "POST").catch((err) => { assist.turnOff("textActions", err); throw err; });
         },
 
         // ---- memory and skills (the Memory and My skills panes, Save as skill) ----
@@ -3726,6 +3739,8 @@
             convo() { return st().convo; },
             // what the header has no room for beside the agent's name is in its menu
             narrow() { return this.width > 0 && this.width < 480; },
+            // the lock of a private conversation (js/WebrootAssistPrivate.js)
+            privateOn() { return !!assist.privacy; },
             slim() { return this.width > 0 && this.width < 400; },
             actionsInMenu() { return this.narrow || this.pageActions.length > 1; },
             phone() { return this.$q.screen.width < 600; },
@@ -3882,6 +3897,7 @@
                         '<q-btn v-for="action in actionsInMenu ? [] : pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
                             ' :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)"><q-tooltip>{{action.label}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_edit_square" id="m-assist-new" :aria-label="labels.newConversation" @click="newConversation"><q-tooltip>{{labels.newConversation}}</q-tooltip></q-btn>' +
+                        '<m-assist-private v-if="privateOn"></m-assist-private>' +
                         '<q-btn v-if="!slim" flat round dense icon="sym_o_history" id="m-assist-history" :class="{\'text-primary\': s.pane === \'history\'}" :aria-label="labels.history" @click="pane(\'history\')"><q-tooltip>{{labels.history}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_checklist" id="m-assist-tasks" :class="{\'text-primary\': s.pane === \'tasks\'}" :aria-label="labels.tasks" @click="pane(\'tasks\')">' +
                             '<q-badge v-if="s.taskCount" floating rounded color="negative">{{s.taskCount}}</q-badge><q-tooltip>{{labels.tasks}}</q-tooltip></q-btn>' +
@@ -3903,6 +3919,7 @@
                             '<q-tooltip>{{labels.undock}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_close" id="m-assist-close" :aria-label="labels.close" @click="close"></q-btn>' +
                     '</div>' +
+                    '<m-assist-private-line v-if="privateOn"></m-assist-private-line>' +
                     '<div v-if="convo.summarizeNext" class="row items-center no-wrap q-px-sm q-pb-xs text-caption m-assist-summarize-next" id="m-assist-summarize-next">' +
                         '<q-icon name="sym_o_compress" size="xs" class="q-mr-xs"></q-icon><span class="col">{{labels.summarizeNext}}</span>' +
                         '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-summarize-undo" :label="labels.undo" @click="summarize(false)"></q-btn></div>' +
@@ -4134,7 +4151,7 @@
                 if (this.reading && this.reading.key === row.key) { this.reading.handle.stop(); return; }
                 const text = assist.speakableText(row.text);
                 if (!text || !moqui.speech) return;
-                const handle = moqui.speech.speak(text, { language: assist.language() || undefined });
+                const handle = moqui.speech.speak(text, { language: assist.language() || undefined, held: assist.besidePrivate() });
                 const reading = this.reading = { key: row.key, handle };
                 handle.done.catch((err) => { st().error = this.labels.readFailed + (err && err.message ? ": " + err.message : ""); })
                     .finally(() => { if (this.reading === reading) this.reading = null; });
@@ -4951,6 +4968,7 @@
                                 ' :aria-label="labels.rename" data-assist-history-rename @click.stop @keydown.enter.prevent="endRename(item, true)" @keydown.esc.prevent="endRename(item, false)" @blur="endRename(item, true)"></q-input>' +
                             '<q-item-label v-else lines="1">{{item.title || item.conversationId}}</q-item-label>' +
                             '<q-item-label caption>{{when(item.lastMessageDate || item.createdDate)}}{{item.statusId === \'AgcArchived\' ? \' · \' + labels.archived : \'\'}}' +
+                                '<q-icon v-if="item.private" name="sym_o_lock" size="xs" class="q-ml-xs" :data-assist-history-private="item.conversationId"><q-tooltip>{{labels.private}}</q-tooltip></q-icon>' +
                                 '<q-icon v-if="item.recordId" name="sym_o_link" size="xs" class="q-ml-xs" :data-assist-history-record="item.recordId"><q-tooltip>{{labels.aboutRecord}}</q-tooltip></q-icon></q-item-label></q-item-section>' +
                         '<q-item-section side><q-icon v-if="item.waiting" name="sym_o_pending_actions" color="warning" size="xs"></q-icon><q-spinner v-else-if="item.activeRunId" size="14px"></q-spinner></q-item-section>' +
                         '<q-item-section side><q-btn dense flat round size="xs" :icon="item.statusId === \'AgcArchived\' ? \'sym_o_unarchive\' : \'sym_o_archive\'" :aria-label="item.statusId === \'AgcArchived\' ? labels.restore : labels.archive" ' +

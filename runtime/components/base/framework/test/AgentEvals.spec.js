@@ -68,6 +68,14 @@ feature("another user's run is read only with AgentAudit, and the read is logged
  then({own,other,saved,scored,before,logs,ownLogs,audited}){own===true;other===false;saved.error.includes('AgentAudit');scored.error.includes('AgentAudit');before==0;ownLogs==0
   audited===true;logs.length==1;logs[0].auditorUserId=='EVAL_T_AUDITOR';logs[0].targetUserId=='EVAL_T_VIEWER';logs[0].reason=='spec'},
 })
+// a private conversation (docs/ai/Assist.md) is evaluated by nobody, its own user and a live scorer among them
+feature('a run of a private conversation is not read, saved or scored',{
+ when(){asAdmin();call('create#moqui.agent.AgentConversation',{conversationId:'EVAL_T_PRIV',agentId:'EVAL_T_AGENT',userId:ec.user.userId,isPrivate:'Y'})
+  const id=call('create#moqui.agent.AgentRun',{agentId:'EVAL_T_AGENT',conversationId:'EVAL_T_PRIV',userId:ec.user.userId,statusId:'AgrCompleted',submittedDate:'2026-01-03T00:00:00Z',endedDate:ec.user.nowTimestamp,resultJson:JSON.stringify({text:'Private reply'})}).agentRunId
+  const readable=call(S+'check#RunReadable',{runId:id,reason:'spec'}).readable,saved=invoke(S+'save#RunAsDatasetItem',{runId:id,datasetId:'EVAL_T_DS',useOutput:'Y'}),scored=invoke(S+'score#Run',{runId:id,scorerId:'CONTAINS'})
+  call(S+'score#LiveRuns',{});return{readable,saved,scored,scores:list('moqui.agent.AgentScore',{agentRunId:id}).length}},
+ then({readable,saved,scored,scores}){readable===false;saved.error.includes('is private');scored.error.includes('is private');scores==0},
+})
 // SEC-AI-83: Evals › Runs (its html render) lists another user's run without its content, the viewer's own with it
 feature("Runs lists the content and scores of the viewer's own runs only",{
  when(){asAdmin()

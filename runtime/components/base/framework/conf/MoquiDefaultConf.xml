@@ -1260,7 +1260,9 @@
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->
-        <retention run-days="90" conversation-days="365"/>
+        <!-- private-days: a conversation its user made private goes this many days after its last message, or after it was made
+            private when that is later (docs/ai/Assist.md, Private conversations); 0 keeps it as any other -->
+        <retention run-days="90" conversation-days="365" private-days="7"/>
         <!-- a model whose window is under compact-below-tokens gets the Constitution's rule ids, titles and levels with its
             instructions, and reads a rule's text with the rule tool (plans/archive/LLM-A2A-Assist2.md AS32); 0 never -->
         <constitution compact-below-tokens="49152"/>

@@ -541,6 +541,33 @@ hyphens, the variants of Japanese names, a byte order mark. One at the very begi
 edit of that file. Auto-approve never approves such a write by itself, and its classifier
 reads the same marks where the facts or an earlier call have some.
 
+## Private conversations
+
+The user keeps a conversation out of analysis, at any time and as often as they like: before its first message or later, with the
+lock in the drawer's header or F10 › Private in the terminal ([`POST private`](#post-private); `crates/moqui-llm/src/private.rs`).
+The user alone does this; an agent cannot. A worker's conversation goes by its manager's, and other conversations (chat rooms, API clients, coding
+harnesses) have no such choice. A conversation that a private one's run starts begins private, as it has its words.
+
+- **Its model.** While a local model can take its calls they go there, whatever its agent is bound to. With none they go
+  to the agent's own model elsewhere, but only once its user was told which one at which endpoint: a first message says what was shown for it
+  (`privateTold`); otherwise the step sends nothing, the run ends with the error code `private_remote` and says where it would
+  go, and the next message or Retry goes on. Another endpoint later is told again. This is softer than an agent or a feature
+  that is local only, whose run fails with no local model, private or not.
+- **Other calls** with its words (a feature's model that a tool uses, dictation, reading aloud, a text action, the judge of
+  Auto-approve) go to a local endpoint or the one told, or are not made. In the browser, dictation and reading aloud do not go to
+  the gateway or to the browser's vendor.
+- **Other systems** (a remote agent, an MCP server, a git host) get nothing without the user's yes to that very call, which its card
+  shows whole. Auto-approve, a leave and Always allow do not give it, and a run with nobody to ask is refused.
+- **What is kept of it.** No memory, lesson, canvas for all or skill comes from it. Evaluations, live scoring and data sets leave it out,
+  and what they had of it is deleted when it becomes private, as are the bodies of its logged model calls. New calls are logged with no body and no
+  error text; their tokens and costs stay.
+- **It is deleted** `llm-facade/retention@private-days` (7) after its last message, or after it was made private when that is later, with its workers' conversations,
+  even when an evaluation cites it. 0 keeps private conversations as long as the others. The audit log stays.
+- **An administrator** with `AgentAudit` opens it only for a reason they state (System › LLM asks for it). The reason is in the audit log, and
+  its user gets a message in their inbox with who read it and why.
+- **Taken back**, what was said while it was private still goes to local models only (`AgentConversation.localOnly`), unless it
+  went elsewhere already. What was sent to a model elsewhere before it was private stays with that provider.
+
 ## Screen tools
 
 A screen may define tools for agents ([JS-Screen-Scripts](../dev/JS-Screen-Scripts.md#tools-for-agents)): on a whiteboard
@@ -951,6 +978,7 @@ What the drawer needs before anything else.
   are those the user may choose ([Modes](#modes)), in the order a key goes through them; empty is Manual only.
   `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick. `judge` and
   `judgeByTier`, for an agent with the mode `auto`, are who judges there ([Auto-approve](#auto-approve)), else null and empty.
+  `private` is what a [private conversation](#private-conversations) with it would be: `{days, goesTo}`.
 - `features.screenFollow` is false on a server without the screen sessions (no follow events will come);
   `features.preview` says whether approvals can be previewed (the sim overlay); `admin` and `audit` are the user's
   `AgentAdmin` and `AgentAudit`, for the admin `/` commands.
@@ -976,7 +1004,7 @@ most 100).
 ```json
 {"conversations": [{"conversationId": "100050", "title": "Say hello", "agentId": "assist", "surface": "drawer",
    "statusId": "AgcActive", "activeRunId": null, "activeRunState": null, "waiting": false,
-   "lastMessageDate": 1761140000000, "createdDate": 1761139990000, "recordEntityName": null, "recordId": null}],
+   "lastMessageDate": 1761140000000, "createdDate": 1761139990000, "recordEntityName": null, "recordId": null, "private": false}],
  "pageIndex": 0, "pageSize": 25, "hasMore": false}
 ```
 
@@ -1035,7 +1063,7 @@ messages before that sequence, for an earlier page).
 - `activeRun` is the run working or paused now (null when none), with `lastEventSeq`: open the event stream after it.
   `runs` give the done line of each (steps, tokens, seconds; `cost` only for an `AgentAdmin`).
 - `conversation.mode` is the chosen mode and `conversation.modes` those that can be chosen, empty for none
-  ([Modes](#modes)); a run's `mode` is the one it started with.
+  ([Modes](#modes)); a run's `mode` is the one it started with. `conversation.private` is as [`POST private`](#post-private) answers it.
 - `pending` are the cards that wait for the user: approvals Pending, questions open, hand-offs watching (or refused
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
@@ -1099,6 +1127,7 @@ now and no `mode` is sent; a client that sends none is refused in Auto-approve),
 composer) with `pasted` (a JSON list of what they pasted into it) and `heard` (`true` when it was heard while the client
 listened for its name), which say what of it is the user's own words
 ([Auto-approve](#auto-approve); nothing is when a client leaves them out), `contextVersion` (the tab's page version), `state` (the page),
+`private` (`true`: the new conversation is [private](#private-conversations)) with `privateTold` (the `goesTo.told` the client showed),
 `pageView` (the version of what the tab answers for [the user's page](#the-users-page): 1 reads, points and goes, 2 acts there too; none,
 and the run has no `page` tool).
 
@@ -1193,6 +1222,15 @@ event `mode.changed` says so. The user's other tabs get the signal `{event: "mod
 with no run at work too, and for a mode a turn carries. 400 for a
 mode the agent does not have, for `auto` while the server has it off (403 for `auto` from a program, as for `decide`), and for a conversation that has no modes (a chat
 room's); 404 for another user's. Before there is a conversation the first `turn` carries it.
+
+### `POST private`
+
+Makes a conversation of the user's private, or takes that back ([Private conversations](#private-conversations)): `conversationId` and `private`
+(`true` or `false`; both required). `{"conversationId", "private": {"on", "offered", "days", "since", "deleteAfter", "goesTo"}}`, as
+`conversation.private` has it: `deleteAfter` in milliseconds, null while it is not private or is kept; `goesTo` null, or
+`{"model", "endpoint", "told"}` when no local model can take its calls. The user's other tabs get the signal `{event: "private.changed",
+conversationId, private}`. 400 for a conversation with no choice (`offered` false), 404 for another user's. Before there is a
+conversation the first `turn` carries it.
 
 ### `POST retry`
 
@@ -1501,6 +1539,8 @@ the caller's own rows only; anything of another user's is 404.
   all come (`moqui.speech`'s `assist` way, which the bootstrap's `features.speak` offers). A model call as any other:
   the `api` quota, one hit of the AT_LLM tarpit (`assist:speak`) and an `LlmCall`. 501 `not_available` with no model
   bound, 400 `invalid` for an empty or too long text; a refusal that comes before any audio is JSON.
+- `transcribe`, `speak` and `textAction` also take `conversationId`, or `private` (`true`) with `privateTold` before there is one: in a
+  [private conversation](#private-conversations) they use a local model or the endpoint its user was told of, else 409 `private`.
 - **`POST textAction`**: `action` (`rewrite`, `shorten`, `translate`, `grammar`), `text` (plain text, at most
   `limits.maxTextActionChars`), `language` (the target of translate, a code of `features.languages`; the user's language by default; any other value
   is 400), `field` (the
@@ -1645,7 +1685,7 @@ The low-rate signals go to every tab of the user over `/notws` as non-stored not
 started or changed state (the `run.state` payload), `{runId, conversationId, approvalId, event: "approval.requested",
 summary}`, `{runId, approvalId, event: "approval.decided", status}`, `{runId, approvalId, handoffId, event:
 "handoff.started"}`, `{runId, handoffId, event: "handoff.done", outcome}`, `{conversationId, event:
-"mode.chosen", mode}` (a run works or not), `{conversationId, event: "grants.changed"}`, `{runId, approvalId, toolCallId,
+"mode.chosen", mode}` (a run works or not), `{conversationId, event: "private.changed", private}`, `{conversationId, event: "grants.changed"}`, `{runId, approvalId, toolCallId,
 event: "approval.takenBack"}`, and for a canvas `{event: "canvas.closed" |
 "canvas.problems", conversationId, artifactId, version, problems?}` and a click's `{event: "approval.decided",
 approvalId, status, channel: "canvas", conversationId}` (no run carries these: a canvas is used after its run ended).
@@ -2252,6 +2292,12 @@ said in the polite region.
   replays changes none of them.
 - A write Plan refused (`plan_mode`) is a step that says "Not done: Plan is on, so nothing was changed", not a failure. A
   plan file written with no card (`decisionChannel` `mode`) is a step with a link that opens the file in Dev AIDE.
+
+**Private** (`js/WebrootAssistPrivate.js`, `moqui.assist.privacy`; [Private conversations](#private-conversations)). The lock in the header
+(`m-assist-private`, `#m-assist-private` with `data-assist-private` `on` or `off`) opens what private does and the button that makes the
+conversation private or takes that back (`#m-assist-private-choose`). While it is, a line under the header (`#m-assist-private-line`) says when
+it is deleted and which model elsewhere it goes to, if any, and it has a lock in History (`[data-assist-history-private]`). Chosen before the first message it goes with
+that. What the page sends beside the conversation says it (`beside`: `conversationId`, or `private` and `privateTold`).
 
 **The card of the workers** (`js/WebrootAssistWorkers.js`, `moqui.assist.workers`, `m-assist-workers`; [Workers](#workers)). A run has
 one card for all the tasks it gave, above its last line, from `tasks` of `GET conversation`; so it is the same after a reload,

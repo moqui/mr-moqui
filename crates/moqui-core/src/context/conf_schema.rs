@@ -388,7 +388,11 @@ pub static CATALOG: &[Unit] = &[
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         single("auto-approve", LLM),
         // read by clean#AgentData each time it runs
-        single("retention", LLM).attrs(&[("run-days", Class::Live), ("conversation-days", Class::Live)]),
+        single("retention", LLM).attrs(&[
+            ("run-days", Class::Live),
+            ("conversation-days", Class::Live),
+            ("private-days", Class::Live),
+        ]),
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),

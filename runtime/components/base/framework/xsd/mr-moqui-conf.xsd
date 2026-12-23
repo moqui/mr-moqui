@@ -1984,10 +1984,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>How long the run engine's data is kept (clean#AgentData, the daily job
                     clean_AgentData_daily, read when it runs): a conversation of the native engine goes conversation-days
                     after its last message with its runs, messages and files, unless a run of it has not ended or an
-                    evaluation cites one; a run with no conversation goes run-days after it ended. The audit log,
+                    evaluation cites one; a private one goes private-days after its last message, or after it was made
+                    private when that is later, whatever cites it; a run with no conversation goes run-days after it ended. The audit log,
                     lessons, memories and usage are kept. 0 keeps them.</xs:documentation></xs:annotation>
                 <xs:attribute name="run-days" type="xs:string" default="90"/>
                 <xs:attribute name="conversation-days" type="xs:string" default="365"/>
+                <xs:attribute name="private-days" type="xs:string" default="7"/>
             </xs:complexType></xs:element>
             <xs:element name="constitution" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The Constitution in an agent's prompt: on a model whose context window is

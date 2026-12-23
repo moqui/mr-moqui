@@ -681,3 +681,60 @@ test("what a component shows is told by itself while the agent works, by the tab
     app.unmount();
     at.remove();
 });
+
+// Private conversations (js/WebrootAssistPrivate.js, docs/ai/Assist.md "Private conversations")
+const lock = async () => {
+    $("#m-assist-private").click();
+    await settle();
+    const said = $("#m-assist-private-menu").textContent;
+    $("#m-assist-private-choose").click();
+    await settle();
+    return said;
+};
+
+test("the lock says what private does; chosen before the first message it goes with that and the place its user was told of", async () => {
+    await open(Object.assign({}, ASSIST, { private: { days: 7, goesTo: { model: "Big", endpoint: "far", told: "far 0" } } }));
+    assert.equal($("#m-assist-private").dataset.assistPrivate, "off");
+    assert.equal($("#m-assist-private-line"), null);
+    assert.equal(assist.besidePrivate(), null);
+    const said = await lock();
+    assert.match(said, /deleted 7 days after its last message/);
+    assert.match(said, /goes to Big at far, which is not on this server/);
+    assert.deepEqual(made("private"), [], "no conversation to tell yet");
+    assert.match($("#m-assist-private-line").textContent, /^lockPrivate, deleted .*goes to Big/);
+    assert.deepEqual(assist.besidePrivate(), { private: true, privateTold: "far 0" });
+    answers.turn = () => ({ conversationId: "C1", runId: "R1", state: "TASK_STATE_WORKING" });
+    await assist.send("My salary");
+    const turn = made("turn")[0];
+    assert.deepEqual([turn.private, turn.privateTold], [true, "far 0"]);
+    assert.equal(s.convo.privacy.on, true);
+    assert.deepEqual(assist.besidePrivate(), { conversationId: "C1" });
+    await assist.send("And more");
+    assert.equal(made("turn")[1].private, undefined, "the conversation is private already");
+    // a new one is not
+    assist.newConversation();
+    await settle();
+    assert.equal($("#m-assist-private").dataset.assistPrivate, "off");
+});
+
+test("in a conversation the server hears of private at once; a refusal, another tab's choice and a worker's thread", async () => {
+    const state = (on) => ({ on, offered: true, days: 7, since: 1, deleteAfter: on ? 1790000000000 : null, goesTo: null });
+    await open(Object.assign({}, ASSIST, { private: { days: 7, goesTo: null } }));
+    read("assist", { mode: "manual", run: null });
+    s.convo.privacy = state(false);
+    await settle();
+    answers.private = (params) => ({ conversationId: "C1", private: state(params.private) });
+    assert.match(await lock(), /already sent to a model elsewhere stays there/);
+    assert.deepEqual(made("private").map((call) => [call.conversationId, call.private]), [["C1", true]]);
+    assert.equal($("#m-assist-private").dataset.assistPrivate, "on");
+    assert.match($("#m-assist-private-line").textContent, /2026/);
+    assist.onSignal({ conversationId: "C1", event: "private.changed", private: state(false) });
+    await settle();
+    assert.equal($("#m-assist-private-line"), null);
+    assist.call = ((call) => (name, params, method) => (name === "private" ? Promise.reject({ status: 500, errors: "busy" }) : call(name, params, method)))(assist.call);
+    await lock();
+    assert.deepEqual([s.error, s.convo.privacy.on, s.convo.privatePosting], ["busy", false, false]);
+    s.convo.privacy = Object.assign(state(false), { offered: false });
+    await settle();
+    assert.equal($("#m-assist-private"), null, "a worker's goes by its manager's");
+});

@@ -125,12 +125,8 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
             "a model bound to the transcribe feature",
         ));
     }
-    let target = registry.resolve_feature("transcribe").map_err(|error| DrawerError {
-        status: 503,
-        code: "unavailable",
-        message: error.message().to_string(),
-        retry_after: None,
-    })?;
+    let privacy = super::private::beside(caller, params)?;
+    let target = super::private::feature_model(&registry, "transcribe", privacy.as_ref())?;
     let Some(audio) = super::files::upload_of(params, "audio") else {
         return Err(DrawerError::invalid(
             "audio is required: a multipart form with the recording",
@@ -274,6 +270,18 @@ pub(super) fn speak(caller: &Caller, params: &Params) -> Answer {
     let language = params
         .text("language")
         .filter(|language| language.len() <= 8 && language.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'));
+    // the speech service goes by the feature's binding, so a private conversation is read aloud by that or not at all
+    if let Some(privacy) = super::private::beside(caller, params)? {
+        let registry = crate::facade(&caller.factory).registry(&caller.facade);
+        let bound = registry.resolve_feature(crate::speak::FEATURE).ok();
+        if !bound.is_some_and(|target| privacy.may_go(&target)) {
+            return Err(DrawerError::new(
+                409,
+                "private",
+                "this conversation is private, and the model that reads aloud is not on this server",
+            ));
+        }
+    }
     count_hit("speak")?;
     if params.text("stream").is_some_and(|stream| stream == "true") {
         return speak_stream(caller, text, voice.as_deref(), language.as_deref());
@@ -463,8 +471,17 @@ pub(super) fn text_action(caller: &Caller, params: &Params) -> Answer {
             names.join(", ")
         )));
     };
+    let privacy = super::private::beside(caller, params)?;
     count_hit("textAction")?;
+    let registry = llm.registry(&caller.facade);
     let ask = crate::CompleteRequest {
+        // of a private conversation: a local model when there is one, else only where its user was told it goes
+        local_only: privacy.is_some()
+            && registry
+                .any_local(crate::conf::Tier::Fast, Default::default())
+                .is_some(),
+        kept_to: privacy.as_ref().map(|privacy| privacy.told_place().to_string()),
+        log_content: privacy.is_none(),
         feature: Some("text-action".to_string()),
         tier: Some(crate::conf::Tier::Fast),
         system: Some(system),

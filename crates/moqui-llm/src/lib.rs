@@ -53,6 +53,7 @@ pub mod memory;
 pub mod name;
 pub mod picture;
 pub mod presenter;
+pub mod private;
 pub mod prompt;
 pub mod provider;
 pub mod registry;
@@ -188,12 +189,27 @@ impl LlmFacade {
             return Err(Error::new("the llm-facade is disabled"));
         }
         let registry = self.registry(facade);
+        let run_id = run::model::context_run();
         let local_only = want.local_only
-            || run::model::context_run().is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, &run_id));
-        registry.resolve(&Want {
+            || run_id
+                .as_deref()
+                .is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, run_id));
+        let target = registry.resolve(&Want {
             local_only,
             ..want.clone()
-        })
+        })?;
+        // a private conversation with no local model goes where its user was told and nowhere else ([`private`])
+        let private = match &run_id {
+            Some(run_id) => private::of_run(facade, run_id)?,
+            None => None,
+        };
+        if private.is_some_and(|private| !private.may_go(&target)) {
+            return Err(Error::new(format!(
+                "the conversation is private, and model {} is neither local nor at the endpoint its user was told of",
+                target.model.id
+            )));
+        }
+        Ok(target)
     }
 
     /// The model bound to `feature`, else its fallback.
@@ -263,7 +279,7 @@ impl LlmFacade {
     ///
     /// As [`Self::complete`], for the checks.
     pub fn prepare_complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<PreparedComplete, Error> {
-        let (target, user_id) = self.admitted(
+        let (mut target, user_id) = self.admitted(
             facade,
             &Want {
                 model: ask.model.as_deref(),
@@ -273,6 +289,10 @@ impl LlmFacade {
                 local_only: ask.local_only,
             },
         )?;
+        // a model named for a feature's call is still that feature's in the usage
+        if target.feature.is_none() {
+            target.feature.clone_from(&ask.feature);
+        }
         if !run::wall::may_read(ask.kept_to.as_deref(), &target) {
             return Err(Error::new(format!(
                 "the conversation these words are of keeps to another endpoint than the one of model {}",
@@ -393,6 +413,7 @@ impl LlmFacade {
             _ => {}
         };
         let mut options = CallOptions::new(ask.source);
+        options.log_content = ask.log_content;
         options.cancel = cancel.clone();
         if streaming {
             options.sink = Some(&mut sink);
@@ -516,6 +537,8 @@ pub struct CompleteRequest {
     /// Make the call though a transaction is open (`allowInTransaction`): it is suspended for the call, which is cut to
     /// the time it has left. Without it a completion with a transaction open is refused ([`provider::call`]).
     pub allow_in_transaction: bool,
+    /// The content log may keep the call's bodies.
+    pub log_content: bool,
 }
 
 /// The limit of a completion that gives none.
@@ -540,6 +563,7 @@ impl Default for CompleteRequest {
             source: CallSource::Api,
             timeout: None,
             allow_in_transaction: false,
+            log_content: true,
         }
     }
 }

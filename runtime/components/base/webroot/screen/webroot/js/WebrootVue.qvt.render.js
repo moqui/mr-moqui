@@ -299,7 +299,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title"]))
             }
         } },
-        "m-assist-body": { hash: "265a2920", make: function (Vue) {
+        "m-assist-body": { hash: "4444374c", make: function (Vue) {
             const { openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createBlock: _createBlock, createTextVNode: _createTextVNode, withCtx: _withCtx, resolveDirective: _resolveDirective, withDirectives: _withDirectives, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -313,9 +313,11 @@
               const _component_q_list = _resolveComponent("q-list")
               const _component_q_menu = _resolveComponent("q-menu")
               const _component_q_btn = _resolveComponent("q-btn")
+              const _component_m_assist_private = _resolveComponent("m-assist-private")
               const _component_q_badge = _resolveComponent("q-badge")
               const _component_q_separator = _resolveComponent("q-separator")
               const _component_q_toggle = _resolveComponent("q-toggle")
+              const _component_m_assist_private_line = _resolveComponent("m-assist-private-line")
               const _component_q_btn_toggle = _resolveComponent("q-btn-toggle")
               const _component_q_spinner_dots = _resolveComponent("q-spinner-dots")
               const _component_q_chip = _resolveComponent("q-chip")
@@ -512,9 +514,12 @@
                     ]),
                     _: 1
                   }, 8, ["aria-label", "onClick"]),
+                  (_ctx.privateOn)
+                    ? (_openBlock(), _createBlock(_component_m_assist_private, { key: 5 }))
+                    : _createCommentVNode("", true),
                   (!_ctx.slim)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 5,
+                        key: 6,
                         flat: "",
                         round: "",
                         dense: "",
@@ -794,7 +799,7 @@
                   }, 8, ["aria-label"]),
                   (_ctx.canFloat && !_ctx.floated)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 6,
+                        key: 7,
                         flat: "",
                         round: "",
                         dense: "",
@@ -824,9 +829,12 @@
                     onClick: _ctx.close
                   }, null, 8, ["aria-label", "onClick"])
                 ]),
+                (_ctx.privateOn)
+                  ? (_openBlock(), _createBlock(_component_m_assist_private_line, { key: 1 }))
+                  : _createCommentVNode("", true),
                 (_ctx.convo.summarizeNext)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 1,
+                      key: 2,
                       class: "row items-center no-wrap q-px-sm q-pb-xs text-caption m-assist-summarize-next",
                       id: "m-assist-summarize-next"
                     }, [
@@ -850,7 +858,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.phone && !_ctx.floated && _ctx.canvasView)
                   ? (_openBlock(), _createBlock(_component_q_btn_toggle, {
-                      key: 2,
+                      key: 3,
                       "model-value": 'chat',
                       dense: "",
                       unelevated: "",
@@ -865,7 +873,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.canvasHidden)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 3,
+                      key: 4,
                       class: "q-px-sm q-pb-xs"
                     }, [
                       _createVNode(_component_q_btn, {
@@ -883,7 +891,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.convo.status || _ctx.elsewhere || _ctx.convo.chips.length)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 4,
+                      key: 5,
                       class: "q-px-sm q-pb-xs m-assist-subheader"
                     }, [
                       (_ctx.convo.status)
@@ -968,35 +976,35 @@
                 _createVNode(_component_q_separator),
                 (_ctx.s.pane === 'history')
                   ? (_openBlock(), _createBlock(_component_m_assist_history, {
-                      key: 5,
+                      key: 6,
                       class: "col"
                     }))
                   : (_ctx.s.pane === 'tasks')
                     ? (_openBlock(), _createBlock(_component_m_assist_tasks, {
-                        key: 6,
+                        key: 7,
                         class: "col"
                       }))
                     : (_ctx.s.pane === 'memory')
                       ? (_openBlock(), _createBlock(_component_m_assist_memory, {
-                          key: 7,
+                          key: 8,
                           class: "col"
                         }))
                       : (_ctx.s.pane === 'skills')
                         ? (_openBlock(), _createBlock(_component_m_assist_skills, {
-                            key: 8,
+                            key: 9,
                             class: "col"
                           }))
                         : (_ctx.s.pane === 'skill' && _ctx.s.skillEditor)
                           ? (_openBlock(), _createBlock(_component_m_assist_skill_editor, {
-                              key: 9,
+                              key: 10,
                               class: "col"
                             }))
                           : (_ctx.s.pane === 'constitution' && _ctx.constitutionOn)
                             ? (_openBlock(), _createBlock(_component_m_assist_constitution, {
-                                key: 10,
+                                key: 11,
                                 class: "col"
                               }))
-                            : (_openBlock(), _createElementBlock(_Fragment, { key: 11 }, [
+                            : (_openBlock(), _createElementBlock(_Fragment, { key: 12 }, [
                                 _createVNode(_component_m_assist_thread, {
                                   ref: "thread",
                                   class: "col"
@@ -1031,12 +1039,12 @@
                               ], 64)),
                 (_ctx.constitutionDialog)
                   ? (_openBlock(), _createBlock(_component_m_reference_dialog, {
-                      key: 12,
+                      key: 13,
                       dialog: _ctx.constitutionDialog
                     }, null, 8, ["dialog"]))
                   : _createCommentVNode("", true),
                 (_ctx.s.settings.open)
-                  ? (_openBlock(), _createBlock(_component_m_assist_settings, { key: 13 }))
+                  ? (_openBlock(), _createBlock(_component_m_assist_settings, { key: 14 }))
                   : _createCommentVNode("", true),
                 _createElementVNode("div", {
                   class: "m-assist-announce",
@@ -2576,7 +2584,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-history": { hash: "3d929818", make: function (Vue) {
+        "m-assist-history": { hash: "7d6f4e30", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, withCtx: _withCtx, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, createBlock: _createBlock, createElementVNode: _createElementVNode, createCommentVNode: _createCommentVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -2695,9 +2703,28 @@
                               _createVNode(_component_q_item_label, { caption: "" }, {
                                 default: _withCtx(() => [
                                   _createTextVNode(_toDisplayString(_ctx.when(item.lastMessageDate || item.createdDate)) + _toDisplayString(item.statusId === 'AgcArchived' ? ' · ' + _ctx.labels.archived : ''), 1),
-                                  (item.recordId)
+                                  (item.private)
                                     ? (_openBlock(), _createBlock(_component_q_icon, {
                                         key: 0,
+                                        name: "sym_o_lock",
+                                        size: "xs",
+                                        class: "q-ml-xs",
+                                        "data-assist-history-private": item.conversationId
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_tooltip, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.labels.private), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["data-assist-history-private"]))
+                                    : _createCommentVNode("", true),
+                                  (item.recordId)
+                                    ? (_openBlock(), _createBlock(_component_q_icon, {
+                                        key: 1,
                                         name: "sym_o_link",
                                         size: "xs",
                                         class: "q-ml-xs",
@@ -4086,6 +4113,95 @@
                     }),
                     _createTextVNode(_toDisplayString(_ctx.short), 1)
                   ], 8, ["title", "data-assist-plan-file"]))
+            }
+        } },
+        "m-assist-private": { hash: "322ebd64", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createBlock: _createBlock, createCommentVNode: _createCommentVNode } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_menu = _resolveComponent("q-menu")
+              const _directive_close_popup = _resolveDirective("close-popup")
+
+              return (_ctx.state.offered)
+                ? (_openBlock(), _createBlock(_component_q_btn, {
+                    key: 0,
+                    flat: "",
+                    round: "",
+                    dense: "",
+                    icon: _ctx.state.on ? 'sym_o_lock' : 'sym_o_lock_open',
+                    id: "m-assist-private",
+                    class: _normalizeClass({'text-primary': _ctx.state.on}),
+                    "aria-label": _ctx.state.on ? _ctx.labels.privateIs : _ctx.labels.privateMake,
+                    "data-assist-private": _ctx.state.on ? 'on' : 'off',
+                    loading: !!_ctx.convo.privatePosting
+                  }, {
+                    default: _withCtx(() => [
+                      _createVNode(_component_q_tooltip, null, {
+                        default: _withCtx(() => [
+                          _createTextVNode(_toDisplayString(_ctx.state.on ? _ctx.labels.privateIs : _ctx.labels.privateMake), 1)
+                        ]),
+                        _: 1
+                      }),
+                      _createVNode(_component_q_menu, {
+                        anchor: "bottom right",
+                        self: "top right"
+                      }, {
+                        default: _withCtx(() => [
+                          _createElementVNode("div", {
+                            class: "q-pa-sm m-assist-private-menu",
+                            id: "m-assist-private-menu"
+                          }, [
+                            _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.state.on ? _ctx.labels.privateIs : _ctx.labels.privateTitle), 1),
+                            _createElementVNode("ul", null, [
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.facts, (fact, index) => {
+                                return (_openBlock(), _createElementBlock("li", { key: index }, _toDisplayString(fact), 1))
+                              }), 128))
+                            ]),
+                            _createElementVNode("div", { class: "row justify-end" }, [
+                              _withDirectives(_createVNode(_component_q_btn, {
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                color: "primary",
+                                label: _ctx.state.on ? _ctx.labels.privateTakeBack : _ctx.labels.privateMake,
+                                id: "m-assist-private-choose",
+                                onClick: _ctx.choose
+                              }, null, 8, ["label", "onClick"]), [
+                                [_directive_close_popup]
+                              ])
+                            ])
+                          ])
+                        ]),
+                        _: 1
+                      })
+                    ]),
+                    _: 1
+                  }, 8, ["icon", "class", "aria-label", "data-assist-private", "loading"]))
+                : _createCommentVNode("", true)
+            }
+        } },
+        "m-assist-private-line": { hash: "cb6d324", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_icon = _resolveComponent("q-icon")
+
+              return (_ctx.state.on)
+                ? (_openBlock(), _createElementBlock("div", {
+                    key: 0,
+                    class: "row items-center no-wrap q-px-sm q-pb-xs text-caption",
+                    id: "m-assist-private-line"
+                  }, [
+                    _createVNode(_component_q_icon, {
+                      name: "sym_o_lock",
+                      size: "xs",
+                      class: "q-mr-xs"
+                    }),
+                    _createElementVNode("span", { class: "col" }, _toDisplayString(_ctx.line), 1)
+                  ]))
+                : _createCommentVNode("", true)
             }
         } },
         "m-assist-settings": { hash: "b43dcd29", make: function (Vue) {
