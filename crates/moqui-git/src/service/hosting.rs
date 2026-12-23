@@ -1832,7 +1832,7 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
 /// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
 /// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
-    crate::server::smart_http::check_url(url, crate::setting("webhook-private-network") == "true")
+    crate::server::smart_http::check_webhook_url(url, crate::setting("webhook-private-network") == "true")
 }
 
 /// The most webhooks a repository has, when `git-server` `max-webhooks` does not say.
