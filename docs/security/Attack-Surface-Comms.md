@@ -846,6 +846,9 @@ webhook has no signature: its proof is a secret in the URL's query.
   stored by `store#BridgeMedia`, with a type from a fixed list (else `application/octet-stream`) and a name with no
   path part. `transportVerified` is honored only under the context mark of that bridge. A puppet link to a local user is provenance, never authority. Its messages fetch no link
   previews, reach a room's agents only under the room's `agentsReadExternal`, and never start the framework's agents.
+  A room linked to another network's room or group counts as one with people from outside from the link on, before one of
+  them writes (`moqui_core::service::chat::outside_rooms`, one rule for `find#AgentHiddenRooms`, the chat agents, remote
+  members and a call's assistant).
 - **Output.** A room's messages go only to the networks an administrator mapped it to; a link to an external room grants
   no rights. Delivery rows keep no message text. Two other entities do: a refused queued webhook is kept whole in
   `ChatBridgeWebhookRefused.requestJson` for 30 days (the body, the headers but cookie and authorization, the

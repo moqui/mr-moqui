@@ -2839,7 +2839,8 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   picture of the room is ever taken; to ask about one, reply to it. The room's rules hold. None is taken of an encrypted,
   a disappearing or a view-once message, of a removed one, of one past the room's `retentionDays`, or of one from
   outside (unless the room has `agentsReadExternal`). An agent answers nobody in a room with a guest or another outside
-  member, so it takes no picture there either. A message brings at most `assist@max-attachments` pictures of
+  member, or linked to another network's group, so it takes no picture there either. A message brings at most
+  `assist@max-attachments` pictures of
   `@max-attachment-bytes` each. What is left out is said to the model with the reason. A picture's text, its file's name
   and who sent it are other people's words, and the model gets them as untrusted. The copy is the sender's, in their
   conversation with the agent, and goes with the chat file it was made of (`AgentArtifact.chatAttachmentId`): when the

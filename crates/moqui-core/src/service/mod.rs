@@ -28,6 +28,7 @@ pub mod bucket;
 pub mod call;
 mod call_media;
 mod chat;
+pub use chat::outside_rooms as chat_outside_rooms;
 pub mod chat_bridge;
 pub mod chat_command;
 pub mod chat_expiry;

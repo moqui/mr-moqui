@@ -308,12 +308,23 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="find" noun="OutsideRooms" type="rust" location="moqui_core::service::chat::find_outside_rooms"
+            transaction="ignore" allow-remote="false">
+        <description>Internal: the rooms of chatRoomIdList that people from outside the organization are in or get, the one rule
+            for all who ask (agents keep out of them): a current member is an EXTERNAL_USER or has no user (an outside actor),
+            or the room is linked now to a group or conversation of another network (ChatRoomBridge), from the link on, before
+            anyone there writes. The link of one member (memberChatActorId) and a federated room's own address count by their
+            members alone.</description>
+        <in-parameters><parameter name="chatRoomIdList" type="List"/></in-parameters>
+        <out-parameters><parameter name="outsideRoomIdList" type="List"/></out-parameters>
+    </service>
+
     <service verb="find" noun="AgentHiddenRooms" allow-remote="false">
         <description>Internal: of chatRoomIdList, the rooms an agent's read leaves out when this context works for an
             agent (ec.user.agentId: an MCP, A2A, chat or job run; docs/ai/Connect-Claude.md): an encrypted room, whose text
-            the server does not have, and a room with a current member from outside the organization (EXTERNAL_USER, or a
-            member with no user; a failed check counts as outside), whose messages are not sent to an agent's model, the
-            rule the chat agent follows (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
+            the server does not have, and a room with people from outside the organization (find#OutsideRooms; a failed check
+            counts as outside), whose messages are not sent to an agent's model, the rule the chat agent follows
+            (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
             member's user (docs/ai/Assist.md "Remote members"), also every room but those of its open turns
             (RemoteAgentServices.get#TurnRooms). A document selection or citation open sets forAgent to apply the
             same exclusions before or outside a run. Otherwise none when the context works for no agent.</description>
@@ -333,14 +344,10 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids).condition('encrypted', 'Y')
                     .selectField('chatRoomId').disableAuthz().list()) reasonByRoom[row.chatRoomId] = 'encryptedRoom'
             const open = ids.filter((id) => !reasonByRoom[id])
-            const members = open.length ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', open)
-                    .selectField('chatRoomId').selectField('userId').selectField('leftDate').disableAuthz().list()).filter((row) => !row.leftDate) : []
-            const userIds = Array.from(new Set(members.map((row) => row.userId).filter((id) => id)))
-            const out = userIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
-                    .parameter('userIdList', userIds).disableAuthz().call() : null
-            // the check failed: every member counts as outside
-            const external = out && out.externalUserIdList ? new Set(out.externalUserIdList) : new Set(userIds)
-            for (const row of members) if (!row.userId || external.has(row.userId)) reasonByRoom[row.chatRoomId] = 'externalMembers'
+            const out = open.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#OutsideRooms')
+                    .parameter('chatRoomIdList', open).disableAuthz().call() : null
+            // the check failed: every room counts as one with people from outside
+            for (const id of out && out.outsideRoomIdList ? out.outsideRoomIdList : open) reasonByRoom[id] = 'externalMembers'
             // a remote member reads only the rooms of its open turns
             if (forRead !== false) {
                 const turns = ec.service.sync().name('org.moqui.agent.RemoteAgentServices.get#TurnRooms').disableAuthz().call()
