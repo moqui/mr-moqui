@@ -2970,11 +2970,7 @@ fn cmp_order(left: &Value, right: &Value, descending: bool, nulls_first: bool) -
 /// `condition` with each text value converted to its field's date, time or number type, as a condition binds it in
 /// SQL (`moqui_db::sql::typed_value`): a script passes a time as epoch millis text, and a held row compared with it in
 /// memory has the time. `None` when the condition needs no change.
-pub(crate) fn typed_condition(
-    facade: &EntityFacade,
-    entity_name: &str,
-    condition: Option<&Condition>,
-) -> Option<Condition> {
+pub fn typed_condition(facade: &EntityFacade, entity_name: &str, condition: Option<&Condition>) -> Option<Condition> {
     let condition = condition?;
     facade
         .with_entity(entity_name, |entity, _, _| Ok(retype(entity, condition)))
@@ -3049,6 +3045,43 @@ fn retype(entity: &moqui_db::model::EntityDefinition, condition: &Condition) -> 
 /// `EntityCondition.mapMatches`. A SQL fragment (`makeConditionWhere`) cannot be checked against a row in memory.
 pub fn condition_matches(condition: &Condition, fields: &FieldMap) -> bool {
     eval_condition(condition, fields)
+}
+
+/// The fields `condition` reads, by name.
+pub fn condition_fields(condition: &Condition, fields: &mut std::collections::BTreeSet<String>) {
+    match condition {
+        Condition::Equals(field, _)
+        | Condition::NotEquals(field, _)
+        | Condition::Less(field, _)
+        | Condition::Greater(field, _)
+        | Condition::LessEqual(field, _)
+        | Condition::GreaterEqual(field, _)
+        | Condition::Like(field, _)
+        | Condition::NotLike(field, _)
+        | Condition::Contains(field, _)
+        | Condition::NotContains(field, _)
+        | Condition::Begins(field, _)
+        | Condition::In(field, _)
+        | Condition::NotIn(field, _)
+        | Condition::Between(field, _, _)
+        | Condition::NotBetween(field, _, _)
+        | Condition::IsNull(field)
+        | Condition::IsNotNull(field) => {
+            fields.insert(field.name.clone());
+        }
+        Condition::CompareFields(left, _, right) => {
+            fields.insert(left.name.clone());
+            fields.insert(right.name.clone());
+        }
+        Condition::And(parts) | Condition::Or(parts) => {
+            for part in parts {
+                condition_fields(part, fields);
+            }
+        }
+        Condition::Not(inner) | Condition::IgnoreCase(inner) => condition_fields(inner, fields),
+        // what a filter map or a find by fields never makes
+        Condition::Bound(..) | Condition::FullText(..) | Condition::Where(_) => {}
+    }
 }
 
 fn row_matches(condition: Option<&Condition>, fields: &FieldMap) -> bool {

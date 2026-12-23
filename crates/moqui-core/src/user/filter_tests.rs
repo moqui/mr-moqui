@@ -52,6 +52,11 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <field name="productId" type="id" is-pk="true"/>
         <field name="organizationPartyId" type="id" is-pk="true"/>
     </entity>
+    <entity entity-name="ProductPlan" package="test.product">
+        <field name="planId" type="id" is-pk="true"/>
+        <field name="ownerPartyId" type="id"/>
+        <field name="planName" type="text-short"/>
+    </entity>
     <view-entity entity-name="ProductBooks" package="test.product">
         <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook"/>
         <member-entity entity-alias="PROD" entity-name="test.product.Product" join-from-alias="BOOK" filter-through="BOOK">
@@ -187,8 +192,8 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
 fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_members_filter() {
     let (facade, _model_dir) = product_facade();
     let filter: std::collections::BTreeMap<String, Value> = [("ownerPartyId".to_string(), Value::string("ME"))].into();
-    let books: std::collections::BTreeSet<String> = ["test.product.ProductBook".to_string()].into();
-    let on = |view: &str, filtered: &std::collections::BTreeSet<String>| {
+    let books: std::collections::BTreeSet<&str> = ["test.product.ProductBook"].into();
+    let on = |view: &str, filtered: &std::collections::BTreeSet<&str>| {
         facade
             .with_entity(view, |entity, _, _| {
                 super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false, filtered)
@@ -716,7 +721,11 @@ fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
     };
     {
         let _guard = context.disable_authz();
-        for name in ["test.product.Product", "test.product.ProductBook"] {
+        for name in [
+            "test.product.Product",
+            "test.product.ProductBook",
+            "test.product.ProductPlan",
+        ] {
             create(
                 &facade,
                 "moqui.security.ArtifactGroupMember",
@@ -753,6 +762,18 @@ fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
                 ("filterMap", "({ ownerPartyId: filterOrgIds })"),
             ],
         );
+        // the plans the user finds are listed by id, so what they may create is said apart
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_WRITE_ORG_B"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+                ("entityName", "test.product.ProductPlan"),
+                ("filterMap", "({ planId: filterPlanIds })"),
+                ("writeMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
         create(
             &facade,
             "moqui.security.ArtifactAuthzFilter",
@@ -777,6 +798,13 @@ fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
         );
         assert!(!text.contains("ORG9"), "nothing of the row: {text}");
     };
+    // a stored row outside the filters is one that is not there
+    let absent = |id: &str, operation: &str, result: Result<(), moqui_lib::error::Error>| {
+        assert_eq!(
+            result.expect_err("no such row for the user").to_string(),
+            format!("Tried to {operation} a value that does not exist [test.product.Product: productId={id}]")
+        );
+    };
 
     // the user's own rows, created, changed and moved between their organizations, stored and deleted
     mode("refuse");
@@ -797,10 +825,44 @@ fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
 
     // a row of another organization, before or after the write
     refused(product("P3", "ORG9").create(&facade));
-    refused(product("P9", "ORG9").update(&facade));
-    refused(product("P9", "ORG9").delete(&facade));
+    for id in ["P9", "P8"] {
+        absent(id, "update", product(id, "ORG1").update(&facade));
+        absent(id, "delete", product(id, "ORG9").delete(&facade));
+    }
     product("P4", "ORG1").create(&facade).unwrap();
     refused(product("P4", "ORG9").update(&facade));
+
+    // a filter that lists the user's rows by id: a new one is held to its write map, a stored one to the list
+    let plan = |id: &str, owner: &str| {
+        let mut value = facade.make_value("test.product.ProductPlan").unwrap();
+        value.set("planId", Value::string(id));
+        value.set("ownerPartyId", Value::string(owner));
+        value
+    };
+    let find_plan = || facade.find("test.product.ProductPlan").unwrap().list().unwrap().len();
+    let listed = |ids: &[&str]| {
+        context.user_context().insert(
+            "filterPlanIds".to_string(),
+            Value::List(ids.iter().map(|id| Value::string(*id)).collect()),
+        );
+    };
+    listed(&["L0"]);
+    plan("L1", "ORG1").create(&facade).unwrap();
+    assert!(plan("L2", "ORG9").create(&facade).is_err());
+    let rename = || {
+        let mut value = facade.make_value("test.product.ProductPlan").unwrap();
+        value.set("planId", Value::string("L1"));
+        value.set("planName", Value::string("Autumn"));
+        value.update(&facade)
+    };
+    assert_eq!(
+        rename().expect_err("not in the list").to_string(),
+        "Tried to update a value that does not exist [test.product.ProductPlan: planId=L1]"
+    );
+    assert_eq!(find_plan(), 0);
+    listed(&["L1"]);
+    rename().unwrap();
+    assert_eq!(find_plan(), 1);
 
     // authorization off, as in a system job
     {

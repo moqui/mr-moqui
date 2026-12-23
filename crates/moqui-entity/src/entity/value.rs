@@ -989,17 +989,19 @@ impl EntityFacade {
 
     /// [`Self::delete_value`] with the number of rows the delete removed: 0 when the row was already gone, as when
     /// another transaction deleted it first. A delete the transaction cache holds counts as 1.
+    ///
+    /// Where the user's entity filters refuse a write, the delete by key of a row that is not there is an error, unless
+    /// `value` was read from the database: the same one as for a row outside the filters, so it does not tell that such
+    /// a row exists.
     pub fn delete_value_counted(&self, value: &EntityValue) -> Result<u64, Error> {
-        self.with_rule_transaction(&value.entity_name, &["delete"], || {
-            self.write_delete(&value.entity_name, value.fields(), false)
-        })
+        self.with_rule_transaction(&value.entity_name, &["delete"], || self.write_delete(value, false))
     }
 
     /// [`Self::delete_value`] of a row past its retention, the one delete a create-only entity takes
     /// ([`crate::entity::EntityFind::purge_create_only`]).
     pub(crate) fn delete_retained(&self, value: &EntityValue) -> Result<(), Error> {
         self.with_rule_transaction(&value.entity_name, &["delete"], || {
-            self.write_delete(&value.entity_name, value.fields(), true).map(|_| ())
+            self.write_delete(value, true).map(|_| ())
         })
     }
 
@@ -1585,8 +1587,9 @@ impl EntityFacade {
         })
     }
 
-    fn write_delete(&self, entity_name: &str, values: &FieldMap, retained: bool) -> Result<u64, Error> {
-        let plain = self.delete_fields(entity_name, values.clone())?;
+    fn write_delete(&self, value: &EntityValue, retained: bool) -> Result<u64, Error> {
+        let entity_name = &*value.entity_name;
+        let plain = self.delete_fields(entity_name, value.fields().clone())?;
         self.reject_view(entity_name, "delete")?;
         self.with_entity(entity_name, |entity, _, _| {
             if entity.create_only && !retained {
@@ -1597,7 +1600,12 @@ impl EntityFacade {
             }
             Ok(())
         })?;
-        self.finish_write(entity_name, "delete", plain, None, None, None, None)
+        let operation = if value.read_before().is_none() {
+            "delete-by-key"
+        } else {
+            "delete"
+        };
+        self.finish_write(entity_name, operation, plain, None, None, None, None)
             .map(|written| written.rows)
     }
 
@@ -1656,7 +1664,7 @@ impl EntityFacade {
                 tx.note_entity_lock(entity_name, &pk);
             }
         }
-        self.check_delete_filter(entity_name, &keys)?;
+        let filter = self.write_filter(entity_name);
         self.check_table_runtime(entity_name);
         let mut sealed: Vec<FieldMap> = Vec::with_capacity(keys.len());
         for key in &keys {
@@ -1665,15 +1673,33 @@ impl EntityFacade {
                     .into_owned(),
             );
         }
-        let statements = self.with_group(entity_name, |entity, dialect, _, _| {
-            keys_conditions(entity, &sealed)?
-                .iter()
-                .map(|condition| delete(entity, dialect, Some(condition)))
-                .collect::<Result<Vec<_>, Error>>()
-        })?;
-        let mut affected = 0_u64;
-        for statement in &statements {
-            affected = affected.saturating_add(execute_tx(&tx, &statement.sql, &statement.params)?);
+        let run = |filter: Option<&write_filter::WriteFilter>| {
+            let statements = self.with_group(entity_name, |entity, dialect, _, _| {
+                keys_conditions(entity, &sealed)?
+                    .into_iter()
+                    .map(|keys| match filter {
+                        Some(filter) => filter.held_to(keys),
+                        None => keys,
+                    })
+                    .map(|condition| delete(entity, dialect, Some(&condition)))
+                    .collect::<Result<Vec<_>, Error>>()
+            })?;
+            let mut affected = 0_u64;
+            for statement in &statements {
+                affected = affected.saturating_add(execute_tx(&tx, &statement.sql, &statement.params)?);
+            }
+            Ok::<_, Error>(affected)
+        };
+        let mut affected = run(filter.as_ref())?;
+        // The rows inside the filters are deleted by now, as when each is deleted alone, so what follows is done for
+        // them before a refusal of the others is returned.
+        let mut refused = None;
+        if let Some(filter) = filter.filter(|_| usize::try_from(affected).is_ok_and(|affected| affected < keys.len())) {
+            match self.undeleted_rows(entity_name, &filter, &keys) {
+                Ok(true) => affected = affected.saturating_add(run(None)?),
+                Ok(false) => {}
+                Err(err) => refused = Some(err),
+            }
         }
         for key in &keys {
             load_feed::note_touch(self, entity_name, "delete", Some(key), None);
@@ -1683,7 +1709,10 @@ impl EntityFacade {
             tracing::error!(error = %err, "Could not clear or publish the cache for the deletes of {entity_name}");
         }
         after_statement(self, &tx, true);
-        Ok(Some(affected))
+        match refused {
+            Some(err) => Err(err),
+            None => Ok(Some(affected)),
+        }
     }
 
     /// Whether a write of `entity_name` may go without reading the row first and give what the find-then-write path
@@ -1817,7 +1846,7 @@ impl EntityFacade {
         modified: Option<&BTreeSet<Arc<str>>>,
         given: Option<&BTreeSet<Arc<str>>>,
     ) -> Result<Written, Error> {
-        let grant = grant_period::grant(entity_name).filter(|_| operation != "delete");
+        let grant = grant_period::grant(entity_name).filter(|_| !operation.starts_with("delete"));
         if grant.is_some() {
             // A standalone entity write needs the same serialization as one inside a service transaction.
             let tx = self.transactions_for(entity_name)?;
@@ -1834,7 +1863,11 @@ impl EntityFacade {
         // `create-if-missing` is a create that writes nothing when the row is there; see `create_if_missing`. Its hit
         // is a `create`, and the Rust-only `create-conflict` when the row was there.
         let if_missing = operation == "create-if-missing";
-        let operation = if probe {
+        // `delete-by-key` is a delete by a value that was not read from the database; see `delete_value_counted`.
+        let by_key = operation == "delete-by-key";
+        let operation = if by_key {
+            "delete"
+        } else if probe {
             "update"
         } else if if_missing {
             "create"
@@ -1907,12 +1940,13 @@ impl EntityFacade {
         if let Some(grant) = grant {
             grant.check(self, entity_name, &plain, stored.as_ref())?;
         }
-        self.check_write_filter(
+        let filter = self.check_write_filter(
             entity_name,
             operation,
             &plain,
             stored.as_ref(),
             write_columns.as_deref(),
+            by_key,
         )?;
         // The cache, the transaction frame and the data feed share these, and a write with no column filter or
         // encrypted field binds from them too.
@@ -2074,7 +2108,19 @@ impl EntityFacade {
                 && !if_missing
                 && operation != "delete"
                 && !(mysql && operation == "update");
-            affected = if deferred && pipelining(&tx) {
+            let held = match &filter {
+                Some(filter) => {
+                    let guard = expected_stamp.as_ref();
+                    self.execute_held(&tx, (entity_name, operation), &prepared, &cache_values, guard, filter)?
+                }
+                None => None,
+            };
+            affected = if let Some(rows) = held {
+                if rows == 0 && by_key && filter.as_ref().is_some_and(write_filter::WriteFilter::refuses) {
+                    return Err(Error::new(self.missing_value(operation, entity_name, &cache_values)));
+                }
+                rows
+            } else if deferred && pipelining(&tx) {
                 if operation == "update" {
                     let zero_rows = Some(self.missing_update(entity_name, &cache_values));
                     execute_deferred_tx(&tx, &sql, params, zero_rows)?;
@@ -2153,7 +2199,13 @@ impl EntityFacade {
     }
 
     /// As Java's `updateExtended`: an update of a row that is not there is an error, not a silent no-op.
-    pub(crate) fn missing_update(&self, entity_name: &str, values: &FieldMap) -> String {
+    pub fn missing_update(&self, entity_name: &str, values: &FieldMap) -> String {
+        self.missing_value("update", entity_name, values)
+    }
+
+    /// The error of a write (`update` or `delete`) of a row that is not there, or that the user's entity filters say is
+    /// not there for the user.
+    pub(crate) fn missing_value(&self, operation: &str, entity_name: &str, values: &FieldMap) -> String {
         let keys = self
             .with_entity(entity_name, |entity, _, _| pk_values(entity, values))
             .unwrap_or_default()
@@ -2161,7 +2213,7 @@ impl EntityFacade {
             .map(|(name, value)| format!("{name}={}", moqui_lib::object::to_plain_string(value)))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("Tried to update a value that does not exist [{entity_name}: {keys}]")
+        format!("Tried to {operation} a value that does not exist [{entity_name}: {keys}]")
     }
 
     pub(crate) fn refresh_fields(&self, entity_name: &str, values: &FieldMap) -> Result<FieldMap, Error> {

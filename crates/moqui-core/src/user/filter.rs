@@ -26,8 +26,8 @@ use super::authz::{
 };
 use super::login::entity_facade;
 use crate::context::{conf_env, Error, ExecutionContext};
-use crate::entity::{EntityFacade, EntityValue};
-use moqui_entity::hooks::OutsideWrite;
+use crate::entity::{EntityFacade, EntityValue, FieldMap};
+use moqui_entity::hooks::{OutsideWrite, WriteCheck, WriteFilters};
 
 /// Add `EntityFilter` terms when a context is entered and entity authz is on.
 ///
@@ -91,7 +91,8 @@ enum WriteMode {
     Off,
     /// The write goes on, with a warning in the log.
     Log,
-    /// The write is refused as one the user is not authorized for.
+    /// The write fails: a row outside them is one that is not there, a row left outside them one the user is not authorized
+    /// for.
     Refuse,
 }
 
@@ -105,10 +106,11 @@ impl WriteMode {
     }
 }
 
-/// The condition a write of `entity_name` is held to: the one [`apply_entity_filters`] adds to a find, by the record that
+/// The conditions a write of `entity_name` is held to: those [`apply_entity_filters`] adds to a find, by the record that
 /// authorized the write's own frame, on top of the stack. `None` when no filter of that record names the entity, which
-/// is known without evaluating one, when none applies, or when the conf leaves writes alone.
-pub(crate) fn write_filter(entity_name: &str) -> Option<Condition> {
+/// is known without evaluating one, when none applies, or when the conf leaves writes alone. Filters that cannot be
+/// computed close the write, as they do a find.
+pub(crate) fn write_filter(entity_name: &str) -> Option<WriteFilters> {
     if !entity_filters_apply(entity_name) {
         return None;
     }
@@ -116,7 +118,15 @@ pub(crate) fn write_filter(entity_name: &str) -> Option<Condition> {
     if !holds_writes(entity_name, &info) {
         return None;
     }
-    apply_filters(&Target::Named(entity_name), None)
+    let target = Target::Named(entity_name);
+    let conditions = with_user_context(|| filter_conditions(&target)).unwrap_or_else(|err| {
+        log_closed(&target, &err);
+        vec![(String::new(), false_constraint())]
+    });
+    (!conditions.is_empty()).then(|| WriteFilters {
+        conditions,
+        refuse: WriteMode::current() == WriteMode::Refuse,
+    })
 }
 
 /// Whether an `AT_ENTITY` frame for `action` would be allowed ([`entity_decision`]) and its write held to no
@@ -138,7 +148,10 @@ fn holds_writes(entity_name: &str, info: &AuthInfo) -> bool {
             .with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))
             .map_err(Error::from)?;
         for id in ids {
-            if filter_sets(id)?.iter().any(|set| set.entities.contains(&full_name)) {
+            if filter_sets(id)?
+                .iter()
+                .any(|set| set.by_entity.contains_key(&full_name))
+            {
                 return Ok(true);
             }
         }
@@ -147,30 +160,37 @@ fn holds_writes(entity_name: &str, info: &AuthInfo) -> bool {
     named.unwrap_or(true) && WriteMode::current() != WriteMode::Off
 }
 
-/// A write of a row outside [`write_filter`]: refused as one the user is not authorized for, or only logged, with what the
-/// filters asked and the row has, as the conf says.
+/// A write of a row outside [`write_filter`]. A row as it is written goes on when the write map of each filter it is
+/// outside of admits it ([`Filter::write_map`]). Else the write is refused, as one the user is not authorized for, or only
+/// logged, as the conf says; the log has what the filters ask and what the row has.
 ///
 /// # Errors
 ///
 /// Returns the refusal, which names the user and the entity and nothing of the row.
-pub(crate) fn outside_write(outside: &OutsideWrite<'_>) -> Result<(), Error> {
+pub(crate) fn outside_write(write: &OutsideWrite<'_>) -> Result<(), Error> {
     let OutsideWrite {
         entity_name,
         operation,
         check,
+        outside,
         row,
-    } = *outside;
-    let refuse = WriteMode::current() == WriteMode::Refuse;
-    let mut filters = Vec::new();
-    let mut asked = BTreeSet::new();
-    let failing = with_user_context(|| filter_conditions(&Target::Named(entity_name))).unwrap_or_default();
-    for (id, condition) in failing {
-        if !crate::entity::cache::condition_matches(&condition, row) {
-            filters.push(id);
-            condition_values(&condition, &mut asked);
+    } = *write;
+    let mut outside = outside.to_vec();
+    if check == WriteCheck::After {
+        let admitted = with_user_context(|| admitted_by_write_maps(entity_name, &outside, row));
+        outside.retain(|(id, _)| !admitted.contains(id));
+        if outside.is_empty() {
+            return Ok(());
         }
     }
-    let filters = filters.join(",");
+    let refuse = WriteMode::current() == WriteMode::Refuse;
+    let mut asked = BTreeSet::new();
+    let mut fields = BTreeSet::new();
+    for (_, condition) in &outside {
+        condition_values(condition, &mut asked);
+        crate::entity::cache::condition_fields(condition, &mut fields);
+    }
+    let filters = outside.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(",");
     let user = super::current_user_id().ok().flatten().unwrap_or_default();
     let stack = ExecutionContext::with_current(ExecutionContext::artifact_stack_names).unwrap_or_default();
     let check = check.as_str();
@@ -178,6 +198,7 @@ pub(crate) fn outside_write(outside: &OutsideWrite<'_>) -> Result<(), Error> {
     let asked = asked.into_iter().collect::<Vec<_>>().join(",");
     let found = row
         .iter()
+        .filter(|(name, _)| fields.contains(&***name))
         .map(|(name, value)| format!("{name}={}", to_plain_string(value)))
         .collect::<Vec<_>>()
         .join(",");
@@ -194,6 +215,55 @@ pub(crate) fn outside_write(outside: &OutsideWrite<'_>) -> Result<(), Error> {
     let action = if operation == "upsert" { "update" } else { operation };
     record_entity_failure(entity_name, action, &user);
     Err(denied("AT_ENTITY", entity_name, action, &info))
+}
+
+/// The ids of the filters in `outside` whose write map admits `row`. A write map that is empty, or that cannot be
+/// computed, admits nothing.
+fn admitted_by_write_maps(entity_name: &str, outside: &[&(String, Condition)], row: &FieldMap) -> BTreeSet<String> {
+    let mut admitted = BTreeSet::new();
+    let filters = entity_facade().and_then(|facade| {
+        let filters = applicable_filters(&facade, &Target::Named(entity_name))?;
+        Ok((facade, filters))
+    });
+    let (facade, filters) = match filters {
+        Ok(found) => found,
+        Err(err) => {
+            tracing::error!(entity = %entity_name, error = %err, "could not read the write maps of {entity_name}: {err}");
+            return admitted;
+        }
+    };
+    for (_, filter) in filters {
+        if filter.write_map.is_empty() || !outside.iter().any(|(id, _)| *id == filter.id) {
+            continue;
+        }
+        match write_map_condition(&facade, entity_name, &filter) {
+            Ok(Some(condition)) if crate::entity::cache::condition_matches(&condition, row) => {
+                admitted.insert(filter.id.clone());
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::error!(entity = %entity_name, error = %err, "write map of filter {} failed closed: {err}", filter.id);
+            }
+        }
+    }
+    admitted
+}
+
+fn write_map_condition(facade: &EntityFacade, entity_name: &str, filter: &Filter) -> Result<Option<Condition>, Error> {
+    let map = crate::script::eval_map(&filter.write_map)?;
+    let condition = Target::Named(entity_name).with(facade, |entity| {
+        map_conditions(
+            entity,
+            &filter.entity_name,
+            Relation::Direct,
+            &map,
+            (filter.join_or, &filter.comparison),
+            false,
+        )
+    })?;
+    Ok(condition.map(|condition| {
+        crate::entity::cache::typed_condition(facade, entity_name, Some(&condition)).unwrap_or(condition)
+    }))
 }
 
 /// The values the comparisons of a filter's condition ask for, as text.
@@ -220,11 +290,15 @@ fn apply_filters(target: &Target<'_>, condition: Option<Condition>) -> Option<Co
     match with_user_context(|| filter_conditions(target)) {
         Ok(extra) => combine(condition, extra.into_iter().map(|(_, extra)| extra).collect()),
         Err(err) => {
-            // the entity and the reason in the message, which the console log shows without the fields
-            tracing::error!(entity = %target.name(), error = %err, "entity filter failed closed on {}: {err}", target.name());
+            log_closed(target, &err);
             combine(condition, vec![false_constraint()])
         }
     }
+}
+
+fn log_closed(target: &Target<'_>, err: &Error) {
+    // the entity and the reason in the message, which the console log shows without the fields
+    tracing::error!(entity = %target.name(), error = %err, "entity filter failed closed on {}: {err}", target.name());
 }
 
 /// Run `body` with the `ec.user.context` values as its whole context, as Java pushes the user context to evaluate apply
@@ -246,20 +320,20 @@ fn with_user_context<T>(body: impl FnOnce() -> T) -> T {
 /// The condition of each filter that applies to `target` now, with its `entityFilterId`.
 fn filter_conditions(target: &Target<'_>) -> Result<Vec<(String, Condition)>, Error> {
     let facade = entity_facade()?;
-    let filters = applicable_filters()?;
+    let filters = applicable_filters(&facade, target)?;
     // the entities a filter of this find names, for a view member filtered through another member (`filter-through`)
-    let filtered: BTreeSet<String> = filters
+    let filtered: BTreeSet<&str> = filters
         .iter()
-        .filter(|(_, filter)| !text(filter, "filterMap").is_empty())
-        .map(|(_, filter)| text(filter, "entityName"))
+        .filter(|(_, filter)| !filter.filter_map.is_empty())
+        .map(|(_, filter)| filter.entity_name.as_str())
         .collect();
     let mut extra = Vec::new();
     // A set often gives several members of a view the same map (an order's header, parts and items), and a map may read
     // the database, so each expression runs once for the find.
     let mut maps = HashMap::new();
-    for (allow_missing, filter) in filters {
-        if let Some(condition) = one_filter(&facade, target, &filter, allow_missing, &filtered, &mut maps)? {
-            extra.push((text(&filter, "entityFilterId"), condition));
+    for (allow_missing, filter) in &filters {
+        if let Some(condition) = one_filter(&facade, target, filter, *allow_missing, &filtered, &mut maps)? {
+            extra.push((filter.id.clone(), condition));
         }
     }
     Ok(extra)
@@ -273,22 +347,14 @@ pub fn find_filters_for_user(entity_name: &str) -> Result<Vec<EntityValue>, Erro
         return Ok(Vec::new());
     }
     let facade = entity_facade()?;
-    let mut found = Vec::new();
-    for (_, filter) in with_user_context(applicable_filters)? {
-        let filter_entity = text(&filter, "entityName");
-        let applies = facade
-            .with_entity(entity_name, |entity, _, _| Ok(applies_to(entity, &filter_entity)))
-            .map_err(Error::from)?;
-        if applies {
-            found.push(filter);
-        }
-    }
-    Ok(found)
+    let filters = with_user_context(|| applicable_filters(&facade, &Target::Named(entity_name)))?;
+    Ok(filters.into_iter().map(|(_, filter)| filter.record.clone()).collect())
 }
 
-/// The `EntityFilter` records of every filter set the authorizing record names whose apply conditions pass, each with
-/// its set's `allowMissingAlias`.
-fn applicable_filters() -> Result<Vec<(bool, EntityValue)>, Error> {
+/// The filters on `target`, or on a member of it when it is a view, in every filter set the authorizing record names whose
+/// apply conditions pass, each with its set's `allowMissingAlias`. The apply conditions of every set are evaluated, so
+/// one that fails closes each find of the record.
+fn applicable_filters(facade: &EntityFacade, target: &Target<'_>) -> Result<Vec<(bool, Arc<Filter>)>, Error> {
     // The filters come from the record that authorized this find, the frame on top of the stack.
     // A find that was not authorized by a record, or was inherited from no record, has none.
     // In a session narrowed by what the user turned off for agents, the record that authorized the frame without the
@@ -303,9 +369,15 @@ fn applicable_filters() -> Result<Vec<(bool, EntityValue)>, Error> {
             if !condition_passes(&set.authz_apply_cond)? || !condition_passes(&set.set_apply_cond)? {
                 continue;
             }
-            for filter in &set.filters {
-                applicable.push((set.allow_missing, filter.clone()));
+            if set.filters.is_empty() {
+                continue;
             }
+            let found = target.with(facade, |entity| Ok(set.on(entity)))?;
+            applicable.extend(
+                found
+                    .into_iter()
+                    .map(|at| (set.allow_missing, Arc::clone(&set.filters[at]))),
+            );
         }
     }
     Ok(applicable)
@@ -330,9 +402,55 @@ struct FilterSet {
     authz_apply_cond: String,
     set_apply_cond: String,
     allow_missing: bool,
-    filters: Vec<EntityValue>,
-    /// The entities the filters name, by which a write no filter applies to is told without evaluating one.
-    entities: BTreeSet<String>,
+    filters: Vec<Arc<Filter>>,
+    /// Where in `filters` those of each entity are: a set has filters on hundreds of entities, and a find or a write
+    /// looks at those of its own.
+    by_entity: HashMap<String, Vec<usize>>,
+}
+
+impl FilterSet {
+    /// The filters that apply to a find on `entity`, those on the same entity or on a member of the view, in the order of
+    /// the set's records.
+    fn on(&self, entity: &EntityDefinition) -> Vec<usize> {
+        let members = entity.member_entities.iter().filter(|_| entity.is_view);
+        let names = std::iter::once(&entity.full_name).chain(members.map(|member| &member.entity_name));
+        let mut found: Vec<usize> = names
+            .filter_map(|name| self.by_entity.get(name))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+/// One `EntityFilter` record.
+struct Filter {
+    id: String,
+    entity_name: String,
+    /// The rows of the entity the user finds, and may change and delete.
+    filter_map: String,
+    /// The rows the user may write besides those: a row a create or an update leaves that `filter_map` does not match is
+    /// admitted when it matches this. For a filter that lists the rows by id, where a new one cannot be.
+    write_map: String,
+    join_or: bool,
+    comparison: String,
+    record: EntityValue,
+}
+
+impl Filter {
+    fn read(record: EntityValue) -> Self {
+        Self {
+            id: text(&record, "entityFilterId"),
+            entity_name: text(&record, "entityName"),
+            filter_map: text(&record, "filterMap"),
+            write_map: text(&record, "writeMap"),
+            join_or: text(&record, "joinOr") == "Y",
+            comparison: text(&record, "comparisonEnumId"),
+            record,
+        }
+    }
 }
 
 /// The filter sets of each `artifactAuthzId`, read once for an authorization generation. A write to a filter table
@@ -399,9 +517,17 @@ fn read_filter_sets(authz_id: &str) -> Result<Vec<FilterSet>, Error> {
             .find("moqui.security.EntityFilter")?
             .eq("entityFilterSetId", Value::string(&set_id))
             .list()?;
-        let filters = filters.into_values();
+        let filters: Vec<_> = filters
+            .into_values()
+            .into_iter()
+            .map(|record| Arc::new(Filter::read(record)))
+            .collect();
+        let mut by_entity: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, filter) in filters.iter().enumerate() {
+            by_entity.entry(filter.entity_name.clone()).or_default().push(at);
+        }
         out.push(FilterSet {
-            entities: filters.iter().map(|filter| text(filter, "entityName")).collect(),
+            by_entity,
             authz_apply_cond: text(authz_filter, "applyCond"),
             set_apply_cond: text(&set, "applyCond"),
             allow_missing: text(&set, "allowMissingAlias") == "Y",
@@ -421,51 +547,34 @@ fn condition_passes(expression: &str) -> Result<bool, Error> {
 fn one_filter(
     facade: &EntityFacade,
     target: &Target<'_>,
-    filter: &EntityValue,
+    filter: &Filter,
     allow_missing: bool,
-    filtered: &BTreeSet<String>,
+    filtered: &BTreeSet<&str>,
     maps: &mut HashMap<String, BTreeMap<String, Value>>,
 ) -> Result<Option<Condition>, Error> {
-    let filter_entity = text(filter, "entityName");
-    let expression = text(filter, "filterMap");
-    if filter_entity.is_empty() || expression.is_empty() {
+    let expression = &filter.filter_map;
+    if filter.entity_name.is_empty() || expression.is_empty() {
         return Ok(None);
     }
-    // Only a filter on this entity, or on a member of this view, is evaluated, as in Java: the map of a filter on
-    // another entity does not run, and an error in it does not close this find.
-    let applies = target.with(facade, |entity| Ok(applies_to(entity, &filter_entity)))?;
-    if !applies {
-        return Ok(None);
-    }
+    // Only a filter on this entity, or on a member of this view, is here ([`FilterSet::on`]), as in Java: the map of a
+    // filter on another entity does not run, and an error in it does not close this find.
     // An error evaluating the map closes the find even with `allowMissingAlias`: as in Java, that setting only
     // excuses a missing alias in the conditions, never a broken filter, which would otherwise stop filtering.
-    if !maps.contains_key(&expression) {
-        let map = crate::script::eval_map(&expression)?;
+    if !maps.contains_key(expression) {
+        let map = crate::script::eval_map(expression)?;
         maps.insert(expression.clone(), map);
     }
-    let map = &maps[&expression];
-    let join_or = text(filter, "joinOr") == "Y";
-    let comparison = text(filter, "comparisonEnumId");
+    let map = &maps[expression];
     target.with(facade, |entity| {
         conditions_for(
             entity,
-            &filter_entity,
+            &filter.entity_name,
             map,
-            (join_or, &comparison),
+            (filter.join_or, &filter.comparison),
             allow_missing,
             filtered,
         )
     })
-}
-
-/// A filter on `filter_entity` applies to a find on `entity`: the same entity, or a member of the view.
-fn applies_to(entity: &EntityDefinition, filter_entity: &str) -> bool {
-    entity.full_name == filter_entity
-        || (entity.is_view
-            && entity
-                .member_entities
-                .iter()
-                .any(|member| member.entity_name == filter_entity))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -481,7 +590,7 @@ enum Relation<'a> {
 
 /// Whether a member of a view is filtered through another (`filter-through`): the named member is a required member of
 /// another entity, and a filter of this find (`filtered`) applies to that entity.
-fn filtered_through(entity: &EntityDefinition, member: &MemberEntity, filtered: &BTreeSet<String>) -> bool {
+fn filtered_through(entity: &EntityDefinition, member: &MemberEntity, filtered: &BTreeSet<&str>) -> bool {
     member
         .filter_through
         .as_deref()
@@ -490,7 +599,7 @@ fn filtered_through(entity: &EntityDefinition, member: &MemberEntity, filtered: 
             !through.join_optional
                 && through.entity_alias != member.entity_alias
                 && through.entity_name != member.entity_name
-                && filtered.contains(&through.entity_name)
+                && filtered.contains(through.entity_name.as_str())
         })
 }
 
@@ -500,7 +609,7 @@ fn conditions_for(
     map: &BTreeMap<String, Value>,
     (join_or, comparison): (bool, &str),
     allow_missing: bool,
-    filtered: &BTreeSet<String>,
+    filtered: &BTreeSet<&str>,
 ) -> Result<Option<Condition>, moqui_lib::error::Error> {
     let relation = if entity.full_name == filter_entity {
         Relation::Direct
