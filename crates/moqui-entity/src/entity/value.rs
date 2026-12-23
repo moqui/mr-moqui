@@ -1204,11 +1204,12 @@ impl EntityFacade {
         stack: &mut HashSet<String>,
         operation: &str,
     ) -> Result<Written, Error> {
-        let owned = if self.with_entity(&value.entity_name, |entity, _, _| Ok(has_field_defaults(entity)))? {
+        let mut owned = if self.with_entity(&value.entity_name, |entity, _, _| Ok(has_field_defaults(entity)))? {
             self.apply_field_defaults(&value.entity_name, value.fields())?
         } else {
             value.fields().clone()
         };
+        super::field_rw::name_transaction(self, &value.entity_name, &mut owned)?;
         let plain = self.normalize_values(&value.entity_name, owned, false)?;
         self.require_pk(&value.entity_name, &plain)?;
         fk::enforce(self, &value.entity_name, &plain, stack)?;

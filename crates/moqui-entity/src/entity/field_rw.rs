@@ -29,7 +29,9 @@ use super::crypto::{blind_index, blind_indexes, decrypt_with_alts, is_v2, open_v
 use super::facade::EntityFacade;
 use super::value::FieldMap;
 
-const AUDIT_ENTITY: &str = "moqui.entity.EntityAuditLog";
+pub(super) const AUDIT_ENTITY: &str = "moqui.entity.EntityAuditLog";
+/// The field of it that says which rows one transaction wrote ([`crate::transaction::TransactionManager::transaction_id`]).
+pub(super) const AUDIT_TRANSACTION: &str = "changedInTransactionId";
 const LOCALIZED_ENTITY: &str = "moqui.basic.LocalizedEntityField";
 const LOCALIZED_MESSAGE: &str = "moqui.basic.LocalizedMessage";
 const TEXT_LIMIT: usize = 4000;
@@ -894,8 +896,9 @@ fn is_hex_ciphertext(value: &str) -> bool {
 
 /// The audit log of a write (plans/archive/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
 /// writes them, and also for a delete (a row a field with a stored value, its value as the old one), which Java does
-/// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`. A
-/// json field has a row a key: `values` of an update has the keys it changes, a removed one with null.
+/// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`, and
+/// the rows of one transaction a `changedInTransactionId`. A json field has a row a key: `values` of an update has the
+/// keys it changes, a removed one with null.
 fn audit_log(
     facade: &EntityFacade,
     entity: &EntityDefinition,
@@ -935,6 +938,7 @@ fn audit_log(
     }
     let mut change = AuditChange {
         id: None,
+        transaction_id: String::new(),
         operation,
         date: changed_now(),
         identity: super::audit_identity::capture(entity, values, &old, delete)?,
@@ -1033,6 +1037,8 @@ fn audit_change(
     };
     if change.id.is_none() {
         change.id.clone_from(&audit_id);
+        // the transaction the rows are written in, which is their own entity's: with none, one for this write
+        change.transaction_id = facade.transactions_for(AUDIT_ENTITY)?.transaction_id()?;
     }
     let bound = audit_id
         .as_deref()
@@ -1048,10 +1054,25 @@ fn audit_change(
     insert_audit(facade, entity, &name, values, change, audit_id, new_text, old_text)
 }
 
+/// Give an audit row code writes itself, a change the entities' own log does not have, the id of the transaction it is
+/// written in when it names none. A null is one its source does not know, as a data load's, and stays.
+pub(super) fn name_transaction(facade: &EntityFacade, entity_name: &str, values: &mut FieldMap) -> Result<(), Error> {
+    if entity_name == AUDIT_ENTITY
+        && !values.contains_key(AUDIT_TRANSACTION)
+        && !crate::entity::WriteSwitches::current().preserve_source_stamps
+    {
+        let id = facade.transactions_for(AUDIT_ENTITY)?.transaction_id()?;
+        values.insert(AUDIT_TRANSACTION.into(), Value::string(id));
+    }
+    Ok(())
+}
+
 /// What the audit rows of one write share.
 struct AuditChange<'a> {
     /// The first row's `auditHistorySeqId`, once it is taken.
     id: Option<String>,
+    /// The transaction's id, taken with the first row.
+    transaction_id: String,
     operation: &'a str,
     date: Value,
     identity: super::audit_identity::Identity,
@@ -1268,6 +1289,7 @@ fn insert_audit(
     if let Some(change_id) = &change.id {
         row.insert("changeId".to_string(), Value::string(change_id));
     }
+    row.insert(AUDIT_TRANSACTION.to_string(), Value::string(&change.transaction_id));
     row.insert("artifactStack".to_string(), Value::string(audit_stack()));
     // Java stamps the acting user and visit on each audit row.
     if let Some(user_id) = (crate::hooks::get().user_id)().filter(|id| !id.is_empty()) {

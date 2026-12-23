@@ -116,11 +116,12 @@ impl EntityFacade {
             self.with_entity(entity_name, |entity, _, _| {
                 for row in rows.by_ref().take(per_statement) {
                     let fields = of_entity(row)?.into_fields();
-                    let owned = if defaults {
+                    let mut owned = if defaults {
                         self.apply_field_defaults(entity_name, &fields)?
                     } else {
                         fields
                     };
+                    field_rw::name_transaction(self, entity_name, &mut owned)?;
                     let values = convert_fields(entity, owned, Some(|| stamp.clone()))?;
                     pk_values(entity, &values)?;
                     fk::enforce(self, entity_name, &values, &mut stack)?;

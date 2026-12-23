@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <statement id="dw7fx">
         <text>Change of a field has the record, the value before and after, who made it, when, on which visit and
-            with what reason.</text>
+            with what reason, and which changes were made together in one save.</text>
         <link type="designs" ref="story/AccessControl#acd4f"/>
         <link type="implements" artifact="entity:moqui.entity.EntityAuditLog"/>
     </statement>

@@ -95,7 +95,7 @@ A delete of an entity with an audited json field reads the row.
 
 **Audit log.** With `enable-audit-log`, as `customFields` has, each changed key is a row of `EntityAuditLog` with the
 `changedFieldName` `customFields.severity` and the old and new value (a list as its JSON text). A create and a delete have
-a row for each key.
+a row for each key. The rows a transaction wrote, of whatever records, share a `changedInTransactionId`.
 
 ## Indexes
 

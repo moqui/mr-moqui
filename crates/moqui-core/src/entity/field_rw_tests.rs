@@ -14,6 +14,7 @@
 
 use crate::context::ExecutionContextFactory;
 use crate::entity::{EntityFacade, EntityList};
+use crate::transaction::TransactionAttribute;
 use moqui_lib::object::Value;
 
 fn audit_facade() -> EntityFacade {
@@ -128,4 +129,95 @@ fn audit_stack_truncates_to_java_utf16_length() {
     let stack = row.get("artifactStack").and_then(Value::as_str).unwrap();
     assert_eq!(stack, format!("{prefix}{}\u{fffd}", "a".repeat(3999 - prefix.len())));
     assert_eq!(stack.encode_utf16().count(), 4000);
+}
+
+/// Each audit row says which transaction wrote it, one that code writes itself among them; one a data load brings says
+/// what its data does. It is the same for the writes a transaction cache holds until the commit.
+#[test]
+fn an_audit_row_has_the_id_of_its_transaction() {
+    audit_transactions(false);
+    audit_transactions(true);
+}
+
+fn audit_transactions(cached: bool) {
+    const LOG: &str = "moqui.entity.EntityAuditLog";
+    let facade = audit_facade();
+    let context = ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    // two keys of a json field, so two rows
+    let custom = |id: &str| {
+        let fields = ["a", "b"].map(|key| (key.to_string(), Value::string("x")));
+        let mut value = facade.make_value("moqui.test.TestCustom").unwrap();
+        value.set("testId", Value::string(id));
+        value.set("customFields", Value::Map(fields.into_iter().collect()));
+        value.create(&facade).unwrap();
+    };
+    let by_hand = |id: &str| {
+        crate::script::run_script(&format!(
+            r#"ec.service.sync().name("create#{LOG}").parameters({{pkPrimaryValue: "{id}"}}).call()"#
+        ))
+        .unwrap();
+    };
+    // the ids in the rows of a record
+    let of = |record: &str| {
+        let find = facade.find(LOG).unwrap().eq("pkPrimaryValue", Value::string(record));
+        let rows = find.list().unwrap();
+        assert!(!rows.is_empty(), "{record}");
+        let ids: std::collections::BTreeSet<String> = rows
+            .iter()
+            .map(|row| {
+                row.get("changedInTransactionId")
+                    .map(moqui_lib::object::to_plain_string)
+            })
+            .map(Option::unwrap_or_default)
+            .collect();
+        ids.into_iter().collect::<Vec<_>>().join(" ")
+    };
+    let tx = facade.transactions_for(LOG).unwrap();
+    tx.begin(None).unwrap();
+    if cached {
+        // a call that joins with the cache leaves it on
+        tx.run(TransactionAttribute::Cache, None, || Ok(())).unwrap();
+    }
+    assert_eq!(tx.transaction_cache_active(), cached);
+    write_username(&facade, "first", true);
+    custom("C1");
+    by_hand("H1");
+    tx.force_new(None).unwrap();
+    custom("C2");
+    tx.commit().unwrap();
+    // a transaction joined is the same one, a suspended one is none
+    tx.begin(None).unwrap();
+    custom("C3");
+    tx.commit().unwrap();
+    tx.suspend().unwrap();
+    custom("C4");
+    tx.resume().unwrap();
+    write_username(&facade, "second", false);
+    tx.commit().unwrap();
+    tx.begin(None).unwrap();
+    custom("C5");
+    tx.commit().unwrap();
+    custom("C6");
+
+    let first = of("AUDIT_STACK");
+    assert!(first.len() > 22 && first.len() <= 40 && !first.contains(' '), "{first}");
+    for record in ["C1", "H1", "C3"] {
+        assert_eq!(of(record), first, "{record}");
+    }
+    let others: std::collections::BTreeSet<String> = ["C2", "C4", "C5", "C6"].into_iter().map(of).collect();
+    assert_eq!(others.len(), 4, "{others:?}");
+    assert!(
+        others.iter().all(|id| *id != first && !id.contains(' ')),
+        "{first}: {others:?}"
+    );
+
+    crate::script::run_script(&format!(
+        r#"ec.entity.makeDataLoader().xmlText('<entity-facade-xml type="seed"><{LOG} auditHistorySeqId="L1" pkPrimaryValue="L1"/>'
+            + '<{LOG} auditHistorySeqId="L2" pkPrimaryValue="L2" changedInTransactionId="theirs"/></entity-facade-xml>').load()"#
+    ))
+    .unwrap();
+    assert_eq!((of("L1").as_str(), of("L2").as_str()), ("", "theirs"));
 }

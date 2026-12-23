@@ -861,6 +861,29 @@ impl TransactionManager {
         self.with_frames(|frames| active(frames).map(|frame| frame.deadline_token))
     }
 
+    /// An id of the active transaction, the same in each of its joins, and different from every other transaction's on
+    /// every server and after a restart; with none active, one no other call is given. It is random bits taken once in
+    /// the life of the process and [`Self::frame_token`], so the database is not asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the system gives no random bytes.
+    pub fn transaction_id(&self) -> Result<String, Error> {
+        static PROCESS: OnceLock<String> = OnceLock::new();
+        let process = match PROCESS.get() {
+            Some(process) => process,
+            None => {
+                let mut bytes = [0_u8; 11];
+                getrandom::fill(&mut bytes).map_err(|err| Error::new(format!("could not read random bytes: {err}")))?;
+                PROCESS.get_or_init(|| moqui_lib::codec::hex_encode(&bytes))
+            }
+        };
+        let number = self
+            .frame_token()
+            .unwrap_or_else(|| NEXT_DEADLINE.fetch_add(1, Ordering::Relaxed));
+        Ok(format!("{process}-{number:x}"))
+    }
+
     /// Ends the innermost `begin` on this manager and, when it began the frames, ends them on the linked managers:
     /// commits (`rollback_at` is `None`) or rolls back. See [`Self::commit`].
     fn end_frames(&self, rollback_at: Option<&'static Location<'static>>) -> Result<(), Error> {
