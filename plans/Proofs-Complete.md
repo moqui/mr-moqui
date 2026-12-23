@@ -1,6 +1,6 @@
 # Security proofs: completing the set
 
-Status 2026-12-23: approved, under way (Batch 0). It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
+Status 2026-12-23: approved; Batch 0 is done, A1, B1 and C1 are under way. It continues [Proofs-Initial](Proofs-Initial.md) (P1 to P8): levels 1 to 3,
 the clients, and the items other plans left to the proofs. The lost-factor design is [Factor-Recovery](Factor-Recovery.md).
 
 ## Context
@@ -170,3 +170,29 @@ A reviewer takes the slot of the lane whose batch it reviews.
 
 Not included: porting the Java Spock security suite, and the rest of the Security-Review2 list (fuzzing, the entry point
 baseline, the localization lint, gitleaks).
+
+## Batch 0's result (2026-12-23)
+
+Level 3 is graded: 92 requirements, 345 rows in all in each matrix. V9 has none at level 3.
+
+| Matrix | Level 3 rows met, a setting, the builder's or not applicable | Level 3 gaps | All gaps |
+| --- | ---: | ---: | ---: |
+| Framework | 28 | 64 | 142 |
+| PASS | 70, of them 51 inherited | 22 | 75 |
+| BOSS | 75, of them 65 inherited | 17 | 69 |
+
+An inherited row counts as met here even where the framework's own row is a gap.
+
+**Large level 3 items, listed and not built:** passkey sign-in (6.3.3 at level 3), sender-constrained tokens (10.3.5, 10.4.14 and
+10.4.5 at level 3), key-based OAuth clients (10.4.16), layered administrator access (8.4.2), parsers in a confined helper process
+(15.2.5), a check-then-act sweep of Mantle and BOSS (15.4.2), Encrypted Client Hello (12.1.5, blocked in the TLS library), keys used
+only inside a hardware module (13.3.3), secrets cleared from memory everywhere (11.7.2), certificates on every internal link (12.3.5),
+and metadata removal from PDF, Office and video files (14.2.8).
+
+**Shipped as a setting that is off**, since the owner has not chosen them as defaults: asking before leaving the site (3.7.3), storage
+quotas (5.2.4), refusing archives that hold links (5.2.5), a minimum time to fill a form (2.4.2), emailed and texted codes turned off
+(6.3.6, 6.6.1), administrators unable to set a password (6.4.6), automatic key rotation (13.3.4), deleting by retention period (14.2.7),
+and removing image metadata on upload (14.2.8).
+
+**Found while grading, and added to A1:** an authenticator gets an end date one year out, and an account whose only factor has
+passed its end date signs in by password alone.
