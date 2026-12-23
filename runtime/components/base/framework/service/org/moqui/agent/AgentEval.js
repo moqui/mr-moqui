@@ -98,9 +98,12 @@ function judge(s,c){
  const r=ec.llm.complete({system:JUDGE,prompt,feature:bound?'eval-judge':undefined,model:bound?undefined:conf.model,localOnly:!!c.keepsLocal,schemaName:'score',schema:{type:'object',properties:{reasoning:{type:'string'},score:{type:'number'}},required:['reasoning','score'],additionalProperties:false}})
  const j=r.json||json(r.text)||{};return{score:num(j.score),reason:j.reasoning,judgeJson:JSON.stringify(j),cost:num(r.cost)}
 }
+// What keeps to local models goes to the evals' own scorers and to no other service, whose calls are not held to them.
+function noServiceFor(name){if(!SERVICE_SCORERS.includes(name))throw new Error(ec.resource.expand('This keeps to local models, so the service ${name} is not given it','',{name}))}
 function scoreOne(s,c){
  if(s.scorerTypeEnumId==='AgstJudge')return judge(s,c)
- if(s.scorerTypeEnumId==='AgstService'){const p={input:c.input,output:c.output,groundTruth:c.groundTruth,runId:c.runId,metadata:json(c.metadataJson),config:json(s.configJson)||{}}
+ if(s.scorerTypeEnumId==='AgstService'){if(c.keepsLocal)noServiceFor(s.serviceName)
+  const p={input:c.input,output:c.output,groundTruth:c.groundTruth,runId:c.runId,metadata:json(c.metadataJson),config:json(s.configJson)||{}}
   // a built-in scorer runs as the evals do; any other service as a person (asPerson), never as the system for whoever
   // named it (SEC-AI-83)
   const out=SERVICE_SCORERS.includes(s.serviceName)?call(s.serviceName,p):asPerson(s.serviceName,p)
@@ -166,7 +169,7 @@ function advanceOne(e,serviceLimit){
    if(r.agentRunId){const run=one('AgentRun',{agentRunId:r.agentRunId});if(!run||!TERMINAL[run.statusId])continue
     if(run.statusId!=='AgrCompleted'){update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:(run.statusId+': '+(run.errorText||run.statusReason||'')).slice(0,4000),cost:num(run.cost),endedDate:now()});continue}
     finishResult(e,r,item,runOutput(run),num(run.cost),scorers,run)
-   }else if(e.serviceName&&r.statusId==='AerPending'){if(calls++>=serviceLimit)continue
+   }else if(e.serviceName&&r.statusId==='AerPending'){if(item?.localOnly==='Y')noServiceFor(e.serviceName);if(calls++>=serviceLimit)continue
     update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerRunning',startedDate:now()})
     const out=asPerson(e.serviceName,{input:item?.inputText,metadata:json(item?.metadataJson)})
     finishResult(e,r,item,text(out.output??out.text??out),null,scorers)
