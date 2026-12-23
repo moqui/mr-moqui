@@ -521,7 +521,9 @@ both whatever calls them.
   directory on the server. More than one entity as CSV to the browser is a zip with a file for each. Filter is a
   JavaScript object of field values the records must have, such as `{statusId: 'X'}`.
 - **Snapshots** (`Data/Snapshots.xml`) exports and imports whole snapshots as zips in `runtime/db/snapshot`. Upload
-  Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one.
+  Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one. A snapshot made without the
+  `ADMIN_BACKUP_DOWNLOAD` permission (a scheduled job with no user too) has no restricted entity, password or encrypted
+  field and is named `<name>-partial.zip`; any other file is a full one, which only a holder downloads or deletes.
 
 ## Schema
 
