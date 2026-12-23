@@ -106,10 +106,10 @@ fn login(user_id: &str) {
     moqui_core::user::internal_login_user(user_id).unwrap();
 }
 
-/// A new code to link a radio, for the signed-in user. A caller with authorization off answers for the recent sign-in the
-/// service asks of a person.
+/// A new code to link a radio, for the signed-in user, who signed in now.
 fn link_code() -> String {
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let user = moqui_core::user::current_user_id().unwrap().expect("a user");
+    moqui_core::user::session::set_session_attribute("moquiLastAuth", Some(&format!("{} {user}", now())));
     out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode")
 }
 

@@ -262,22 +262,13 @@ function getMine() {
     return out
 }
 
-/** Whether the caller signed in or confirmed who they are in the last five minutes (require#RecentAuth: refused, it adds its
- *  error and the X-Moqui-Reauth header, so a form asks and sends again). A caller that had authorization off itself passes,
- *  as there: this file's operations run with it off, so it is asked with the caller's own (execute). */
-function recentSignIn() {
-    if (!callerAuthzOff) ec.artifactExecution.enableAuthz()
-    try {
-        return ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent === true
-    } finally {
-        if (!callerAuthzOff) ec.artifactExecution.disableAuthz()
-    }
-}
-
 function createCode() {
     const userId = ec.user.userId
     if (!userId) return refuse("notSignedIn", "Sign in first")
-    if (!recentSignIn()) return {reasonCode: "reauthRequired"}
+    // a sign-in in the last five minutes: refused, the service adds its error and the X-Moqui-Reauth header, so a form asks
+    // and sends again. It is asked of a signed-in user also here, where authorization is off: a call does not pass that on
+    if (ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent !== true)
+        return {reasonCode: "reauthRequired"}
     const now = ec.user.nowTimestamp
     // a new code replaces the earlier ones not yet used
     find(CODE).condition({userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
@@ -1637,15 +1628,11 @@ const operations = {
     fileDirect
 }
 
-/** Whether the caller of the operation had authorization off itself (execute). */
-let callerAuthzOff = false
-
 function execute(op, parameters) {
     if (!operations[op]) throw new Error("Unknown mesh operation " + op)
     // each operation checks who may do it itself (the current user's own, an administrator's, or an internal caller's);
     // its rows are written with authorization off, and it is back on after, however the operation ends
     const authzWasDisabled = ec.artifactExecution.disableAuthz()
-    callerAuthzOff = authzWasDisabled
     try {
         return operations[op](parameters) || {}
     } finally {
