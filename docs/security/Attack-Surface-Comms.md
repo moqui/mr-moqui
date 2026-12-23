@@ -58,7 +58,7 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
 
 `org.moqui.call.CallServices` (logic in `runtime/components/base/framework/service/org/moqui/call/Calls.js`) are reached from the BasicComms `Calls` screens and from `/notws` and `/callws`.
 
-- **Who sees a call.** A user sees a call they are a participant of and were not removed from, a meeting whose call link they own, and a group call of a room they are a current member of (not a direct or phone call). Any other call is "not found".
+- **Who sees a call.** A user sees a call they are a participant of and were not removed from, a meeting whose call link they own, and a group call of a room they are a current member of (not a direct or phone call). Any other call is "not found". Someone who leaves a room or is taken out of it (`remove#Member`) is out of its group calls and meetings that go on once that commits (`leave#RoomCalls`): their legs close, they hear no more of the call's state, and they join again only as a member of the room again; the owner of the meeting's call link stays.
 - **Binding a leg.** `bind#Connection` needs the leg to be the caller's, in that call, admitted and answered. The ICE servers go to an admitted participant with an answered leg.
 - **Hosts and guests.** Only a call's host or the link's owner removes a participant. Someone with an answered leg in the call, or the link's owner, admits or denies a waiting guest.
 - **Call links.** A call link belongs to its maker (`create#CallLink`; with a room, only one the user may post in). It lasts 1 hour to 90 days, a week by default. `find#CallLinks`, `revoke#CallLink` and `open#CallLink` act on the caller's own links.

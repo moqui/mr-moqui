@@ -589,6 +589,18 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('removeParticipant', context))</script></actions>
     </service>
 
+    <service verb="leave" noun="RoomCalls" authenticate="anonymous-all" allow-remote="false">
+        <description>Internal: a user no longer in a room is out of its group calls and meetings that go on: their legs close and
+            they may join again only as a member of the room again. Not from a direct or phone call, nor a meeting of their own call
+            link. Registered by ChatServices.remove#Member to run once the removal has committed.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="removed" type="Boolean"><description>Taken out by another (the end reason they see)</description></parameter>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leaveRoom', context))</script></actions>
+    </service>
+
     <!-- ========== The signaling socket and the media node (internal, called by the host) ========== -->
 
     <service verb="bind" noun="Connection" allow-remote="false">
