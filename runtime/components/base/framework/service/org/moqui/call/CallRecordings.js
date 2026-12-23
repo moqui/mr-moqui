@@ -37,6 +37,9 @@ const KINDS = { perTrack: 'CrkPerTrack', mixed: 'CrkMixed' }
 const TRACK_KINDS = { audio: 'CrtAudio', video: 'CrtVideo', mix: 'CrtMix' }
 const TRACK_CODES = { CrtAudio: 'audio', CrtVideo: 'video', CrtMix: 'mix' }
 const WEB_LEGS = ['CltWeb', 'CltGuest']
+/** How often one person consents again after withdrawing, in this long; a withdrawal is always taken. */
+const MAX_CONSENTS_AGAIN = 5
+const CONSENTS_AGAIN_MS = 600000
 /** A media node with no heartbeat in this long is lost (as Calls.js). */
 const MEDIA_NODE_STALE_MS = 60000
 /** Files of a recording that ended this long ago and that no segment names are a partial upload. */
@@ -230,11 +233,8 @@ function acknowledge(consent, method) {
   return consent
 }
 
-/**
- * The withdrawal a leg's party gave this recording on another of its legs (its participant's, or for a phone its
- * number's), when that was its latest answer: a rejoin does not take it back.
- */
-function partyWithdrawal(recording, leg) {
+/** The other legs of a leg's party in the call: its participant's, and for a phone its number's. */
+function otherPartyLegs(leg) {
   const ids = new Set()
   const add = (fields) => {
     for (const other of find(LEG).condition(Object.assign({ callSessionId: leg.callSessionId }, fields)).selectField('callLegId').list()) {
@@ -243,10 +243,26 @@ function partyWithdrawal(recording, leg) {
   }
   if (leg.callParticipantId) add({ callParticipantId: leg.callParticipantId })
   if (leg.phoneNumber && !WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) add({ phoneNumber: leg.phoneNumber })
-  if (!ids.size) return null
+  return Array.from(ids)
+}
+
+/** Whether the leg's person withdrew and consented again as often as they may for now: each resumes the recording in a new period. */
+function consentedTooOften(recording, leg) {
+  return find(CONSENT_HISTORY).condition('callRecordingId', recording.callRecordingId)
+    .condition('callLegId', 'in', otherPartyLegs(leg).concat(leg.callLegId))
+    .condition('withdrawnDate', '>=', new Date(nowMs() - CONSENTS_AGAIN_MS)).count() >= MAX_CONSENTS_AGAIN
+}
+
+/**
+ * The withdrawal a leg's party gave this recording on another of its legs, when that was its latest answer: a rejoin
+ * does not take it back.
+ */
+function partyWithdrawal(recording, leg) {
+  const ids = otherPartyLegs(leg)
+  if (!ids.length) return null
   let latest = null
   let latestMs = -1
-  for (const answer of find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', Array.from(ids)).list()) {
+  for (const answer of find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', ids).list()) {
     const at = Math.max(ms(answer.ackDate) || 0, ms(answer.withdrawnDate) || 0)
     if (at > latestMs) {
       latestMs = at
@@ -465,13 +481,16 @@ function myNotice(p) {
   const recording = activeRecording(who.session.callSessionId)
   if (!recording) return { refusal: refuse('notRecording', 'The call is not being recorded') }
   if (!who.leg) return { refusal: refuse('notInCall', 'You are not in this call') }
-  return { recording, consent: notice(recording, who.leg, false) }
+  return { recording, leg: who.leg, consent: notice(recording, who.leg, false) }
 }
 
 function ack(p) {
   const got = myNotice(p)
   if (got.refusal) return got.refusal
   if (got.consent.ackDate && !got.consent.withdrawnDate) return { recording: recordingView(got.recording) }
+  if (got.consent.withdrawnDate && consentedTooOften(got.recording, got.leg)) {
+    return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
+  }
   acknowledge(got.consent, 'CamClick')
   settle(got.recording)
   return { recording: recordingView(got.recording) }
