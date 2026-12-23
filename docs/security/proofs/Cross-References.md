@@ -122,12 +122,12 @@ listed under both.
 |  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Gap | none | No patching deadlines, no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
+| A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies); no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | none | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), and a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is refused unless a migration turns `entity-facade@crypt-read-java` on. Key management has no written policy; the keys are under a sealed root key (13.3.1). Transport is proved. |
-|  | [v5.0.0-11.1.2](V11-Cryptography.md) | Gap | none |  |
+| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | `SecurityDocuments` (part) | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), and a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is refused unless a migration turns `entity-facade@crypt-read-java` on. The [key policy](../Key-Policy.md) names each key and its life, with no period for the keys outside the keyring; the keys are under a sealed root key (13.3.1). Transport is proved. |
+|  | [v5.0.0-11.1.2](V11-Cryptography.md) | Framework | `SecurityDocuments` |  |
 |  | [v5.0.0-11.2.1](V11-Cryptography.md) | Framework | `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (`tls_tests.rs`) |  |
 |  | [v5.0.0-11.2.2](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.2.3](V11-Cryptography.md) | Configuration | `with_md5_turned_off_a_phone_registers_with_sha_256_only` (`moqui-sip` `ua_phones_tests.rs`) |  |
@@ -138,7 +138,7 @@ listed under both.
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-11.4.3](V11-Cryptography.md) | Framework | `a_public_key_pin_holds_across_certificates_made_from_the_same_key` (`moqui-lib` `tls_pin_tests.rs`) |  |
 |  | [v5.0.0-11.4.4](V11-Cryptography.md) | Framework | `a_production_instance_refuses_a_passphrase_seal_under_the_server_cost` (`seal/tests.rs`) |  |
-|  | [v5.0.0-11.5.1](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.5.1](V11-Cryptography.md) | Framework | `ResetPassword` (spec) |  |
 |  | [v5.0.0-11.6.1](V11-Cryptography.md) | Framework | `sha512_with_rsa_matches_openssl` (`moqui-lib` `signer.rs`) |  |
 |  | [v5.0.0-12.1.1](V12-Secure-Communication.md) | Framework | `the_https_listener_speaks_tls_13_and_12_only_preferring_13` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.1.2](V12-Secure-Communication.md) | Framework | `the_https_listener_enables_only_aead_suites_with_forward_secrecy` (`tls_tests.rs`) |  |
@@ -184,17 +184,17 @@ listed under both.
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
-| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_rejects_secret_and_accepts_a_mixed_password` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No common or breached password screening (6.2.4, 6.2.12) and composition rules on by default (6.2.5). No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
-|  | [v5.0.0-6.2.4](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.5](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.12](V6-Authentication.md) | Gap | none |  |
+| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
+|  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) |  |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.4.3](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.5.2](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
 |  | [v5.0.0-6.8.2](V6-Authentication.md) | Gap | part: `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`) |  |
 |  | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) |  |
@@ -211,7 +211,7 @@ listed under both.
 |  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Gap | none |  |
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Framework | `a_changed_cut_or_moved_value_does_not_open` (`crypto_tests.rs`) |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none | No log inventory (16.1.1). The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
+| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `SecurityDocuments` | The [logs](../Logs.md) are listed with their readers and retention. The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
 |  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `the_file_line_names_the_user_ahead_of_the_message` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_log_lines_stamp_is_its_instant_in_utc` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `log_lines_are_written_only_to_the_named_files` (`logging_tests.rs`) |  |
@@ -304,7 +304,7 @@ map, and the tests named there are regression tests of the control, not filed un
 | LLM02:2025 Sensitive Information Disclosure | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none | The `data` tool never reads an encrypted or `ai-opt-out` field, and secret-named fields only with `secret-fields`; an agent's render shows a placeholder for an opted-out field. The content log is off by default and redacted; conversations and tool results are stored unencrypted. Register: SEC-AI-83 (Medium, Evals shows every user's prompts to an `AgentAdmin`), SEC-AI-91, SEC-AI-94, SEC-AI-98. Regression tests: `AiOptOut` (spec), `data_reads_no_text_of_ai_opt_out_columns_and_entity_fields`, `redaction_takes_secret_keys_and_token_shaped_words`. |
 |  | [v5.0.0-14.1.1](V14-Data-Protection.md) | Application | none |  |
 |  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
-| LLM03:2025 Supply Chain | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Gap | none | The server process loads no model: a model is a remote endpoint, or a file that the ML helper, a process of its own, loads in its sandbox after its download is checked against the catalog's sha256 (to be read in units A20 and A21 of [Security-Review2](../../../plans/Security-Review2.md#units)). Endpoints, remote A2A agents and MCP servers are rows an `AgentAdmin` writes: https unless a private network is allowed, each call held to the row's origin, no redirect. A remote MCP schema is rebuilt from an allowlist. The provider address check reads only an address written in the URL (map). No register entry. |
+| LLM03:2025 Supply Chain | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Framework | document | Goals for a vulnerable dependency in [SECURITY.md](../../../SECURITY.md#vulnerable-dependencies). The server process loads no model: a model is a remote endpoint, or a file that the ML helper, a process of its own, loads in its sandbox after its download is checked against the catalog's sha256 (to be read in units A20 and A21 of [Security-Review2](../../../plans/Security-Review2.md#units)). Endpoints, remote A2A agents and MCP servers are rows an `AgentAdmin` writes: https unless a private network is allowed, each call held to the row's origin, no redirect. A remote MCP schema is rebuilt from an allowlist. The provider address check reads only an address written in the URL (map). No register entry. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 | LLM04:2025 Data and Model Poisoning | none | - | - | No ASVS counterpart, and mr-moqui trains no model. What carries into later prompts: memory (one user's, a confirm card when tool output came last; SEC-AI-93), learned skills (wrapped; a site copy published only by an admin), lessons (the author's until `review#AgentLesson`), eval datasets (SEC-AI-96). Regression tests: `a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrusted`, `a_lesson_is_its_authors_until_an_admin_approves_it_and_never_in_a_prefix`. |
@@ -336,44 +336,44 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 | [2.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2reauth) Reauthentication (AAL2) | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) | The 60-minute idle timeout fits AAL2. There is no overall timeout, which every level asks for (2.1.3, 2.2.3, 2.3.3). |
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
-| [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_rejects_secret_and_accepts_a_mixed_password` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The defaults `min-digits` and `min-others` 1 and `change-weeks` 104 are composition rules and rotation that 3.1.1.2 forbids; set them to 0. No blocklist. argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
-|  | [v5.0.0-6.2.4](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.5](V6-Authentication.md) | Gap | none |  |
+| [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The default `change-weeks` 104 is a rotation that 3.1.1.2 forbids; set it to 0. A blocklist screens new passwords (`user/screen.rs`). argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
+|  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.6](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.7](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.8](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.9](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.10](V6-Authentication.md) | Configuration | `a_password_stays_valid_with_change_weeks_zero_and_the_shipped_default_rotates_it` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.2.11](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.12](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.1.2](V6-Authentication.md) | Application | none |  |
+|  | [v5.0.0-6.2.11](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.1.2](V6-Authentication.md) | Framework | document |  |
 |  | [v5.0.0-6.4.2](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
-| [3.1.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#lookupver) Look-Up Secret Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | Codes are kept as SHA-256 under a fixed salt; for a secret under 112 bits 3.1.2.2 asks a salted password hash. |
-|  | [v5.0.0-6.5.2](V6-Authentication.md) | Gap | none |  |
+| [3.1.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#lookupver) Look-Up Secret Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | Printed codes are kept as argon2id with a random salt for each batch, which 3.1.2.2 asks for a secret under 112 bits. Only sent codes (out-of-band, below) are SHA-256 with a fixed salt. |
+|  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.5.4](V6-Authentication.md) | Framework | `random_codes_have_the_width_and_strings_are_url_safe` (`factor.rs`) |  |
-| [3.1.3.2](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band-verifiers) Out-of-Band Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A sent code is good for 24 hours, where 3.1.3.2 allows 10 minutes; it is not bound to its sign-in attempt; codes sent at once are not all counted (SEC-WEB-87). |
+| [3.1.3.2](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band-verifiers) Out-of-Band Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A sent code is good for 10 minutes (`user-facade/login@sent-code-minutes`; 3.1.3.2 allows no longer) and only in the sign-in attempt that asked for it (6.5.5, 6.6.2). |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.4](V6-Authentication.md) | Framework | `random_codes_have_the_width_and_strings_are_url_safe` (`factor.rs`) |  |
-|  | [v5.0.0-6.5.5](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.6.2](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.5.5](V6-Authentication.md) | Configuration | `SignInCodes` (spec); `policy.rs` |  |
+|  | [v5.0.0-6.6.2](V6-Authentication.md) | Framework | `V6Authentication`; `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
-| [3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstnOOB) Authentication Using the Public Switched Telephone Network | [v5.0.0-6.6.1](V6-Authentication.md) | Gap | none | An unvalidated SMS factor is counted and sendable; no risk notice. |
-| [3.1.4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#single-factor-otp-verifiers) Single-Factor OTP Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A TOTP code is taken once, for a step after the last, and is good one step either side of its 30 seconds; 6.5.5 is a Gap for the sent codes' 24 hours. |
+| [3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstnOOB) Authentication Using the Public Switched Telephone Network | [v5.0.0-6.6.1](V6-Authentication.md) | Framework | `SignInCodes` (spec) | A phone counts only once verified, and the page that adds one says the risk; `user-facade/login@phone-codes` `false` takes none. |
+| [3.1.4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#single-factor-otp-verifiers) Single-Factor OTP Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A TOTP code is taken once, for a step after the last, and is good one step either side of its 30 seconds. |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.5.5](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.5.5](V6-Authentication.md) | Configuration | `SignInCodes` (spec); `policy.rs` |  |
 | [3.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#throttle) Rate Limiting (Throttling) | [v5.0.0-6.1.1](V6-Authentication.md) | Framework | document | The account lock is on by default (3 failures, 5 minutes); per-client limits need web protection. Wrong codes count as passwords do, those sent at once too (6.6.3). |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
-| [3.2.7](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) Replay Resistance | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) |  |
+| [3.2.7](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) Replay Resistance | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) |  |
 | [3.2.12](https://pages.nist.gov/800-63-4/sp800-63b.html#randomness) Random Values | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
 | [4.1.2.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindexisting) Binding an Additional Authenticator | [v5.0.0-6.2.2](V6-Authentication.md) | Framework | `V6Authentication` | Open under 7.5.1: SEC-ADM-81, SEC-WEB-84. The notice 4.1.2.1 asks for on a new authenticator has its ASVS row at level 3 (6.3.7) and is not graded. |
 |  | [v5.0.0-6.2.3](V6-Authentication.md) | Framework | `V6Authentication`; `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
-| [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Gap | none | A relay administrator receives reset mail (SEC-ADM-82). No identity proofing step. |
+| [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` | No identity proofing step. |
 |  | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none |  |
 | [4.2.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#issuedrecovery) Issued Recovery Codes | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) | An emailed reset password is good for `user-facade/password@email-expire-hours`, 48 by default; 4.2.1.2 allows 24 hours for email. |
 | [4.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#recoverynotification) Account Recovery Notification; [4.6](https://pages.nist.gov/800-63-4/sp800-63b.html#notification) Account Notifications | none | - | - | No ASVS row at levels 1 and 2 (6.3.7 is level 3); not graded. |

@@ -928,7 +928,7 @@
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
                     SEC-WEB-87); with PASS sign-in (public/Account.js startSession, completeSession) at
                     its servlet path -->
-                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge" methods="POST"
+                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code" methods="POST"
                         requests="10" seconds="60" burst="10"/>
                 <!-- git with no credentials (a clone or fetch of a public repository, its LFS files; a clone is three or
                     more requests), under /git/ and at a page's URL on a public-site host. A signed-in client is not
@@ -968,7 +968,13 @@
         <artifact-execution type="AT_OTHER" authz-enabled="true" tarpit-enabled="true"/>
     </artifact-execution-facade>
     <user-facade>
-        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="1" min-others="1"
+        <!-- min-digits, min-others: no kind of character is asked for by default (a rule such as "one digit" makes
+            passwords easier to guess, not harder). screen: a new password may not be common or breached (a list the
+            server ships) nor contain a name of the account, the host or the organization (crates/moqui-core/src/user/
+            screen.rs). refuse-words: more words it may not contain, comma separated. refuse-words-service: a service that
+            answers the organization's names as the list words. None of these stops a sign-in with a password set before. -->
+        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0"
+                  screen="true" refuse-words="" refuse-words-service=""
                   history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
                   argon2-memory-kib="65536" argon2-passes="3"/>
         <login-key encrypt-hash-type="SHA-256" expire-hours="144" device-expire-hours="2160"/><!-- default expire 6 days, 144 hours; a device's key 90 days -->
@@ -980,8 +986,16 @@
             peer through no proxy); in-process, only a request made in the server's own process, as the Desktop app's
             window, which its node sets so that another account of the computer needs the secret (SEC-CLI-101).
             initial-admin-secret: the setup secret, when the server's starter chooses it and hands it to its own client
-            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log. -->
-        <login max-failures="3" disable-minutes="5" history-store="true" initial-admin-enabled="false"
+            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log.
+            sent-code-minutes: how long a code sent by email or text message is good for, 10 at most. sent-codes-per-hour:
+            how many an account may have sent in an hour, to all its addresses and phones, besides one each half minute.
+            authenticator-drift-steps: 1 takes an authenticator app's code of the 30 seconds before and after too, so one is
+            good for about 90 seconds and a phone's clock may be off by that; 0 takes the present code only (OWASP ASVS
+            v5.0.0-6.5.5, 30 seconds at most). phone-codes: false takes text
+            messages out of the second factors: none is set up or sent, and an account that has only a phone takes its code
+            by email. -->
+        <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
+               phone-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership

@@ -15,7 +15,9 @@ notes, and the entity compatibility of step 4) and `./moq release-test` (`releas
 acceptance suite: ask the user before each run. Steps 1, 7 and 10, and the soak tests of step 6, stay by hand.
 
 1. **The tree.** Clean working trees, every repository at the release's commits: `./moq git-status`, and
-   `./moq component-get` for the components `addons.xml` names.
+   `./moq component-get` for the components `addons.xml` names. Its libraries were updated for this release
+   ([SECURITY.md](../../../SECURITY.md#vulnerable-dependencies)): `cargo update`, and `./moq outdated-js` with
+   `./moq update-js --all`, in commits of their own before the rest of this list.
 2. **The lints**: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
 3. **The regression suite**: `./moq test-all`, and `./moq test-limits` (on macOS its server listens on the machine's own
    network address and closes every connection from another; it stops with an error when it cannot show that).

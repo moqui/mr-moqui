@@ -9,7 +9,7 @@
 // features, a Chromium that runs with its sandbox, and the suite's server (the presenter on, call media on loopback).
 // Run: ./moq accept basic-comms --spec PresenterFlow
 const MEMBER = "calls.client.b"
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 const PROFILE = "PRESENTER_WALK"
 let host = null
 let member = null

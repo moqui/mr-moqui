@@ -6,7 +6,7 @@
 const account = () => {
     if (params.user) return { username: params.user, password: params.password ?? "" }
     needsFixtures("an account to sign in with (or --param user=NAME and MOQUI_TEST_PASSWORD)")
-    return { username: "sec.view.only", password: "SecView1!!" }
+    return { username: "sec.view.only", password: "Heath-ridge-83!" }
 }
 // Whether an answer sends the browser to the sign-in page, as it does a request with no signed-in session.
 const toSignIn = (res) => res.status == 302 && (res.location ?? "").includes("/Login")

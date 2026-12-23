@@ -429,6 +429,14 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.previewMember = as(users.access, () =>
             invoke(A + "preview#GroupSignInRules", {userGroupId: groups.staff, requireAuthcFactor: "Y", ipAllowed: "10.0.0.*"})
         )
+        const memberEmail = value =>
+            ec.service.sync().name("update#moqui.security.UserAccount").parameters({userId: users.none, emailAddress: value}).call()
+        memberEmail("sign-in-rules@example.invalid")
+        out.previewMailed = as(users.access, () =>
+            invoke(A + "preview#GroupSignInRules", {userGroupId: groups.staff, requireAuthcFactor: "Y"})
+        )
+        ec.artifactExecution.disableAuthz()
+        memberEmail(null)
         out.previewBad = as(users.access, () =>
             invoke(A + "preview#GroupSignInRules", {userGroupId: groups.staff, ipAllowed: "not an address"})
         )
@@ -445,8 +453,8 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.config.settingList.find(row => row.settingKey === "signin.minLength").editable == false
         out.config.settingList.find(row => row.settingKey === "signin.sessionMinutes").value == "60"
         out.config.settingList.every(row => !row.masked)
-        out.config.settingList.length == 13
-        out.access.settingList.length == 13
+        out.config.settingList.length == 19
+        out.access.settingList.length == 19
         out.accessAll.settingList.every(row => ["Sign-in", "Sign-in policy"].includes(row.settingGroup))
         out.none.error.includes("ADMIN_SETTINGS_VIEW")
         out.change.reasonCode == "NOT_REGISTERED"
@@ -454,6 +462,10 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.preview.memberCount == 0
         out.previewMember.memberCount == 1
         out.previewMember.membersWithoutFactor == 1
+        out.previewMember.membersWithNoWay == 1
+        out.previewMember.summary.includes("1 of 1 member has neither a confirmed factor nor an email address and could not sign in")
+        out.previewMailed.membersWithNoWay == 0
+        out.previewMailed.summary.includes("1 of 1 member has no confirmed factor and would sign in with a code sent by email")
         out.previewMember.changed == true
         out.previewBad.reasonCode == "IP_INVALID"
         out.previewPlain.reasonCode == "UNREGISTERED_BUNDLE"

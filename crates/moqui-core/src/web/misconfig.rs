@@ -199,7 +199,7 @@ fn an_empty_origin_is_allowed_and_the_same_site_matches_scheme_host_and_port() {
 fn strip_credential_parameters_drops_password_keys_without_regard_to_case() {
     let mut value = serde_json::json!({
         "username": "sec.none.only",
-        "password": "SecNone1!!",
+        "password": "Thistle-ridge-70!",
         "newPassword": "x",
         "NEWPASSWORDVERIFY": "x",
         "authPassword": "y",

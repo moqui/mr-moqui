@@ -12,7 +12,7 @@
 // An administrator loads every permitted app menu at sign-in. Both peers only need Comms.
 const SENDER = "calls.client.c"
 const OTHER = "calls.client.b"
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 const SECRET = "the-call-key-0123456789"
 let sender = null
 let receiver = null
