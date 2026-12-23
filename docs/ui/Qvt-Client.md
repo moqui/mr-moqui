@@ -1784,7 +1784,9 @@ web and in the client:
 - `moqui.drafts` (`ready`, `get`, `keys`, `files`, `put`, `remove`, `saveFile`, `fetch`) is the drafts of Chat and
   Compose: the host's where there is one, else `localStorage` under `scopedKey`, each sealed with a key of this browser
   that no script can read out (`moqui.draftSeal`), or the tab's `sessionStorage` over plain http, which has no Web
-  Crypto. `ready()` resolves once they are read; in the client it also drops the drafts this browser kept before. `get`
+  Crypto. A draft is removed when the key at hand does not open it, never when the key is out of reach: then the next
+  `ready()` tries again. A tab whose key another tab's sign-out forgot takes the new one. `ready()` resolves once they are
+  read; in the client it also drops the drafts this browser kept before. `get`
   and `keys` answer nothing until then, so callers wait for it. `fetch(key)` reads one again from the host, for a draft
   the host kept itself since (a conflict's copy).
 - `moqui.scopedKey(key)` keeps the rest (the crypto device pointer and store) apart per account.

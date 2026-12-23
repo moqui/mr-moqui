@@ -512,23 +512,30 @@
                 return out;
             },
             // The browser's drafts, opened; one kept in the clear before they were sealed is sealed now, and one this
-            // browser's key does not open (the key was forgotten) is removed.
+            // browser's key does not open (the key was forgotten) is removed. One is never removed for want of the key:
+            // with the key out of reach (IndexedDB failed) it stays, and the next ready() tries it again.
             readLocal() {
                 const storage = moqui.drafts.local();
-                const cache = moqui.drafts.cache = new Map();
+                const cache = moqui.drafts.cache = moqui.drafts.cache || new Map();
                 const keys = [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix)));
                 if (!moqui.drafts.listening && root.addEventListener) {
                     moqui.drafts.listening = true;
                     root.addEventListener("storage", moqui.drafts.onStorage);
                 }
+                let asked = null, waiting = 0;
+                const keyed = () => asked || (asked = moqui.draftSeal.keyTried());
                 return Promise.all(keys.map((key) => {
                     let text = null;
                     try { text = storage.getItem(moqui.scopedKey(key)); } catch (err) { return null; }
                     if (text === null || cache.has(key)) return null;
                     if (!moqui.draftSeal.able() || !moqui.draftSeal.isSealed(text)) { cache.set(key, { value: text, files: [], updatedMs: 0 }); return moqui.drafts.put(key, text); }
-                    return moqui.draftSeal.open(text).then((value) => { if (!cache.has(key)) cache.set(key, { value, files: [], updatedMs: 0 }); },
-                        () => { console.info("draft " + key + " does not open with this browser's key: removed"); try { storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ } });
-                })).then(() => undefined);
+                    return keyed().then(() => moqui.draftSeal.open(text)).then((value) => { if (!cache.has(key)) cache.set(key, { value, files: [], updatedMs: 0 }); },
+                        (err) => {
+                            if (!err || !err.notThisKey) { waiting++; console.info("draft " + key + " not opened now: kept", err); return; }
+                            console.info("draft " + key + " does not open with this browser's key: removed");
+                            try { if (storage.getItem(moqui.scopedKey(key)) === text) storage.removeItem(moqui.scopedKey(key)); } catch (_) { /* no storage */ }
+                        });
+                })).then(() => { if (waiting && moqui.drafts.cache === cache) moqui.drafts.loading = null; });
             },
             // another tab kept or removed a draft
             onStorage(event) {
@@ -641,9 +648,14 @@
             }
         },
         // The key this browser seals its drafts with: AES-GCM, made at the first draft and kept in IndexedDB, where a script can
-        // use it and never read it. forget() deletes it, so a sealed text left anywhere no longer opens.
+        // use it and never read it. forget() deletes it, so a sealed text left anywhere no longer opens, and marks the turn in
+        // localStorage, by which every other tab drops the key it still holds: a draft sealed with it would be lost.
         draftSeal: {
+            TURN: "moqui.drafts.turn",
+            RETRIES_MS: [250, 1000],
             making: null,
+            turn: null,
+            turnNow() { try { return root.localStorage.getItem(moqui.scopedKey(moqui.draftSeal.TURN)) || ""; } catch (err) { return ""; } },
             able() { return !!(root.crypto && root.crypto.subtle && root.indexedDB); },
             dbName() { return moqui.scopedKey("moqui-drafts"); },
             isSealed(text) { return /^\{"v":1,"iv":"/.test(String(text)); },
@@ -665,29 +677,49 @@
                 } finally { db.close(); }
             },
             keyNow() {
-                if (!moqui.draftSeal.making) {
-                    moqui.draftSeal.making = moqui.draftSeal.key();
-                    moqui.draftSeal.making.catch(() => { moqui.draftSeal.making = null; });
+                const seal = moqui.draftSeal, turn = seal.turnNow();
+                if (seal.turn !== turn) { seal.turn = turn; seal.making = null; }
+                if (!seal.making) {
+                    const making = seal.making = seal.key();
+                    making.catch(() => { if (seal.making === making) seal.making = null; });
                 }
-                return moqui.draftSeal.making;
+                return seal.making;
+            },
+            // keyNow, asked again a little later when IndexedDB fails: the page waits for its drafts that long
+            async keyTried() {
+                for (const wait of moqui.draftSeal.RETRIES_MS) {
+                    try { return await moqui.draftSeal.keyNow(); } catch (err) { await new Promise((resolve) => root.setTimeout(resolve, wait)); }
+                }
+                return moqui.draftSeal.keyNow();
             },
             async seal(text) {
-                const key = await moqui.draftSeal.keyNow();
+                for (;;) {
+                    const turn = moqui.draftSeal.turnNow(), sealed = await moqui.draftSeal.sealWith(await moqui.draftSeal.keyNow(), text);
+                    // the key was forgotten by another tab meanwhile: sealed again with the next
+                    if (turn === moqui.draftSeal.turnNow()) return sealed;
+                }
+            },
+            async sealWith(key, text) {
                 const iv = root.crypto.getRandomValues(new Uint8Array(12));
                 const data = new Uint8Array(await root.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new root.TextEncoder().encode(text)));
                 const text64 = (bytes) => { let out = ""; for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]); return root.btoa(out); };
                 return JSON.stringify({ v: 1, iv: text64(iv), data: text64(data) });
             },
+            // Rejects with notThisKey when the key is at hand and does not open the text, and otherwise for want of the key.
             async open(text) {
-                const sealed = JSON.parse(text);
-                const bytes = (text64) => Uint8Array.from(root.atob(text64), (ch) => ch.charCodeAt(0));
                 const key = await moqui.draftSeal.keyNow();
-                return new root.TextDecoder().decode(await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(sealed.iv) }, key, bytes(sealed.data)));
+                try {
+                    const sealed = JSON.parse(text);
+                    const bytes = (text64) => Uint8Array.from(root.atob(text64), (ch) => ch.charCodeAt(0));
+                    return new root.TextDecoder().decode(await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(sealed.iv) }, key, bytes(sealed.data)));
+                } catch (err) { throw Object.assign(new Error("not sealed with this key"), { notThisKey: true, cause: err }); }
             },
-            forget() {
+            async forget() {
                 moqui.draftSeal.making = null;
-                if (!moqui.draftSeal.able()) return Promise.resolve();
-                return moqui.draftSeal.request(root.indexedDB.deleteDatabase(moqui.draftSeal.dbName())).catch(() => null);
+                if (!moqui.draftSeal.able()) return;
+                try { await moqui.draftSeal.request(root.indexedDB.deleteDatabase(moqui.draftSeal.dbName())); } catch (err) { /* its texts are removed anyway */ }
+                // last, so a tab that sees the turn does not read the old key again
+                try { root.localStorage.setItem(moqui.scopedKey(moqui.draftSeal.TURN), Date.now().toString(36) + root.Math.random().toString(36).slice(2)); } catch (err) { /* no storage */ }
             }
         },
 
@@ -727,7 +759,8 @@
             moqui.drafts.cache = null;
             moqui.drafts.loading = null;
         },
-        // Resolves once all is gone; nothing of this page is kept after it (the page is about to go).
+        // For a sign-out the server has answered: resolves once all is gone; nothing of this page is kept after it (the page is
+        // about to go).
         forgetUnsent() {
             if (moqui.drafts.host() || moqui.hostOutbox()) return Promise.resolve();
             moqui.unsentForgotten = true;

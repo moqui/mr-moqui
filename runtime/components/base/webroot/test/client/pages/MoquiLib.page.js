@@ -743,6 +743,92 @@ test("drafts: this browser's storage under the scope on the web, sealed", async 
     }
 });
 
+test("drafts: one is removed only when the key at hand does not open it, never when the key is out of reach", async () => {
+    const savedScope = moqui.storageScope, seal = moqui.draftSeal, key = seal.key, retries = seal.RETRIES_MS;
+    delete globalThis.moquiDesktop;
+    const R1 = "s4:boss.chat.draft.R1", R2 = "s4:boss.chat.draft.R2";
+    const reload = () => { moqui.drafts.cache = null; moqui.drafts.loading = null; seal.making = null; };
+    try {
+        moqui.storageScope = "s4";
+        seal.RETRIES_MS = [5, 5];
+        reload();
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R1", "kept"), true);
+        const stored = localStorage.getItem(R1);
+        // IndexedDB fails for longer than the page waits
+        reload();
+        let asked = 0;
+        seal.key = () => { asked++; return Promise.reject(new Error("indexedDB.open failed")); };
+        await moqui.drafts.ready();
+        assert.equal(localStorage.getItem(R1), stored, "not removed for want of the key");
+        assert.equal(asked, 3, "asked again before giving up");
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R2", "x"), false, "and none is reported kept");
+        // the next one that asks for the drafts has it
+        seal.key = key;
+        await moqui.drafts.ready();
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), "kept");
+        // it fails once: the same load gets it
+        reload();
+        seal.key = () => { seal.key = key; return Promise.reject(new Error("indexedDB.open failed")); };
+        await moqui.drafts.ready();
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), "kept");
+        // the key at hand is another: nothing will open it
+        await seal.request(indexedDB.deleteDatabase(seal.dbName()));
+        reload();
+        await moqui.drafts.put("boss.chat.draft.R2", "with the new key");
+        reload();
+        await moqui.drafts.ready();
+        assert.equal(localStorage.getItem(R1), null, "removed");
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
+        assert.equal(moqui.drafts.get("boss.chat.draft.R2"), "with the new key");
+        assert.ok(localStorage.getItem(R2));
+    } finally {
+        seal.key = key;
+        seal.RETRIES_MS = retries;
+        moqui.removeUnsent();
+        await seal.forget();
+        localStorage.removeItem("s4:moqui.drafts.turn");
+        moqui.storageScope = savedScope;
+    }
+});
+
+test("drafts: a tab left open when another tab signs out seals its next draft with a key that is still there", async () => {
+    const savedScope = moqui.storageScope;
+    delete globalThis.moquiDesktop;
+    const frames = [];
+    // a tab of its own: the same origin's storage, another page's script
+    const tab = () => new Promise((resolve, reject) => {
+        const frame = document.createElement("iframe");
+        frames.push(frame);
+        document.body.appendChild(frame);
+        const script = frame.contentDocument.createElement("script");
+        script.onload = () => { frame.contentWindow.moqui.storageScope = "s5"; resolve(frame.contentWindow.moqui); };
+        script.onerror = () => reject(new Error("MoquiLib.js did not load in the second tab"));
+        script.src = new URL("/js/MoquiLib.js", location.href).href;
+        frame.contentDocument.head.appendChild(script);
+    });
+    try {
+        moqui.storageScope = "s5";
+        moqui.drafts.cache = null; moqui.drafts.loading = null; moqui.draftSeal.making = null;
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R1", "before"), true);
+        const other = await tab();
+        await other.drafts.ready();
+        assert.equal(other.drafts.get("boss.chat.draft.R1"), "before", "the tabs share the key");
+        await other.forgetUnsent();
+        assert.equal(localStorage.getItem("s5:boss.chat.draft.R1"), null);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R1", "after"), true);
+        const next = await tab();
+        await next.drafts.ready();
+        assert.equal(next.drafts.get("boss.chat.draft.R1"), "after", "what was reported kept is there after a reload");
+    } finally {
+        frames.forEach((frame) => frame.remove());
+        moqui.removeUnsent();
+        await moqui.draftSeal.forget();
+        localStorage.removeItem("s5:moqui.drafts.turn");
+        moqui.storageScope = savedScope;
+    }
+});
+
 // v5.0.0-14.3.1 (docs/security/proofs/V14-Data-Protection.md)
 test("a sign-out removes the drafts and the unsent messages of this browser, and so does another user's sign-in", async () => {
     const savedScope = moqui.storageScope;
@@ -780,7 +866,7 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
     } finally {
         moqui.unsentForgotten = false;
         moqui.removeUnsent();
-        ["s2:moqui.crypto.device.ANN", "s3:boss.chat.draft.R1", "s2:moqui.unsent.user"].forEach((key) => localStorage.removeItem(key));
+        ["s2:moqui.crypto.device.ANN", "s3:boss.chat.draft.R1", "s2:moqui.unsent.user", "s2:moqui.drafts.turn"].forEach((key) => localStorage.removeItem(key));
         moqui.storageScope = savedScope;
     }
 });
