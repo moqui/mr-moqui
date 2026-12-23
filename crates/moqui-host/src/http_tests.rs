@@ -861,6 +861,64 @@ async fn a_websocket_over_extended_connect_is_checked_as_a_get() {
     assert_eq!(taken.status(), 200);
 }
 
+/// ASVS 3.4.4 and 3.4.6: the security headers go on a refusal before the router and on a route's own answer, once, and
+/// not on what a local node answered down the edge link, whose own headers it has.
+#[tokio::test]
+async fn every_answer_gets_the_security_headers_and_a_nodes_answer_only_its_own() {
+    let guard = crate::guard::tests::guard(
+        r#"<web-protection enabled="true"><requests methods="GET,POST"/></web-protection>"#,
+        "",
+    );
+    let app = Router::new()
+        .route("/route", axum::routing::get(|| async { "ok" }))
+        .route(
+            "/node",
+            axum::routing::get(|| async { (axum::Extension(super::FromNode), "the node's") }),
+        );
+    let web = super::WebApp {
+        security_headers: Some(Arc::new(|https, host, path, response| {
+            let value = format!("{https} {host} {path}");
+            response.headers_mut().append("x-added", value.parse().unwrap());
+        })),
+        ..WebApp::new(app, ListenLimits::defaults(), guard)
+    };
+    let peer = super::Peer {
+        remote: "203.0.113.9:4000".parse().unwrap(),
+        client: "203.0.113.9".parse().unwrap(),
+        secure: true,
+        https: true,
+        exporter: None,
+        via: moqui_core::web::RequestVia::Direct,
+        listener: None,
+    };
+    let answer = |method: &str, path: &str| {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Host", "erp.example.com")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        super::serve_request(&web, request, &peer)
+    };
+    let added = |response: &axum::response::Response| -> Vec<String> {
+        response
+            .headers()
+            .get_all("x-added")
+            .iter()
+            .map(|value| value.to_str().unwrap().to_string())
+            .collect()
+    };
+    let refused = answer("TRACE", "/route").await.unwrap();
+    assert_eq!(refused.status(), 405);
+    assert_eq!(added(&refused), ["true erp.example.com /route"]);
+    let routed = answer("GET", "/route").await.unwrap();
+    assert_eq!(routed.status(), 200);
+    assert_eq!(added(&routed), ["true erp.example.com /route"]);
+    let node = answer("GET", "/node").await.unwrap();
+    assert_eq!(node.status(), 200);
+    assert!(added(&node).is_empty());
+}
+
 /// A server that `moqui test --serve` did not start takes no `X-Moqui-Test-Peer`: the request keeps its own peer and
 /// client address, and the header is gone before it is served (http/test_peer.rs).
 #[tokio::test]

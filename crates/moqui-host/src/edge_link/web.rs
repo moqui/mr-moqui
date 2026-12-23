@@ -53,7 +53,7 @@ use super::accept::{EdgeServer, Picked};
 use super::balance::Affinity;
 use super::hosts::Mode;
 use super::{CLIENT_HEADER, PROTO_HEADER, TUNNEL_HEADER};
-use crate::http::{plain, ExtendedConnect, Peer, TlsConnection};
+use crate::http::{plain, ExtendedConnect, FromNode, Peer, TlsConnection};
 
 /// The offline page of a terminate host whose node's link is down, unless `edge@offline-page` names another.
 pub(crate) const DEFAULT_OFFLINE_PAGE: &str = r#"<!doctype html>
@@ -136,8 +136,10 @@ pub(crate) enum Target {
     Forward { node: String, sticky: Option<String> },
     /// The node's link is down.
     Offline,
-    /// A passthrough host over plain HTTP: to its https URL.
+    /// A read of a passthrough host asked for over plain HTTP with no credential: to its https URL.
     Https(String),
+    /// Anything else of a passthrough host over plain HTTP: refused.
+    HttpsOnly,
     /// A passthrough host's request that came over this listener's TLS.
     Misdirected,
 }
@@ -233,7 +235,11 @@ impl WebFront {
             Mode::Passthrough => {
                 let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
                 let name = super::hosts::normalize(&host).unwrap_or(host);
-                Target::Https(format!("https://{name}{path}"))
+                if reads_with_no_credential(request) {
+                    Target::Https(format!("https://{name}{path}"))
+                } else {
+                    Target::HttpsOnly
+                }
             }
             Mode::Terminate if self.server.takes_work(&route.node) => {
                 let cookie = route
@@ -273,6 +279,7 @@ impl WebFront {
                 Box::pin(async move { offline(&page) })
             }
             Target::Https(location) => Box::pin(async move { redirect(&location) }),
+            Target::HttpsOnly => Box::pin(async { plain(403, "This address is served over https only") }),
             Target::Misdirected => {
                 Box::pin(async { plain(421, "this host's TLS goes to its own server; ask again with its name") })
             }
@@ -291,6 +298,27 @@ fn offline(page: &str) -> Response {
     headers.insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// The headers a program's credential or a session's token comes in.
+const CREDENTIAL_HEADERS: [&str; 6] = [
+    "authorization",
+    "api_key",
+    "login_key",
+    "moquisessiontoken",
+    "sessiontoken",
+    "x-csrf-token",
+];
+
+/// Whether a request that came over plain HTTP is sent on to https: a GET or HEAD with no credential in its headers, as the
+/// node itself redirects a screen's (`redirect_to_https`). What kind of route the path is cannot be seen here, so the method
+/// and the credential decide (ASVS 4.1.2): a program that sends its key or a write with the wrong scheme would go on
+/// sending it in the clear and never be told.
+fn reads_with_no_credential<B>(request: &http::Request<B>) -> bool {
+    matches!(*request.method(), http::Method::GET | http::Method::HEAD)
+        && CREDENTIAL_HEADERS
+            .iter()
+            .all(|name| !request.headers().contains_key(*name))
 }
 
 fn redirect(location: &str) -> Response {
@@ -718,7 +746,9 @@ where
         server.count("moqui.edgelink.forwards", "terminate");
         // the request counts in flight on its member until its answer's body ends
         let flight = picked.flight;
-        return response.map(move |body| axum::body::Body::new(Counted { body, _flight: flight }));
+        let mut response = response.map(move |body| axum::body::Body::new(Counted { body, _flight: flight }));
+        response.extensions_mut().insert(FromNode);
+        return response;
     }
     drop(picked);
     let Some(on_upgrade) = on_upgrade else {
@@ -731,7 +761,9 @@ where
         (false, None) => return plain(400, "a WebSocket upgrade without its key"),
     };
     if !response.status().is_success() {
-        return response.map(axum::body::Body::new);
+        let mut response = response.map(axum::body::Body::new);
+        response.extensions_mut().insert(FromNode);
+        return response;
     }
     let mut answer = Response::new(axum::body::Body::empty());
     {

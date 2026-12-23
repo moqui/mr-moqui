@@ -164,6 +164,18 @@ fn dev_cookie_port(https: bool) -> Option<u16> {
         .filter(|port| *port != 0)
 }
 pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
+/// The visitor cookie's name over https, as [`SECURE_SESSION_COOKIE_NAME`]. The plain name is still read there and set
+/// again under this one, since it names a visitor and signs nobody in.
+pub const SECURE_VISITOR_COOKIE_NAME: &str = "__Host-moqui.visitor";
+
+/// The visitor cookie's name for a request over https or plain http.
+pub fn visitor_cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_VISITOR_COOKIE_NAME
+    } else {
+        VISITOR_COOKIE_NAME
+    }
+}
 
 const HTTP_SESSION: &str = "moqui.server.HttpSession";
 const VISITOR: &str = "moqui.server.Visitor";
@@ -610,10 +622,11 @@ pub fn format_session_cookie(session_id: &str, https: bool) -> Result<String, Er
     ))
 }
 
-/// `moqui.visitor` cookie. `Max-Age` is one year. `Secure` only when `https` is set.
+/// `moqui.visitor` cookie, over `https` `__Host-moqui.visitor` with `Secure`. `Max-Age` is one year.
 pub fn format_visitor_cookie(visitor_id: &str, https: bool) -> String {
     format!(
-        "{VISITOR_COOKIE_NAME}={visitor_id}{}",
+        "{}={visitor_id}{}",
+        visitor_cookie_name(https),
         cookie_flags(https, Some(VISITOR_MAX_AGE))
     )
 }
@@ -1620,11 +1633,15 @@ pub fn visitor_id() -> Result<Option<String>, Error> {
 }
 
 /// User id and visitor id of the entered context, for telemetry logs. `None` when no context is entered.
-pub fn current_log_actor() -> Option<(Option<String>, Option<String>)> {
-    ExecutionContext::with_current(|ec| {
-        let session = ec.session();
-        (session.user_id.clone(), session.visitor_id.clone())
-    })
+/// `None` too while the session is in use, by the work that logs or panics: a line is never the reason a borrow fails.
+pub fn try_current_log_actor() -> Option<(Option<String>, Option<String>)> {
+    ExecutionContext::try_current_session(|session| (session.user_id.clone(), session.visitor_id.clone()))
+}
+
+/// Run `work` with the session in use, for a test of [`try_current_log_actor`].
+#[doc(hidden)]
+pub fn with_session_in_use<R>(work: impl FnOnce() -> R) -> R {
+    with_session(|_| work())
 }
 
 /// Who an HTTP log line is for. All three are absent when no context is entered or no session is bound. The username is
@@ -1652,7 +1669,7 @@ pub fn http_log_identity() -> HttpLogIdentity {
     .unwrap_or_default()
 }
 
-/// The user and visitor [`current_log_actor`] reads. The username stored with the user id is the same text.
+/// The user and visitor [`try_current_log_actor`] reads. The username stored with the user id is the same text.
 #[doc(hidden)]
 pub fn set_current_log_actor(user_id: &str, visitor_id: &str) {
     set_user(user_id, user_id);

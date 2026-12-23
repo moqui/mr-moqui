@@ -97,15 +97,15 @@ listed under both.
 |  | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.7.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-4.4.2](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
 |  | [v5.0.0-5.3.2](V5-File-Handling.md) | Gap | none |  |
 |  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The browser headers are sent on screen answers only, not on host routes (3.4.1, 3.4.4, 3.4.6), and the default CSP has no source allowlist (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). The referrer policy needs a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
-|  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | part: `V16Logging` (its 16.5.1 feature) |  |
+| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP allows inline script, which html pages and the client's templates need (3.4.3). The cookies have their prefix only over https (3.3.1, 3.3.3). The referrer policy needs a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
+|  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) |  |
 |  | [v5.0.0-13.4.3](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.4](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |
@@ -114,14 +114,14 @@ listed under both.
 |  | [v5.0.0-13.2.3](V13-Configuration.md) | Framework | `generated_secrets_are_32_random_bytes_and_secret_names_are_known` (`context/tests.rs`) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-1.5.1](V1-Encoding-and-Sanitization.md) | Framework | `doctype_and_unknown_entity_report_line_and_column` (`moqui-lib` `node/tests.rs`) |  |
-|  | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Gap | none |  |
-|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) |  |
+|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.4.1](V3-Web-Frontend-Security.md) | Gap | none |  |
-|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |
-|  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` (deployment) |  |
+|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
+|  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
-|  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Gap | none | No patching deadlines, no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
@@ -154,7 +154,7 @@ listed under both.
 | A05:2025 Injection | [v5.0.0-1.1.1](V1-Encoding-and-Sanitization.md) | Framework | `the_envelope_gives_each_levels_menu_title` (`screen/tests/tui.rs`) | Escaping is on by default, but raw `<text>`, `.fancy` and `encode="false"` output is the builder's (1.2.1). URL building (1.2.2), JSON in scripts (1.2.3), Markdown and CSS (1.3.5) and templates from stored text (1.3.7) are Gaps, and terminal output keeps control characters (1.1.2). Formula injection (1.2.10) is level 3. |
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-1.2.1](V1-Encoding-and-Sanitization.md) | Application | none |  |
-|  | [v5.0.0-1.2.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
+|  | [v5.0.0-1.2.2](V1-Encoding-and-Sanitization.md) | Framework | `sri_methods_called_from_actions` (`screen/tests/widgets.rs`) |  |
 |  | [v5.0.0-1.2.3](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) |  |
 |  | [v5.0.0-1.2.5](V1-Encoding-and-Sanitization.md) | Framework | `no_script_starts_a_process` (`framework_gaps_tests.rs`) |  |
@@ -211,26 +211,26 @@ listed under both.
 |  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Gap | none |  |
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none | No log inventory (16.1.1). A sign-in is logged once a minute per user, never for an unknown user, and with no method (16.3.1). Log lines are not encoded against injection (16.4.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
-|  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+| A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none | No log inventory (16.1.1). The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
+|  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `the_file_line_names_the_user_ahead_of_the_message` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_log_lines_stamp_is_its_instant_in_utc` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `log_lines_are_written_only_to_the_named_files` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.4](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_line_reaches_a_configured_collector_as_an_opentelemetry_log_record` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.2.5](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
-|  | [v5.0.0-16.3.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.3.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `every_sign_in_attempt_is_logged_with_its_method_and_no_credential` (`login_tests.rs`) |  |
 |  | [v5.0.0-16.3.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_failed_check_leaves_an_authz_failure_row` (`authz_tests.rs`) |  |
 |  | [v5.0.0-16.3.3](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
 |  | [v5.0.0-16.3.4](V16-Security-Logging-and-Error-Handling.md) | Framework | `an_unexpected_error_and_a_backend_tls_failure_are_logged_at_error` (`web/tests.rs`) |  |
-|  | [v5.0.0-16.4.1](V16-Security-Logging-and-Error-Handling.md) | Gap | none |  |
+|  | [v5.0.0-16.4.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_value_forges_no_entry_and_no_terminal_sequence` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.3](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_logged_line_reaches_a_configured_collector_as_an_opentelemetry_log_record` (`logging_tests.rs`) |  |
 | A10:2025 Mishandling of Exceptional Conditions | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` | Generic error answers, rollback and fail-closed authorization are proved. The Gaps are resource bounds: a multipart upload held in memory (SEC-RTE-82), nested archives in the loader (SEC-DAT-91), the media and signaling paths (SEC-COM-87, SEC-COM-82). A last-resort handler (16.5.4) is level 3. |
 |  | [v5.0.0-16.5.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_call_to_a_service_that_stops_answering_fails_at_its_timeout` (`moqui-lib` `http_tests.rs`) |  |
 |  | [v5.0.0-16.5.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `an_allow_whose_filter_map_fails_does_not_allow` (`authz_tests.rs`) |  |
 |  | [v5.0.0-2.3.3](V2-Validation-and-Business-Logic.md) | Framework | `a_body_failure_is_recorded_rolled_back_and_returns_empty_results` (`service/call_tests.rs`) |  |
-|  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | part: `V16Logging` (its 16.5.1 feature) |  |
+|  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-|  | [v5.0.0-5.2.1](V5-File-Handling.md) | Gap | none |  |
+|  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |
 |  | [v5.0.0-5.2.3](V5-File-Handling.md) | Gap | none |  |
 |  | [v5.0.0-17.2.4](V17-WebRTC.md) | Gap | none |  |
 |  | [v5.0.0-17.3.2](V17-WebRTC.md) | Gap | none |  |
@@ -249,12 +249,12 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API1:2023 Broken Object Level Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | Entity REST rows are held to the caller only by `EntityFilterSet` row filters and checks in services, which the application writes. A2A tasks and MCP approvals are found by the caller's user id (map, not a proof). The PASS authority holds a delegation to its client and site (mr-mantle `PassAuthority`). |
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
-| API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection. Keys and app passwords ask no second factor (6.3.4). A password in the query string signs in (14.2.1). None of these servers takes OAuth access tokens (10.3, N/A). |
+| API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection. Keys and app passwords ask no second factor (6.3.4). None of these servers takes OAuth access tokens (10.3, N/A). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.2.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`) |  |
-|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | none |  |
+|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |
 | API3:2023 Broken Object Property Level Authorization | [v5.0.0-8.1.2](V8-Authorization.md) | Application | none | Entity REST drops password and secret fields and answers the rest of the row (15.3.1). `PATCH /rest/s1/moqui/users/{userId}` writes fields past the recent sign-in guard (SEC-ADM-81). The PASS authority answers a field its schema does not list with 422 (mr-mantle `PassAuthority`). |
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |
@@ -262,7 +262,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API4:2023 Unrestricted Resource Consumption | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | Per-client limits are off until web protection is on. The A2A and MCP bodies (4 MiB) are read before the login, and at most 64 KiB of a gateway's (SEC-AI-88); messages to a working A2A task are not counted (SEC-AI-85); one user can fill the agent pool (SEC-AI-89). |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-|  | [v5.0.0-5.2.1](V5-File-Handling.md) | Gap | none |  |
+|  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |
 |  | [v5.0.0-4.3.1](V4-API-and-Web-Service.md) | N/A | - |  |
 | API5:2023 Broken Function Level Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | A `/rest/s1` path is authorized as `AT_REST_PATH` (a record is needed for its last node) and each entity operation as `AT_ENTITY`; a method-override header is authorized as the method it names (the 8.3.1 proof). Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
@@ -274,9 +274,9 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-13.2.4](V13-Configuration.md) | Configuration | `host_rejected_by_allowed_hosts_does_not_touch_the_sink` (`moqui-mail`); `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| API8:2023 Security Misconfiguration | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | With `@https-enabled` set, `/rest` redirects to https as the screens do (4.1.2). Some `text/plain` answers name no charset (4.1.1). `/a2a`, `/mcp` and the gateway are off by default. |
-|  | [v5.0.0-4.1.1](V4-API-and-Web-Service.md) | Gap | none |  |
-|  | [v5.0.0-4.1.2](V4-API-and-Web-Service.md) | Gap | none |  |
+| API8:2023 Security Misconfiguration | [v5.0.0-3.4.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | `/a2a`, `/mcp` and the gateway are off by default. |
+|  | [v5.0.0-4.1.1](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
+|  | [v5.0.0-4.1.2](V4-API-and-Web-Service.md) | Framework | `only_a_page_read_over_http_is_redirected_to_https` (`screen/tests/render.rs`) |  |
 |  | [v5.0.0-4.1.3](V4-API-and-Web-Service.md) | Configuration | `V4ApiWebService` |  |
 |  | [v5.0.0-4.2.1](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
 |  | [v5.0.0-13.4.4](V13-Configuration.md) | Framework | `V13Configuration` |  |
@@ -312,7 +312,7 @@ map, and the tests named there are regression tests of the control, not filed un
 |  | [v5.0.0-1.3.1](V1-Encoding-and-Sanitization.md) | Framework | `the_rich_text_editor_output_survives_the_safe_cleaning` (`service/validate.rs`) |  |
 |  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-3.2.2](V3-Web-Frontend-Security.md) | Application | none (to write) |  |
-|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | LLM06:2025 Excessive Agency | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none | A service is a tool only through an `AgentToolExposure` row (`AgentAdmin`), and the user's permission is checked before it runs; a tool runs as the run's user. READ tools run under the read fence; every other class waits for an approval decided only from a browser render or the terminal (a policy approves by itself only for a background agent); DESTRUCTIVE needs `allowDestructive`. Fixed: SEC-AI-01, SEC-AI-02. Open: SEC-AI-13, SEC-AI-87, SEC-AI-90, SEC-AI-95. Regression tests: `an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write`, `a_waiting_call_goes_on_only_to_the_origin_it_was_approved_for`. |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
@@ -386,12 +386,12 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.2.4](V7-Session-Management.md) | Gap | none |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.4.4](V7-Session-Management.md) | Framework | none (to write) |  |
+|  | [v5.0.0-7.4.4](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-12.2.1](V12-Secure-Communication.md) | Configuration | `V12SecureCommunication` (deployment) |  |
-| [5.1.1](https://pages.nist.gov/800-63-4/sp800-63b.html#sesscookies) Browser Cookies | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Gap | none | The session cookie is `Secure` and `__Host-` only over https; plain http is the default. |
+| [5.1.1](https://pages.nist.gov/800-63-4/sp800-63b.html#sesscookies) Browser Cookies | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) | The cookies are `Secure` and `__Host-` only over https; plain http is the default. |
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in` (`device_tests.rs`) |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | [5.2](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionreauthn) Reauthentication | [v5.0.0-7.1.1](V7-Session-Management.md) | Gap | none | The limits are not documented with a rationale (7.1.1), and there is no overall timeout (7.3.2). |
 |  | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) |  |
@@ -414,11 +414,11 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.3.4](V1-Encoding-and-Sanitization.md) | Framework | `a_users_file_asked_inline_is_shown_only_when_passive_and_then_sandboxed` (`web/tests.rs`) |  |  |
 |  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
-|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |  |
+|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 | 2. [CWE-89](https://cwe.mitre.org/data/definitions/89.html) Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) | 1.2.4 | Raw SQL only through `makeConditionWhere` and the SQL tools (SEC-TLS-88, SEC-TLS-100). |
 | 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition (3.5.3, SEC-CLI-82); a cross-site GET of `/sso/login` can start a sign-in (7.6.2). |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
-|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Gap | none |  |  |
+|  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-7.6.2](V7-Session-Management.md) | Gap | none |  |  |
 | 4. [CWE-862](https://cwe.mitre.org/data/definitions/862.html) Missing Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | none | Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
@@ -454,12 +454,12 @@ ours is wider or the export's row is level 3.
 | 19. [CWE-284](https://cwe.mitre.org/data/definitions/284.html) Improper Access Control | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none | none | A class over CWE-862 and CWE-863. |
 |  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |  |
-| 20. [CWE-200](https://cwe.mitre.org/data/definitions/200.html) Exposure of Sensitive Information to an Unauthorized Actor | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | part: `V16Logging` (its 16.5.1 feature) | 14.2.3, 16.4.2, 13.4.6 (level 3) | A password in the query string signs in (14.2.1); entity REST answers the whole row less secret fields (15.3.1). |
+| 20. [CWE-200](https://cwe.mitre.org/data/definitions/200.html) Exposure of Sensitive Information to an Unauthorized Actor | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) | 14.2.3, 16.4.2, 13.4.6 (level 3) | Entity REST answers the whole row less secret fields (15.3.1). |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |  |
 |  | [v5.0.0-14.2.3](V14-Data-Protection.md) | Framework | `V14DataProtection` |  |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |  |
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |  |
-|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | none |  |  |
+|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |  |
 | 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are not documented together (6.1.3); the recent sign-in guard has open entries (SEC-ADM-81, SEC-WEB-84). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |  |
@@ -475,7 +475,7 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |  |
 | 25. [CWE-770](https://cwe.mitre.org/data/definitions/770.html) Allocation of Resources Without Limits or Throttling | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | 2.4.1, 4.3.1, 5.2.4 (level 3) | Per-client limits need web protection; a multipart upload is held in memory (SEC-RTE-82); archives in the loader are unbounded (SEC-DAT-91). |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |  |
-|  | [v5.0.0-5.2.1](V5-File-Handling.md) | Gap | none |  |  |
+|  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |  |
 |  | [v5.0.0-5.2.3](V5-File-Handling.md) | Gap | none |  |  |
 |  | [v5.0.0-17.3.1](V17-WebRTC.md) | Gap | none |  |  |
 |  | [v5.0.0-4.3.1](V4-API-and-Web-Service.md) | N/A | - |  |  |

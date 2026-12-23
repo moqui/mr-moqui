@@ -80,7 +80,12 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
         "max-age=86400, must-revalidate, public",
         false,
     ),
-    ("screen-secure", "Strict-Transport-Security", "max-age=31536000", false),
+    (
+        "screen-secure",
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+        false,
+    ),
     (
         "screen-render",
         "Cache-Control",
@@ -90,12 +95,19 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
     (
         "screen-render",
         "Content-Security-Policy",
-        "frame-ancestors 'none'; form-action 'self';",
+        "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+         script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:",
         false,
     ),
     ("screen-render", "X-Frame-Options", "sameorigin", true),
     ("screen-render", "X-XSS-Protection", "1; mode=block", false),
     ("screen-render", "X-Content-Type-Options", "nosniff", true),
+    (
+        "screen-render",
+        "Cross-Origin-Opener-Policy",
+        "same-origin-allow-popups",
+        false,
+    ),
     ("cors-actual", "Vary", "Origin", false),
     ("cors-actual", "Access-Control-Allow-Credentials", "true", false),
     (
@@ -2031,6 +2043,19 @@ impl ExecutionContext {
             .ok()
             .flatten()?;
         Some(body(&current))
+    }
+
+    /// `read` of the current context's session, `None` with no context or while either is borrowed. It never panics and
+    /// takes no handle, so the log and the panic hook may call it wherever they run.
+    pub(crate) fn try_current_session<R>(read: impl FnOnce(&crate::user::Memory) -> R) -> Option<R> {
+        ENTERED
+            .try_with(|slot| {
+                let slot = slot.try_borrow().ok()?;
+                let session = slot.last()?.state.session.try_borrow().ok()?;
+                Some(read(&session))
+            })
+            .ok()
+            .flatten()
     }
 
     /// Another handle to this context's state, for the thread-local slot.

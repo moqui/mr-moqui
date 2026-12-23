@@ -846,23 +846,28 @@
             <response-header type="screen-resource-text" name="Cache-Control" value="max-age=86400, must-revalidate, public"/>
             <response-header type="screen-resource-template" name="Cache-Control" value="no-cache, no-store, must-revalidate, private"/>
             <response-header type="screen-server-static" name="Cache-Control" value="max-age=86400, must-revalidate, public"/>
-            <response-header type="screen-secure" name="Strict-Transport-Security" value="max-age=31536000"/>
+            <!-- Strict-Transport-Security: on every https answer, for a year and for the host's subdomains too; a deployment with a
+                subdomain served over plain http takes includeSubDomains out before a browser has seen it -->
+            <response-header type="screen-secure" name="Strict-Transport-Security" value="max-age=31536000; includeSubDomains"/>
+            <!-- The screen-render headers go on every answer but Cache-Control, which is the screens' alone: a screen's, and what a
+                host route (/dav, /git, /health...) or a refusal does not set itself -->
             <response-header type="screen-render" name="Cache-Control" value="no-cache, no-store, must-revalidate, private"/>
-            <!--
-            Content-Security-Policy by default to not allow use in iframe or allow form actions on different host
-            see https://content-security-policy.com/
-            consider "child-src 'self';", leaving out as default because 3rd party hosts needed for payment processing hosted forms, etc
-            consider "connect-src 'self';" Applies to XMLHttpRequest (AJAX), WebSocket or EventSource
-            CSP more secure, should work for back office (internal) but may not for ecommerce or custom apps depending on external resources used and their domain names:
-                see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy/default-src
-                value="frame-ancestors 'none'; form-action 'self'; default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
-            -->
-            <response-header type="screen-render" name="Content-Security-Policy" value="frame-ancestors 'none'; form-action 'self';"/>
+            <!-- Content-Security-Policy (https://content-security-policy.com/): a page is in no frame, posts its forms to this host,
+                holds no plugin or base element, and runs scripts this host serves; one from another host needs that host in
+                script-src. 'unsafe-inline' and 'unsafe-eval' stay: the html mode's pages have inline scripts and the qvt client
+                compiles templates in the browser. 'wasm-unsafe-eval' is for WebAssembly, blob: workers for the whiteboard's images.
+                A page loads images, styles and data from any host, as payment pages and map tiles need; a deployment that needs
+                none adds default-src 'self' and the like. crates/moqui-core/src/context/factory.rs has a copy -->
+            <response-header type="screen-render" name="Content-Security-Policy"
+                    value="frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:"/>
             <response-header type="screen-render" name="X-Frame-Options" add="true" value="sameorigin"/>
             <!-- X-XSS-Protection: this is largely useless with the Content-Security-Policy but here because some web security scanners look for it -->
             <response-header type="screen-render" name="X-XSS-Protection" value="1; mode=block"/>
             <!-- X-Content-Type-Options: this could cause problems as much as help but here because some web security scanners look for it -->
             <response-header type="screen-render" name="X-Content-Type-Options" add="true" value="nosniff"/>
+            <!-- Cross-Origin-Opener-Policy: a page another site opens gets no handle on it and gives none; the pages' own pop-ups
+                (the mail sign-in window) still reach the page that opened them. Browsers take it over https and on localhost only -->
+            <response-header type="screen-render" name="Cross-Origin-Opener-Policy" value="same-origin-allow-popups"/>
             <!-- CORS actual and preflight headers -->
             <!-- NOTE: Access-Control-Allow-Origin is set dynamically by MoquiServlet if Origin request header value is in the value of the webapp.@allow-origins attribute -->
             <!-- Access-Control-Allow-Credentials - always true so cookies, authc, etc always allowed -->

@@ -55,11 +55,11 @@ A requirement met only in part takes the status of the part that is not met, and
 
 | Chapter | Requirements | Framework | Configuration | Application | Gap | N/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 13 | 0 | 3 | 9 | 5 |
+| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 14 | 0 | 3 | 8 | 5 |
 | [V2 Validation and Business Logic](V2-Validation-and-Business-Logic.md) | 13 | 2 | 1 | 10 | 0 | 0 |
-| [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 13 | 3 | 1 | 14 | 0 |
-| [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 6 | 2 | 1 | 5 | 2 |
-| [V5 File Handling](V5-File-Handling.md) | 13 | 4 | 0 | 2 | 7 | 0 |
+| [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 20 | 3 | 1 | 7 | 0 |
+| [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 8 | 2 | 1 | 3 | 2 |
+| [V5 File Handling](V5-File-Handling.md) | 13 | 5 | 0 | 2 | 6 | 0 |
 | [V6 Authentication](V6-Authentication.md) | 47 | 21 | 3 | 2 | 18 | 3 |
 | [V7 Session Management](V7-Session-Management.md) | 19 | 8 | 0 | 3 | 8 | 0 |
 | [V8 Authorization](V8-Authorization.md) | 13 | 2 | 0 | 3 | 8 | 0 |
@@ -70,9 +70,9 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V13 Configuration](V13-Configuration.md) | 21 | 7 | 3 | 0 | 11 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 5 | 2 | 4 | 10 | 0 |
-| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 7 | 3 | 0 | 7 | 0 |
+| [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 11 | 3 | 0 | 3 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 6 | 0 | 0 | 6 | 0 |
-| **All** | 345 | 134 | 22 | 32 | 142 | 15 |
+| **All** | 345 | 149 | 22 | 32 | 127 | 15 |
 
 ## Running the proofs
 

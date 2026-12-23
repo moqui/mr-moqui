@@ -286,7 +286,7 @@ fn login_user_key(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match logged {
         Ok(()) => Ok(true.into()),
         Err(err) => {
-            with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
+            with_ec(|ec| ec.message().add_login_error(err.message().to_string()))?;
             Ok(false.into())
         }
     }
@@ -343,7 +343,7 @@ fn login_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 .into())
         }
         Err(err) => {
-            with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
+            with_ec(|ec| ec.message().add_login_error(err.message().to_string()))?;
             Ok(false.into())
         }
     }
@@ -382,7 +382,7 @@ fn internal_login_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match crate::user::internal_login_user_verified(call.text(0).unwrap_or_default(), verified) {
         Ok(()) => Ok(true.into()),
         Err(err) => {
-            with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
+            with_ec(|ec| ec.message().add_login_error(err.message().to_string()))?;
             Ok(false.into())
         }
     }

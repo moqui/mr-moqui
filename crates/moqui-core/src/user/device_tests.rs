@@ -215,11 +215,11 @@ fn a_replaced_secret_presented_after_its_grace_stops_the_device() {
     assert!(text(&device(&facade), "previousHash").is_empty());
     let second = {
         let mut guard = active(&first).unwrap();
-        cookie_of_header(&guard.rotate().unwrap().expect("a new secret"))
+        cookie_of_header(guard.rotate().unwrap().first().expect("a new secret"))
     };
     assert_ne!(first, second);
     assert!(
-        active(&first).is_some_and(|mut guard| guard.rotate().unwrap().is_none()),
+        active(&first).is_some_and(|mut guard| guard.rotate().unwrap().is_empty()),
         "the grace"
     );
     assert!(active(&second).is_some());
@@ -396,4 +396,57 @@ fn a_device_refused_for_now_is_a_503_and_for_good_a_403() {
     for refusal in [Refusal::Unknown, Refusal::Revoked, Refusal::Stopped] {
         assert_eq!(refusal.status(), 403, "{refusal:?}");
     }
+}
+
+/// v5.0.0-3.3.1, v5.0.0-3.3.3: over https the cookie is `__Host-`, which no other host of the domain can set. A device
+/// that still holds the plain name stays signed in, and its next answer replaces the secret under the new name and removes
+/// the old cookie; over plain http the plain name is the cookie, with no such change.
+#[test]
+fn an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let code = register(&facade);
+    let first = cookie_of_header(&redeem(&code, "", "", false).unwrap().unwrap().set_cookie);
+    let begin = |cookie: &str, https: bool| {
+        let mut request = WebRequest::new("GET", "/apps/AppList");
+        request.https = https;
+        request.set_header("cookie", cookie);
+        match begin_request(&request).unwrap() {
+            DeviceRequest::Active(guard) => Some(guard),
+            _ => None,
+        }
+    };
+    let plain = format!("moqui.device={first}");
+    assert_eq!(
+        begin(&plain, false).unwrap().rotate().unwrap(),
+        Vec::<String>::new(),
+        "nothing changes over http"
+    );
+    let cookies = begin(&plain, true).expect("still the device").rotate().unwrap();
+    let [renewed, removed] = cookies.as_slice() else {
+        panic!("{cookies:?}");
+    };
+    assert!(
+        renewed.starts_with("__Host-moqui.device=D1.") && renewed.contains("; Path=/;") && renewed.ends_with("; Secure"),
+        "{renewed}"
+    );
+    assert!(!renewed.to_ascii_lowercase().contains("domain="), "{renewed}");
+    assert!(
+        removed.starts_with("moqui.device=.;") && removed.contains("Max-Age=0"),
+        "{removed}"
+    );
+    let second = cookie_of_header(renewed);
+    assert_ne!(first, second);
+    // the prefixed one is read before a plain one another host planted beside it
+    let both = format!("moqui.device=D1.{}; __Host-moqui.device={second}", "x".repeat(SECRET_LENGTH));
+    assert!(begin(&both, true).expect("the device").rotate().unwrap().is_empty());
+    // a refused one is removed under both names
+    let mut refused = WebRequest::new("GET", "/apps/AppList");
+    refused.https = true;
+    refused.set_header("cookie", &plain);
+    let names: Vec<String> = expired_cookies(&refused)
+        .iter()
+        .map(|cookie| cookie.split('=').next().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["__Host-moqui.device", "moqui.device"]);
 }

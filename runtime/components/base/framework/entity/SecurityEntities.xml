@@ -137,6 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="failureDate" type="date-time"/>
         <field name="isDeny" type="text-indicator"/>
+        <field name="clientIpAddress" type="text-short"><description>The client of the refused request; empty for work with
+            none, such as a job.</description></field>
         <relationship type="one-nofk" title="ArtifactType" related="moqui.basic.Enumeration">
             <key-map field-name="artifactTypeEnumId"/></relationship>
         <relationship type="one-nofk" title="AuthzAction" related="moqui.basic.Enumeration">
