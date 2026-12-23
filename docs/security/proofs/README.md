@@ -55,7 +55,7 @@ A requirement met only in part takes the status of the part that is not met, and
 
 | Chapter | Requirements | Framework | Configuration | Application | Gap | N/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 14 | 1 | 3 | 7 | 5 |
+| [V1 Encoding and Sanitization](V1-Encoding-and-Sanitization.md) | 30 | 15 | 1 | 3 | 6 | 5 |
 | [V2 Validation and Business Logic](V2-Validation-and-Business-Logic.md) | 13 | 2 | 1 | 10 | 0 | 0 |
 | [V3 Web Frontend Security](V3-Web-Frontend-Security.md) | 31 | 20 | 3 | 1 | 7 | 0 |
 | [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 8 | 2 | 1 | 3 | 2 |
@@ -67,12 +67,12 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 22 | 0 | 0 | 9 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 13 | 2 | 0 | 9 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
-| [V13 Configuration](V13-Configuration.md) | 21 | 7 | 3 | 0 | 11 | 0 |
-| [V14 Data Protection](V14-Data-Protection.md) | 13 | 2 | 0 | 3 | 8 | 0 |
-| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 5 | 2 | 4 | 10 | 0 |
+| [V13 Configuration](V13-Configuration.md) | 21 | 8 | 3 | 0 | 10 | 0 |
+| [V14 Data Protection](V14-Data-Protection.md) | 13 | 3 | 0 | 3 | 7 | 0 |
+| [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 5 | 3 | 4 | 9 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 11 | 3 | 0 | 3 | 0 |
-| [V17 WebRTC](V17-WebRTC.md) | 12 | 6 | 0 | 0 | 6 | 0 |
-| **All** | 345 | 158 | 25 | 32 | 115 | 15 |
+| [V17 WebRTC](V17-WebRTC.md) | 12 | 8 | 0 | 0 | 4 | 0 |
+| **All** | 345 | 163 | 26 | 32 | 109 | 15 |
 
 ## Running the proofs
 
