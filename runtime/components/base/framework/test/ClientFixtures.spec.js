@@ -134,15 +134,16 @@ const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
     row.create()
 }
 // Consuming the code sets thruDate; a later run puts the same hash back and clears thruDate.
-// `attemptHash`: the sign-in a sent code belongs to; none for a printed one.
+// `attemptHash`: the sign-in a code sent to the account's email belongs to; none for a printed one.
 const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE, attemptHash = null) => {
     const hashed = ec.user.singleUseCodeHash(code)
+    const fromFactorId = attemptHash && "UserAccountEmail"
     const existing = one("moqui.security.UserAuthcFactor", { factorId })
     if (existing == null) {
         const row = ec.entity.makeValue("moqui.security.UserAuthcFactor")
         row.setFields({
             factorId, userId, factorTypeEnumId: "UafSingleUse", factorOption: hashed,
-            fromDate: ec.user.nowTimestamp, needsValidation: "N", attemptHash,
+            fromDate: ec.user.nowTimestamp, needsValidation: "N", attemptHash, fromFactorId,
         }, true, null, null)
         row.create()
         return
@@ -151,6 +152,7 @@ const ensureMfa = (userId, factorId = "SEC_MFA_TOTP_FACTOR", code = MFA_CODE, at
     existing.factorTypeEnumId = "UafSingleUse"
     existing.factorOption = hashed
     existing.attemptHash = attemptHash
+    existing.fromFactorId = fromFactorId
     existing.thruDate = null
     existing.needsValidation = "N"
     existing.update()
