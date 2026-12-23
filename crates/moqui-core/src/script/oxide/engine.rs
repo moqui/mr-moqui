@@ -206,6 +206,7 @@ pub(super) struct Protos {
     /// Host objects the bindings pass through but do not bind yet (an upload, a stream).
     pub(super) opaque: HostClass<super::names::OpaqueValues>,
     pub(super) set_prototype: ObjectRef,
+    pub(super) map_prototype: ObjectRef,
     /// `Set`, for a Set the stack holds under `oxide` ([`OxideEngine::whole`]).
     pub(super) set: CallableRef,
     pub(super) object_prototype: ObjectRef,
@@ -1035,7 +1036,7 @@ impl OxideEngine {
         };
         let helpers = super::compiled::eval_start(
             &mut context.clone(),
-            "({set: Set, setPrototype: Set.prototype, objectPrototype: Object.prototype, \
+            "({set: Set, setPrototype: Set.prototype, mapPrototype: Map.prototype, objectPrototype: Object.prototype, \
              datePrototype: Date.prototype, getTime: Date.prototype.getTime, arrayFrom: Array.from, error: Error})",
         )?;
         let Value::Object(helpers) = helpers else {
@@ -1075,6 +1076,7 @@ impl OxideEngine {
             tools: super::bind::tool::register(&mut context.clone(), std::rc::Rc::new(EngineHooks))?,
             opaque: context.register_exotic_class(super::names::OpaqueValues)?,
             set_prototype: object("setPrototype")?,
+            map_prototype: object("mapPrototype")?,
             set: function("set")?,
             object_prototype: object("objectPrototype")?,
             date_prototype: object("datePrototype")?,
@@ -1480,6 +1482,13 @@ impl super::bind::OxideHooks for EngineHooks {
             return Err(RuntimeError::Invariant("no oxide engine"));
         };
         to_host(scope, &engine, value).map_err(|conv| host_error(scope, conv))
+    }
+
+    fn conditions_to_host(&self, scope: &mut Scope<'_>, value: &Value) -> JsResult<HostValue> {
+        let Some(engine) = current() else {
+            return Err(RuntimeError::Invariant("no oxide engine"));
+        };
+        super::convert::conditions_to_host(scope, &engine, value).map_err(|conv| host_error(scope, conv))
     }
 
     fn to_js(&self, scope: &mut Scope<'_>, value: HostValue) -> JsResult<Value> {

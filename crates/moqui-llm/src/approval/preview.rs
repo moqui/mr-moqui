@@ -25,9 +25,10 @@
 //! embedded Postgres of `crates/moqui-drivers/src/sim.rs`) can preview ([`available`]); elsewhere the card has no
 //! Preview effects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use moqui_db::json_field::JsonKey;
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
@@ -366,6 +367,27 @@ pub(super) fn key_json(change: &SimChange) -> serde_json::Map<String, Json> {
         .collect()
 }
 
+/// A field's name and its texts before and after. A json field has one for each key in either (`customFields.severity`).
+fn field_texts(field: &str, before: Option<&Value>, after: &Value) -> Vec<(String, Option<String>, Option<String>)> {
+    let text = |value: Value| (!value.is_null()).then(|| to_plain_string(&value));
+    let documents = [before, Some(after)].into_iter().flatten();
+    let keys: BTreeSet<&String> = documents
+        .filter_map(|value| match value {
+            Value::Map(map) => Some(map.keys()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if keys.is_empty() {
+        let old = before.cloned().and_then(text);
+        return vec![(field.to_string(), old, text(after.clone()))];
+    }
+    keys.into_iter()
+        .filter_map(|key| JsonKey::new(field, key, None).ok())
+        .map(|key| (key.name(), text(key.read(before)), text(key.read(Some(after)))))
+        .collect()
+}
+
 /// One changed row against its values `before` (none when it was not there): created, updated (the fields that differ)
 /// or deleted, in the preview row shape `{entity, key, action, fields: [{field, before, after}]}`.
 pub(super) fn compared_to(
@@ -377,7 +399,6 @@ pub(super) fn compared_to(
     if change.values.is_none() && production.is_none() {
         return json!({"entity": change.entity, "action": "unavailable", "error": "deleted row is not visible to the user"});
     }
-    let text = |value: Option<&Value>| value.filter(|value| !value.is_null()).map(to_plain_string);
     // an encrypted or secret-named field is shown changed, never its value
     let hidden: Vec<String> = facade
         .with_entity(&change.entity, |definition, _, _| {
@@ -389,7 +410,10 @@ pub(super) fn compared_to(
                 .collect())
         })
         .unwrap_or_default();
-    let is_hidden = |field: &str| hidden.iter().any(|name| name == field);
+    let is_hidden = |field: &str| match JsonKey::split(field) {
+        Some((field, key)) => hidden.iter().any(|name| name == field) || crate::tools::data::secret_name(key),
+        None => hidden.iter().any(|name| name == field),
+    };
     let shown = |field: &str, value: Option<String>| {
         if is_hidden(field) {
             value.map(|_| "(hidden)".to_string())
@@ -401,17 +425,20 @@ pub(super) fn compared_to(
     match (&change.values, &production) {
         (None, _) => json!({"entity": change.entity, "key": key, "action": "delete"}),
         (Some(values), None) => json!({"entity": change.entity, "key": key, "action": "create",
-            "fields": values.iter().filter(|(field, value)| !skip(field) && !value.is_null())
-                .map(|(field, value)| json!({"field": field, "after": shown(field, Some(to_plain_string(value)))}))
+            "fields": values.iter().filter(|(field, _)| !skip(field))
+                .flat_map(|(field, value)| field_texts(field, None, value))
+                .filter(|(_, _, after)| after.is_some())
+                .map(|(field, _, after)| { let after = shown(&field, after); json!({"field": field, "after": after}) })
                 .collect::<Vec<_>>()}),
         (Some(values), Some(before)) => {
             let fields: Vec<Json> = values
                 .iter()
                 .filter(|(field, _)| !skip(field))
-                .filter_map(|(field, value)| {
-                    let (old, new) = (text(before.get(field)), text(Some(value)));
-                    (old != new)
-                        .then(|| json!({"field": field, "before": shown(field, old), "after": shown(field, new)}))
+                .flat_map(|(field, value)| field_texts(field, before.get(field), value))
+                .filter(|(_, old, new)| old != new)
+                .map(|(field, old, new)| {
+                    let (old, new) = (shown(&field, old), shown(&field, new));
+                    json!({"field": field, "before": old, "after": new})
                 })
                 .collect();
             json!({"entity": change.entity, "key": key, "action": "update", "fields": fields})

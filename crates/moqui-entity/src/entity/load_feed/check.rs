@@ -461,6 +461,10 @@ fn check_tree(facade: &EntityFacade, record: &Record, ancestor: &FieldMap, found
 /// Java compares with `compareTo` when it can, so `1.50` matches `1.5`; otherwise with `equals`. A field the database
 /// holds as null never matches a value.
 fn same(check: &Value, stored: &Value) -> bool {
+    if matches!(check, Value::Map(_)) {
+        // a json field: a load changes only the keys the data has
+        return moqui_db::json_field::changes(Some(stored), check).is_empty();
+    }
     if stored.is_null() {
         return false;
     }

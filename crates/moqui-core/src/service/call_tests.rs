@@ -1485,6 +1485,26 @@ fn remote_rest_in_sim_mode_errors_before_a_socket() {
     assert!(text.contains("sim mode is active"), "{text}");
 }
 
+/// A service checks what it takes: an entity's custom fields are no parameter unless it declares them, another json field
+/// is one. An implicit entity-auto service takes them.
+#[test]
+fn auto_parameters_leave_out_the_custom_fields() {
+    let path = write_fixture(
+        "auto-custom",
+        r#"<services><service verb="take" noun="Custom">
+                <in-parameters><auto-parameters entity-name="moqui.test.TestCustom"/></in-parameters>
+            </service></services>"#,
+    );
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let def = crate::service::define::find("take#Custom").expect("registered");
+    let params = super::validate::declared_in(&def, Some(&facade)).unwrap();
+    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    assert_eq!(names, ["testId", "testMedium", "extraMap", "lastUpdatedStamp"]);
+    assert_eq!(params[2].java_type, "Map");
+}
+
 #[test]
 fn auto_parameters_are_expanded_once_per_entity_facade() {
     let path = write_fixture(
