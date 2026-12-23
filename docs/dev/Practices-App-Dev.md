@@ -514,12 +514,13 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   |---|---|---|
   | Changes something | `method="post"` | Forms, `hidden-form` links, `editable`, boards, calendars and trees send a POST, and a link to it is a form |
   | Only reads, for a drop-down (`dynamic-options`), a link, an image, a `dynamic-dialog`, a tui `source` or a `moqui.request` with no method | `method="get" read-only="true"` | Those send a GET. An `m-drop-down` of a `.qvue` posts unless it has `options-method="get"` |
-  | Only reads, for a form, a `hidden-form-link`, an `editable-load` or a `default-transition` | `method="post"` | The browser client sends a GET to a `get` one, but the `html` render and the terminal always post: there it would be a 405 |
+  | Only reads, for a `form-list`, a `default-transition`, a `dynamic-transition` or an `editable-load` | `method="post"` | They post in every client, whatever the transition declares |
+  | Only reads, for a `form-single` or a `hidden-form` link | `method="post"` | The browser client sends a GET to a `get` one, with the fields in its address and without the session's token, but the `html` render and the terminal always post: there it would be a 405 |
   | Only reads, and both a link and a form call it | `method="any" read-only="true"`, with a comment that says so | The one use of `any` |
   | Has no actions | `method="get"` | It is a link |
 
   A page's own actions write nothing either, whatever its parameters: what a page shows once (a new link, a code) is made by
-  the POST and kept in the session until the page reads it. In a spec, `render(path, parameters, null)` is a GET: give
+  the POST and kept in the session until the page reads it (mr-boss's `template/ShownOnce.js`). In a spec, `render(path, parameters, null)` is a GET: give
   `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
