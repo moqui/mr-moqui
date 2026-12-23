@@ -38,8 +38,11 @@ A dependency with a published vulnerability is fixed, or upgraded to a version t
 | High | 30 days |
 | Everything else, an unmaintained or yanked package included | The next release |
 
-The time runs from the day the advisory is published. What state the project is in today is the note at the top of the
-[README](README.md).
+The time runs from the day the advisory is published. From 0.1.0 these times are a commitment; until then, while there are
+no production systems (the note at the top of the [README](README.md)), they are the goal.
+
+A library with no known vulnerability is updated at each release
+([Before a release](docs/Build-Test.md#before-a-release)).
 
 **How it is watched.** `cargo deny check advisories` compares `Cargo.lock` with the RustSec database: a vulnerability or
 a yanked version fails it, and [deny.toml](deny.toml) ignores none. `./moq deny-apps` does the same for the desktop and

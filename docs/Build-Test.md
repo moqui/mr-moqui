@@ -1164,8 +1164,13 @@ its own version:
 
   Its `limits` step is `./moq test-limits` ([The limits on one client](#the-limits-on-one-client)).
 
-Each fails (exit 1) on a failed check and writes its report either way. The steps, on a clean tree, every repository
-at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
+Each fails (exit 1) on a failed check and writes its report either way.
+
+The libraries are updated first, in commits of their own, as [SECURITY.md](../SECURITY.md#vulnerable-dependencies)
+says of every release: `cargo update` for the crates, `./moq outdated-js` and `./moq update-js --all` for the JavaScript
+libraries.
+
+The steps, on a clean tree, every repository at the release's commits (`./moq git-status`; `./moq component-get` for the components `addons.xml` names), in this
 order:
 
 1. The lints of the whole tree: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
