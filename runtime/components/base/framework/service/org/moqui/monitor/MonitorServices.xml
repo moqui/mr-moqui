@@ -3,7 +3,7 @@
     <!-- exporters.local: disabled, unsearchable, waiting, loss or ready. exporters.remote is present only for a
          configured OTLP endpoint, and is waiting, loss or ready. Both describe export since this process started. -->
     <service verb="get" noun="SourceStatus" type="rust" location="moqui_core::monitor::source_status"><out-parameters><parameter name="counters" type="Map"/><parameter name="sources" type="List"/><parameter name="exporters" type="Map"/></out-parameters></service>
-    <service verb="list" noun="IngestKeys" type="rust" location="moqui_core::monitor::list_keys"><out-parameters><parameter name="keys" type="List"/></out-parameters></service>
+    <service verb="list" noun="IngestKeys" authz-action="view" type="rust" location="moqui_core::monitor::list_keys"><out-parameters><parameter name="keys" type="List"/></out-parameters></service>
     <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="create" noun="IngestKey" type="rust" location="moqui_core::monitor::create_key"><in-parameters><parameter name="source" required="true"/><parameter name="expireDays" type="Double"/></in-parameters><out-parameters><parameter name="keyId"/><parameter name="accessToken"/></out-parameters></service>
     <service verb="get" noun="BrowserSettings" type="rust" location="moqui_core::monitor::browser_settings">
@@ -133,7 +133,7 @@
 
     <!-- Monitor › Settings (plans/archive/Monitor-Settings.md): timed in-memory overrides of logging and telemetry settings,
          applied to every running instance, expiring on their own and gone on restart. Changing needs MONITOR_SETTINGS. -->
-    <service verb="list" noun="RuntimeSettings" type="rust" location="moqui_core::monitor::list_runtime_settings">
+    <service verb="list" noun="RuntimeSettings" authz-action="view" type="rust" location="moqui_core::monitor::list_runtime_settings">
         <description>Every setting that can be changed for a while, with its on-disk value and source (conf, default, env
             logging@level, as started), its value now and its override; the active overrides; this instance and the
             live members of its cluster.</description>

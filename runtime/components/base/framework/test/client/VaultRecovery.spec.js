@@ -11,9 +11,9 @@
 const RUN = String(Date.now())
 // test/ClientFixtures.spec.js makes them, each with a second factor and one single-use code: a strong, recent sign-in
 const USERS = [
-    ["r1", "sec.vault.r1", "SecVaultR1!!", "70318011"],
-    ["r2", "sec.vault.r2", "SecVaultR2!!", "70318012"],
-    ["m", "sec.vault.m", "SecVaultM1!!", "70318013"],
+    ["r1", "sec.vault.r1", "Fern-ridge-81!", "70318011"],
+    ["r2", "sec.vault.r2", "Gorse-ridge-82!", "70318012"],
+    ["m", "sec.vault.m", "Elm-ridge-80!", "70318013"],
 ]
 const BODY = { v: 1, type: "note", name: "Safe combination", fields: { text: "12-34-56" } }
 let users = {}

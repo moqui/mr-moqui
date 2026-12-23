@@ -218,6 +218,10 @@ along with this software (see the LICENSE.md file). If not, see
         </description></field>
         <field name="comparisonEnumId" type="id"/>
         <field name="joinOr" type="text-indicator"><description>If Y then OR filterMap entries, default AND.</description></field>
+        <field name="someRecordsOnly" type="text-indicator"><description>Y when the map holds back some kinds of the entity's
+            records only (a note, a personal record) and lets the others through with no organization tested. The filter
+            applies as any other, but does not count as holding the entity's records to the user's organizations when a
+            data document's entities are checked.</description></field>
         <!-- FUTURE: EntityFilterField with field path like DataDocument to join other entities/fields into queries for filtering -->
 
         <relationship type="one" related="moqui.security.EntityFilterSet" short-alias="filterSet"/>
@@ -382,6 +386,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastTotpStep" type="number-integer"><description>An authenticator factor: the step (30 second period
             since the epoch) of the last code taken, so a code works once (validate#UserAuthcFactorCode,
             ec.user.totpCodeStep)</description></field>
+        <field name="attemptHash" type="text-medium"><description>A code that was sent: the digest of the sign-in attempt or
+            signed-in session that asked for it, where alone it is taken (ec.user.codeAttempt). Empty for a printed code, taken in
+            any.</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <relationship type="one" title="UserAuthcFactorType" related="moqui.basic.Enumeration" short-alias="factorTypeEnum">
@@ -504,19 +511,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"><description>Set on an access token (create#UserAccessToken); on a device's key that a renewal replaced, `renewed:` and the new key's hash (user::RENEWED_MARK)</description></field>
         <field name="deviceName" type="text-medium"><description>Set on a device's key (the REST login's deviceName): the
             desktop or mobile client that keeps it, shown in the user's device list (get#UserDeviceKeys)</description></field>
+        <field name="signInDate" type="date-time"><description>An account's key only (scope account): when its user signed
+            in, in the session that made it; a renewal keeps it. The key ends with that sign-in's absolute limit
+            (session-config absolute-hours), when there is one</description></field>
         <field name="strongAuthDate" type="date-time"><description>A device's key only: when the strong sign-in that made
             it (a second factor, SSO), or the last strong re-authentication in a request it signed in, was. A device's key
             counts toward a strong sign-in (strong_recent_auth, the vault's wrapped key) only with it; one made after a
             password alone never does until such a re-authentication</description></field>
         <field name="reauthPasswordDate" type="date-time"><description>A device's key only: when a re-authentication
             checked the password in a request signed in by it, while it waits for the second factor's code</description></field>
-        <field name="scope" type="text-short"><description>A key that opens one service alone (create#UserScopedKey):
-            gateway, the LLM gateway's /llm/v1, which every other login refuses; git, an access token
+        <field name="scope" type="text-short"><description>What the key opens. account: the account's own key, a signed-in
+            session's or a device's, which every login takes. Else one service alone (create#UserScopedKey): gateway, the LLM gateway's /llm/v1, which every other login refuses; git, an access token
             (create#UserAccessToken) or a scoped key, which git over HTTP and the REST resources that declare key-scope git
             (the framework's git and hosting reads) take; tasks, which only the REST resources that declare key-scope tasks
             take (Mantle's my/tasks and a repository's issues: reading the user's tasks, and reading and filing a repository's
-            issues). A key with a scope, git's included, signs in its own request alone, never the web session. Empty: the account's key, except an access token made before
-            tokens had a scope (a description and no deviceName), which is git's too.</description></field>
+            issues); mcp and presenter, made and taken by the MCP server and the presenter's sign-in alone. A key for one
+            service signs in its own request alone, never the web session. Set when the key is made; a row with none is
+            refused by every login.</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <entity entity-name="UserLoginKeyUse" package="moqui.security" use="transactional" cache="never">
@@ -569,8 +580,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="revokedDate" type="date-time"/>
         <field name="scope" type="text-short"><description>The one protocol that takes it: dav, ssh (SSH, SFTP, git over
             SSH), git (git over HTTP), xmpp, ai (the LLM gateway, A2A, MCP), or carddav (the user's DAV address books
-            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed.
-            Empty on a row made before scopes, which each of them takes (SEC-COM-21).</description></field>
+            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed. A row
+            with none is refused by each of them (SEC-COM-21).</description></field>
         <field name="deviceLoginKey" type="text-medium"><description>The hash of the device key (UserLoginKey.loginKey) that
             made it (create#UserAppPassword forThisDevice, the phone's contacts sync, plans/archive/Comms-Messaging2.md §4): the
             password is refused once that key is gone or past its thruDate, is revoked with the key, and moves to the
@@ -709,6 +720,16 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumId="LmfPresenter" enumTypeId="LoginMadeFor" description="The Assist presenter"/>
         </seed-data>
     </entity>
+    <view-entity entity-name="UserLastSignIn" package="moqui.security">
+        <description>When each user last signed in themself: not a failed one, nor one the server made for itself as the user</description>
+        <member-entity entity-alias="ULH" entity-name="moqui.security.UserLoginHistory"/>
+        <alias entity-alias="ULH" name="userId"/>
+        <alias entity-alias="ULH" name="lastSignInDate" field="fromDate" function="max"/>
+        <entity-condition>
+            <econdition entity-alias="ULH" field-name="successfulLogin" value="Y"/>
+            <econdition entity-alias="ULH" field-name="madeForEnumId" operator="is-null"/>
+        </entity-condition>
+    </view-entity>
     <entity entity-name="UserPasswordHistory" package="moqui.security" use="nontransactional" cache="never">
         <field name="userPasswordHistoryId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.security.UserPasswordHistory')"/>
@@ -1212,6 +1233,11 @@ along with this software (see the LICENSE.md file). If not, see
             <description>Specific to Keycloak.</description>
         </field>
         <field name="discoveryUri" type="text-medium" enable-audit-log="true"/>
+        <field name="issuer" type="text-medium" enable-audit-log="true"><description>Who the provider must be: the issuer its
+            discovery document names and its ID tokens come from. Empty: the address of the discovery document without
+            /.well-known/openid-configuration. Microsoft's addresses for several tenants (common, organizations), for
+            personal accounts (consumers) and by a tenant's domain name need the issuer of the one that signs in here,
+            https://login.microsoftonline.com/{tenant id}/v2.0; a test of the provider says which its document names.</description></field>
         <field name="preferredJwsAlgorithmEnumId" type="id"/>
         <field name="useNonce" type="text-indicator">
             <description>
@@ -1219,6 +1245,15 @@ along with this software (see the LICENSE.md file). If not, see
                 Required for implicit flows.
             </description>
         </field>
+        <field name="requiredAcr" type="text-medium" enable-audit-log="true"><description>How strongly the provider must have
+            signed the user in: the ID token's acr must be one of these values, separated by spaces. They are asked for
+            (acr_values). Empty: not checked.</description></field>
+        <field name="requiredAmr" type="text-medium" enable-audit-log="true"><description>How the provider must have signed the
+            user in: the ID token's amr must have one of these values, separated by spaces, such as mfa. Empty: not
+            checked.</description></field>
+        <field name="maxSignInMinutes" type="number-integer" enable-audit-log="true"><description>How long ago the user may have
+            signed in at the provider: it is asked to sign the user in again after that (max_age), and an ID token whose
+            auth_time is older, or that has none, is refused. Empty: not checked.</description></field>
         <field name="appleTeamId" type="text-short"><description>Apple: the team ID that issues the client secret JWT,
             which is signed with the ES256 private key (PEM) in secret.</description></field>
         <field name="appleKeyId" type="text-short"><description>Apple: the key ID of that private key.</description></field>

@@ -41,17 +41,17 @@ const KEY_USE_FIELDS: &[&str] = &["lastUsedDate", "lastAuthDate"];
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
-/// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope, made before there were scopes, is taken by each of them.
+/// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope is taken by none of them.
 pub const APP_PASSWORD_SCOPES: [&str; 6] = ["dav", "ssh", "git", "xmpp", "ai", "carddav"];
 /// The scope of an XMPP sign-in ([`login_verified_app_password`]).
 const XMPP_SCOPE: &str = "xmpp";
 
 /// Whether an app password's row may be used where `scope` is asked (none: anywhere, for a check before the login that
-/// asks its own): a row with no scope is taken everywhere, and a `dav` row where `carddav` is asked too (the DAV server
-/// asks `carddav` for the address books, `dav` for the rest).
+/// asks its own): a row with no scope is refused everywhere, and a `dav` row is taken where `carddav` is asked too (the
+/// DAV server asks `carddav` for the address books, `dav` for the rest).
 fn scope_allows(row: &EntityValue, scope: Option<&str>) -> bool {
     let own = text_field(row, "scope");
-    own.is_empty() || scope.is_none_or(|scope| own == scope || (scope == "carddav" && own == "dav"))
+    !own.is_empty() && scope.is_none_or(|scope| own == scope || (scope == "carddav" && own == "dav"))
 }
 const USER_LOGIN_HISTORY: &str = "moqui.security.UserLoginHistory";
 const PASSWORD_HISTORY: &str = "moqui.security.UserPasswordHistory";
@@ -69,13 +69,49 @@ const HOUR_MILLIS: f64 = 60.0 * 60.0 * 1000.0;
 /// rotates and keeps what it proved ([`pre_authc`]) with `moquiAuthcFactorRequired`,
 /// and this returns `Ok` with no current user, as Java's `loginUser` returns false without an
 /// error. The code then comes through `validate#ExternalUserAuthcCode` and [`internal_login_user`].
+///
+/// A session that already holds this user moves to a new id too, and keeps its session token ([`session::renew_id`]).
 pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
-    if password_login(username, password)? {
-        session::rotate_on_password_login()?;
+    match password_login(username, password)? {
+        Renew::Whole => session::rotate_on_password_login()?,
+        Renew::Id => session::renew_id()?,
     }
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
+    for mark in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF] {
+        session::set_session_attribute(mark, None);
+    }
+    session::note_person_signed_in();
+    Ok(())
+}
+
+/// [`login_user`] for a password the request itself carries (HTTP Basic, the `authUsername` parameters), as a program sends
+/// it with each one: a session that already holds this user keeps its id.
+///
+/// # Errors
+///
+/// Returns the [`login_user`] errors.
+pub fn login_request_user(username: &str, password: &str) -> Result<(), Error> {
+    if password_login(username, password)? == Renew::Whole {
+        session::rotate_on_password_login()?;
+    }
     session::set_session_attribute(HEADER_LOGIN, None);
     session::set_session_attribute(KEY_LOGIN, None);
+    Ok(())
+}
+
+/// [`login_user`] for a request that gives the second factor's code beside the password, as the Desktop, Mobile and remote
+/// terminal clients do at `/rest/login`: a session whose sign-in already waits for this account's code stays in that
+/// attempt, so the code that was sent for it is taken. A wrong password ends the attempt.
+///
+/// # Errors
+///
+/// Returns the [`login_user`] errors.
+pub fn login_user_with_code_to_come(username: &str, password: &str) -> Result<(), Error> {
+    let waiting = pre_authc::waiting_attempt()?;
+    login_user(username, password)?;
+    if let Some(waiting) = waiting {
+        pre_authc::keep_attempt(&waiting);
+    }
     Ok(())
 }
 
@@ -135,9 +171,18 @@ impl Drop for LocalLogin {
     }
 }
 
-/// The password check and login of [`login_user`]. True when the session id should rotate: the password was right
-/// and the session did not already hold this user. Credentials that are not valid are noted for the web protection.
-fn password_login(username: &str, password: &str) -> Result<bool, Error> {
+/// What of the bound session a right password renews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Renew {
+    /// Its id and session token: it held another user or none.
+    Whole,
+    /// Its id: it held this user, whose open pages keep the token.
+    Id,
+}
+
+/// The password check and login of [`login_user`], and what the session renews for it. Credentials that are not valid
+/// are noted for the web protection.
+fn password_login(username: &str, password: &str) -> Result<Renew, Error> {
     let checked = if username.is_empty() || password.is_empty() {
         // A blank form tried no password, so it is not a failure web protection counts.
         pre_authc::clear();
@@ -217,7 +262,7 @@ fn noting_invalid<T>(result: Result<T, Error>) -> Result<T, Error> {
     result
 }
 
-fn check_password_login(username: &str, password: &str) -> Result<bool, Error> {
+fn check_password_login(username: &str, password: &str) -> Result<Renew, Error> {
     pre_authc::clear();
     if username.is_empty() || password.is_empty() {
         return Err(Error::new(INVALID_LOGIN));
@@ -239,17 +284,19 @@ fn check_password_login(username: &str, password: &str) -> Result<bool, Error> {
         save_history(&text_field(&account, "userId"), false);
         return Err(err);
     }
+    let renew = if session::current_user_id()?.as_deref() == Some(text_field(&account, "userId").as_str()) {
+        Renew::Id
+    } else {
+        Renew::Whole
+    };
     // Once the account passes the gate every outcome is kept in the login history, a pending second factor as one
     // that did not log in.
-    let outcome = authenticate(&facade, &account, username, password, now);
+    let outcome = authenticate(&facade, &account, password, now);
     save_history(
         &text_field(&account, "userId"),
-        matches!(outcome, Ok(Checked::LoggedIn { .. })),
+        matches!(outcome, Ok(Checked::LoggedIn)),
     );
-    outcome.map(|checked| match checked {
-        Checked::SecondFactor => true,
-        Checked::LoggedIn { rotate } => rotate,
-    })
+    outcome.map(|_| renew)
 }
 
 /// The account gate in front of a password compare: the account `find` reads, when it is there and [`gate_account`]
@@ -462,7 +509,7 @@ pub fn take_factor_code(factor_id: &str, step: Option<i64>) -> Result<bool, Erro
 
 /// Take a single-use code whose `thruDate` was read as `read`, at `now` (epoch millis): one already ended is not taken,
 /// and the update matches only the `thruDate` read, so of two takes that read it only the first ends the code,
-/// whatever the time of each (a printed code ends in a year and a sent one in a day, so the row's own date is not
+/// whatever the time of each (a printed code ends in a year and a sent one in minutes, so the row's own date is not
 /// enough: a later take's update, which the database re-checks once the first commits, would match a date set by the
 /// first after its own `now`).
 fn take_single_use(
@@ -537,20 +584,14 @@ fn reset_password_ok(facade: &EntityFacade, account: &EntityValue, plain: &str, 
 
 /// What [`authenticate`] ended with.
 enum Checked {
-    /// The password was right and the user waits for a second factor; the session id rotates.
+    /// The password was right and the user waits for a second factor.
     SecondFactor,
-    /// The user is logged in; `rotate` when the session did not already hold this user.
-    LoggedIn { rotate: bool },
+    /// The user is logged in.
+    LoggedIn,
 }
 
 /// The password and post-password checks of [`check_password_login`].
-fn authenticate(
-    facade: &EntityFacade,
-    account: &EntityValue,
-    username: &str,
-    password: &str,
-    now: i64,
-) -> Result<Checked, Error> {
+fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, now: i64) -> Result<Checked, Error> {
     // A legacy hash checks in microseconds; the argon2 burn keeps it as slow as an unknown user, so
     // the time does not tell which usernames exist.
     if legacy_hash(account) {
@@ -571,8 +612,6 @@ fn authenticate(
         session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
         return Ok(Checked::SecondFactor);
     }
-    // A request repeating Basic credentials for the user its session already holds keeps its id.
-    let same_user = session::current_username()?.as_deref() == Some(username);
     finish_login(
         facade,
         account,
@@ -583,7 +622,7 @@ fn authenticate(
         Credential::Password,
     )?;
     note_recent_auth(&user_id);
-    Ok(Checked::LoggedIn { rotate: !same_user })
+    Ok(Checked::LoggedIn)
 }
 
 /// Record the login in `UserLoginHistory` (`login/@history-store`): the time and visit are taken now, and a worker then
@@ -1061,10 +1100,25 @@ fn internal_login(
             // before the sign-in does not carry it (SEC-WEB-05). A queued worker has no session of its own, and a
             // session the server made for this request was never anyone else's.
             // a scoped key's login is held for its request, never the session's ([`session::hold_for_scoped_key`])
-            if queued || before == user_id || session::session_made_for_request() || session::identity_held() {
+            if queued || session::identity_held() {
                 return Ok(());
             }
-            session::rotate_on_password_login()
+            let proved = matches!(credential, Credential::FactorFinish | Credential::Sso);
+            // nobody's session that is somebody's now is a sign-in too, as the end of a forced password change; one that
+            // was another user's is Login as
+            if proved || (before.is_none() && matches!(credential, Credential::Internal)) {
+                session::note_person_signed_in();
+            }
+            if session::session_made_for_request() {
+                return Ok(());
+            }
+            if before != user_id {
+                session::rotate_on_password_login()?;
+            } else if proved {
+                // its own user proved again who they are: a second factor's code, or an identity provider
+                session::renew_id()?;
+            }
+            Ok(())
         });
     (user_id, result)
 }
@@ -1151,7 +1205,7 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
         return Ok(None);
     };
     let now = now_millis();
-    if field_millis(&row, "thruDate").is_some_and(|thru| key_ended(thru, now)) || !key_scope(&row).is_empty() {
+    if key_end(&row).is_some_and(|end| key_ended(end, now)) || KeyScope::of(&row) != KeyScope::Account {
         return Ok(None);
     }
     let user_id = text_field(&row, "userId");
@@ -1291,14 +1345,12 @@ impl LoginKeyKind {
 
     fn of(row: &EntityValue) -> Self {
         let scope = text_field(row, "scope");
-        if scope == ACCESS_TOKEN_SCOPE || (scope.is_empty() && is_access_token(row)) {
+        if scope == ACCESS_TOKEN_SCOPE {
             Self::Token
-        } else if !scope.is_empty() {
+        } else if scope != ACCOUNT_KEY_SCOPE {
             Self::Scoped
         } else if !text_field(row, "deviceName").is_empty() {
             Self::Device
-        } else if !text_field(row, "description").is_empty() {
-            Self::Token
         } else {
             Self::Session
         }
@@ -1310,26 +1362,34 @@ impl LoginKeyKind {
 /// git is not the account's key on the web, the REST, a socket or a PASS page.
 pub const ACCESS_TOKEN_SCOPE: &str = "git";
 
-/// Whether `row` is an access token by its fields: a description and no device. One made before tokens had a scope has
-/// an empty `scope` and is still git's alone ([`key_scope`]), so no stored row needs changing.
-fn is_access_token(row: &EntityValue) -> bool {
-    !text_field(row, "description").is_empty() && text_field(row, "deviceName").is_empty()
+/// The scope of the account's own key: a signed-in session's ([`get_login_key`]) or a device's ([`get_device_key`]), which
+/// every login takes. Written on the row as every other scope is, so what a key opens is always said there.
+pub const ACCOUNT_KEY_SCOPE: &str = "account";
+
+/// What a key opens, by its row's `scope`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeyScope {
+    /// The account's own key ([`ACCOUNT_KEY_SCOPE`]), which every login takes.
+    Account,
+    /// One service alone.
+    Service(String),
+    /// Nothing said: no login takes it.
+    Missing,
 }
 
-/// The one service a key opens alone: its `scope`, or [`ACCESS_TOKEN_SCOPE`] for an access token without one; empty for
-/// the account's key (a session's or a device's), which every login takes.
-fn key_scope(row: &EntityValue) -> String {
-    let scope = text_field(row, "scope");
-    if scope.is_empty() && is_access_token(row) {
-        ACCESS_TOKEN_SCOPE.to_string()
-    } else {
-        scope
+impl KeyScope {
+    fn of(row: &EntityValue) -> Self {
+        match text_field(row, "scope") {
+            scope if scope.is_empty() => Self::Missing,
+            scope if scope == ACCOUNT_KEY_SCOPE => Self::Account,
+            scope => Self::Service(scope),
+        }
     }
 }
 
 /// `session_user`, when the session is already signed in, is the only user the key may log in: a key for another
 /// user is refused before the login, so it never takes over that session or its attributes. A key made for one scope
-/// (`UserLoginKey.scope`) logs in only where `scopes` names it.
+/// (`UserLoginKey.scope`) logs in only where `scopes` names it, and one with no scope nowhere.
 fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Result<(), Error> {
     if key.is_empty() {
         return Err(refused_credential(Credential::Key, ""));
@@ -1348,13 +1408,14 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     if session_user.is_some_and(|signed_in| signed_in != user_id) {
         return Err(refused_credential(Credential::Key, ""));
     }
-    let key_scope = key_scope(&row);
-    // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
-    if key_scope == PRESENTER_KEY_SCOPE || (!key_scope.is_empty() && !scopes.contains(&key_scope.as_str())) {
-        return Err(refused_credential(Credential::Key, ""));
-    }
-    if let Some(thru) = field_millis(&row, "thruDate") {
-        if key_ended(thru, now_millis()) {
+    let service = match KeyScope::of(&row) {
+        KeyScope::Account => None,
+        // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
+        KeyScope::Service(scope) if scope != PRESENTER_KEY_SCOPE && scopes.contains(&scope.as_str()) => Some(scope),
+        KeyScope::Service(_) | KeyScope::Missing => return Err(refused_credential(Credential::Key, "")),
+    };
+    if let Some(end) = key_end(&row) {
+        if key_ended(end, now_millis()) {
             save_history(&user_id, false);
             return Err(refused_credential(Credential::Key, ""));
         }
@@ -1365,7 +1426,7 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     // a key for one service alone signs in its own request alone: the web session keeps its own identity, and gets no
     // cookie or token from it, so a later request by cookie is not the account's. Held only for the login itself, after
     // the key's own checks; a login that fails puts the session's identity back
-    let held = !key_scope.is_empty() && session_user.is_none() && session::hold_for_scoped_key();
+    let held = service.is_some() && session_user.is_none() && session::hold_for_scoped_key();
     // the key began the session's login when the session had no login of this user, or one a key began
     let began = session::current_user_id()?.as_deref() != Some(user_id.as_str())
         || session::session_attribute(KEY_LOGIN).is_some();
@@ -1377,19 +1438,23 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     }
     if held {
         session::note_scoped_login();
-    } else if began && key_scope.is_empty() {
+    } else if began && service.is_none() {
         session::set_session_attribute(KEY_LOGIN, Some(&hashed));
+        // the session is as old as the sign-in that made the key
+        if let Some(at) = key_signed_in(&row) {
+            session::set_signed_in_at(at);
+        }
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
-    session::set_narrow_scope(matches!(kind, LoginKeyKind::Token | LoginKeyKind::Scoped).then_some(key_scope.as_str()));
+    session::set_narrow_scope(service.as_deref());
     session::set_login_key_id(Some(hashed.clone()));
     if kind == LoginKeyKind::Device {
         session::set_device_key(Some(hashed.clone()));
         let used = key_use(&facade, &hashed);
         restore_key_stamps(&row, used.as_ref(), &user_id);
     }
-    if !key_scope.is_empty() {
+    if service.is_some() {
         session::set_scoped_key(Some(hashed.clone()));
     }
     // a device's key shows when it was last used, in the user's device list (plans/archive/Mobile-Desktop.md, MD3)
@@ -1521,7 +1586,7 @@ fn store_key_use(
 /// Log in with an app password (`UserAppPassword`), the password of one device's or app's client for one protocol,
 /// which the web login does not take. The stored `passwordHash` is [`super::password::hash_login_key`] of the password
 /// without its dashes and spaces, in lower case; the row must not be revoked, must be made for `scope` (one of
-/// [`APP_PASSWORD_SCOPES`]) or for none, and must be the user's whose username is given. The account's own
+/// [`APP_PASSWORD_SCOPES`]), and must be the user's whose username is given. The account's own
 /// checks then apply ([`internal_login_user`]), and `lastUsedDate` is written at most once a minute, in a transaction of
 /// its own. A refusal is noted for the web protection; it is not an account failure, so guesses cannot lock the
 /// account.
@@ -1534,11 +1599,11 @@ pub fn login_app_password(username: &str, password: &str, scope: &str) -> Result
     check_app_password(username, password, scope)
 }
 
-/// Whether `password` has the form of an app password ([`new_app_password`]): 20 of its letters and digits once the
+/// Whether `password` has the form of an app password ([`new_app_password`]): as many of its letters and digits once the
 /// dashes and spaces are gone. A protocol server tries such a password as an app password before the account password.
 pub fn looks_like_app_password(password: &str) -> bool {
     let key = app_password_key(password);
-    key.len() == 20
+    key.len() == APP_PASSWORD_LENGTH
         && key
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
@@ -1612,8 +1677,7 @@ fn device_key_live(facade: &EntityFacade, row: &EntityValue) -> Result<bool, Err
     else {
         return Ok(false);
     };
-    Ok(text_field(&key, "userId") == text_field(row, "userId")
-        && field_millis(&key, "thruDate").is_none_or(|thru| thru > now_millis()))
+    Ok(text_field(&key, "userId") == text_field(row, "userId") && key_end(&key).is_none_or(|end| end > now_millis()))
 }
 
 /// Revoke the app passwords made for the device key `hashed` (its stored hash), as the key is revoked or signs out, so
@@ -1681,7 +1745,7 @@ fn note_app_password_used(facade: &EntityFacade, row: &EntityValue) {
 /// app password): the account's checks of a key login (lock window, terminate date, a display account, `ipAllowed`
 /// against the [`with_client_ip`] address), recorded in the login history, and the app password's `lastUsedDate`
 /// written, as a PLAIN sign-in ([`login_app_password`]) does (SEC-COM-11, SEC-COM-22). `app_password_id` must be the
-/// user's, not revoked, and made for XMPP or for no protocol (SEC-COM-21).
+/// user's, not revoked, and made for XMPP (SEC-COM-21).
 ///
 /// # Errors
 ///
@@ -1722,17 +1786,25 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
     Ok(())
 }
 
-/// A new app password: 20 letters and digits that are not easily mistaken for each other (about 99 bits), in groups of
-/// four with dashes, as a device's settings screen shows it.
+/// The symbols of an app password: 28 of 31 are about 138 bits (OWASP ASVS v5.0.0-11.5.1 asks 128).
+const APP_PASSWORD_LENGTH: usize = 28;
+
+/// A new app password: letters and digits that are not easily mistaken for each other, in groups of four with dashes, as
+/// a device's settings screen shows it.
 ///
 /// # Errors
 ///
 /// Returns an error when the system random source fails.
 pub fn new_app_password() -> Result<String, Error> {
+    readable_secret(APP_PASSWORD_LENGTH)
+}
+
+/// `length` random letters and digits that are not easily mistaken for each other, in groups of four with dashes.
+pub(super) fn readable_secret(length: usize) -> Result<String, Error> {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    let mut out = String::with_capacity(24);
+    let mut out = String::with_capacity(length + length / 4);
     let mut count = 0;
-    while count < 20 {
+    while count < length {
         let mut byte = [0_u8; 1];
         getrandom::fill(&mut byte).map_err(|err| Error::new(format!("random source failed: {err}")))?;
         // 248 is the largest multiple of 31 under 256, so every symbol is equally likely
@@ -1815,6 +1887,22 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
         Some(scope),
         None,
     )
+}
+
+/// A new access token of the logged-in user, `description` in their list: a key for git alone ([`ACCESS_TOKEN_SCOPE`]),
+/// good for `hours`. The token is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error when nobody is logged in or a write fails.
+pub(crate) fn make_access_token(hours: f64, description: &str) -> Result<String, Error> {
+    let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::AuthenticationRequired,
+            "No active user, cannot make an access token",
+        ));
+    };
+    make_key(&user_id, hours, None, Some(ACCESS_TOKEN_SCOPE), Some(description))
 }
 
 /// A new key of `user_id` that opens only `scope` (one of [`KEY_SCOPES`]), as [`get_scoped_key`] makes the logged-in
@@ -2035,16 +2123,17 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     // A find by the primary key alone: the owner and the device are checked here. A key made for one service alone
     // (an MCP access token, a gateway key) is not a device's: it is renewed by its own service, or not at all
     let device = text_field(&old, "deviceName");
-    let old_thru = field_millis(&old, "thruDate");
+    let old_thru = key_end(&old);
     if text_field(&old, "userId") != user_id
         || device.is_empty()
-        || !key_scope(&old).is_empty()
+        || KeyScope::of(&old) != KeyScope::Account
         || old_thru.is_some_and(|thru| thru <= now)
     {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
-    let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()))?;
+    // the device goes on from the sign-in that made its first key: a renewal is no sign-in
+    let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()), key_signed_in(&old))?;
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
     let renewed_hash = password::hash_login_key(&renewed)?;
     old.set("thruDate", stamp_value(old_thru.map_or(grace, |thru| thru.min(grace))));
@@ -2061,7 +2150,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     move_map_package_downloads(&facade, &hashed, &renewed_hash);
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
-    Ok(Some((renewed, thru)))
+    let limit = key_signed_in(&old).and_then(absolute_end);
+    Ok(Some((renewed, limit.map_or(thru, |limit| limit.min(thru)))))
 }
 
 /// The active location shares sent from the device key `hashed` (its stored hash), revoked, stop
@@ -2179,6 +2269,8 @@ pub fn issue_device_key(user_id: &str, device: &str) -> Result<String, Error> {
         user_id,
         policy::login_key_device_expire_hours(),
         Some(device.as_str()).filter(|name| !name.is_empty()),
+        // the browser's user signed in, or proved who they are, for this app a moment ago
+        Some(now_millis()),
     )
 }
 
@@ -2189,11 +2281,49 @@ fn make_login_key(hours: f64, device: Option<&str>) -> Result<String, Error> {
             "No active user, cannot get login key",
         ));
     };
-    make_login_key_for(&user_id, hours, device)
+    make_login_key_for(&user_id, hours, device, session::signed_in_at())
 }
 
-fn make_login_key_for(user_id: &str, hours: f64, device: Option<&str>) -> Result<String, Error> {
-    make_key(user_id, hours, device, None, None)
+/// `signed_in`: when the user signed in, in the session or by the key this one is made in or from.
+fn make_login_key_for(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    signed_in: Option<i64>,
+) -> Result<String, Error> {
+    make_key_signed_in(
+        user_id,
+        hours,
+        device,
+        None,
+        None,
+        Some(signed_in.unwrap_or_else(now_millis)),
+    )
+}
+
+/// When the sign-in an account's key stands for was, epoch millis (`signInDate`): of the session that made it, or of the
+/// key it renews. None for a key made for one service alone, a credential of its own with its own end.
+fn key_signed_in(row: &EntityValue) -> Option<i64> {
+    (KeyScope::of(row) == KeyScope::Account)
+        .then(|| field_millis(row, "signInDate").or_else(|| field_millis(row, "fromDate")))
+        .flatten()
+}
+
+/// When a sign-in at `signed_in` ends by the absolute limit (`session-config` `absolute-hours`); none with no limit.
+fn absolute_end(signed_in: i64) -> Option<i64> {
+    let limit = ExecutionContext::with_current(|ec| session::absolute_millis(ec.factory())).flatten()?;
+    Some(signed_in.saturating_add(limit))
+}
+
+/// When a login key ends: its `thruDate`, or before it at the absolute limit of the sign-in it stands for, as the
+/// setting is now.
+fn key_end(row: &EntityValue) -> Option<i64> {
+    let thru = field_millis(row, "thruDate");
+    let limit = key_signed_in(row).and_then(absolute_end);
+    match (thru, limit) {
+        (Some(thru), Some(limit)) => Some(thru.min(limit)),
+        (thru, limit) => thru.or(limit),
+    }
 }
 
 fn make_key(
@@ -2203,24 +2333,38 @@ fn make_key(
     scope: Option<&str>,
     description: Option<&str>,
 ) -> Result<String, Error> {
+    make_key_signed_in(user_id, hours, device, scope, description, None)
+}
+
+fn make_key_signed_in(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    scope: Option<&str>,
+    description: Option<&str>,
+    signed_in: Option<i64>,
+) -> Result<String, Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
     let from = now_millis();
     #[allow(clippy::cast_possible_truncation)] // An expiry past i64 milliseconds is not a real key.
     let thru = from.saturating_add((hours * HOUR_MILLIS).round() as i64);
+    // what lists the key, or takes its row for its end, sees the absolute limit too
+    let thru = signed_in.and_then(absolute_end).map_or(thru, |limit| limit.min(thru));
     let _authz = without_authz();
     let facade = entity_facade()?;
     let mut row = facade.make_value(USER_LOGIN_KEY)?;
     row.set("loginKey", Value::string(hashed));
     row.set("userId", Value::string(user_id));
     row.set("fromDate", stamp_value(from));
+    if let Some(at) = signed_in {
+        row.set("signInDate", stamp_value(at));
+    }
     row.set("thruDate", stamp_value(thru));
     if let Some(device) = device {
         row.set("deviceName", Value::string(device));
     }
-    if let Some(scope) = scope {
-        row.set("scope", Value::string(scope));
-    }
+    row.set("scope", Value::string(scope.unwrap_or(ACCOUNT_KEY_SCOPE)));
     if let Some(description) = description {
         row.set("description", Value::string(description));
     }
@@ -2587,6 +2731,10 @@ fn drop_stamps_of_others(user_id: &str) {
 
 /// The time in the stamp attribute `name` when it is the current user's.
 fn stamp_of(name: &str) -> Option<i64> {
+    // noted after this request began, by whoever had the session's new id then
+    if session::began_before() {
+        return None;
+    }
     let user_id = session::current_user_id().ok().flatten().filter(|id| !id.is_empty())?;
     let text = session::session_attribute(name)?;
     let (millis, owner) = text.split_once(' ')?;
@@ -2743,6 +2891,9 @@ pub fn change_password(user_id: &str, new_password: &str) -> Result<(), Error> {
         .ok_or_else(|| Error::new(format!("Cannot update password, account not found with ID {user_id}")))?;
     if password_ok(&account, new_password)? {
         return Err(Error::new("New password is same as current password"));
+    }
+    if let Some(refused) = super::screen::password_refused(new_password, user_id)? {
+        return Err(Error::new(refused));
     }
     reject_history(&facade, &account, user_id, new_password)?;
     let hashed = hash_password(new_password)?;
@@ -2955,7 +3106,13 @@ fn finish_login(
         if credential != Credential::Internal {
             session::forget_narrowed_callers();
         }
+        let before = session::current_user_id().ok().flatten().filter(|id| !id.is_empty());
         session::set_user(&user_id, &username);
+        // since when the session is signed in, for the absolute limit: Login as goes on from its user's own sign-in
+        session::note_signed_in(
+            before.as_deref() == Some(user_id.as_str()),
+            before.is_some() && credential == Credential::Internal,
+        );
         // a sign-in that proved the password holds the user's full authority again: the floor a narrow credential's
         // earlier sign-in on this context set goes (Sealed-Secrets §3.6)
         if credential.clears_lock() {

@@ -327,6 +327,7 @@ const WEB_UTILITIES: &[&str] = &[
     "fieldValuesEncodeHtmlJsSafe",
     "isSafeSinglePathSegment",
     "lastPathSegment",
+    "urlParts",
 ];
 
 /// The `ec.web` members a preview's render units may call: the request's reads, the screen history, and the JSON answer

@@ -137,7 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>UserSecurityChecks.assertDocumentExpression(fieldPath)</script></actions>
     </eeca>
     <!-- a DataDocument's title and a link's URL and label are templates, and a link's condition is script, run as whoever
-        reads a search hit or a notification of the document: writing one needs DATABASE_ADMIN too
+        reads a search hit or a notification of the document, and its manual services run where the document is read or
+        indexed: writing one, or naming such a service, needs DATABASE_ADMIN too
         (plans/archive/Security-Review.md SEC-SCR-05). Only a value that changes is checked, so another field of a document whose
         title a seed load wrote can still be changed. -->
     <eeca id="DataDocumentTitleTemplate" entity="moqui.entity.document.DataDocument"
@@ -145,6 +146,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>
             if (eecaOperation != "update" || documentTitle != originalValue?.documentTitle)
                 UserSecurityChecks.assertDocumentTemplate(documentTitle)
+            if (eecaOperation != "update" || manualDataServiceName != originalValue?.manualDataServiceName)
+                UserSecurityChecks.assertStoredExpression(manualDataServiceName, "DataDocument.manualDataServiceName")
+            if (eecaOperation != "update" || manualMappingServiceName != originalValue?.manualMappingServiceName)
+                UserSecurityChecks.assertStoredExpression(manualMappingServiceName, "DataDocument.manualMappingServiceName")
         </script></actions>
     </eeca>
     <eeca id="DataDocumentLinkTemplate" entity="moqui.entity.document.DataDocumentLink"
@@ -179,6 +184,10 @@ along with this software (see the LICENSE.md file). If not, see
                 UserSecurityChecks.assertStoredTemplate(fromName, "EmailTemplate.fromName")
             if (!updating || subject != originalValue?.subject)
                 UserSecurityChecks.assertStoredTemplate(subject, "EmailTemplate.subject")
+            // the body is a screen, run where the mail is sent: any but a component's as the locations below
+            if ((!updating || bodyScreenLocation != originalValue?.bodyScreenLocation) &amp;&amp; bodyScreenLocation
+                    &amp;&amp; !/^(component|classpath):\/\//.test(String(bodyScreenLocation)))
+                UserSecurityChecks.assertStoredExpression(bodyScreenLocation, "EmailTemplate.bodyScreenLocation")
         </script></actions>
     </eeca>
     <eeca id="EmailTemplateAttachmentScript" entity="moqui.basic.email.EmailTemplateAttachment"
@@ -191,6 +200,11 @@ along with this software (see the LICENSE.md file). If not, see
                 UserSecurityChecks.assertStoredExpression(attachmentCondition, "EmailTemplateAttachment.attachmentCondition")
             if (!updating || forEachIn != originalValue?.forEachIn)
                 UserSecurityChecks.assertStoredExpression(forEachIn, "EmailTemplateAttachment.forEachIn")
+            // with a render mode the attachment is a screen, run where the mail is sent
+            if ((!updating || attachmentLocation != originalValue?.attachmentLocation
+                    || screenRenderMode != originalValue?.screenRenderMode) &amp;&amp; screenRenderMode &amp;&amp; attachmentLocation
+                    &amp;&amp; !/^(component|classpath):\/\//.test(String(attachmentLocation)))
+                UserSecurityChecks.assertStoredExpression(attachmentLocation, "EmailTemplateAttachment.attachmentLocation")
         </script></actions>
     </eeca>
     <eeca id="SystemMessageRemoteScript" entity="moqui.service.message.SystemMessageRemote"
@@ -267,6 +281,74 @@ along with this software (see the LICENSE.md file). If not, see
             if ((eecaOperation != "update" || decoratorScreenLocation != originalValue?.decoratorScreenLocation)
                     &amp;&amp; decoratorScreenLocation &amp;&amp; !String(decoratorScreenLocation).startsWith("component://"))
                 UserSecurityChecks.assertStoredExpression(decoratorScreenLocation, "WikiSpace.decoratorScreenLocation")
+        </script></actions>
+    </eeca>
+    <!-- the rows of a DbForm become the nodes of a form (crates/moqui-core/src/screen/db_form.rs, docs/ui/Db-Forms.md). Its
+        titles, tooltips and options are text in every render mode; what the form evaluates or reads is held as a stored
+        expression is: a condition, a value taken from anything but a plainly named field, an attribute that is not data,
+        an entity option that is an expression or reads other than the framework's reference data (moqui.basic), and the
+        screen form it changes for other users -->
+    <eeca id="DbFormScript" entity="moqui.screen.form.DbForm"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            const updating = eecaOperation == "update"
+            if (!updating || modifyXmlScreenForm != originalValue?.modifyXmlScreenForm)
+                UserSecurityChecks.assertStoredExpression(modifyXmlScreenForm, "DbForm.modifyXmlScreenForm")
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldScript" entity="moqui.screen.form.DbFormField"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            const updating = eecaOperation == "update"
+            if (!updating || condition != originalValue?.condition)
+                UserSecurityChecks.assertStoredExpression(condition, "DbFormField.condition")
+            if ((!updating || entryName != originalValue?.entryName) &amp;&amp; entryName
+                    &amp;&amp; !/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(entryName)))
+                UserSecurityChecks.assertStoredExpression(entryName, "DbFormField.entryName")
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldAttributeScript" entity="moqui.screen.form.DbFormFieldAttribute"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (eecaOperation != "update" || value != originalValue?.value)
+                UserSecurityChecks.assertFormAttribute(attributeName, value)
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldEntOptsScript" entity="moqui.screen.form.DbFormFieldEntOpts"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            const updating = eecaOperation == "update"
+            if ((!updating || entityName != originalValue?.entityName) &amp;&amp; entityName
+                    &amp;&amp; !/^moqui\.basic\.[A-Za-z]+$/.test(String(entityName)))
+                UserSecurityChecks.assertStoredExpression(entityName, "DbFormFieldEntOpts.entityName")
+            if (!updating || text != originalValue?.text)
+                UserSecurityChecks.assertStoredTemplate(String(text ?? "").replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, ""),
+                    "DbFormFieldEntOpts.text")
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldEntOptsCondScript" entity="moqui.screen.form.DbFormFieldEntOptsCond"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (eecaOperation != "update")
+                UserSecurityChecks.assertStoredTemplate(entityFieldName, "DbFormFieldEntOptsCond.entityFieldName")
+            if (eecaOperation != "update" || value != originalValue?.value)
+                UserSecurityChecks.assertStoredTemplate(value, "DbFormFieldEntOptsCond.value")
+        </script></actions>
+    </eeca>
+    <eeca id="DbFormFieldEntOptsOrderScript" entity="moqui.screen.form.DbFormFieldEntOptsOrder"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (eecaOperation != "update" || entityFieldName != originalValue?.entityFieldName)
+                UserSecurityChecks.assertStoredTemplate(entityFieldName, "DbFormFieldEntOptsOrder.entityFieldName")
+        </script></actions>
+    </eeca>
+    <!-- a response names the form it answers: a DbForm, or a form of a component's screen -->
+    <eeca id="FormResponseLocation" entity="moqui.screen.form.FormResponse"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if ((eecaOperation != "update" || formLocation != originalValue?.formLocation) &amp;&amp; formLocation
+                    &amp;&amp; !/^((moqui\.screen\.form\.)?DbForm#|component:\/\/)/.test(String(formLocation)))
+                UserSecurityChecks.assertStoredExpression(formLocation, "FormResponse.formLocation")
         </script></actions>
     </eeca>
     <eeca id="SubscreensItemMenuTitle" entity="moqui.screen.SubscreensItem"

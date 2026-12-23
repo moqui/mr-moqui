@@ -19,6 +19,8 @@ failed=0
 ./check.py --local "$(docker port $name 8443/tcp | head -1)" --address $address || failed=1
 sleep 65 # telemetry, were it on, writes each minute
 logged=$(docker logs $name 2>&1 | grep -cF $address || true)
+# the line of the refused /status is there, so the log was searched for what it would have
+refused=$(docker logs $name 2>&1 | grep -cF 'Rejecting /status from hidden' || true)
 docker stop -t 60 $name >/dev/null
 docker cp -q $name:/opt/moqui/db/embedded/data "$work/data"
 docker cp -q $name:/opt/moqui/install/postgres "$work/postgres"
@@ -29,6 +31,6 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$work:/work" --entrypoint bash moqui-
     "$bin/pg_dumpall" -h /tmp/socket -U postgres --inserts >/work/all.sql
     "$bin/pg_ctl" -D /work/data -m fast stop >/dev/null'
 rows=$(grep -acE '^INSERT' "$work/all.sql" || true) stored=$(grep -acF $address "$work/all.sql" || true)
-echo "$stored of $rows rows and $logged log lines have the visitor's address"
+echo "$stored of $rows rows and $logged log lines have the visitor's address; $refused lines of a refused /status hide it"
 grep -aF $address "$work/all.sql" | cut -c1-160 | head -5 || true
-[ "$failed" = 0 ] && [ "$rows" -gt 10000 ] && [ "$stored" = 0 ] && [ "$logged" = 0 ]
+[ "$failed" = 0 ] && [ "$rows" -gt 10000 ] && [ "$stored" = 0 ] && [ "$logged" = 0 ] && [ "$refused" -gt 0 ]

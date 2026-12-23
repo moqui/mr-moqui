@@ -169,7 +169,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `create#UserAccount` | `username*`, `newPassword*`, `newPasswordVerify*`, `emailAddress`, `requirePasswordChange`, the other `UserAccount` fields → `userId` |
 | `update#UserAccount` | `userId*` and the `UserAccount` fields |
 | `update#Password` | `oldPassword*`, `newPassword*`, `newPasswordVerify*`, `userId` or `username`, `code`, `endCredentials` (also end the account's login keys, MCP clients and app passwords) → `updateSuccessful`, `passwordIssues` |
-| `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only |
+| `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only. Every rule for a new password is here ([what it may not be](../security/Sign-In-Pathways.md#what-a-new-password-may-not-be)); the reasons are public messages |
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
 | `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference |
@@ -214,7 +214,7 @@ Data documents and feeds, entity snapshots, and sync between servers.
 |---|---|
 | `get#DataFeedDocuments` | `dataFeedId*`, `fromUpdateStamp`, `thruUpdateStamp` → `documentList` |
 | `get#DataFeedLatestDocuments` | `dataFeedId*` → `documentList`, and moves the feed's `lastFeedStamp` |
-| `create#DataDocument`, `clone#DataDocument`, `create#DataDocumentField` | Defining data documents in the database |
+| `create#`, `update#`, `clone#DataDocument`; `create#`, `update#`, `delete#` of `DataDocumentField` and `DataDocumentCondition` | Defining data documents in the database: any for who may change them in Tools, and for another user a report of a group of theirs ([Attack-Surface-Tools](../security/Attack-Surface-Tools.md)) |
 | `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename`, `fileType` → `recordsWritten` |
 | `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded` |
 | `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/archive/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
@@ -573,6 +573,7 @@ A notification itself is sent with `ec.makeNotificationMessage()` ([JS-Core-API]
 | `sso.RecentAuthServices.check#RecentAuth` | `maxAgeSeconds`, `required` → `recent`, `authAgeSeconds`, `method`, `secondFactor` |
 | `sso.RecentAuthServices.reauthenticate#User` | `password`, `code` → `reauthenticated`, `codeNeeded`, `sendableFactors` |
 | `public.AccountServices.start#Session`, `complete#Session`, `end#Session` | `input` → `result`: sign in and out |
+| `public.AccountServices.send#SessionCode` | `input` (`factorId`, one of the `sendableFactors` that `start#Session` answered) → `result.message`: a code for the sign-in that waits in this session, with the same answer when none waits |
 | `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account` | `input` → `result` |
 | `ext.GoogleServices.verify#ReCaptcha` | `reCaptchaToken`, `reCaptchaSecret`: an error when the token does not verify |
 

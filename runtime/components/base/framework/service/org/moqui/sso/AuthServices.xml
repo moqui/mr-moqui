@@ -27,6 +27,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="authFlowId" required="true"/>
             <parameter name="returnTo"/>
             <parameter name="reauth" type="Boolean"><description>A re-authentication (check#RecentAuth): an OpenID provider is asked to sign the user in again (prompt=login)</description></parameter>
+            <parameter name="askFirst" type="Boolean"><description>A start another site made, or may have made, the browser send
+                gets a page with a button to /sso/login instead (every start but a re-authentication, which is a POST with
+                the session's token)</description></parameter>
+            <parameter name="asked"><description>What that button sends</description></parameter>
         </in-parameters>
     </service>
     <!-- hemp: framework:process/SignInUser -->
@@ -34,8 +38,12 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="anonymous-all">
         <description>
             Handles the login callback: completes the flow the session started, syncs the UserAccount and its user
-            groups (AuthFlowFieldMap, AuthFlowRoleMap, defaultUserGroupId), and logs the user in locally.
+            groups (AuthFlowFieldMap, AuthFlowRoleMap, defaultUserGroupId), and logs the user in locally. authFlowId is the
+            provider whose address the answer came to (/sso/callback/{authFlowId}); one the browser was not sent to is refused.
         </description>
+        <in-parameters>
+            <parameter name="authFlowId"/>
+        </in-parameters>
     </service>
     <service verb="logout" noun="User" type="rust" location="moqui_core::service::sso::logout_user" authenticate="anonymous-all">
         <description>
@@ -93,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="state" required="true"/>
             <parameter name="redirectUri" required="true"/>
             <parameter name="deviceName"><description>The app's name, shown when the user is asked to let it in</description></parameter>
+            <parameter name="asked"><description>What the button of the page that asks first sends (login#User)</description></parameter>
         </in-parameters>
     </service>
     <service verb="confirm" noun="AppLogin" type="rust" location="moqui_core::service::sso_app::confirm_app_login"
@@ -107,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
             on Cancel, error=access_denied.</description>
         <in-parameters>
             <parameter name="allow"/>
-            <parameter name="password"><description>A browser signed in before the start confirms who it is (reauthenticate)</description></parameter>
+            <parameter name="password" allow-html="any"><description>A browser signed in before the start confirms who it is (reauthenticate)</description></parameter>
             <parameter name="code"><description>The code of the account's second factor, with the password</description></parameter>
             <parameter name="pendingId"><description>The sign-in the page was shown for; another started since is refused</description></parameter>
             <parameter name="signOut"><description>true: an account with no password here signs out and in again, the app sign-in kept</description></parameter>

@@ -84,6 +84,36 @@ feature("a drop-down whose options transition is GET-only asks with GET and its 
     },
 })
 
+// A form whose transition is declared method="get" put the session's anti-forgery token in its address, where logs and the
+// browser's history keep it (OWASP ASVS 14.2.1). The address holds the form's fields and the header the token; a posted form
+// sends the token in its body as before.
+feature("a form that asks with GET keeps the session's token out of its address", {
+    expect() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html><head></head><body><div id="app">
+                <m-form id="find" action="/apps/buy/open" method="GET" :fields-initial="{productId:'P 1'}" v-slot="form"><button id="find-go" type="submit">Open</button></m-form>
+                <m-form id="save" action="/apps/buy/save" :fields-initial="{productId:'P 1'}" v-slot="form"><button id="save-go" type="submit">Save</button></m-form>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.sent=[];
+            window.fetch=async(url,init)=>{sent.push({url:String(url),method:init.method,header:init.headers['X-CSRF-Token'],
+                body:init.body?Object.fromEntries(init.body.entries()):null});
+                return new Response('{}',{status:200,headers:{'Content-Type':'application/json'}});};
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'token-1',loading:0};},methods:{getCsrfToken(){},setUrl(){}}});
+            app.use(Quasar);app.component('m-form',moqui.qvt.components['m-form']);
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!(window.vm && document.querySelector("#save-go")))
+        page.locator("#find-go").click()
+        page.waitFor(() => sent.length === 1)
+        page.locator("#save-go").click()
+        page.waitFor(() => sent.length === 2)
+        assert.deepEqual(page.evaluate(() => sent), [
+            { url: "/apps/buy/open?productId=P+1", method: "GET", header: "token-1", body: null },
+            { url: "/apps/buy/save", method: "POST", header: "token-1", body: { productId: "P 1", moquiSessionToken: "token-1" } }])
+    },
+})
+
 // ACC-UI-041: a record header's More menu (a button-menu) holding a dialog's button showed two "Reopen period" buttons, the
 // clickable row (role button, tabindex -1) and the button in it; ArrowDown focused the row and Enter on it opened nothing.
 // The rows are plain now, as the qvt renderers write them (ScreenQvt.js buttonMenuMacro): one button per action, the arrow

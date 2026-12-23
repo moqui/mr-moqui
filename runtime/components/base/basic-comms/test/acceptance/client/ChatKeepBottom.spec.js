@@ -4,7 +4,7 @@
 // answer, and a reaction). Scrolled up to read, the list stays where it is through both. Opened at an older message and
 // read down to the end, each page that loads leaves the reader where they were. The user is ChatWalkFixtures'. An
 // acceptance test (600 messages, a walk against the suite's server): ./moq accept basic-comms --spec ChatKeepBottom
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 const COUNT = 600
 const PHONE = {width: 412, height: 915}
 const KEYBOARD = {width: 412, height: 560}

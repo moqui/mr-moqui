@@ -149,7 +149,7 @@ fn start_call_legs(factory: &Arc<ExecutionContextFactory>, callee: &str) -> (Str
     });
     let context = factory.new_context();
     let _entered = context.enter();
-    let password = "Comms-live-77!";
+    let password = "Lagoon-quartz-77!";
     let created = crate::rtc::call(
         "org.moqui.impl.UserServices.create#UserAccount",
         &[

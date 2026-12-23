@@ -171,6 +171,50 @@ fn missing_dbresource_names_the_location() {
     assert!(err.to_string().contains(location), "{err}");
 }
 
+/// ASVS 5.3.2: a file name joined to a folder's location stays in the folder, whoever checked the name: a `..` after a
+/// named folder is refused in each scheme that is a directory of the install, for a read and for a write. Only a
+/// `runtime://` that begins with it, as the demo's `runtime://../docs`, goes beside the runtime.
+#[test]
+fn a_name_that_climbs_out_of_its_folder_is_refused() {
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let resources = ResourceFacade::new(
+        PathBuf::from("/tmp/moqui-resource-test"),
+        HashMap::from([("framework".to_string(), framework)]),
+        Arc::new(RwLock::new(None)),
+    );
+    let inside = resources.get("runtime://tmp/a..b/..c.txt").unwrap();
+    assert!(inside.location().ends_with("..c.txt"));
+    assert!(resources.get("runtime://../docs/README.md").is_ok());
+    assert!(resources.get("runtime://./../docs/README.md").is_ok());
+    for location in [
+        "runtime://tmp/../conf/MoquiDevConf.xml",
+        "runtime://db/snapshot/../../conf/MoquiDevConf.xml",
+        "runtime:tmp/..",
+        "runtime://../docs/../../etc/passwd",
+        "runtime://../../etc/hosts",
+        "runtime://../../../../../etc/hosts",
+        "runtime://./../.././etc/hosts",
+        "component://framework/../../../conf/MoquiDevConf.xml",
+        "component://framework/template/../../secret.txt",
+        "classpath://template/../../secret.txt",
+    ] {
+        let read = resources
+            .get(location)
+            .err()
+            .map(|err| err.to_string())
+            .unwrap_or_default();
+        assert!(read.contains("has a '..' where none may be"), "{location}: {read}");
+        if location.starts_with("classpath:") {
+            continue; // not writable
+        }
+        let written = resources.write_bytes(location, b"x").unwrap_err().to_string();
+        assert!(
+            written.contains("has a '..' where none may be"),
+            "{location}: {written}"
+        );
+    }
+}
+
 #[test]
 fn db_scheme_stays_unsupported() {
     let err = empty_facade().get("db://notes/hello.txt").unwrap_err();

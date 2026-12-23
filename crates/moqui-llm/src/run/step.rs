@@ -60,7 +60,7 @@ use crate::{int_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{fence, is_transaction_conflict, EntityFacade, EntityValue};
-use moqui_core::user::withhold::Withheld;
+use moqui_core::user::withhold::{self, Withheld};
 
 /// A tool result over this many characters is cut when the model gives no `result-cap-chars`.
 const DEFAULT_RESULT_CAP: usize = 8000;
@@ -1389,6 +1389,27 @@ fn user_ref(facade: &EntityFacade, user_id: &str) -> Result<UserRef, Error> {
 fn login(user: &UserRef) -> Result<(), Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     moqui_core::user::internal_login_user(&user.username).map_err(|error| Error::new(error.to_string()))
+}
+
+/// Who the context entered on this thread is signed in as, and what narrows them: what the user turned off for agents and
+/// the scope of a narrow credential.
+type Identity = (Option<String>, Option<Arc<Withheld>>, Option<String>);
+
+fn identity() -> Result<Identity, Error> {
+    let user_id = moqui_core::user::current_user_id().map_err(|error| Error::new(error.to_string()))?;
+    Ok((user_id, withhold::withheld(), withhold::floor_scope()))
+}
+
+/// Be `user`, narrowed as `before`, again on the context entered on this thread, after a tool whose service signed in as
+/// someone else there (the job's own work for another user), whether or not it signed back in: a sign-in as another user
+/// drops the narrowing. The rest of the step is the run's user's.
+fn keep_identity(user: &UserRef, before: &Identity) -> Result<(), Error> {
+    if identity()? == *before {
+        return Ok(());
+    }
+    login(user)?;
+    ExecutionContext::with_current(|ec| ec.set_agent_origin(ec.carried_origin()));
+    Ok(())
 }
 
 fn tool_counts(facade: &EntityFacade, run_id: &str) -> Result<HashMap<String, u32>, Error> {
@@ -2991,6 +3012,7 @@ impl Turn {
         let facade = self.facade.clone();
         // the user may have changed it while the model wrote these calls
         self.mode = quietly(|| crate::approval::mode::of_run(&facade, &self.run))?;
+        let who = identity()?;
         let mut index = 0;
         while index < calls.len() {
             if self.local.cancel.is_canceled() {
@@ -3060,7 +3082,10 @@ impl Turn {
                         (None, _) => ToolOutcome::Failed(format!("There is no tool named {} now.", call.name)),
                         _ => ToolOutcome::Failed("No answer came for this call.".to_string()),
                     };
-                    if let Some(pause) = self.finish_call(call, outcome)? {
+                    let kept = keep_identity(&self.user, &who);
+                    let pause = self.finish_call(call, outcome)?;
+                    kept?;
+                    if let Some(pause) = pause {
                         return self.pause(pause);
                     }
                     index += 1;
@@ -3130,12 +3155,15 @@ impl Turn {
                 }
                 outcomes
             };
+            let kept = keep_identity(&self.user, &who);
             let mut paused = None;
             for ((call, _, _), outcome) in prepared.iter().zip(outcomes) {
                 if let Some(pause) = self.finish_call(call, outcome)? {
                     paused.get_or_insert(pause);
                 }
             }
+            // what the calls came to is stored first; a user who cannot sign in again ends the run
+            kept?;
             if let Some(pause) = paused {
                 return self.pause(pause);
             }

@@ -53,7 +53,7 @@ fn until(now: i64, ttl: Duration) -> Value {
 }
 
 impl<'a> Name<'a> {
-    pub fn new(scope: &'static str, key: &'a str) -> Self {
+    pub const fn new(scope: &'static str, key: &'a str) -> Self {
         Self { scope, key }
     }
 
@@ -212,6 +212,20 @@ impl<'a> Name<'a> {
             ))
         })?;
         Ok(tx.with_reserve(|conn| conn.query(&stmt.sql, &stmt.params))?.pop())
+    }
+
+    /// Whether the row is there, held or free: for a scope whose row is a mark ([`Name::ensure`] sets it).
+    pub fn exists(self, facade: &EntityFacade) -> Result<bool, Error> {
+        Ok(self.read(facade)?.is_some())
+    }
+
+    /// Delete the row whoever holds it: a mark's, never a lock's.
+    pub fn remove(self, facade: &EntityFacade) -> Result<(), Error> {
+        let (stmt, tx) = facade.with_group(ENTITY, |def, dialect, _, tx| {
+            Ok((sql::delete(def, dialect, Some(&self.condition()))?, tx.clone()))
+        })?;
+        tx.with_reserve(|conn| conn.execute(&stmt.sql, &stmt.params))?;
+        Ok(())
     }
 
     /// Includes an expired holder for diagnosis. Never use this alone to authorize a write.

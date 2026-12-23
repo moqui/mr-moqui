@@ -113,6 +113,14 @@ impl Harness {
     }
 
     async fn start_with(limits: RegistrarLimits, request_limits: crate::guard::RequestLimits) -> Harness {
+        Harness::start_set(limits, request_limits, false).await
+    }
+
+    async fn start_set(
+        limits: RegistrarLimits,
+        request_limits: crate::guard::RequestLimits,
+        refuse_md5: bool,
+    ) -> Harness {
         let (tx, events) = mpsc::unbounded_channel();
         let directory = Arc::new(Directory::default());
         directory.put("D1", "p100", 1, PASSWORD, &[Algorithm::Sha256]);
@@ -131,6 +139,7 @@ impl Harness {
                     directory: Arc::clone(&directory) as Arc<dyn DeviceDirectory>,
                 }),
                 limits: request_limits,
+                refuse_md5,
                 ..Default::default()
             },
             tx,
@@ -482,6 +491,61 @@ async fn a_phone_registers_with_sha_256_and_md5_is_refused_for_a_standard_device
         )
         .await;
     assert_eq!(code(&legacy), 200);
+    h.ua.shutdown();
+}
+
+/// With `sip-server@md5-digest` off (ASVS 11.4.1) the registrar challenges with SHA-256 alone, and an MD5 answer, right
+/// though it is and for a legacy device's own MD5 verifier, is as no answer: challenged again and no failed attempt. A
+/// SHA-256 one registers. With the setting on the same MD5 answer registers
+/// ([`a_phone_registers_with_sha_256_and_md5_is_refused_for_a_standard_device`]).
+#[tokio::test]
+async fn with_md5_turned_off_a_phone_registers_with_sha_256_only() {
+    let h = Harness::start_set(RegistrarLimits::default(), crate::guard::RequestLimits::default(), true).await;
+    h.directory
+        .put("D1", "p100", 1, PASSWORD, &[Algorithm::Sha256, Algorithm::Md5]);
+    let phone = UdpPhone::new().await;
+    let sent_by = phone.addr.to_string();
+    let r = Reg::default();
+    // more tries than the guard's limit of failures, so a counted one would block the phone
+    let mut offered = Vec::new();
+    let mut auth: Option<String> = None;
+    for cseq in 1..=5 {
+        let asked = Reg { cseq, ..r };
+        phone
+            .send(&register_text(&asked, "UDP", &sent_by, h.udp, auth.as_deref()), h.udp)
+            .await;
+        let answer = phone.response().await;
+        assert_eq!(code(&answer), 401, "try {cseq}");
+        let challenges: Vec<Challenge> = header_values(&answer.headers, "WWW-Authenticate")
+            .iter()
+            .filter_map(|v| Challenge::parse(v))
+            .collect();
+        offered = challenges.iter().map(|c| c.algorithm).collect();
+        // the challenge's own nonce, answered with MD5
+        let md5 = Challenge {
+            algorithm: Some(Algorithm::Md5),
+            ..challenges[0].clone()
+        };
+        let credentials = Credentials {
+            username: "p100".to_string(),
+            password: PASSWORD.to_string(),
+            algorithms: vec![Algorithm::Md5],
+            ..Default::default()
+        };
+        auth = Some(digest::answer(&credentials, &md5, "REGISTER", &format!("sip:{}", h.udp), "cn-1").unwrap());
+    }
+    assert_eq!(offered, [Some(Algorithm::Sha256)]);
+    assert!(h.ua.bindings("p100").is_empty());
+    let (ok, _) = phone
+        .register(
+            h.udp,
+            &Reg {
+                call_id: "reg-sha",
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(code(&ok), 200);
     h.ua.shutdown();
 }
 

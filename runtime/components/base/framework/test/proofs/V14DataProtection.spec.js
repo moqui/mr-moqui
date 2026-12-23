@@ -104,7 +104,7 @@ feature("v5.0.0-14.3.1: signing out removes the drafts and unsent messages the b
     when() {
         const { username, password } = params.user
             ? { username: params.user, password: params.password ?? "" }
-            : (needsFixtures("an account to sign out (or --param user=NAME)"), { username: "sec.view.only", password: "SecView1!!" })
+            : (needsFixtures("an account to sign out (or --param user=NAME)"), { username: "sec.view.only", password: "Heath-ridge-83!" })
         const page = browser.newPage({ user: username, password })
         // the fixture user has no application: the shell's calls count and the photo are refused
         page.allowProblems(/activeCalls|userPhoto\?userId=/)

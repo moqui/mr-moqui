@@ -317,6 +317,7 @@ feature("the Tools home shows the instance, what the user may do, the jump row, 
         page.output.includes("Open an entity")
         page.output.includes("Open a service")
         page.output.includes('id="ToolsCounters"')
+        page.output.includes('id="ScreensCard"')
         entities > 0
         !/>null<|: null|>undefined<|>NaN</.test(page.output.slice(page.output.indexOf('id="ToolsInstance"')))
         // the main tools and the rest come from the catalog and the menu

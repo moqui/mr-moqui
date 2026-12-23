@@ -67,7 +67,7 @@ feature("the list of encrypted fields is the entity files' own", {
     when() {
         const text = document("Attack-Surface-Data.md")
         const start = text.indexOf("### Encrypted fields")
-        const section = text.slice(start, text.indexOf("Seven of them also have", start))
+        const section = text.slice(start, text.indexOf("of them also have `enable-audit-log`", start))
         const listed = new Set()
         for (const line of section.split("\n").filter(line => line.trim().startsWith("- "))) {
             let entity = ""

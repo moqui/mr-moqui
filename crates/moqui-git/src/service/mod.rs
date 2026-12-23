@@ -487,7 +487,7 @@ fn import_source_allowed(id: &str, source: Option<&str>) -> Result<(), String> {
             let default_port = if source.starts_with("https://") { 443 } else { 80 };
             let (host, port) =
                 moqui_core::sftp::split_host_port(authority, default_port).map_err(|err| err.message().to_string())?;
-            moqui_lib::net::public_addresses(&host, port).map_err(|err| {
+            moqui_lib::net::guarded_addresses(&host, port).map_err(|err| {
                 format!(
                     "cannot import {id} from {}: {err}",
                     moqui_core::outbound::redacted(source)

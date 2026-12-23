@@ -919,6 +919,602 @@ fn every_sign_in_moves_a_brought_session_to_a_new_id() {
     assert_eq!(made.session_id(), id);
 }
 
+/// Two sign-ins sent on one session (a second click of the button): the first moves it to a new id, and the second,
+/// bound to it before that, starts a session of its own with what it signed in, nothing of the replaced one's.
+#[test]
+fn a_second_sign_in_of_a_replaced_session_starts_its_own() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    let first = bind(&factory, None, None, false).unwrap();
+    let brought = first.session_id();
+    set_session_attribute("basket", Some("three apples"));
+    drop(first);
+    let cookie = format_session_cookie(&brought, false).unwrap();
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let moved = {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        assert_eq!(session_attribute("basket").as_deref(), Some("three apples"));
+        first_click.session_id()
+    };
+    login::login_user("ada", "Secret1!").unwrap();
+    let own = second_click.session_id();
+    assert!(own != moved && own != brought, "a session of its own");
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    assert_eq!(session_attribute("basket"), None);
+    assert!(login::recent_auth(60_000));
+    drop(second_click);
+
+    flush_dirty(&factory).unwrap();
+    for id in [&moved, &own] {
+        assert_eq!(text(&load_session(&facade, id), "userId"), "ada");
+    }
+    let again = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert!(![&brought, &moved, &own].contains(&&again.session_id()));
+    assert!(current_username().unwrap().is_none(), "the replaced id signs nobody in");
+}
+
+/// Two clicks of Login as on one session: the second starts a session of its own, with the time of the sign-in both are
+/// of, from which the absolute limit counts ([`absolute_millis`]).
+#[test]
+fn a_second_login_as_keeps_the_time_of_the_sign_in() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "cleo", "Secret1!");
+    create_user(&facade, "ada", "Secret1!");
+    let first = bind(&factory, None, None, false).unwrap();
+    login::login_user("cleo", "Secret1!").unwrap();
+    set_signed_in_at(now_millis() - 60_000);
+    let signed_in = signed_in_at();
+    let cookie = format_session_cookie(&first.session_id(), false).unwrap();
+    drop(first);
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let moved = {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::internal_login_user("ada").unwrap();
+        assert_eq!(signed_in_at(), signed_in);
+        first_click.session_id()
+    };
+    login::internal_login_user("ada").unwrap();
+    assert_ne!(second_click.session_id(), moved);
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    assert_eq!(signed_in_at(), signed_in);
+}
+
+/// A second click whose sign-in waits for its second factor: its own session has that sign-in's first step, and not the
+/// user the replaced session had.
+#[test]
+fn a_second_sign_in_waiting_for_its_factor_has_no_user_yet() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "cleo", "Secret1!");
+    create_user(&facade, "ada", "Secret1!");
+    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+    group.set("userGroupId", Value::string("STRICT"));
+    group.set("requireAuthcFactor", Value::string("Y"));
+    group.create(&facade).unwrap();
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("STRICT"));
+    member.set("userId", Value::string("ada"));
+    member.set("fromDate", stamp(1));
+    member.create(&facade).unwrap();
+    let first = bind(&factory, None, None, false).unwrap();
+    login::login_user("cleo", "Secret1!").unwrap();
+    let cookie = format_session_cookie(&first.session_id(), false).unwrap();
+    drop(first);
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert_eq!(current_username().unwrap().as_deref(), Some("cleo"));
+    {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let _first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+    }
+    login::login_user("ada", "Secret1!").unwrap();
+    let own = second_click.session_id();
+    assert!(current_username().unwrap().is_none());
+    assert_eq!(
+        session_attribute(super::super::pre_authc::PRE_AUTHC_USERNAME).as_deref(),
+        Some("ada")
+    );
+    drop(second_click);
+    flush_dirty(&factory).unwrap();
+    assert_eq!(text(&load_session(&facade, &own), "userId"), "");
+}
+
+/// The session of ada, signed in by the login form in an earlier request, and its cookie.
+fn signed_in_ada(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> (String, String) {
+    create_user(facade, "ada", "Secret1!");
+    let guard = bind(factory, None, None, false).unwrap();
+    login::login_user("ada", "Secret1!").unwrap();
+    set_session_attribute("kept", Some("yes"));
+    flush_dirty(factory).unwrap();
+    (guard.session_id(), guard.session_cookie_header().unwrap())
+}
+
+/// ASVS 7.2.4: a re-authentication gives the session a new id and keeps its user, attributes and session token, so the
+/// pages that are open go on. The old id is what it was until the new one is used, so an answer that is lost ends no
+/// sign-in, and it has no part of the recent sign-in; the first request with the new id ends it, live and in its row.
+#[test]
+fn a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (old_id, old_cookie) = signed_in_ada(&factory, &facade);
+    let old_auth = {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), old_id);
+        session_attribute(login::LAST_AUTH)
+    };
+    let reauthenticated = |password: &str| {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        let token = csrf_token().unwrap();
+        let answer = crate::user::factor::reauthenticate(password, "");
+        assert_eq!(csrf_token().unwrap(), token, "the open pages' token stays");
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        (
+            answer.is_ok(),
+            guard.session_id(),
+            guard.session_cookie_header().unwrap(),
+        )
+    };
+    let (taken, id, _) = reauthenticated("wrong");
+    assert!(!taken);
+    assert_eq!(id, old_id, "a refused one keeps the id");
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let (taken, lost_id, _) = reauthenticated("Secret1!");
+    assert!(taken);
+    assert_ne!(lost_id, old_id);
+    // on disk at once: the next request may come to another server
+    let row = load_session(&facade, &lost_id);
+    assert_eq!(text(&row, "userId"), "ada");
+    assert!(text(&row, "attributes").contains("kept"));
+
+    // the answer with the new cookie was lost: the browser's old one is signed in as before for a while, not recently
+    {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), old_id);
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        assert_eq!(session_attribute(login::LAST_AUTH), old_auth);
+    }
+    let (_, new_id, new_cookie) = reauthenticated("Secret1!");
+    assert_ne!(new_id, lost_id);
+    {
+        let guard = bind(&factory, Some(cookie_value(&new_cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), new_id);
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        assert_eq!(session_attribute("kept").as_deref(), Some("yes"));
+        assert_eq!(session_attribute(MOVED_FROM), None);
+        assert_ne!(session_attribute(login::LAST_AUTH), old_auth);
+    }
+    // the old id has ended, and a request still on its way with it is sent round again
+    assert!(is_sent_again(&factory, &old_cookie));
+    assert!(load_session_optional(&facade, &old_id).is_none());
+    assert_eq!(session_user_id(&factory, &old_id).unwrap(), None);
+    assert_eq!(session_user_id(&factory, &new_id).unwrap().as_deref(), Some("ada"));
+    assert_eq!(current_id(&factory, &old_id), new_id, "an open socket goes on");
+    let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+    assert_ne!(guard.session_id(), old_id);
+    assert!(current_username().unwrap().is_none());
+    drop(guard);
+    flush_dirty(&factory).unwrap();
+    assert!(load_session_optional(&facade, &old_id).is_none(), "not written back");
+}
+
+/// Two re-authentications of one page (a double click, two tabs) each give the session an id; the browser keeps the one
+/// that came last, and its first use ends the other, whichever was used first.
+#[test]
+fn of_two_new_ids_the_one_the_browser_uses_stays() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (old_id, old_cookie) = signed_in_ada(&factory, &facade);
+    let renewed = || {
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        renew_id().unwrap();
+        // once more in the same request changes nothing
+        let id = guard.session_id();
+        renew_id().unwrap();
+        assert_eq!(guard.session_id(), id);
+        (id, guard.session_cookie_header().unwrap())
+    };
+    let (first, first_cookie) = renewed();
+    let (second, second_cookie) = renewed();
+    assert_ne!(first, second);
+    let user_with = |cookie: &str| {
+        let _guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        current_username().unwrap()
+    };
+    assert_eq!(user_with(&first_cookie).as_deref(), Some("ada"));
+    // the second answer reaches the browser after a request with the first one's cookie went out
+    assert_eq!(user_with(&second_cookie).as_deref(), Some("ada"));
+    assert!(is_sent_again(&factory, &old_cookie) && is_sent_again(&factory, &first_cookie));
+    assert_eq!(current_id(&factory, &old_id), second);
+    assert_eq!(current_id(&factory, &first), second);
+    assert!(load_session_optional(&facade, &first).is_none());
+    assert_eq!(user_with(&first_cookie), None);
+    assert_eq!(user_with(&second_cookie).as_deref(), Some("ada"));
+}
+
+/// What a request that comes now, or came `before` the renewals, with `cookie` is given: its user, or none when it is sent
+/// round again.
+fn user_of(factory: &Arc<ExecutionContextFactory>, cookie: &str, before: Option<i64>) -> Option<Option<String>> {
+    let _request = RequestSessionScope::begin();
+    let arrived_at = before.unwrap_or_else(now_millis);
+    let _guard = given(factory, cookie, arrived_at)?;
+    Some(current_username().unwrap())
+}
+
+/// The session of a request that came at `at` with `cookie`, none when it is sent round again. Each is of an address of its
+/// own, so none is another's repeat.
+fn given(factory: &Arc<ExecutionContextFactory>, cookie: &str, at: i64) -> Option<SessionGuard> {
+    let what = format!("GET /{}?", next_revision());
+    given_for(factory, cookie, at, &what)
+}
+
+fn given_for(factory: &Arc<ExecutionContextFactory>, cookie: &str, at: i64, what: &str) -> Option<SessionGuard> {
+    bind_request(factory, Some(cookie_value(cookie)), None, false, Asked { at, what }).unwrap()
+}
+
+/// Ada's session after a re-authentication whose new cookie nobody used yet: the old cookie and id, the new ones, and a
+/// time before it.
+fn renewed_ada(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+) -> ((String, String), (String, String), i64) {
+    let (old_id, old_cookie) = signed_in_ada(factory, facade);
+    let before = now_millis();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let _request = RequestSessionScope::begin();
+    let guard = bind(factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+    crate::user::factor::reauthenticate("Secret1!", "").unwrap();
+    let new = (guard.session_id(), guard.session_cookie_header().unwrap());
+    assert_ne!(new.0, old_id);
+    ((old_id, old_cookie), new, before)
+}
+
+/// The old id ends half a minute after a re-authentication though nobody came with the new one, which a browser closed
+/// just then never uses: here, and on a server that has only its row. What stood on it goes on in the session.
+#[test]
+fn an_old_id_ends_by_its_time_whether_or_not_the_new_one_is_used() {
+    for elsewhere in [false, true] {
+        let (_lock, ctx, facade, _key) = setup();
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        let ((old_id, old_cookie), (new_id, new_cookie), before) = renewed_ada(&factory, &facade);
+        assert_eq!(user_of(&factory, &old_cookie, None), Some(Some("ada".to_string())));
+        assert_eq!(current_id(&factory, &old_id), old_id);
+        pass_time_for_renewed(&factory, MOVING_MILLIS);
+        if elsewhere {
+            // the rows say it, to a server that was not there
+            for id in [&old_id, &new_id] {
+                flush_id(&factory, id).unwrap();
+            }
+            let mut table = lock_sessions(&factory);
+            table.sessions.clear();
+            table.renewed.clear();
+        } else {
+            assert_eq!(current_id(&factory, &old_id), new_id, "an open socket goes on");
+        }
+        assert_eq!(session_user_id(&factory, &old_id).unwrap(), None);
+        assert_eq!(user_of(&factory, &old_cookie, None), Some(None));
+        assert!(load_session_optional(&facade, &old_id).is_none());
+        assert_eq!(
+            user_of(&factory, &old_cookie, Some(before - MOVING_MILLIS)),
+            Some(Some("ada".to_string())),
+            "a request from before it"
+        );
+        assert_eq!(user_of(&factory, &new_cookie, None), Some(Some("ada".to_string())));
+        assert_eq!(
+            user_of(&factory, &old_cookie, None),
+            Some(None),
+            "not again by the first use"
+        );
+    }
+    // and with no request at all
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let ((old_id, _), (new_id, _), _) = renewed_ada(&factory, &facade);
+    pass_time_for_renewed(&factory, MOVING_MILLIS);
+    flush_dirty(&factory).unwrap();
+    assert!(load_session_optional(&facade, &old_id).is_none());
+    assert!(load_session_optional(&facade, &new_id).is_some());
+}
+
+/// Signing out everywhere (as a new password does) ends the id the session had at once, and nothing that has it goes on, a
+/// request from before it or an open socket either.
+#[test]
+fn signing_out_everywhere_ends_the_old_id_at_once() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (old_id, old_cookie) = signed_in_ada(&factory, &facade);
+    let before = now_millis();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let kept = {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, Some(cookie_value(&old_cookie)), None, false).unwrap();
+        end_user_sessions("ada", None).unwrap();
+        guard.session_cookie_header().unwrap()
+    };
+    assert_eq!(session_user_id(&factory, &old_id).unwrap(), None);
+    assert!(load_session_optional(&facade, &old_id).is_none());
+    assert_eq!(current_id(&factory, &old_id), old_id, "a socket on it ends");
+    // nothing is sent round either: there is no session to come back to
+    for arrived in [Some(before), None] {
+        assert_eq!(user_of(&factory, &old_cookie, arrived), Some(None));
+    }
+    assert_eq!(user_of(&factory, &kept, None), Some(Some("ada".to_string())));
+}
+
+/// A request with an old id is sent round once: its repeat with the same id is of a client that did not get the new one, and
+/// has a session for itself alone. The same request from another tab, which came before the first was answered, is no
+/// repeat. Past [`AGAIN_KEPT`] of them none is sent.
+#[test]
+fn a_request_with_an_old_id_is_sent_round_once() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let ((_, old_cookie), (_, new_cookie), _) = renewed_ada(&factory, &facade);
+    assert_eq!(user_of(&factory, &new_cookie, None), Some(Some("ada".to_string())));
+    let sent_round_at = |at: i64, what: &str| {
+        let _request = RequestSessionScope::begin();
+        let guard = given_for(&factory, &old_cookie, at, what);
+        assert!(guard.is_none() || (session_ends_with_request() && current_username().unwrap().is_none()));
+        guard.is_none()
+    };
+    let sent_round = |what: &str| sent_round_at(now_millis(), what);
+    let other_tab = now_millis();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    assert!(sent_round("GET /a?") && sent_round_at(other_tab, "GET /a?"));
+    assert!(!sent_round("GET /a?") && !sent_round("GET /a?"));
+    assert!(
+        sent_round("POST /a?") && sent_round("GET /a?b=1"),
+        "others are not its repeat"
+    );
+    for each in 3..AGAIN_KEPT {
+        assert!(sent_round(&format!("GET /{each}?")));
+    }
+    assert!(!sent_round("GET /one-more?"));
+}
+
+/// A request that began in a session and ends after its sign-out and the next sign-in does not take that one's cookie, nor
+/// is it sent round: the id it came with is among those the next session had, for a server that has only its row too.
+#[test]
+fn a_request_from_before_a_sign_out_does_not_take_the_next_sign_ins_cookie() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (_, old_cookie) = signed_in_ada(&factory, &facade);
+    let before = now_millis();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let step = |cookie: &str, work: &dyn Fn()| {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        work();
+        guard.session_cookie_header().unwrap()
+    };
+    let signed_out = step(&old_cookie, &|| renew_after_logout().unwrap());
+    let again = step(&signed_out, &|| login::login_user("ada", "Secret1!").unwrap());
+    for from_its_row in [false, true] {
+        if from_its_row {
+            flush_dirty(&factory).unwrap();
+            let mut table = lock_sessions(&factory);
+            table.sessions.clear();
+            table.renewed.clear();
+        }
+        assert_eq!(user_of(&factory, &again, None), Some(Some("ada".to_string())));
+        let _request = RequestSessionScope::begin();
+        let _guard = given(&factory, &old_cookie, before).expect("not sent round");
+        assert_eq!(current_username().unwrap(), None);
+        assert!(!sends_session(None) && session_ends_with_request(), "{from_its_row}");
+    }
+}
+
+/// The same for the id a browser had before its sign-in, whose answer it did not get: once the account signed out
+/// everywhere, from that browser or another, nothing is sent round.
+#[test]
+fn nothing_is_sent_round_to_a_session_that_signed_out_everywhere() {
+    for (own, live) in [(true, true), (false, true), (false, false)] {
+        let (_lock, ctx, facade, _key) = setup();
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        create_user(&facade, "ada", "Secret1!");
+        let step = |cookie: Option<&str>, work: &dyn Fn()| {
+            let _request = RequestSessionScope::begin();
+            let guard = bind(&factory, cookie.map(cookie_value), None, false).unwrap();
+            work();
+            guard.session_cookie_header().unwrap()
+        };
+        let visitor = step(None, &|| ());
+        let signed_in = step(Some(&visitor), &|| login::login_user("ada", "Secret1!").unwrap());
+        assert!(is_sent_again(&factory, &visitor), "there is a session to come back to");
+        if own {
+            step(Some(&signed_in), &|| {
+                end_user_sessions("ada", None).unwrap();
+            });
+        } else {
+            flush_dirty(&factory).unwrap();
+            if !live {
+                lock_sessions(&factory).sessions.clear();
+            }
+            end_user_sessions("ada", None).unwrap();
+        }
+        assert_eq!(user_of(&factory, &visitor, None), Some(None), "{own} {live}");
+    }
+}
+
+/// Asked from another browser, or by an administrator, it ends both ids of a session that got a new one a moment ago,
+/// live here or only in their rows.
+#[test]
+fn signing_out_everywhere_from_elsewhere_ends_both_ids_at_once() {
+    for only_rows in [false, true] {
+        let (_lock, ctx, facade, _key) = setup();
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        let ((_, old_cookie), (_, new_cookie), before) = renewed_ada(&factory, &facade);
+        if only_rows {
+            let mut table = lock_sessions(&factory);
+            table.sessions.clear();
+        }
+        end_user_sessions("ada", None).unwrap();
+        for cookie in [&old_cookie, &new_cookie] {
+            for arrived in [None, Some(before)] {
+                assert_eq!(user_of(&factory, cookie, arrived), Some(None));
+            }
+        }
+    }
+}
+
+/// An account that is closed signs neither id in.
+#[test]
+fn a_closed_account_ends_the_old_id_and_the_new() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let ((_, old_cookie), (_, new_cookie), before) = renewed_ada(&factory, &facade);
+    let mut account = facade
+        .find("moqui.security.UserAccount")
+        .unwrap()
+        .eq("userId", Value::string("ada"))
+        .one()
+        .unwrap()
+        .unwrap();
+    account.set("disabled", Value::string("Y"));
+    account.update(&facade).unwrap();
+    assert_eq!(user_of(&factory, &old_cookie, None), Some(None));
+    assert_eq!(user_of(&factory, &new_cookie, None), Some(None));
+    assert_eq!(user_of(&factory, &old_cookie, Some(before)), Some(None));
+}
+
+/// The ids a session had are remembered while it lives, the last of them: by a server that has only its row too, and past
+/// the hour in which the others are forgotten.
+#[test]
+fn the_ids_a_session_had_are_known_while_it_lives() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (old_id, _) = signed_in_ada(&factory, &facade);
+    let mut ids = vec![old_id];
+    for _ in 0..RENEWED_KEPT + 2 {
+        let cookie = format_session_cookie(ids.last().unwrap(), false).unwrap();
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        renew_id().unwrap();
+        ids.push(guard.session_id());
+    }
+    let last = format_session_cookie(ids.last().unwrap(), false).unwrap();
+    assert_eq!(user_of(&factory, &last, None), Some(Some("ada".to_string())));
+    pass_time_for_renewed(&factory, RENEWED_MILLIS + 1);
+    flush_dirty(&factory).unwrap();
+    let known = |id: &str| lock_sessions(&factory).renewed.contains_key(&id_hash(id));
+    assert!(!known(&ids[0]) && !known(&ids[1]), "the oldest are let go");
+    assert!(ids[2..ids.len() - 1].iter().all(|id| known(id)));
+    {
+        let mut table = lock_sessions(&factory);
+        table.sessions.clear();
+        table.renewed.clear();
+    }
+    assert_eq!(user_of(&factory, &last, None), Some(Some("ada".to_string())));
+    let _request = RequestSessionScope::begin();
+    let cookie = format_session_cookie(&ids[5], false).unwrap();
+    let _guard = given(&factory, &cookie, now_millis()).unwrap();
+    assert!(!sends_session(Some(&ids[5])) && session_ends_with_request());
+}
+
+/// A sign-in at the login form by the user the session already holds, and that user's second factor or identity provider,
+/// move it to a new id and keep its token; a password a program sends with each request keeps the id. A new password, and
+/// signing out everywhere else, move the session they are asked from.
+#[test]
+fn a_sign_in_by_the_sessions_own_user_moves_it_and_keeps_its_token() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (_, mut cookie) = signed_in_ada(&factory, &facade);
+    create_user(&facade, "bob", "Secret1!");
+    let mut moved = |what: &str, work: &dyn Fn()| {
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        let (id, token) = (guard.session_id(), csrf_token().unwrap());
+        work();
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"), "{what}");
+        assert_eq!(csrf_token().unwrap(), token, "{what}");
+        cookie = guard.session_cookie_header().unwrap();
+        guard.session_id() != id
+    };
+    assert!(moved("the login form", &|| login::login_user("ada", "Secret1!").unwrap()));
+    assert!(!moved("a program's password", &|| {
+        login::login_request_user("ada", "Secret1!").unwrap();
+    }));
+    assert!(moved("an identity provider", &|| login::login_external_user(
+        "ada", None
+    )
+    .unwrap()));
+    assert!(!moved("an internal login", &|| login::internal_login_user("ada").unwrap()));
+    assert!(moved("every other session ends", &|| {
+        end_user_sessions("ada", None).unwrap();
+    }));
+    assert!(!moved("some of them end", &|| {
+        end_user_sessions("ada", Some(&["OTHER".to_string()])).unwrap();
+    }));
+    assert!(!moved("another user's end", &|| {
+        end_user_sessions("bob", None).unwrap();
+    }));
+    // another user's sign-in still changes both
+    let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let (id, token) = (guard.session_id(), csrf_token().unwrap());
+    login::login_user("bob", "Secret1!").unwrap();
+    assert_ne!(guard.session_id(), id);
+    assert_ne!(csrf_token().unwrap(), token);
+}
+
+/// Whether a web request that comes now with `cookie` is sent round again ([`bind_request`]).
+fn is_sent_again(factory: &Arc<ExecutionContextFactory>, cookie: &str) -> bool {
+    let _request = RequestSessionScope::begin();
+    given(factory, cookie, now_millis()).is_none()
+}
+
+/// A session id no test's server holds.
+const NOT_HERE: &str = "00112233445566778899aabbccddeeff00112233";
+
+/// Another server moved the session: its copy here ends, and a socket open here goes on with the new id.
+#[test]
+fn a_session_moved_on_another_server_ends_here_and_its_sockets_follow() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (held, _) = signed_in_ada(&factory, &facade);
+    let the_new_id = {
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        guard.session_id()
+    };
+    let message = crate::notify::TopicMessage {
+        origin_id: "another-server".to_string(),
+        message_id: crate::entity::uuid_v4().unwrap(),
+        body: serde_json::json!({ "sessionIds": [held, NOT_HERE], "movedTo": the_new_id, "again": true,
+            "follows": true }),
+    };
+    crate::cluster::apply_remote(&facade, crate::notify::SESSION_END, &message).unwrap();
+    for old in [held.as_str(), NOT_HERE] {
+        let cookie = format_session_cookie(old, false).unwrap();
+        assert!(is_sent_again(&factory, &cookie));
+        assert_eq!(current_id(&factory, old), the_new_id);
+        assert_eq!(session_user_id(&factory, old).unwrap(), None);
+    }
+}
+
 /// SEC-WEB-06: a logout ends the session with its attributes; the request goes on with a new empty one of no user and
 /// no visit, and the old id names nothing.
 #[test]
@@ -1170,6 +1766,266 @@ fn a_session_a_key_began_lasts_as_long_as_the_key() {
     assert_eq!(user_by(&by_person).as_deref(), Some("ada"));
 }
 
+const HOUR: i64 = 3_600_000;
+
+/// Make the sign-in of the live session `id` `ago` milliseconds old, here and in its row.
+fn age(factory: &ExecutionContextFactory, id: &str, ago: i64) {
+    {
+        let mut table = lock_sessions(factory);
+        let live = table.sessions.get_mut(id).expect("live");
+        let at = Json::String((now_millis() - ago).to_string());
+        live.attributes.insert(SIGNED_IN.to_string(), at);
+        live.dirty_json.insert(SIGNED_IN.to_string());
+        live.revision = next_revision();
+    }
+    flush_id(factory, id).unwrap();
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-7.3.2 (docs/security/proofs/V7-Session-Management.md) for a browser's
+/// session, in-process: with `session-config@absolute-hours` a session ends that long after its sign-in however much it is
+/// used, with the answer an idle one gets: a new session of nobody, the row gone. It counts from the sign-in, so a new id,
+/// a re-authentication, the login form once more and Login as leave it where it is; it ends the copy a server holds live,
+/// the one that is only a row (another server's), and the socket that stands on it; and the next sign-in starts again. The
+/// sign-in's time is moved into the past to stand for the wait.
+#[test]
+fn a_session_ends_at_the_absolute_limit_from_its_sign_in() {
+    let (_lock, ctx, facade, _key) = setup_with(r#"timeout="60" absolute-hours="8""#);
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "bob", "Secret1!");
+    let (id, cookie) = signed_in_ada(&factory, &facade);
+    // a minute before the limit: in use, and nothing done in it moves the sign-in
+    age(&factory, &id, 8 * HOUR - 60_000);
+    let (id, cookie) = {
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), id);
+        let at = signed_in_at().unwrap();
+        crate::user::factor::reauthenticate("Secret1!", "").unwrap();
+        assert_eq!(signed_in_at(), Some(at), "a re-authentication");
+        login::login_user("ada", "Secret1!").unwrap();
+        assert_eq!(signed_in_at(), Some(at), "the login form once more");
+        let own = identity();
+        login::internal_login_user("bob").unwrap();
+        assert_eq!(signed_in_at(), Some(at), "Login as");
+        restore_identity(&own);
+        assert_eq!(signed_in_at(), Some(at));
+        (guard.session_id(), guard.session_cookie_header().unwrap())
+    };
+    let user_with = |cookie: &str| {
+        let guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        (guard.session_id(), current_username().unwrap())
+    };
+    assert_eq!(user_with(&cookie), (id.clone(), Some("ada".to_string())));
+    assert_eq!(session_user_id(&factory, &id).unwrap().as_deref(), Some("ada"));
+
+    // past it, held live here: a socket has no user, and a request gets a session of nobody
+    age(&factory, &id, 8 * HOUR + 1_000);
+    assert_eq!(session_user_id(&factory, &id).unwrap(), None);
+    let (other, user) = user_with(&cookie);
+    assert_ne!(other, id);
+    assert_eq!(user, None);
+    assert!(load_session_optional(&facade, &id).is_none());
+
+    // past it, only a row here: another server's
+    let sign_in = || {
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        assert!(signed_in_at().is_some_and(|at| now_millis() - at < 60_000), "from now");
+        flush_dirty(&factory).unwrap();
+        (guard.session_id(), guard.session_cookie_header().unwrap())
+    };
+    let (id, cookie) = sign_in();
+    age(&factory, &id, 8 * HOUR + 1_000);
+    clear_sessions(&factory);
+    assert_eq!(session_user_id(&factory, &id).unwrap(), None);
+    assert_eq!(user_with(&cookie).1, None);
+    assert!(load_session_optional(&facade, &id).is_none());
+
+    // the sweep ends it with nobody asking; one of nobody has no sign-in to count from
+    let (id, _) = sign_in();
+    age(&factory, &id, 8 * HOUR + 1_000);
+    let nobody = bind(&factory, None, None, false).unwrap().session_id();
+    expire_idle(&factory).unwrap();
+    assert!(load_session_optional(&facade, &id).is_none());
+    {
+        let table = lock_sessions(&factory);
+        assert!(!table.sessions.contains_key(&id));
+        assert!(table.sessions.contains_key(&nobody));
+    }
+}
+
+/// The control of `a_session_ends_at_the_absolute_limit_from_its_sign_in`: with no limit, the default, a session thirty days
+/// from its sign-in goes on.
+#[test]
+fn with_no_absolute_limit_a_session_in_use_goes_on() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (id, cookie) = signed_in_ada(&factory, &facade);
+    age(&factory, &id, 30 * 24 * HOUR);
+    expire_idle(&factory).unwrap();
+    let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert_eq!(guard.session_id(), id);
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+}
+
+/// ASVS 7.3.2 for the installed apps, whose sign-in is a device's key that renews itself: with
+/// `session-config@absolute-hours` the key, each renewal of it and a session it began end with the sign-in they came from.
+/// A key made for one service alone is a credential of its own and keeps its own end.
+#[test]
+fn a_device_key_and_its_renewals_end_at_the_absolute_limit_of_their_sign_in() {
+    let (_lock, ctx, facade, _key) = setup_with(r#"timeout="60" absolute-hours="8""#);
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (id, cookie) = signed_in_ada(&factory, &facade);
+    age(&factory, &id, 7 * HOUR);
+    let key_row = |key: &str| {
+        facade
+            .find("moqui.security.UserLoginKey")
+            .unwrap()
+            .eq("loginKey", Value::string(hash_login_key(key).unwrap()))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the key")
+    };
+    let millis = |row: &EntityValue, name: &str| row.get(name).and_then(login::value_millis).unwrap();
+    let (key, service, signed_in) = {
+        let _guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        (
+            login::get_device_key("Phone").unwrap(),
+            login::get_scoped_key("git", "Laptop").unwrap(),
+            signed_in_at().unwrap(),
+        )
+    };
+    let limit = signed_in + 8 * HOUR;
+    assert_eq!(millis(&key_row(&key), "signInDate"), signed_in);
+    assert_eq!(millis(&key_row(&key), "thruDate"), limit, "an hour is left");
+    assert!(key_row(&service).get("signInDate").is_none_or(Value::is_null));
+    assert!(millis(&key_row(&service), "thruDate") > limit);
+
+    // a request of the app by its key: a session as old as the sign-in; its renewal is no sign-in
+    let by_key = |key: &str| {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, None, None, false).unwrap();
+        let taken = login::login_user_key(key).is_ok();
+        (taken, signed_in_at(), guard.session_cookie_header().unwrap())
+    };
+    let (taken, at, began) = by_key(&key);
+    assert!(taken);
+    assert_eq!(at, Some(signed_in));
+    let renewed = {
+        let _guard = bind(&factory, Some(cookie_value(&began)), None, false).unwrap();
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        let (renewed, thru) = login::renew_device_key(&key).unwrap().expect("renewed");
+        assert_eq!(thru, limit, "the app is told the end it has");
+        renewed
+    };
+    assert_eq!(millis(&key_row(&renewed), "signInDate"), signed_in);
+    assert_eq!(millis(&key_row(&renewed), "thruDate"), limit);
+    let (taken, _, began) = by_key(&renewed);
+    assert!(taken);
+
+    // the sign-in passes the limit, by the setting as it is now, whatever end the row was given
+    let mut row = key_row(&renewed);
+    row.set("signInDate", stamp(now_millis() - 8 * HOUR - 1_000));
+    row.set("thruDate", stamp(now_millis() + 90 * 24 * HOUR));
+    row.update(&facade).unwrap();
+    assert!(!by_key(&renewed).0);
+    let hashed = hash_login_key(&renewed).unwrap();
+    assert_eq!(login::login_key_user_by_hash(&hashed).unwrap(), None);
+    {
+        let _guard = bind(&factory, Some(cookie_value(&began)), None, false).unwrap();
+        assert_eq!(
+            current_username().unwrap(),
+            None,
+            "the session the key began ends with it"
+        );
+    }
+    let _guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert_eq!(login::renew_device_key(&renewed).unwrap(), None);
+}
+
+/// ASVS 7.1.2, the per-account limit: with `session-config@max-per-user` a person's sign-in over it ends that account's
+/// sessions used longest ago, live or only a row, and no other account's; a session that is not of a browser
+/// (a program's key, a sign-in that is no page's, as a PASS site's server asks for one, an administrator's Login as) is
+/// neither counted nor ended, and none of those ends one, nor does a password with no web request. Over whole requests:
+/// `screen/tests/session_limits.rs`. With none, the default, every session stays.
+#[test]
+fn a_sign_in_over_the_per_account_limit_ends_the_sessions_used_longest_ago() {
+    for limited in [true, false] {
+        let (_lock, ctx, facade, _key) = setup_with(if limited {
+            r#"timeout="60" max-per-user="2""#
+        } else {
+            r#"timeout="60""#
+        });
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        create_user(&facade, "ada", "Secret1!");
+        create_user(&facade, "bob", "Secret1!");
+        create_login_key(&facade, "program", "ada", None);
+        let sign_in_by = |page: bool, user: &str, minutes_ago: i64| {
+            let of_bob = (user == "as ada").then(|| {
+                let guard = bind(&factory, None, None, false).unwrap();
+                login::login_user("bob", "Secret1!").unwrap();
+                guard.session_cookie_header().unwrap()
+            });
+            let _request = RequestSessionScope::begin();
+            note_page(page);
+            let guard = bind(&factory, of_bob.as_deref().map(cookie_value), None, false).unwrap();
+            match user {
+                "program" => login::login_user_key(user).unwrap(),
+                // Login as, by an administrator
+                "as ada" => login::internal_login_user("ada").unwrap(),
+                // the last step of a forced password change
+                "ada, new password" => login::internal_login_user("ada").unwrap(),
+                user => login::login_user(user, "Secret1!").unwrap(),
+            }
+            end_over_max_per_user();
+            let id = guard.session_id();
+            drop(guard);
+            flush_dirty(&factory).unwrap();
+            let mut table = lock_sessions(&factory);
+            table.sessions.get_mut(&id).unwrap().last_access = now_millis() - minutes_ago * 60_000;
+            id
+        };
+        let sign_in = |user: &str, minutes_ago: i64| sign_in_by(true, user, minutes_ago);
+        let program = sign_in("program", 40);
+        let site = sign_in_by(false, "ada", 50);
+        let bobs = sign_in("bob", 35);
+        let oldest = sign_in("ada", 30);
+        let newer = sign_in("ada", 10);
+        let open = |id: &str| session_user_id(&factory, id).unwrap().is_some();
+        assert!(open(&oldest) && open(&newer), "two are within the limit");
+        // a password with no web request behind it, as an SSH, git or DAV client's
+        reset_session();
+        login::login_user("ada", "Secret1!").unwrap();
+        end_over_max_per_user();
+        reset_session();
+        assert!(open(&oldest) && open(&newer), "it is no browser's");
+        let other_site = sign_in_by(false, "ada", 5);
+        assert!(open(&oldest) && open(&newer), "nor is a program's on no page");
+        let administrator = sign_in("as ada", 45);
+        assert!(open(&oldest) && open(&newer), "nor is it a sign-in of theirs");
+        let newest = sign_in("ada, new password", 0);
+        assert_eq!(open(&oldest), !limited);
+        assert_eq!(load_session_optional(&facade, &oldest).is_none(), limited);
+        assert!(open(&newer) && open(&newest) && open(&program) && open(&bobs));
+        assert!(open(&site) && open(&other_site) && open(&administrator));
+        // the login form once more in a session is not another one
+        let last = {
+            let _request = RequestSessionScope::begin();
+            note_page(true);
+            let cookie = format_session_cookie(&newest, false).unwrap();
+            let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+            login::login_user("ada", "Secret1!").unwrap();
+            end_over_max_per_user();
+            guard.session_id()
+        };
+        assert!(open(&last) && open(&newer) && open(&program) && open(&bobs));
+    }
+}
+
 /// A presenter's sign-in key (plans/archive/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in
 /// takes it once and marks the session, and the attribute setters app code reaches leave the mark alone.
 #[test]
@@ -1236,19 +2092,30 @@ fn a_key_login_names_its_kind_for_the_request_and_a_cookie_session_has_none() {
     let _entered = ctx.enter();
     let factory = Arc::clone(ctx.factory());
     create_user(&facade, "ada", "Secret1!");
-    for (key, field, value) in [
-        ("device-key", "deviceName", "Ada's phone"),
-        ("token-key", "description", "CI token"),
-        ("session-key", "", ""),
-        ("scoped-key", "scope", "gateway"),
+    for (key, fields) in [
+        ("device-key", vec![("deviceName", "Ada's phone")]),
+        (
+            "token-key",
+            vec![("description", "CI token"), ("scope", login::ACCESS_TOKEN_SCOPE)],
+        ),
+        ("session-key", vec![]),
+        ("scoped-key", vec![("scope", "gateway")]),
+        ("no-scope-key", vec![("scope", "")]),
     ] {
         create_login_key(&facade, key, "ada", None);
-        if !field.is_empty() {
+        if !fields.is_empty() {
             facade
                 .find("moqui.security.UserLoginKey")
                 .unwrap()
                 .eq("loginKey", Value::string(hash_login_key(key).unwrap()))
-                .update_all([(field.to_string(), Value::string(value))])
+                .update_all(fields.iter().map(|(field, value)| {
+                    let value = if value.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::string(*value)
+                    };
+                    ((*field).to_string(), value)
+                }))
                 .unwrap();
         }
     }
@@ -1256,6 +2123,21 @@ fn a_key_login_names_its_kind_for_the_request_and_a_cookie_session_has_none() {
     let guard = bind(&factory, None, None, false).unwrap();
     // an access token logs in only on git's paths (its scope, SEC-PFS-61)
     assert!(login::apply_header_keys(Some("token-key"), None, None).is_err());
+    // a key whose row says no scope is no login's, nor a socket's
+    for scope in [None, Some(login::ACCESS_TOKEN_SCOPE), Some("gateway"), Some("")] {
+        assert!(
+            login::apply_header_keys(Some("no-scope-key"), None, scope).is_err(),
+            "{scope:?}"
+        );
+    }
+    let hashed = |key: &str| hash_login_key(key).unwrap();
+    assert_eq!(login::login_key_user_by_hash(&hashed("no-scope-key")).unwrap(), None);
+    assert_eq!(
+        login::login_key_user_by_hash(&hashed("session-key"))
+            .unwrap()
+            .as_deref(),
+        Some("ada")
+    );
     for (key, kind, scope) in [
         ("device-key", "device", None),
         ("token-key", "token", Some(login::ACCESS_TOKEN_SCOPE)),
@@ -1720,8 +2602,9 @@ fn session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source(
     let mut tokens = std::collections::HashSet::new();
     let mut values = [false; 256];
     for _ in 0..1000 {
-        let (id, made) = resolve_id(&factory, None).unwrap();
-        assert!(made, "with no id presented a new session is made");
+        let Resolved::Made { id, replaced: None } = resolve_id(&factory, None, None).unwrap() else {
+            panic!("with no id presented a new session is made");
+        };
         let token = lock_sessions(&factory)
             .sessions
             .get(&id)
@@ -1800,10 +2683,28 @@ fn setup() -> (
     EntityFacade,
     KeyGuard,
 ) {
+    setup_with("")
+}
+
+/// [`setup`] with the attributes `session_config` on the webroot webapp's `session-config`.
+fn setup_with(
+    session_config: &str,
+) -> (
+    MutexGuard<'static, ()>,
+    crate::context::ExecutionContext,
+    EntityFacade,
+    KeyGuard,
+) {
     let lock = cookie_tests_lock();
     reset_session();
     let key = KeyGuard::install();
-    let ctx = ExecutionContextFactory::test_context();
+    let ctx = ExecutionContextFactory::test_context_with_conf(&if session_config.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<moqui-conf><webapp-list><webapp name="webroot"><session-config {session_config}/></webapp></webapp-list></moqui-conf>"#
+        )
+    });
     let facade = crate::testing::open();
     ctx.factory().set_entity(facade.clone());
     (lock, ctx, facade, key)
@@ -1875,6 +2776,7 @@ fn create_login_key(facade: &EntityFacade, key: &str, user_id: &str, thru_millis
     let mut row = facade.make_value("moqui.security.UserLoginKey").unwrap();
     row.set("loginKey", Value::string(hash_login_key(key).unwrap()));
     row.set("userId", Value::string(user_id));
+    row.set("scope", Value::string(login::ACCOUNT_KEY_SCOPE));
     row.set("fromDate", stamp(1));
     if let Some(millis) = thru_millis {
         row.set("thruDate", stamp(millis));

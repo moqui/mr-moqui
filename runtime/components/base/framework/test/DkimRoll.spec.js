@@ -5,7 +5,7 @@
 // each call that would roll one is refused first.
 // Run: ./moq test framework --spec DkimRoll
 const S = "org.moqui.mail.EmailServices.roll#DkimKey"
-const PASSWORD = "Dkim-roll-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 // in ADMIN and ADMIN_ADV, which holds KEY_ROTATE
 const HOLDER = "DKIM_ROLL_SPEC_HOLDER"
 // in ADMIN alone

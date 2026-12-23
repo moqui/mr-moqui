@@ -6036,6 +6036,7 @@ dependencies = [
 name = "moqui-release"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "jiff",
  "quick-xml",
  "regex",

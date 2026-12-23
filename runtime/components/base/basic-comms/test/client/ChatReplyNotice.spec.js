@@ -1,7 +1,7 @@
 // A real room signal, through /notws and the chat store to the desktop's notify callback (COM-UI-015).
 // A receiver hears a direct reply, a reply in their thread and a reply in a thread they wrote in.
 const base = "/apps/BasicComms/Chat/"
-const password = "CallsClient1!!"
+const password = "Meadow-quartz-43!"
 function post(user, action, form) {
     const result = user.post(base + action, {form}).json()
     if (result.errors) fail(result.errors)

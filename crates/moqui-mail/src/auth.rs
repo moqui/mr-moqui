@@ -19,7 +19,7 @@
 //! when it is delivered ([`verify_internal`]).
 //!
 //! The DKIM key is configuration, not rows: `mail-delivery/dkim@key` is the private key (base64 PKCS#8 DER, or PEM), a secret
-//! generated into `runtime/.env` the first time it is needed (RSA-2048), as the other `CHANGEME` secrets are at the
+//! generated into `runtime/.env` the first time it is needed (RSA-3072), as the other `CHANGEME` secrets are at the
 //! start; `mail-delivery/dkim@selector` (default `moqui`); `mail-delivery/dkim@domains` the domains it signs for (comma separated), else
 //! the domain of any hosted or shared account. [`dkim_record`] is the TXT record to publish at
 //! `<selector>._domainkey.<domain>`.
@@ -113,14 +113,16 @@ impl DkimKey {
         })
     }
 
-    /// A new RSA-2048 key, as the property's text (base64 PKCS#8 DER).
+    /// A new RSA-3072 key, as the property's text (base64 PKCS#8 DER): 128 bits of security, where 2048 has about 112
+    /// (ASVS 11.2.3). Its TXT record is some 580 characters, so three strings of at most 255 each, which most DNS hosts
+    /// split by themselves.
     ///
     /// # Errors
     ///
     /// Returns why when the key could not be made.
     pub fn generate() -> Result<String, String> {
         use aws_lc_rs::encoding::AsDer as _;
-        let pair = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048)
+        let pair = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa3072)
             .map_err(|err| format!("could not make a DKIM key: {err}"))?;
         let der: aws_lc_rs::encoding::Pkcs8V1Der = pair
             .as_der()
@@ -249,7 +251,7 @@ pub fn enable_key_generation(env_file_path: std::path::PathBuf) {
 }
 
 /// The node's DKIM key, or none when `mail-delivery/dkim@key` is not set and this process makes none. When it is still
-/// `CHANGEME` or empty on a server, an RSA-2048 key is made and kept, once per process, as the other generated secrets
+/// `CHANGEME` or empty on a server, an RSA-3072 key is made and kept, once per process, as the other generated secrets
 /// are ([`keep_new_key`]).
 ///
 /// # Errors
@@ -274,7 +276,7 @@ pub fn key() -> Result<Option<Arc<DkimKey>>, String> {
             };
             let text = DkimKey::generate()?;
             keep_new_key(&env, &text)?;
-            tracing::info!("Generated secret {DKIM_KEY} (RSA-2048)");
+            tracing::info!("Generated secret {DKIM_KEY} (RSA-3072)");
             DkimKey::parse(&text)?
         }
     };

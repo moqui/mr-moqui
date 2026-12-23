@@ -229,9 +229,12 @@ not change: drop `terminal_os_account` and `terminal_session_share` and start th
 name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
 nothing of the server's own environment. The server starts it through `sudo -n -- <moqui> term-exec --run-as
-<account>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts `/etc/moqui/run-as.conf` names
-(a group's members, accounts one by one, never root or the server's own), gives the account the pty, drops to it for
-the program, and ends the program when the session ends. sudo runs `terminal@run-as-exec` (empty: the server's own
+<account> --spec-file <path>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts
+`/etc/moqui/run-as.conf` names (a group's members, accounts one by one, never root or the server's own), gives the
+account the pty, drops to it for the program, which has its environment and enters its directory only then, and ends
+the program when the session ends. The program, its environment and its directory are in the file named, not in the
+command line, which the machine's other accounts can read: it is under `runtime/tmp/term-run-as`, the server's user's
+alone, emptied when read and removed after a minute. sudo runs `terminal@run-as-exec` (empty: the server's own
 binary), and `term-exec` refuses to run when that file or a directory above it is not root's or is writable by anyone
 else, since whoever could replace it would have root: where the binary is in the server user's own directory
 (`/opt/moqui`), a copy only root can change is installed for it. Setting it up is root's, once

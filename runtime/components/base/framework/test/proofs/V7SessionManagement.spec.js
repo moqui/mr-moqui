@@ -6,7 +6,7 @@
 const account = () => {
     if (params.user) return { username: params.user, password: params.password ?? "" }
     needsFixtures("an account to sign in with (or --param user=NAME and MOQUI_TEST_PASSWORD)")
-    return { username: "sec.view.only", password: "SecView1!!" }
+    return { username: "sec.view.only", password: "Heath-ridge-83!" }
 }
 // Whether an answer sends the browser to the sign-in page, as it does a request with no signed-in session.
 const toSignIn = (res) => res.status == 302 && (res.location ?? "").includes("/Login")
@@ -79,6 +79,54 @@ feature("v5.0.0-7.2.3: a session id is at least 128 bits, a new one for each ses
         // 32 hex digits are 128 bits
         ids.every((id) => /^[0-9a-f]{32,}$/i.test(id))
         new Set(ids).size == 3
+    },
+})
+
+// A page's dialog that asks who the user is (/ReAuth/password), then the login form again in the same browser. The page
+// keeps its session token through both. A request with an ended id is answered 307 to its own address for half a minute
+// (the browser sends it again with the cookie it has then), and after that as any signed-out one.
+// Does not prove: the same of a second factor, an identity provider or a new password, that an open socket goes on, nor a
+// session another server holds (in-process: session_tests.rs, the four tests the matrix names).
+feature("v5.0.0-7.2.4: confirming who you are, or signing in again, gives the session a new id and ends the old one", {
+    when() {
+        const { username, password } = account()
+        const s = session()
+        const signIn = s.formLogin(username, password)
+        assert(signIn.status == 302 && !toSignIn(signIn), `the sign-in of ${username} did not succeed: HTTP ${signIn.status}`)
+        const held = () => ({ id: sessionCookie(s.cookies()).value, cookies: cookieHeader(s.cookies()), token: s.token() })
+        const page = (cookies) => session({ headers: { Cookie: cookies } }).get(TOOLS_PAGE)
+        const confirm = (text) => s.post("/ReAuth/password", { form: { password: text }, csrf: s.token(), accept: "json" })
+        s.get(TOOLS_PAGE)
+        const first = held()
+        const refused = confirm(`${password}-not`)
+        const afterRefusal = held()
+        const confirmed = confirm(password)
+        const second = held()
+        // the first request with the new cookie, with the token the page had
+        const goesOn = s.post("/ReAuth/sendCode", { form: {}, csrf: first.token, accept: "json" })
+        const firstAgain = page(first.cookies)
+        s.formLogin(username, password)
+        const third = held()
+        const signedIn = s.get(TOOLS_PAGE)
+        const secondAgain = page(second.cookies)
+        return { first, second, third, refused, afterRefusal, confirmed, goesOn, firstAgain, secondAgain, signedIn }
+    },
+    then({ first, second, third, refused, afterRefusal, confirmed, goesOn, firstAgain, secondAgain, signedIn }) {
+        // the controls: a wrong password confirms nothing and keeps the id
+        !refused.json().reauthenticated
+        afterRefusal.id == first.id
+        confirmed.json().reauthenticated
+        second.id != first.id
+        third.id != second.id
+        // the open page's token and the new cookie are taken
+        goesOn.status == 200
+        !toSignIn(signedIn)
+        signedIn.status == 200
+        // the old ones are nobody's: no page, and no cookie that would take the new one's place
+        for (const old of [firstAgain, secondAgain]) {
+            assert(old.status == 307 || toSignIn(old), `an ended session was answered HTTP ${old.status}`)
+            assert(old.status != 307 || (old.location.endsWith(TOOLS_PAGE) && old.text == "" && !sessionCookie(old)), "the 307 is not a bare one")
+        }
     },
 })
 

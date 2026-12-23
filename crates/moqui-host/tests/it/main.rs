@@ -162,6 +162,7 @@ mod server_restart;
 mod sim_steps;
 #[cfg(feature = "sip")]
 mod sip;
+mod slow_request;
 mod smtp;
 #[cfg(feature = "devtools")]
 mod spec_runs;

@@ -132,7 +132,7 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
 | `repositoryId` | The first segment of the location |
 | `repositoryKind` | `db`, `local`, or `remote` (below) |
 | `branch` | The branch read and written; `main` when empty |
-| `localPath` | The bare repository of a `local` or `remote` kind; relative to the runtime directory unless absolute; `runtime/git/<repositoryId>` when empty |
+| `localPath` | The bare repository of a `local` or `remote` kind: a name under `runtime/git`, or an absolute path under a root `git-server@repository-roots` lists; `runtime/git/<repositoryId>` when empty. Set by a holder of `GIT_REPOSITORY_ADMIN` |
 | `remoteUrl` | Fetched from by `remote`; the default source of `import#GitRepository` |
 | `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty |
 | `fetchIntervalMinutes` | For `remote`: how often the fetch job fetches it; never when empty |
@@ -350,7 +350,10 @@ in Asset `A1` and AssetMaintenance `M7`, both checked) and asks `ChatServices.ch
 user's theme names in `STRT_RECORD_VISIBLE_SERVICE`, called as the user with `checkOnly` (IronStone names Mantle's
 `get#RecordLinkInfo`); each record is asked once per request (the execution context's `sharedMap`). With no such theme
 value no record folder is reached (logged once), only the map. A path outside the map, the trash folder included, is
-"not found"; so is a record the user may not see, through a share too, for reads and writes alike. Managers (the owner,
+"not found"; so is a record the user may not see, through a share too, for reads and writes alike. A hook that answers
+`fileRule` for a record keeps some of its files from some who see the record: it is asked again with `recordFile`, the
+file or folder in the record's own folder that the path goes through, and one it does not answer visible is not found
+either. Managers (the owner,
 `RdpManage`) and internal work reach every path. `get#DriveAccess` and `get#ResourceInfo` give `recordList`, the records
 of the path, innermost first.
 

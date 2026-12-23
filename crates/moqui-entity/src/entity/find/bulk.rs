@@ -255,7 +255,7 @@ impl EntityFind {
         let eca =
             crate::hooks::entered() && !load_feed::match_rules_with(facade, &self.entity_name, operation).is_empty();
         let held = holds && facade.transactions_for(&self.entity_name)?.transaction_cache_active();
-        Ok(eca || held || facade.sim_active() || load_feed::feed_keeps_values(facade, &self.entity_name))
+        Ok(eca || held || facade.sim_active() || load_feed::feed_reads_rows(facade, &self.entity_name))
     }
 
     /// An error for a find that would take more rows than its caller meant: its conditions name a field the entity does

@@ -134,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <!-- a factor by text is offered only when the system has a number to text from -->
         <service-call name="org.moqui.SmsServices.check#SystemSender" out-map="smsSender"/>
-        <set field="isSmsActive" from="!!smsSender?.available"/>
+        <set field="isSmsActive" from="!!smsSender?.available &amp;&amp; ec.user.loginRules.phoneCodes"/>
         <set field="mayViewFileLinks" from="ec.user.hasPermission('ADMIN_IDENTITY_VIEW')"/>
         <if condition="mayViewFileLinks"><service-call name="org.moqui.admin.IdentityServices.find#AccountFileLinks"
                 in-map="{userId:userId}" out-map="fileLinks"/>
@@ -143,7 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="mayEndFileLinks" from="mayViewFileLinks &amp;&amp; ec.user.hasPermission('ADMIN_IDENTITY_MANAGE')"/>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="nowStamp" from="ec.user.nowTimestamp"/>
-        <set field="yearOutStamp" from="ec.user.nowTimestamp + 365"/>
+        <set field="yearOutStamp" from="String(Number(ec.user.nowTimestamp) + 365 * 86400000)"/>
     </actions>
     <widgets>
         <container-row>
@@ -393,14 +393,14 @@ along with this software (see the LICENSE.md file). If not, see
                             <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorTotp" transition="createUserAuthcFactorTotp">
                                 <field name="userId"><default-field><hidden/></default-field></field>
-                                <field name="thruDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
+                                <field name="thruDate"><default-field title="Valid until (empty: no end)"><date-time/></default-field></field>
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single></container-dialog>
                         <container-dialog id="AddSingleUseDialog" button-text="Add Single Use Codes">
                             <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorSingleUse" transition="createUserAuthcFactorSingleUse">
                                 <field name="userId"><default-field><hidden/></default-field></field>
-                                <field name="fromDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
+                                <field name="thruDate" from="yearOutStamp"><default-field title="Valid until"><date-time/></default-field></field>
                                 <field name="numberOfCodes"><default-field title="Number of Codes"><text-line size="5" default-value="1"/></default-field></field>
                                 <field name="submitButton"><default-field title="Add" ><submit/></default-field></field>
                             </form-single></container-dialog>
@@ -408,16 +408,18 @@ along with this software (see the LICENSE.md file). If not, see
                             <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorEmail" transition="createUserAuthcFactorEmail">
                                 <field name="userId"><default-field><hidden/></default-field></field>
-                                <field name="thruDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
+                                <field name="thruDate"><default-field title="Valid until (empty: no end)"><date-time/></default-field></field>
                                 <field name="factorOption" from="userAccount.emailAddress"><default-field title="Email"><text-line size="40"/></default-field></field>
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
                         <container-dialog id="AddSmsFactor" button-text="Add SMS Factor" condition="isSmsActive">
+                            <!-- the risk of a text message factor, said where it is chosen (ASVS v5.0.0-6.6.1) -->
+                            <label type="p" style="text-caption m-muted" text="A text message can be redirected to another phone (a SIM swap, a forwarded number). An authenticator app is safer."/>
                             <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorSms" transition="createUserAuthcFactorSms">
                                 <field name="userId"><default-field><hidden/></default-field></field>
-                                <field name="thruDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
+                                <field name="thruDate"><default-field title="Valid until (empty: no end)"><date-time/></default-field></field>
                                 <field name="factorOption"><default-field title="Phone (for SMS)"><text-line size="15"/></default-field></field>
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single>
