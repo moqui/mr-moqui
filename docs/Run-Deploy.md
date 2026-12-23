@@ -3399,12 +3399,13 @@ every package; the manager's end needs `instances` too). The instance opens no p
 - **A link from a new address.** A link of an instance from another address than its live link's, or than its last
   link's within `manage@address-change-wait-seconds` (300) of that link going down, is refused and told to the
   administrators (topic `InstanceLinkAddress`), until an operator confirms the move on the instance's page (*Allow a new
-  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. The last address, the
-  link's state and the confirmation are on the instance's row (`AppInstancePairing.linkAddress` and `linkMoveDate`,
-  `AppInstanceObserved.linkState`), so the rule and a confirmation hold on every cluster member and over a restart of
-  the manager; an instance that comes back from its usual address, has just paired or never linked is taken at once.
-  When a cluster member stopped without closing its links, their rows say linked until each instance links again, and
-  one that moved meanwhile needs the confirmation. A holder of a stolen link
+  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. A confirmation that no
+  link uses ends after `manage@address-confirm-hours` (24; 0: when it is used). The last address, the link's state, the
+  member that holds it and the confirmation are on the instance's row (`AppInstancePairing.linkAddress` and
+  `linkMoveDate`, `AppInstanceObserved.linkState` and `linkMember`), so the rule and a confirmation hold on every cluster
+  member and over a restart of the manager; an instance that comes back from its usual address, has just paired or never
+  linked is taken at once. When a cluster member stopped without closing its links, the others take them as down since
+  its last heartbeat once it is no longer live, so an instance that moved meanwhile is taken after the same wait. A holder of a stolen link
   key gets no command from a claim of unsealed; under the automatic unseal policy it still gets the root key by
   transit from the instance's own address, or after the wait, until the instance is revoked (the limit of the link key,
   §4.4), and that unseal from a new address raises Monitor's alert.

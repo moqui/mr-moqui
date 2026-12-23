@@ -228,6 +228,7 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
             row.update(facade)?;
             let mut parts = Parts::new(&id);
             parts.set("linkState", Value::string("paired"));
+            parts.set("linkMember", Value::Null);
             parts.set("approverSet", Value::string(approvers_json(&approvers)));
             for name in [
                 "unsealProofKey",
@@ -439,8 +440,9 @@ pub fn store_approvers(facade: &EntityFacade, instance_id: &str, set: &ApproverS
     parts.store(facade)
 }
 
-/// Write what the link says of `instance_id`: its link state (linked, down, revoked), its seal state when known, and
-/// when; a failure is logged, since the link goes on either way.
+/// Write what the link says of `instance_id`: its link state (linked, down, revoked), with the cluster member that holds
+/// it while it is linked (this one), its seal state when known, and when; a failure is logged, since the link goes on
+/// either way.
 pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, seal_state: Option<&str>, address: &str) {
     let _authz = authz_off();
     let written = (|| -> Result<(), LibError> {
@@ -448,6 +450,8 @@ pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, se
         let mut parts = Parts::new(instance_id);
         parts.set("linkState", Value::string(link_state));
         parts.set("linkCheckedDate", moqui_core::user::now_value());
+        let holder = (link_state == "linked").then(|| moqui_core::cluster::member_id(facade));
+        parts.set("linkMember", holder.flatten().map_or(Value::Null, Value::string));
         if !address.is_empty() {
             parts.set("linkAddress", Value::string(address));
         }
@@ -496,9 +500,11 @@ pub fn note_down(facade: &EntityFacade, instance_id: &str, noted_at: i64) -> boo
 pub struct LastLink {
     /// The address, when it has linked.
     pub address: Option<IpAddr>,
-    /// Milliseconds since that link went down (or its state was lost with a restart); none while the row says it is up.
+    /// Milliseconds since that link went down (or its state was lost with a restart), or since the last heartbeat of
+    /// the cluster member that held it, when that one is gone; none while the row says it is up.
     pub down_millis: Option<i64>,
-    /// Its next link may come from a new address: an operator confirmed the move, or it paired.
+    /// Its next link may come from a new address: an operator confirmed the move, or it paired, in the last
+    /// `manage@address-confirm-hours`.
     pub move_allowed: bool,
 }
 
@@ -507,19 +513,41 @@ pub fn last_link(facade: &EntityFacade, instance_id: &str) -> Result<LastLink, L
     let _authz = authz_off();
     let row = instance(facade, instance_id)?;
     let now = moqui_core::user::now_millis();
-    let down_millis = (field(&row, "linkState") != "linked").then(|| {
+    let down_millis = if field(&row, "linkState") == "linked" {
+        let holder = field(&row, "linkMember");
+        if holder.is_empty() {
+            None
+        } else {
+            moqui_core::cluster::member_gone_millis(facade, &holder)?
+        }
+    } else {
         let since = row.get("linkCheckedDate").and_then(moqui_core::user::value_millis);
-        since.map_or(i64::MAX, |since| now.saturating_sub(since).max(0))
-    });
+        Some(since.map_or(i64::MAX, |since| now.saturating_sub(since).max(0)))
+    };
+    let confirmed = row.get("linkMoveDate").and_then(moqui_core::user::value_millis);
     Ok(LastLink {
         address: field(&row, "linkAddress").parse().ok(),
         down_millis,
-        move_allowed: !field(&row, "linkMoveDate").is_empty(),
+        move_allowed: confirmed.is_some_and(|given| move_open(given, now, confirm_hours())),
     })
 }
 
-/// Let `instance_id`'s next link come from a new address, on whichever member it reaches (`allowed`), or take that back
-/// once a link used it.
+/// The hours an unused confirmation of a move holds, `manage@address-confirm-hours`: 24, or for one that is no number;
+/// 0 for no end.
+fn confirm_hours() -> i64 {
+    moqui_core::context::conf_env::setting("manage@address-confirm-hours")
+        .trim()
+        .parse::<u32>()
+        .map_or(24, i64::from)
+}
+
+/// Whether a confirmation given at `given` still holds at `now` (epoch millis) when it holds for `hours`.
+pub(crate) fn move_open(given: i64, now: i64, hours: i64) -> bool {
+    hours == 0 || now.saturating_sub(given) < hours * 3_600_000
+}
+
+/// Let `instance_id`'s next link come from a new address, on whichever member it reaches (`allowed`), until the
+/// confirmation's end ([`confirm_hours`]), or take that back once a link used it.
 pub fn allow_move(facade: &EntityFacade, instance_id: &str, allowed: bool) -> Result<(), LibError> {
     let _authz = authz_off();
     instance(facade, instance_id)?;
@@ -556,6 +584,7 @@ pub fn revoke(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> 
     parts.set("linkBundleKey", Value::Null);
     parts.set("linkMoveDate", Value::Null);
     parts.set("linkState", Value::string("revoked"));
+    parts.set("linkMember", Value::Null);
     parts.set("linkCheckedDate", moqui_core::user::now_value());
     parts.store(facade)?;
     drop_bundle(instance_id);

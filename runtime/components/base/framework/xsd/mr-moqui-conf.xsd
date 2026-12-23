@@ -4150,6 +4150,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:documentation>On a manager: how long after an instance's link went down a link of it from another
                 address is refused (and told to the administrators) unless an operator confirms the move; while its link
                 is live, such a link is always refused unless confirmed.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="address-confirm-hours" type="xs:string" default="24"><xs:annotation><xs:documentation>On a
+                manager: how long an operator's confirmation that an instance moves (or a pairing) lets its next link
+                come from a new address when no link uses it. 0: until one does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="monitor-url" type="xs:string" default=""><xs:annotation><xs:documentation>On a manager:
                 where its mr-moqui instances send their telemetry (OTLP/HTTP, telemetry@otlp-endpoint), which a
                 provision gives each with its ingest key (plans/archive/Vault-Instances.md §4.8). Empty: the origin of link-url,
