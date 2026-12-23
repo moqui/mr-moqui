@@ -30,9 +30,9 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | `api_key`, `login_key` header, scope `account` | key (hash, expiry); one with no scope is refused | none | ban | per key; 144 h by default | `login.rs` |
 | Device key | key made after a sign-in | at its making | ban | per device; 2160 h, renewed | `login.rs`; `user_keys.rs` |
 | Scoped key (Git, tasks, gateway) | key, on its declared paths, one request | none | ban | per key | `login.rs`; `key-scope` in `.rest.xml` |
-| SSO, OIDC and OAuth 2 | provider's answer, state, nonce, PKCE | left to the provider | none here | per AuthFlow | `moqui-host/src/sso.rs`; `/sso` |
+| SSO, OIDC and OAuth 2 | provider's answer, state, nonce, PKCE | left to the provider; OIDC: what the provider says of it, when the AuthFlow requires it ([below](#how-strong-a-sign-in-at-a-provider-was)) | none here | per AuthFlow | `moqui-host/src/sso.rs`; `/sso` |
 | SSO, SAML | refused in this port | not applicable | not applicable | not available | `moqui-host/src/sso.rs` |
-| Installed app's SSO | provider sign-in, challenge, confirmation, code once | left to the provider | code once, 15 minutes | `app-redirect-uris` and an AuthFlow | `service/sso_app.rs` |
+| Installed app's SSO | provider sign-in, challenge, confirmation, code once | as SSO | code once, 15 minutes | `app-redirect-uris` and an AuthFlow | `service/sso_app.rs` |
 | First administrator | loopback or setup secret, no administrator yet | none | once | `initial-admin-enabled`, off | `user/setup.rs` |
 | Login as, Tools and BOSS | administrator's session, `ADMIN_LOGIN_AS`, recent sign-in | the administrator's | not applicable | permission | `UserAccountDetail.xml`; BOSS `UserDetail.xml` |
 | Presenter window | one-time key, 60 s | none | once | presenter use | `moqui-host` `presenter/services.rs` |
@@ -75,6 +75,28 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | `/i` | invitation token, and the invited account or a new one | factor key set up at acceptance | wrong codes counted | per invitation | `Invitations.js` |
 | **Internal** | | | | | |
 | Jobs, queued work, run-as | a stored user id, through the account gate | none | not applicable | per job | `login.rs` `internal_login`; callers of `internalLoginUser` |
+
+## How strong a sign-in at a provider was
+
+An OpenID provider says in its signed ID token how it signed the user in (`acr`, the level; `amr`, the methods) and when
+(`auth_time`). Three fields of the provider's configuration (Admin or Tools; `OidcFlow`) hold a sign-in to it. All are empty,
+so not checked, until they are set:
+
+- **Sign-in level required** (`requiredAcr`): the token's `acr` must be one of these values, separated by spaces. They are
+  sent with the request (`acr_values`), so a provider that supports it asks the user for what is missing.
+- **Sign-in method required** (`requiredAmr`): the token's `amr` must have one of these, such as `mfa`.
+- **Minutes since the sign-in** (`maxSignInMinutes`): sent as `max_age`, so the provider asks a user who signed in there
+  longer ago to do it again; a token that is older or has no `auth_time` is refused, with a minute allowed for the clocks.
+
+A claim that is required and missing refuses the sign-in, and only the ID token counts, never the user info. Which values a
+provider sends, and whether it needs a setting to send them, is in its own documentation. An OAuth 2 provider (GitHub,
+Bitbucket and the others that are not OpenID) says none of it: where second factors matter, use an OpenID provider or accounts
+of this server.
+
+**For the same strength on every pathway**, require a second factor of the user groups that matter
+(`UserGroup.requireAuthcFactor`, Admin's sign-in rules) and set `requiredAmr` or `requiredAcr` on each provider, with no
+OAuth 2 provider enabled. Each password pathway then asks for the factor or refuses the password, and a key, an app password or
+a token stands for a sign-in that had it.
 
 ## What a new password may not be
 

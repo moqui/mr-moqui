@@ -48,6 +48,8 @@ struct Idp {
     /// How long ago the next ID token says the user signed in (`auth_time`): 0 for a sign-in now, more for one answered
     /// from the provider's own session.
     auth_age: u64,
+    /// How the next ID token says the user signed in (`amr`); empty leaves the claim out.
+    amr: Vec<String>,
     /// The last authorization request's query.
     authorize_query: HashMap<String, String>,
 }
@@ -162,7 +164,7 @@ async fn token(
     let id_token = jwt(&serde_json::json!({
         "iss": idp.issuer, "sub": "idp-user-1", "aud": CLIENT, "exp": now + 300, "iat": now, "auth_time": now - idp.auth_age,
         "nonce": nonce, "preferred_username": "sso.joe", "email": "sso.joe@example.com", "email_verified": true,
-        "given_name": "Joe", "family_name": "Single", "roles": idp.roles,
+        "given_name": "Joe", "family_name": "Single", "roles": idp.roles, "amr": idp.amr,
     }));
     (
         StatusCode::OK,
@@ -178,7 +180,7 @@ async fn userinfo(headers: HeaderMap) -> impl IntoResponse {
     }
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "sub": "idp-user-1", "zoneinfo": "America/Chicago" })),
+        Json(serde_json::json!({ "sub": "idp-user-1", "zoneinfo": "America/Chicago", "amr": ["mfa"] })),
     )
 }
 
@@ -409,6 +411,40 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
         recent(&reauthenticated),
         "a re-authentication the provider did is recent"
     );
+
+    // ASVS 6.8.4: a flow that requires a method and an age of the provider's sign-in asks for the age, and takes only an ID
+    // token that says both; what the user info says of them (mfa, here) does not count.
+    let require = |amr: &str, minutes: Option<i64>| {
+        let mut flow = facade
+            .find("moqui.security.sso.OidcFlow")
+            .unwrap()
+            .eq("authFlowId", Value::string("MOCK"))
+            .one()
+            .unwrap()
+            .unwrap();
+        flow.set("requiredAmr", Value::string(amr));
+        flow.set("maxSignInMinutes", minutes.map_or(Value::Null, Value::I64));
+        flow.update(&facade).unwrap();
+    };
+    let sign_in = |amr: &[&str], auth_age: u64| {
+        let mut idp = provider.lock().unwrap();
+        idp.amr = amr.iter().map(ToString::to_string).collect();
+        idp.auth_age = auth_age;
+        drop(idp);
+        let (_, status, headers, _) = sso_login(server, "/qapps", false);
+        assert_eq!(status, 302);
+        location(&headers)
+    };
+    require("mfa", Some(30));
+    assert_eq!(sign_in(&["pwd", "mfa"], 60), "/qapps");
+    let query = provider.lock().unwrap().authorize_query.clone();
+    assert_eq!(query.get("max_age").map(String::as_str), Some("1800"), "{query:?}");
+    assert!(sign_in(&["pwd"], 60).ends_with("/Login"), "another method");
+    assert!(sign_in(&[], 60).ends_with("/Login"), "no method in the ID token");
+    assert!(sign_in(&["mfa"], 3600).ends_with("/Login"), "signed in an hour ago");
+    require("", None);
+    assert_eq!(sign_in(&[], 3600), "/qapps", "nothing required");
+    provider.lock().unwrap().auth_age = 0;
 
     // The next login without the staff role ends that membership and adds the default group.
     provider.lock().unwrap().roles = Vec::new();

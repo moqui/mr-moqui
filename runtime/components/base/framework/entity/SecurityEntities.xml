@@ -1229,6 +1229,15 @@ along with this software (see the LICENSE.md file). If not, see
                 Required for implicit flows.
             </description>
         </field>
+        <field name="requiredAcr" type="text-medium" enable-audit-log="true"><description>How strongly the provider must have
+            signed the user in: the ID token's acr must be one of these values, separated by spaces. They are asked for
+            (acr_values). Empty: not checked.</description></field>
+        <field name="requiredAmr" type="text-medium" enable-audit-log="true"><description>How the provider must have signed the
+            user in: the ID token's amr must have one of these values, separated by spaces, such as mfa. Empty: not
+            checked.</description></field>
+        <field name="maxSignInMinutes" type="number-integer" enable-audit-log="true"><description>How long ago the user may have
+            signed in at the provider: it is asked to sign the user in again after that (max_age), and an ID token whose
+            auth_time is older, or that has none, is refused. Empty: not checked.</description></field>
         <field name="appleTeamId" type="text-short"><description>Apple: the team ID that issues the client secret JWT,
             which is signed with the ES256 private key (PEM) in secret.</description></field>
         <field name="appleKeyId" type="text-short"><description>Apple: the key ID of that private key.</description></field>

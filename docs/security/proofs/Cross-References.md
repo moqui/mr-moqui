@@ -191,7 +191,7 @@ listed under both.
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) |  |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |
 |  | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
@@ -202,7 +202,7 @@ listed under both.
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |
 | A08:2025 Software or Data Integrity Failures | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | Stored ciphertext is not authenticated (11.3.3). `/rest/sm` takes any message type on one remote's check (9.2.2, SEC-RTE-86). |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
@@ -250,7 +250,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
 | API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection. Keys and app passwords ask no second factor (6.3.4). None of these servers takes OAuth access tokens (10.3, N/A). |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.2.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`) |  |
@@ -333,7 +333,7 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 | Section | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
 | [2.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2req) Authenticator and Verifier Requirements (AAL2) | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) | Multi-factor is a data step (`requireAuthcFactor`), off by default, and keys, app passwords and SSO ask no second factor. 2.2.2 also asks AAL2 to offer a phishing-resistant option; no WebAuthn or passkey sign-in was found in `crates/` or the maps, and ASVS puts phishing resistance at level 3 (V6.7). |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |
 | [2.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2reauth) Reauthentication (AAL2) | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) | The 60-minute idle timeout fits AAL2. There is no overall timeout, which every level asks for (2.1.3, 2.2.3, 2.3.3). |
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 | [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The default `change-weeks` 104 is a rotation that 3.1.1.2 forbids; set it to 0. A blocklist screens new passwords (`user/screen.rs`). argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
@@ -370,9 +370,9 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 | [3.2.12](https://pages.nist.gov/800-63-4/sp800-63b.html#randomness) Random Values | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
-| [4.1.2.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindexisting) Binding an Additional Authenticator | [v5.0.0-6.2.2](V6-Authentication.md) | Framework | `V6Authentication` | Open under 7.5.1: SEC-ADM-81, SEC-WEB-84. The notice 4.1.2.1 asks for on a new authenticator has its ASVS row at level 3 (6.3.7) and is not graded. |
+| [4.1.2.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindexisting) Binding an Additional Authenticator | [v5.0.0-6.2.2](V6-Authentication.md) | Framework | `V6Authentication` | The notice 4.1.2.1 asks for on a new authenticator has its ASVS row at level 3 (6.3.7) and is not graded. |
 |  | [v5.0.0-6.2.3](V6-Authentication.md) | Framework | `V6Authentication`; `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
-|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |
 | [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` | No identity proofing step. |
 |  | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none |  |
 | [4.2.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#issuedrecovery) Issued Recovery Codes | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) | An emailed reset password is good for `user-facade/password@email-expire-hours`, 48 by default; 4.2.1.2 allows 24 hours for email. |
@@ -461,9 +461,9 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |  |
 |  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |  |
-| 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are not documented together (6.1.3); the recent sign-in guard has open entries (SEC-ADM-81, SEC-WEB-84). |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |  |
-|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |  |
+| 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are documented together ([Sign-In-Pathways](../Sign-In-Pathways.md)). |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |  |
+|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |  |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |  |
 | 22. [CWE-918](https://cwe.mitre.org/data/definitions/918.html) Server-Side Request Forgery (SSRF) | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none | 1.3.6, 13.2.5 | An internal-address guard but no allowlist (SEC-RTE-87, SEC-TLS-101, SEC-OUT-84). |
 |  | [v5.0.0-13.2.4](V13-Configuration.md) | Configuration | `host_rejected_by_allowed_hosts_does_not_touch_the_sink` (`moqui-mail`); `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |  |

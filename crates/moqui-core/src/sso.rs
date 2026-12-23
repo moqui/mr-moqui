@@ -46,6 +46,12 @@ pub struct OidcConfig {
     /// The `optionValue` of `preferredJwsAlgorithmEnumId`, such as `RS256`.
     pub preferred_jws_algorithm: String,
     pub use_nonce: bool,
+    /// The ID token's `acr` must be one of these, separated by spaces; empty is not checked.
+    pub required_acr: String,
+    /// The ID token's `amr` must have one of these, separated by spaces; empty is not checked.
+    pub required_amr: String,
+    /// How many minutes ago the user may have signed in at the provider (`auth_time`); none is not checked.
+    pub max_sign_in_minutes: Option<i64>,
     /// Apple: the client secret is a JWT signed with the private key in `secret`.
     pub apple_team_id: String,
     pub apple_key_id: String,

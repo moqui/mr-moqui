@@ -726,6 +726,10 @@ impl Inner {
                 same_subject(&flow.auth_flow_id, attributes.get("sub"), info.get("sub"))?;
             }
             for (name, value) in info {
+                // how and when the user signed in is what the signed ID token says, or not said
+                if matches!(flow.kind, FlowKind::Oidc(_)) && matches!(name.as_str(), "acr" | "amr" | "auth_time") {
+                    continue;
+                }
                 attributes.entry(name).or_insert(value);
             }
         }

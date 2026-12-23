@@ -261,6 +261,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="baseUri"/>
             <parameter name="preferredJwsAlgorithmEnumId"/>
             <parameter name="useNonce"/>
+            <parameter name="requiredAcr"><description>OpenID Connect: the acr values of which an ID token must have one, separated
+                by spaces</description></parameter>
+            <parameter name="requiredAmr"><description>OpenID Connect: the amr values of which an ID token must have one, separated
+                by spaces</description></parameter>
+            <parameter name="maxSignInMinutes"><description>OpenID Connect: how many minutes ago the user may have signed in at the
+                provider</description></parameter>
             <parameter name="appleTeamId"/>
             <parameter name="appleKeyId"/>
             <parameter name="authorizeUrl"/>

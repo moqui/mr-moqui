@@ -264,6 +264,9 @@ fn load_flow_as(
                 base_uri: field(&row, "baseUri"),
                 preferred_jws_algorithm,
                 use_nonce: field(&row, "useNonce") == "Y",
+                required_acr: field(&row, "requiredAcr"),
+                required_amr: field(&row, "requiredAmr"),
+                max_sign_in_minutes: field(&row, "maxSignInMinutes").parse().ok(),
                 apple_team_id: field(&row, "appleTeamId"),
                 apple_key_id: field(&row, "appleKeyId"),
             })
@@ -369,13 +372,77 @@ fn login(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<
     let pending = serde_json::json!({ "authFlowId": auth_flow_id, "pending": started.pending, "reauth": reauth,
         "startedAt": crate::user::now_millis() });
     set_session_attribute(PENDING, Some(&pending.to_string()));
-    let authorize_url = if reauth && matches!(flow.kind, FlowKind::Oidc(_)) {
-        let separator = if started.authorize_url.contains('?') { '&' } else { '?' };
-        format!("{}{separator}prompt=login&max_age=0", started.authorize_url)
-    } else {
-        started.authorize_url
-    };
+    let mut authorize_url = started.authorize_url;
+    if let FlowKind::Oidc(config) = &flow.kind {
+        for (name, value) in asked_of_provider(config, reauth) {
+            let separator = if authorize_url.contains('?') { '&' } else { '?' };
+            authorize_url = format!("{authorize_url}{separator}{name}={}", super::sso_app::percent(&value));
+        }
+    }
     crate::web::send_redirect(&authorize_url);
+    Ok(())
+}
+
+/// What the authorization request asks an OpenID provider about the user's sign-in there: a new one for a
+/// re-authentication, else one no older than the flow allows, and of the strength it requires. What it answers is checked
+/// all the same ([`check_assurance`]).
+fn asked_of_provider(config: &crate::sso::OidcConfig, reauth: bool) -> Vec<(&'static str, String)> {
+    let mut asked = Vec::new();
+    if reauth {
+        asked.push(("prompt", "login".to_string()));
+        asked.push(("max_age", "0".to_string()));
+    } else if let Some(minutes) = config.max_sign_in_minutes {
+        asked.push(("max_age", minutes.saturating_mul(60).to_string()));
+    }
+    let acr = config.required_acr.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !acr.is_empty() {
+        asked.push(("acr_values", acr));
+    }
+    asked
+}
+
+/// Refuse a sign-in the provider did not make as the flow requires (ASVS 6.8.4): the ID token's `acr` not one of
+/// `requiredAcr`, its `amr` with none of `requiredAmr`, or its `auth_time` older than `maxSignInMinutes`. A claim that is
+/// required and missing is a refusal. OAuth has no such claims, and its flows no such settings.
+fn check_assurance(flow: &FlowConfig, profile: &SsoProfile, now: i64) -> Result<(), LibError> {
+    let FlowKind::Oidc(config) = &flow.kind else {
+        return Ok(());
+    };
+    let refuse = |what: String| Err(LibError::new(format!("AuthFlow {}: {what}", flow.auth_flow_id)));
+    let given = |name: &str| -> Vec<String> {
+        match profile.attributes.get(name) {
+            Some(Value::List(values)) => values.iter().map(to_plain_string).collect(),
+            Some(value) if !is_empty(value) => vec![to_plain_string(value)],
+            _ => Vec::new(),
+        }
+    };
+    for (claim, required) in [("acr", &config.required_acr), ("amr", &config.required_amr)] {
+        let values = given(claim);
+        if !required.trim().is_empty()
+            && !required
+                .split_whitespace()
+                .any(|one| values.iter().any(|value| value == one))
+        {
+            return refuse(format!(
+                "the provider signed the user in with {claim} {}, and one of {required} is required",
+                if values.is_empty() {
+                    "none".to_string()
+                } else {
+                    values.join(" ")
+                }
+            ));
+        }
+    }
+    if let Some(minutes) = config.max_sign_in_minutes {
+        let Some(at) = auth_time(profile) else {
+            return refuse("the provider did not say when the user signed in (no auth_time)".to_string());
+        };
+        if now - at > minutes.saturating_mul(60_000).saturating_add(AUTH_TIME_SKEW_MILLIS) {
+            return refuse(format!(
+                "the user signed in at the provider more than {minutes} minutes ago"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -464,6 +531,7 @@ fn sign_in(
         .clone()
         .filter(|name| !name.is_empty())
         .ok_or_else(|| LibError::new(format!("AuthFlow {auth_flow_id}: the provider gave no username")))?;
+    check_assurance(flow, profile, crate::user::now_millis())?;
     let username = sync_account(facade, flow_row, profile, &username)?;
     let authenticated_at = sign_in_time(flow, profile, reauth, started_at, crate::user::now_millis());
     if reauth && authenticated_at.is_none() {
@@ -580,6 +648,18 @@ fn note_linked(facade: &EntityFacade, flow_row: &EntityValue, flow: &FlowConfig,
     }
 }
 
+/// The ID token's `auth_time` in milliseconds.
+fn auth_time(profile: &SsoProfile) -> Option<i64> {
+    let seconds = profile
+        .attributes
+        .get("auth_time")
+        .map(to_plain_string)
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)?;
+    #[allow(clippy::cast_possible_truncation)]
+    Some((seconds * 1000.0) as i64)
+}
+
 /// How long before the login request an ID token's `auth_time` may be and still answer a re-authentication (clock skew
 /// between the provider and this server).
 const AUTH_TIME_SKEW_MILLIS: i64 = 60_000;
@@ -602,14 +682,7 @@ fn sign_in_time(
     match &flow.kind {
         FlowKind::Oauth(config) => (reauth && config.reauth_prompts).then_some(now),
         FlowKind::Oidc(_) => {
-            let seconds = profile
-                .attributes
-                .get("auth_time")
-                .map(to_plain_string)
-                .and_then(|text| text.trim().parse::<f64>().ok())
-                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)?;
-            #[allow(clippy::cast_possible_truncation)]
-            let at = ((seconds * 1000.0) as i64).min(now);
+            let at = auth_time(profile)?.min(now);
             if reauth && started_at.is_none_or(|started| at < started - AUTH_TIME_SKEW_MILLIS) {
                 return None;
             }

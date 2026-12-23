@@ -1193,7 +1193,9 @@ sign-in. SSH connections and terminals have limits of their own (`ssh-server@max
 `terminal@max-sessions-per-user`).
 
 **With an identity provider**, this server's session and the provider's are two: the limits above end this server's, and the
-provider then decides whether to ask again or to answer from its own session. Signing out here goes to the provider's sign-out
+provider then decides whether to ask again or to answer from its own session. An OpenID provider can be asked for a sign-in no
+older than some minutes (`OidcFlow.maxSignInMinutes`, empty by default;
+[How strong a sign-in at a provider was](security/Sign-In-Pathways.md#how-strong-a-sign-in-at-a-provider-was)). Signing out here goes to the provider's sign-out
 page when it has one; signing out there does not end a session here, which goes on to its own limits.
 
 ## Database and search

@@ -15,6 +15,7 @@ const flowId = "SPEC_IDP_FLOW"
 const liveFlowId = "SPEC_IDP_LIVE"
 const innerFlowId = "SPEC_IDP_INNER"
 const privateFlowId = "SPEC_IDP_PRIVATE"
+const openIdFlowId = "SPEC_IDP_OPENID"
 const users = {config: "SPEC_IDP_CONFIG", access: "SPEC_IDP_ACCESS", none: "SPEC_IDP_NONE", linked: "SPEC_IDP_LINKED"}
 const groups = {
     config: "SPEC_IDP_CONFIGS",
@@ -120,7 +121,7 @@ spec({
     cleanupSpec() {
         ec.message.clearErrors()
         ec.artifactExecution.disableAuthz()
-        const flowIds = [flowId, liveFlowId, innerFlowId, privateFlowId]
+        const flowIds = [flowId, liveFlowId, innerFlowId, privateFlowId, openIdFlowId]
         for (const entityName of [ROLE_MAP, "moqui.security.sso.AuthFlowFieldMap", OAUTH, "moqui.security.sso.OidcFlow", FLOW])
             ec.entity.find(entityName).condition("authFlowId", "in", flowIds).deleteAll()
         const groupIds = Object.values(groups)
@@ -396,6 +397,37 @@ feature("a provider's sign-in parts change only after a recent sign-in, and a re
         out.privateBefore == "Y"
         out.moved.applied == true
         out.privateAfter == "N"
+    }
+})
+
+// ASVS 6.8.4: how strong and how recent the sign-in at an OpenID provider must be, which crates/moqui-core/src/service/sso.rs
+// check_assurance holds an ID token to
+feature("what an OpenID provider must say of a sign-in is set after a recent sign-in, the provider left as it is", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        make(FLOW, {authFlowId: openIdFlowId, authFlowTypeEnumId: "AftOidc", description: "Spec OpenID", disabled: "N"})
+        make("moqui.security.sso.OidcFlow", {authFlowId: openIdFlowId, clientTypeEnumId: "OctOther", clientId: "spec-client",
+            discoveryUri: "https://idp.example.com/.well-known/openid-configuration"})
+        ec.artifactExecution.enableAuthz()
+        const store = (parameters, recent) =>
+            as(users.config, () => invoke(C + "store#IdentityProvider",
+                Object.assign({authFlowId: openIdFlowId, expectedRevision: provider(openIdFlowId).revision}, parameters)), recent)
+        const required = {requiredAcr: "urn:example:gold", requiredAmr: "mfa hwk", maxSignInMinutes: "30"}
+        return {
+            stale: store(required, false),
+            none: store({maxSignInMinutes: "0"}, true),
+            stored: store(required, true),
+            shown: as(users.config, () => provider(openIdFlowId)).configuration
+        }
+    },
+    then({stale, none, stored, shown}) {
+        stale.reasonCode == "reauthRequired"
+        none.error.includes("whole number of minutes")
+        stored.applied == true
+        stored.enabled == true
+        shown.requiredAcr == "urn:example:gold"
+        shown.requiredAmr == "mfa hwk"
+        shown.maxSignInMinutes == "30"
     }
 })
 
