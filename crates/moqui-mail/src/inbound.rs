@@ -168,7 +168,7 @@ pub(super) fn poll_server(
         if settings.skip_seen && message.seen {
             continue;
         }
-        let message = match scanned(facade, message) {
+        let message = match scanned(message) {
             Ok(message) => message,
             // the scanner does not answer: the next poll reads this one and the others again
             Err(text) => {
@@ -202,9 +202,8 @@ pub(super) fn poll_server(
 }
 
 /// The message without the files the malware scan refuses ([`super::scan::without_refused`]).
-fn scanned(facade: &EntityFacade, message: Inbound) -> Result<Inbound, String> {
-    let mailbox = super::scan::Mailbox { facade, account_id: "" };
-    let clean = match super::scan::without_refused(&message.raw, mailbox)? {
+fn scanned(message: Inbound) -> Result<Inbound, String> {
+    let clean = match super::scan::without_refused(&message.raw, "")? {
         std::borrow::Cow::Borrowed(_) => return Ok(message),
         std::borrow::Cow::Owned(raw) => parse_rfc822(&raw),
     };

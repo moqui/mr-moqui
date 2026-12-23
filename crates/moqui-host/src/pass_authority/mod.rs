@@ -565,14 +565,16 @@ impl PassAuthority for Authority {
             }
             bytes.extend_from_slice(&chunk);
         }
-        let (bytes, refusal) = scanned(&file.filename, bytes).await?;
+        // PASS's visitors are many behind one client: a visitor's address is whom a scan is counted for
+        let owner = malware::owner_of_address(&call.visitor_address);
+        let (bytes, refusal) = scanned(&owner, &file.filename, bytes).await?;
         if let Some(refusal) = refusal {
             let place = format!("PASS {} from {}", call.operation, call.visitor_address);
             let error = crate::worker::on_pool(&self.factory, move |_| {
                 let file = malware::Incoming {
                     name: &file.filename,
                     place: &place,
-                    user_id: None,
+                    giver: malware::Giver::Caller,
                 };
                 Ok(refused_file(&file, &refusal))
             })
@@ -593,15 +595,11 @@ impl PassAuthority for Authority {
     }
 }
 
-/// An upload's bytes, and why the malware scan refuses them, if it does: on a blocking thread, before a worker takes the call.
-async fn scanned(name: &str, bytes: Vec<u8>) -> Result<(Vec<u8>, Option<malware::Refusal>), Status> {
-    if !malware::is_on() {
-        return Ok((bytes, None));
-    }
+/// An upload's bytes, and why the malware scan refuses them, if it does: before a worker takes the call.
+async fn scanned(owner: &str, name: &str, bytes: Vec<u8>) -> Result<(Vec<u8>, Option<malware::Refusal>), Status> {
     let name = name.to_string();
-    tokio::task::spawn_blocking(move || {
-        let refusal = malware::scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
-        (bytes, refusal)
+    crate::scan::scanned(owner, (bytes, None), move |(bytes, refusal), round| {
+        *refusal = round.scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
     })
     .await
     .map_err(|err| Status::internal(err.to_string()))

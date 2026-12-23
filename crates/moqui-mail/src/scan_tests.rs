@@ -99,7 +99,7 @@ fn bad_and_good(message_id: &str) -> String {
     )
 }
 
-/// SMTP: the message is stored with the note, and the finding names the account's owner; while the scanner does not
+/// SMTP: the message is stored with the note, and the finding names its sender; while the scanner does not
 /// answer the delivery fails, so the sending server keeps the message.
 #[test]
 fn a_delivered_message_keeps_a_note_in_place_of_a_refused_file() {
@@ -147,8 +147,10 @@ fn a_delivered_message_keeps_a_note_in_place_of_a_refused_file() {
     assert_eq!(findings.len(), 1);
     assert_eq!(field(&findings[0], "foundName"), FOUND);
     assert_eq!(field(&findings[0], "fileName"), "tool \u{e9}.exe");
-    assert_eq!(field(&findings[0], "userId"), "alice");
-    assert!(field(&findings[0], "place").contains("dan@example.org"));
+    // who sent it, not whose mailbox it came to
+    assert_eq!(field(&findings[0], "userId"), "");
+    assert_eq!(field(&findings[0], "sender"), "dan@example.org");
+    assert!(field(&findings[0], "place").contains(&account));
 }
 
 /// IMAP: a session with no answer of the scanner stores nothing and counts no failure of the message; the next one reads
@@ -234,12 +236,8 @@ fn a_pop3_message_stays_on_its_server_until_it_is_scanned() {
 #[test]
 fn a_message_that_is_a_file_keeps_its_header_fields() {
     let scanner = StandIn::start().unwrap();
-    let (ctx, facade) = setup_with(&conf(&scanner));
+    let (ctx, _facade) = setup_with(&conf(&scanner));
     let _entered = ctx.enter();
-    let mailbox = Mailbox {
-        facade: &facade,
-        account_id: "",
-    };
     let alone = |content: &str| {
         format!(
             "From: x@example.org\r\nSubject: One file\r\nContent-Type: application/zip; name=\"a.zip\"\r\n\
@@ -247,7 +245,7 @@ fn a_message_that_is_a_file_keeps_its_header_fields() {
         )
     };
     let bad = alone(&eicar());
-    let clean = without_refused(bad.as_bytes(), mailbox).unwrap();
+    let clean = without_refused(bad.as_bytes(), "").unwrap();
     let clean = String::from_utf8(clean.into_owned()).unwrap();
     assert!(
         clean.starts_with("From: x@example.org\r\nSubject: One file\r\nContent-Type: text/plain"),
@@ -257,7 +255,7 @@ fn a_message_that_is_a_file_keeps_its_header_fields() {
     assert!(!clean.contains("EICAR"), "{clean}");
     let good = alone("PK");
     assert!(matches!(
-        without_refused(good.as_bytes(), mailbox),
+        without_refused(good.as_bytes(), ""),
         Ok(Cow::Borrowed(raw)) if raw == good.as_bytes()
     ));
 }
@@ -266,13 +264,46 @@ fn a_message_that_is_a_file_keeps_its_header_fields() {
 #[test]
 fn mail_is_not_scanned_with_no_scanner_set() {
     let scanner = StandIn::start().unwrap();
-    let (ctx, facade) = setup_with("");
+    let (ctx, _facade) = setup_with("");
     let _entered = ctx.enter();
     let raw = bad_and_good("<a@example.org>");
-    let mailbox = Mailbox {
-        facade: &facade,
-        account_id: "",
-    };
-    assert!(matches!(without_refused(raw.as_bytes(), mailbox), Ok(Cow::Borrowed(_))));
+    assert!(matches!(without_refused(raw.as_bytes(), ""), Ok(Cow::Borrowed(_))));
     assert_eq!(scanner.connections(), 0);
+}
+
+/// `raw` as the attachment `name` of a message.
+fn forwarded(name: &str, raw: &str) -> String {
+    format!(
+        "From: Dan <dan@example.org>\r\nTo: alice@example.com\r\nSubject: Fwd\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"{name}\"\r\n\r\n--{name}\r\nContent-Type: text/plain\r\n\r\nSee below.\r\n\
+         --{name}\r\nContent-Type: message/rfc822; name=\"{name}\"\r\n\
+         Content-Disposition: attachment; filename=\"{name}\"\r\n\r\n{raw}\r\n--{name}--\r\n"
+    )
+}
+
+/// The files of a message attached to one are files too, as deep as [`DEPTH`]: the message with one that is refused goes
+/// whole, and one that is nested deeper is refused, since nobody has looked at what is in it.
+#[test]
+fn the_files_of_an_attached_message_are_scanned() {
+    let scanner = StandIn::start().unwrap();
+    let (ctx, facade) = setup_with(&conf(&scanner));
+    let _entered = ctx.enter();
+    let bad = forwarded("fwd.eml", &bad_and_good("<inner@example.org>"));
+    let clean = String::from_utf8(without_refused(bad.as_bytes(), "").unwrap().into_owned()).unwrap();
+    assert!(clean.contains("See below.") && clean.contains("fwd.eml.txt"), "{clean}");
+    assert!(!clean.contains("<inner@example.org>"), "{clean}");
+    let findings = rows(&facade, "moqui.security.MalwareFinding", &[]);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(field(&findings[0], "fileName"), "tool \u{e9}.exe");
+
+    let nested = |deep: usize| {
+        let inner = with_files("<inner@example.org>", &[("good.pdf", PDF)]);
+        (0..deep).fold(inner, |raw, at| forwarded(&format!("level{at}.eml"), &raw))
+    };
+    let raw = nested(DEPTH);
+    assert!(matches!(without_refused(raw.as_bytes(), ""), Ok(Cow::Borrowed(_))));
+    let raw = nested(DEPTH + 1);
+    let clean = String::from_utf8(without_refused(raw.as_bytes(), "").unwrap().into_owned()).unwrap();
+    assert!(clean.contains("could not be read to check it for malware"), "{clean}");
+    assert!(!clean.contains("good.pdf"), "{clean}");
 }

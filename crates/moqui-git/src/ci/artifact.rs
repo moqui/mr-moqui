@@ -306,7 +306,7 @@ pub fn store(
         let file = malware::Incoming {
             name: upload.name,
             place: &place,
-            user_id: None,
+            giver: malware::Giver::Caller,
         };
         malware::take(&file, info.size, &mut SourceReader::new(blobs.source(&info)))?;
     }

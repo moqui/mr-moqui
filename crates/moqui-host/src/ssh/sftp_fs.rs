@@ -444,16 +444,16 @@ pub(super) fn normalize(path: &str) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-/// The bytes of a file as it is closed, and why the malware scan refuses it, if it does. The scanner is waited for on a
-/// blocking thread, not on a request worker.
-async fn scanned(location: &str, bytes: Vec<u8>) -> Result<(Vec<u8>, Option<malware::Refusal>), StatusReply> {
-    if !malware::is_on() {
-        return Ok((bytes, None));
-    }
+/// The bytes of a file of `username` as it is closed, and why the malware scan refuses it, if it does. No request worker
+/// waits for the scanner.
+async fn scanned(
+    username: &str,
+    location: &str,
+    bytes: Vec<u8>,
+) -> Result<(Vec<u8>, Option<malware::Refusal>), StatusReply> {
     let name = file_name(location).to_string();
-    tokio::task::spawn_blocking(move || {
-        let refusal = malware::scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
-        (bytes, refusal)
+    crate::scan::scanned(username, (bytes, None), move |(bytes, refusal), round| {
+        *refusal = round.scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
     })
     .await
     .map_err(|err| StatusCode::Failure.with_message(err.to_string()))
@@ -474,7 +474,7 @@ fn refused(factory: &ExecutionContextFactory, username: &str, location: &str, re
         &malware::Incoming {
             name: file_name(location),
             place: &place,
-            user_id: user_id.as_deref(),
+            giver: user_id.as_deref().map_or(malware::Giver::Caller, malware::Giver::User),
         },
         refusal,
     )
@@ -729,7 +729,7 @@ impl russh_sftp::server::Handler for SftpFs {
         }
         match open {
             Some(Open::Write { location, bytes }) => {
-                let (bytes, refusal) = scanned(&location, bytes).await?;
+                let (bytes, refusal) = scanned(&self.held.user, &location, bytes).await?;
                 let (user, peer) = (self.held.user.clone(), self.peer.clone());
                 self.run(move |store| match refusal {
                     Some(refusal) => Err(moqui_core::user::with_client_ip(&peer, || {

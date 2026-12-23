@@ -311,20 +311,16 @@ async fn put(
     };
 
     // 4. scanned for malware, when a scanner is set, with no worker or row held meanwhile
-    let (slot, spool, refusal) = if malware::is_on() {
-        let scanned = tokio::task::spawn_blocking(move || {
-            let refusal = spool.scan(&slot);
-            (slot, spool, refusal)
-        });
-        match scanned.await {
-            Ok(scanned) => scanned,
-            Err(err) => {
-                tracing::warn!("XMPP upload failed: {err}");
-                return status(StatusCode::INTERNAL_SERVER_ERROR, "failed");
-            }
+    let owner = slot.user_id.clone();
+    let scanned = crate::scan::scanned(&owner, (slot, spool, None), |(slot, spool, refusal), round| {
+        *refusal = spool.scan(slot, round);
+    });
+    let (slot, spool, refusal) = match scanned.await {
+        Ok(scanned) => scanned,
+        Err(err) => {
+            tracing::warn!("XMPP upload failed: {err}");
+            return status(StatusCode::INTERNAL_SERVER_ERROR, "failed");
         }
-    } else {
-        (slot, spool, None)
     };
 
     // 5. stored, with the slot's row locked in the transaction that marks it done
@@ -369,9 +365,9 @@ struct Spooled(PathBuf);
 
 impl Spooled {
     /// Why the malware scan refuses the file, if it does.
-    fn scan(&self, slot: &Slot) -> Option<malware::Refusal> {
+    fn scan(&self, slot: &Slot, round: &mut malware::Round) -> Option<malware::Refusal> {
         match std::fs::File::open(&self.0) {
-            Ok(mut content) => malware::scan(&slot.file_name, slot.size, &mut content).err(),
+            Ok(mut content) => round.scan(&slot.file_name, slot.size, &mut content).err(),
             Err(err) => Some(malware::Refusal::Unavailable(format!(
                 "the spooled upload could not be read: {err}"
             ))),
@@ -385,7 +381,7 @@ fn refused(slot: &Slot, refusal: &malware::Refusal) -> Response {
         &malware::Incoming {
             name: &slot.file_name,
             place: "XMPP upload",
-            user_id: Some(&slot.user_id).filter(|id| !id.is_empty()).map(String::as_str),
+            giver: malware::Giver::User(&slot.user_id),
         },
         refusal,
     );

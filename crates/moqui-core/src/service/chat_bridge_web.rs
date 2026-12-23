@@ -793,11 +793,12 @@ fn store_bridge_media(
             .or(fetched.content_type.as_deref()),
     );
     let file_name = safe_name(param(parameters, "fileName").as_deref(), &content_type);
-    let place = format!("chat bridge {bridge_id}, room {room}");
+    let place = format!("room {room}");
+    let bridge = format!("chat bridge {bridge_id}");
     let file = malware::Incoming {
         name: &file_name,
         place: &place,
-        user_id: None,
+        giver: malware::Giver::Stranger(&bridge),
     };
     if let Err(refused) = malware::take(&file, fetched.bytes.len() as u64, &mut fetched.bytes.as_slice()) {
         return not_kept(refused.message());

@@ -48,24 +48,41 @@ pub(crate) fn scan_new(store: &dyn GitStore, tips: &[ObjectId], haves: &[ObjectI
 ///
 /// As [`scan_new`].
 pub(super) fn scan_files(objects: &[ObjectId], find: Find<'_>, place: &str) -> Result<(), Error> {
-    for id in objects {
-        let Some((Kind::Blob, content)) = find(id)? else {
-            continue;
-        };
-        if let Err(refusal) = malware::scan(&id.to_string(), content.len() as u64, &mut content.as_slice()) {
-            let name = match name_of(id, objects, find) {
-                Some(name) => format!("{name} ({id})"),
-                None => id.to_string(),
+    let Some(mut round) = malware::Round::of(malware::Giver::Caller) else {
+        return Ok(());
+    };
+    // the git worker's place goes to others for as long as it takes, not for each file
+    let refused = moqui_core::service::outside(|| {
+        for id in objects {
+            let Some((Kind::Blob, content)) = find(id)? else {
+                continue;
             };
+            round.renew();
+            if let Err(refusal) = round.scan(&id.to_string(), content.len() as u64, &mut content.as_slice()) {
+                let name = match name_of(id, objects, find) {
+                    Some(name) => format!("{name} ({id})"),
+                    None => id.to_string(),
+                };
+                return Ok(Some((name, refusal)));
+            }
+        }
+        Ok::<_, Error>(None)
+    });
+    let refused = refused.unwrap_or_else(|| {
+        let why = "as many pushes as may be are waiting for the scanner".to_string();
+        Ok(Some((place.to_string(), malware::Refusal::Unavailable(why))))
+    })?;
+    match refused {
+        None => Ok(()),
+        Some((name, refusal)) => {
             let file = malware::Incoming {
                 name: &name,
                 place,
-                user_id: None,
+                giver: malware::Giver::Caller,
             };
-            return Err(malware::refuse(&file, &refusal));
+            Err(malware::refuse(&file, &refusal))
         }
     }
-    Ok(())
 }
 
 /// The name a tree among `objects` gives the file `id`.

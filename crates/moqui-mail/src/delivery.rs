@@ -739,11 +739,8 @@ pub fn deliver(
     parse_message(raw)?;
     // its files scanned for malware before a transaction; with no answer of the scanner no account stores it, and the
     // sender's server tries again
-    let mailbox = scan::Mailbox {
-        facade,
-        account_id: recipients.first().map_or("", |recipient| &recipient.email_account_id),
-    };
-    let (scanned, not_scanned) = match scan::without_refused(raw, mailbox) {
+    let account_id = recipients.first().map_or("", |recipient| &recipient.email_account_id);
+    let (scanned, not_scanned) = match scan::without_refused(raw, account_id) {
         Ok(scanned) => (scanned, None),
         Err(text) => (std::borrow::Cow::Borrowed(raw), Some(text)),
     };

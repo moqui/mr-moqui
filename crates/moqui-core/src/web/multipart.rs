@@ -154,12 +154,12 @@ impl UploadedFile {
         self.size
     }
 
-    /// Have the malware scanner look at the content ([`crate::resource::malware`]), when one is set. A file it refuses
+    /// Have the malware scanner look at the content, in its request's `round` ([`malware::Round`]). A file it refuses
     /// loses its content here, and is refused to its sender once the request's user is known ([`Self::refusal`]). It
     /// blocks until the scanner answers, so not on a thread that holds a database transaction.
-    pub fn scan(&mut self) {
+    pub fn scan(&mut self, round: &mut malware::Round) {
         let refused = match self.reader() {
-            Ok(mut content) => malware::scan(&self.file_name, self.size, &mut content).err(),
+            Ok(mut content) => round.scan(&self.file_name, self.size, &mut content).err(),
             Err(err) => Some(Refusal::Unavailable(err.message().to_string())),
         };
         if let Some(refusal) = refused {
@@ -307,10 +307,15 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    /// Scan each file ([`UploadedFile::scan`]).
-    pub fn scan(&mut self) {
-        for file in &mut self.files {
-            file.scan();
+    /// Scan each file ([`UploadedFile::scan`]) up to the first that is refused. Nothing of a request with a refused file
+    /// runs, so the files after it are not sent, and go with their content.
+    pub fn scan(&mut self, round: &mut malware::Round) {
+        for at in 0..self.files.len() {
+            self.files[at].scan(round);
+            if self.files[at].refusal().is_some() {
+                self.files.truncate(at + 1);
+                return;
+            }
         }
     }
 

@@ -31,13 +31,15 @@ const UPLOAD_FEED: usize = 1024 * 1024;
 
 /// A `multipart/form-data` body read as it arrives, up to `limit` bytes: its fields, and its files in memory or (past
 /// 256 KiB) spooled to `runtime/tmp/upload`. Each chunk must come within `webapp-list/webapp[webroot]/web-protection/requests@upload-idle-timeout`.
-/// With a malware scanner set, each file has been scanned when this returns: no request worker waits for the scanner.
-/// `_slot` is the upload's place among those arriving ([`Uploads::take`]), held while it is read.
+/// With a malware scanner set, each file has been scanned when this returns, or the first one refused: no request worker
+/// waits for the scanner. `client` is whom it comes from. `_slot` is the upload's place among those arriving
+/// ([`Uploads::take`]), held until then.
 pub(crate) async fn read_multipart(
     state: &HttpState,
     body: axum::body::Body,
     limit: usize,
     content_type: &str,
+    client: IpAddr,
     _slot: UploadSlot,
 ) -> Result<moqui_core::web::multipart::Parsed, BodyRefused> {
     use futures_util::StreamExt as _;
@@ -86,16 +88,13 @@ pub(crate) async fn read_multipart(
             fed.map_err(refused)?;
         }
         if done {
-            let mut parsed = reader.finish().map_err(refused)?;
-            if parsed.files.is_empty() || !malware::is_on() {
+            let parsed = reader.finish().map_err(refused)?;
+            if parsed.files.is_empty() {
                 return Ok(parsed);
             }
-            return tokio::task::spawn_blocking(move || {
-                parsed.scan();
-                parsed
-            })
-            .await
-            .map_err(|err| BodyRefused::Failed(err.to_string()));
+            return crate::scan::scanned(&owner_of(client), parsed, |parsed, round| parsed.scan(round))
+                .await
+                .map_err(|err| BodyRefused::Failed(err.to_string()));
         }
     }
 }
@@ -111,6 +110,7 @@ pub(crate) async fn read_to_spool(
     limit: usize,
     file_name: &str,
     content_type: &str,
+    client: IpAddr,
 ) -> Result<moqui_core::web::multipart::UploadedFile, BodyRefused> {
     use futures_util::StreamExt as _;
     use moqui_core::web::multipart::{BodySpool, MultipartError, Spool};
@@ -156,18 +156,17 @@ pub(crate) async fn read_to_spool(
             fed.map_err(refused)?;
         }
         if done {
-            let mut file = spool.finish(file_name, content_type).map_err(refused)?;
-            if !malware::is_on() {
-                return Ok(file);
-            }
-            return tokio::task::spawn_blocking(move || {
-                file.scan();
-                file
-            })
-            .await
-            .map_err(|err| BodyRefused::Failed(err.to_string()));
+            let file = spool.finish(file_name, content_type).map_err(refused)?;
+            return crate::scan::scanned(&owner_of(client), file, |file, round| file.scan(round))
+                .await
+                .map_err(|err| BodyRefused::Failed(err.to_string()));
         }
     }
+}
+
+/// Whom a client's scans are counted for.
+fn owner_of(client: IpAddr) -> String {
+    malware::owner_of_address(&client.to_string())
 }
 
 /// The uploads arriving now on a listener set ([`HttpState::uploads`]): all of them, and by client, an IPv6 one by its

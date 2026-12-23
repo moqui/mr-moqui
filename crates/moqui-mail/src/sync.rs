@@ -1624,11 +1624,7 @@ fn imap_date(millis: i64) -> String {
 impl<'a> Session<'a> {
     /// A message without the files the malware scan refuses ([`super::scan::without_refused`]).
     fn scanned<'r>(&self, raw: &'r [u8]) -> Result<std::borrow::Cow<'r, [u8]>, String> {
-        let mailbox = super::scan::Mailbox {
-            facade: self.facade,
-            account_id: &self.account.id,
-        };
-        super::scan::without_refused(raw, mailbox)
+        super::scan::without_refused(raw, &self.account.id)
     }
 
     fn new(facade: &'a EntityFacade, account: &'a AccountInfo, lease: &'a Lease) -> Self {
@@ -3502,13 +3498,7 @@ fn pop_sync(
                 )))
             }
         };
-        let raw = match super::scan::without_refused(
-            &raw,
-            super::scan::Mailbox {
-                facade,
-                account_id: &account.id,
-            },
-        ) {
+        let raw = match super::scan::without_refused(&raw, &account.id) {
             Ok(raw) => raw,
             // the scanner does not answer: this one and the older ones stay unknown, for the next session
             Err(text) => {

@@ -348,7 +348,7 @@ fn refused_file(segments: &[String], refusal: &malware::Refusal) -> DavResponse 
         &malware::Incoming {
             name: segments.last().map_or("", String::as_str),
             place: &place,
-            user_id: None,
+            giver: malware::Giver::Caller,
         },
         refusal,
     );

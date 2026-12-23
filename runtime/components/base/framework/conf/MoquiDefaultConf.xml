@@ -1095,8 +1095,10 @@
             While it is set, a file is refused when something is found in it, and when the scanner gives no answer within
             timeout-seconds. max-bytes: the largest file sent to it, no more than its own StreamMaxLength (100 MB as clamd
             ships). over-size: what becomes of a larger one, refuse or allow (let through, named in the log); refuse, as
-            a file made large would else pass the scan. -->
-        <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse"/>
+            a file made large would else pass the scan. max-scans: how many files are with the scanner at a time, over all
+            requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
+            them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
+        <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>

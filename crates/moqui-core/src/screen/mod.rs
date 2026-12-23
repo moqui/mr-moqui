@@ -1013,7 +1013,7 @@ fn refused_file(
             &malware::Incoming {
                 name: &file.file_name,
                 place: &place,
-                user_id: None,
+                giver: malware::Giver::Caller,
             },
             refusal,
         );

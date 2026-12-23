@@ -806,7 +806,7 @@ impl Lfs {
             let file = malware::Incoming {
                 name: oid,
                 place: &place,
-                user_id: None,
+                giver: malware::Giver::Caller,
             };
             malware::take(&file, info.size, &mut SourceReader::new(blobs.source(&info)))
                 .map_err(|err| message(if err.retry_after().is_some() { 503 } else { 422 }, err.message()))?;

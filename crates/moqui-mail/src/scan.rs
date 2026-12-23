@@ -17,38 +17,17 @@
 //!
 //! A message is not lost for a file the scan refuses: the file's part becomes a short text that says so, under the
 //! file's name with `.txt` after it, and everything that reads the message sees that one ([`without_refused`] gives the
-//! message's text again). While the scanner does not answer, the message is not taken: a sending server is told to try
+//! message's text again). A message attached to one is a file, and so are its own files: it goes whole when one of them is
+//! refused. While the scanner does not answer, the message is not taken: a sending server is told to try
 //! again, and a sync reads it again later.
 
 use std::borrow::Cow;
 
-use mail_parser::{MessageParser, MessagePart, PartRole};
-use moqui_core::entity::EntityFacade;
-use moqui_core::resource::malware;
-use moqui_core::service::util::field_text;
+use mail_parser::{MessageParser, MessagePart, PartFlags, PartRole};
+use moqui_core::resource::malware::{self, Refusal, Round};
 
-use super::implementation::find_one;
-
-/// Whose message it is, for the record of a finding.
-#[derive(Clone, Copy)]
-pub(super) struct Mailbox<'a> {
-    pub(super) facade: &'a EntityFacade,
-    /// The mail account; empty for a server's own mailbox (`poll#EmailServer`).
-    pub(super) account_id: &'a str,
-}
-
-impl Mailbox<'_> {
-    fn owner(&self) -> Option<String> {
-        if self.account_id.is_empty() {
-            return None;
-        }
-        find_one(self.facade, super::sync::ACCOUNT, "emailAccountId", self.account_id)
-            .ok()
-            .flatten()
-            .map(|row| field_text(&row, "userId"))
-            .filter(|id| !id.is_empty())
-    }
-}
+/// How deep a message in a message in a message is read; one deeper is refused, as nobody has looked at its files.
+const DEPTH: usize = 5;
 
 /// The files of a message, as its store keeps them (`store::parse_message`): the attachments, and media shown in both
 /// bodies.
@@ -57,15 +36,16 @@ pub(super) fn is_file(part: &MessagePart<'_>) -> bool {
 }
 
 /// `raw` with the files the malware scan refuses taken out; `raw` itself with no scanner set, or nothing refused. It
-/// waits for the scanner, so not in a transaction.
+/// waits for the scanner, so not in a transaction. `account_id` is the mail account it came to, empty for a server's own
+/// mailbox (`poll#EmailServer`).
 ///
 /// # Errors
 ///
 /// The scanner does not answer: the message is to be tried again later.
-pub(super) fn without_refused<'a>(raw: &'a [u8], mailbox: Mailbox<'_>) -> Result<Cow<'a, [u8]>, String> {
-    if !malware::is_on() {
+pub(super) fn without_refused<'a>(raw: &'a [u8], account_id: &str) -> Result<Cow<'a, [u8]>, String> {
+    let Some(mut round) = Round::begin(&format!("mail account {account_id}")) else {
         return Ok(Cow::Borrowed(raw));
-    }
+    };
     // one that is no message is its reader's to refuse
     let Some(message) = MessageParser::default().parse(raw) else {
         return Ok(Cow::Borrowed(raw));
@@ -78,18 +58,16 @@ pub(super) fn without_refused<'a>(raw: &'a [u8], mailbox: Mailbox<'_>) -> Result
     let mut out = Vec::new();
     let mut copied = 0;
     for (index, part) in message.root().parts().filter(is_file).enumerate() {
-        let name = part.attachment_name().map(str::trim).filter(|name| !name.is_empty());
-        let name = name.map_or_else(|| format!("attachment-{}", index + 1), str::to_string);
-        let content = part.decoded();
-        let Err(refusal) = malware::scan(&name, content.len() as u64, &mut content.as_ref()) else {
+        let name = name_of(&part, index);
+        let Some((bad, refusal)) = refused(&mut round, &part, &name, 0) else {
             continue;
         };
-        let place = format!("mail from {from}, account {}", mailbox.account_id);
-        let owner = mailbox.owner();
+        // the sender gave it, not the user whose mailbox it came to
+        let place = format!("mail to account {account_id}");
         let file = malware::Incoming {
-            name: &name,
+            name: &bad,
             place: &place,
-            user_id: owner.as_deref(),
+            giver: malware::Giver::Stranger(&from),
         };
         let told = malware::refuse(&file, &refusal).message().to_string();
         if refusal.is_for_now() {
@@ -105,6 +83,35 @@ pub(super) fn without_refused<'a>(raw: &'a [u8], mailbox: Mailbox<'_>) -> Result
     }
     out.extend_from_slice(&raw[copied..]);
     Ok(Cow::Owned(out))
+}
+
+fn name_of(part: &MessagePart<'_>, index: usize) -> String {
+    let name = part.attachment_name().map(str::trim).filter(|name| !name.is_empty());
+    name.map_or_else(|| format!("attachment-{}", index + 1), str::to_string)
+}
+
+/// The file refused in `part`, by its name, and why: the part itself, or one of a message it holds, `depth` messages deep.
+/// A mail that waits is read again, so what was found clean is not sent again.
+fn refused(round: &mut Round, part: &MessagePart<'_>, name: &str, depth: usize) -> Option<(String, Refusal)> {
+    round.renew();
+    if let Err(refusal) = round.scan_unless_known(name, &part.decoded()) {
+        return Some((name.to_string(), refusal));
+    }
+    let unread = |part: &MessagePart<'_>| part.flags().contains(PartFlags::LIMIT_REACHED);
+    let is_message = part.is_content_type("message", "rfc822") || part.is_content_type("message", "global");
+    let unreadable = match part.nested() {
+        Some(_) if depth >= DEPTH => true,
+        Some(message) if message.parts().any(|part| unread(&part)) => true,
+        Some(message) => {
+            return message
+                .parts()
+                .filter(is_file)
+                .enumerate()
+                .find_map(|(index, part)| refused(round, &part, &name_of(&part, index), depth + 1))
+        }
+        None => is_message || unread(part),
+    };
+    unreadable.then(|| (name.to_string(), Refusal::Unreadable))
 }
 
 fn offset(at: u32, raw: &[u8]) -> usize {

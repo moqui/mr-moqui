@@ -1426,11 +1426,12 @@ along with this software (see the LICENSE.md file). If not, see
                         counterpart.</xs:documentation></xs:annotation>
                     <xs:complexType>
                         <xs:attribute name="address" type="xs:string" default=""><xs:annotation><xs:documentation>The scanner's host:port, or the path of its Unix socket. Empty: no file is scanned.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>The longest the scan of one file takes, its sending included; with no answer by then the file is refused.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>The longest the scan of a request's files takes in all, its wait for a place among the scans included; of a mail or a git push, that of each file. With no answer by then the file is refused.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="104857600"><xs:annotation><xs:documentation>The largest file sent to the scanner; no more than the scanner's own limit (clamd's StreamMaxLength).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="over-size" default="refuse"><xs:annotation><xs:documentation>What becomes of a file over max-bytes, or over the scanner's own limit: refuse, or allow, which lets it through unscanned and names it in the log.</xs:documentation></xs:annotation>
                             <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="refuse"/><xs:enumeration value="allow"/></xs:restriction></xs:simpleType>
                         </xs:attribute>
+                        <xs:attribute name="max-scans" type="non-neg-int-expandable" default="8"><xs:annotation><xs:documentation>The files that are with the scanner at a time, at most 128; no more than the scanner's own threads (clamd's MaxThreads). One user or address has at most half of them, and the others wait.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
             </xs:sequence>
