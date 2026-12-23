@@ -2181,7 +2181,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:sequence>
                 <xs:element name="decrypt-alt" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-                    <xs:annotation><xs:documentation>Alternate settings for decryption only; useful for migrating keys, supporting data imported from other systems, etc</xs:documentation></xs:annotation>
+                    <xs:annotation><xs:documentation>Alternate settings for decryption only; useful for migrating keys, supporting data imported from other systems, etc.
+                        The formats of Moqui Java are read only with entity-facade@crypt-read-java; the pass also opens v2 values
+                        written under it, always.</xs:documentation></xs:annotation>
                     <xs:attribute name="crypt-pass" type="xs:string"><xs:annotation><xs:documentation>
                         Left out, the entity-facade's crypt-pass, or with old="true" its crypt-pass-old.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="old" default="false" type="boolean"><xs:annotation><xs:documentation>
@@ -2267,6 +2269,14 @@ along with this software (see the LICENSE.md file). If not, see
                 org.moqui.impl.EntityServices.rewrap#EncryptedFields, then turn it off). False, such text reads as
                 _DECRYPT_FAILED_, so a writer of the database cannot set a secret field to a value of their choice; in an
                 entity the rewrap marked v2 only it reads so either way. No Java counterpart.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crypt-read-java" default="false" type="boolean-expandable"><xs:annotation><xs:documentation>
+                True to read values in the formats of Moqui Java (AES-CBC and DES-CBC under crypt-pass and the decrypt-alt
+                entries, which have no integrity check): only for a migration (run
+                org.moqui.impl.EntityServices.rewrap#EncryptedFields, then turn it off). False, such a value reads as
+                _DECRYPT_FAILED_, with an error naming this setting, and is kept as it is stored; a server that holds some
+                logs an error when it starts. In an entity the rewrap marked v2 only it reads so either way. No Java
+                counterpart.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="query-stats" default="false" type="boolean-expandable"/>
             <xs:attribute name="rest-max-page-size" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>

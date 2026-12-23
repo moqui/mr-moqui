@@ -79,6 +79,12 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 },
             );
         }
+        if crypt.is_some() && !facade.crypt_read_java() {
+            return Err(Error::new(
+                "The source settings give Java's crypt key, and this runtime does not read the formats of Moqui Java: \
+                 set entity-facade@crypt-read-java to true for the import (moqui_conf__entity_facade__crypt_read_java=true)",
+            ));
+        }
         entity_facade::attach(&factory, facade.clone());
         let ec = factory.new_context();
         let _entered = ec.enter();

@@ -2070,6 +2070,12 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   A database that holds encrypted values in a format of Moqui Java (rows copied from a Java database, or a development
+   database older than December 2026) starts with an error that names them: they are refused by default and kept as they
+   are. Set `entity-facade@crypt-read-java` to true (`moqui_conf__entity_facade__crypt_read_java=true`), restart, run
+   `org.moqui.impl.EntityServices.rewrap#EncryptedFields` until it leaves none, then take the setting out and restart
+   ([Encrypted fields](dev/Moqui-Java-Migration.md#what-converts)). A value the server wrote itself is not affected.
+
    A development instance that had Dev AIDE before its workers (December 2026) loads their rules once, by their file, after that
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
    Dev Assist's `dev-explore` and `dev-review` find nothing.

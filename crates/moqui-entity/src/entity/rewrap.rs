@@ -30,10 +30,10 @@ use moqui_db::sql::{self, Condition, FieldRef, LimitOffset, OrderBy};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::crypto::{blind_index, decrypt_with_alts, is_v2, open_v2, seal_v2, FieldAd, FieldKeys, V2_PREFIX};
+use super::crypto::{blind_index, is_v2, open_v2, seal_v2, FieldAd, FieldKeys, V2_PREFIX};
 use super::exec::{execute_tx, query_tx};
 use super::facade::EntityFacade;
-use super::field_rw::{open_audit_copy, seal_audit_copy, AuditSide, AUDIT_TOO_LONG};
+use super::field_rw::{is_hex_ciphertext, open_audit_copy, seal_audit_copy, AuditSide, AUDIT_TOO_LONG};
 use super::params::{entity_columns, map_row};
 use super::value::FieldMap;
 
@@ -113,6 +113,98 @@ pub fn old_format_count(facade: &EntityFacade, entity_name: &str) -> Result<u64,
             .map_or(0, |(_, value)| count_of(value));
     }
     Ok(total)
+}
+
+/// The audited encrypted fields of the non-view entities, as (entity, field).
+fn audited_encrypted_fields(facade: &EntityFacade) -> Vec<(String, String)> {
+    facade.with_model(|model| {
+        let mut out = Vec::new();
+        for entity in model.entities() {
+            if entity.is_view {
+                continue;
+            }
+            for field in &entity.fields {
+                if field.encrypt && field.enable_audit_log.is_some() {
+                    out.push((entity.full_name.clone(), field.name.clone()));
+                }
+            }
+        }
+        out
+    })
+}
+
+/// The number of audit copies of encrypted fields still in a format of Moqui Java: neither `v2` nor the marker of a copy
+/// too long to keep.
+///
+/// # Errors
+///
+/// The count cannot be read.
+pub fn old_format_audit_count(facade: &EntityFacade) -> Result<u64, Error> {
+    if !facade.table_ready(AUDIT_ENTITY) {
+        return Ok(0);
+    }
+    let (sealed, marker) = (format!("{V2_PREFIX}%"), format!("{AUDIT_TOO_LONG}%"));
+    let mut total = 0_u64;
+    for (entity, field) in audited_encrypted_fields(facade) {
+        for column in [AuditSide::Old.column(), AuditSide::New.column()] {
+            let condition = Condition::and(vec![
+                Condition::equals("changedEntityName", Value::string(&entity)),
+                Condition::equals("changedFieldName", Value::string(&field)),
+                Condition::is_not_null(column),
+                Condition::NotLike(FieldRef::new(column), Value::string(&sealed)),
+                Condition::NotLike(FieldRef::new(column), Value::string(&marker)),
+            ]);
+            let (statement, tx) = facade.with_group(AUDIT_ENTITY, |audit, dialect, _, tx| {
+                Ok((sql::count(audit, dialect, Some(&condition))?, tx.clone()))
+            })?;
+            let rows = query_tx(&tx, &statement.sql, &statement.params)?;
+            total += rows
+                .first()
+                .and_then(|row| row.columns.first())
+                .map_or(0, |(_, value)| count_of(value));
+        }
+    }
+    Ok(total)
+}
+
+/// What a start finds of the values in a format of Moqui Java ([`old_values`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OldValues {
+    /// Each entity not marked "v2 only" that holds some, with how many.
+    pub entities: Vec<(String, u64)>,
+    /// Audit copies of encrypted fields.
+    pub audit_copies: u64,
+}
+
+impl OldValues {
+    /// Whether there is none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty() && self.audit_copies == 0
+    }
+}
+
+/// The values still in a format of Moqui Java, in every entity with an encrypted field and in the audit log, for the
+/// check at the start of a server. An entity whose count cannot be read is logged and the rest go on; one marked "v2
+/// only" holds none a rewrap would move, so it is not read.
+#[must_use]
+pub fn old_values(facade: &EntityFacade) -> OldValues {
+    let mut found = OldValues::default();
+    for name in encrypted_entity_names(facade) {
+        if facade.is_v2_only(&name) {
+            continue;
+        }
+        match old_format_count(facade, &name) {
+            Ok(0) => {}
+            Ok(count) => found.entities.push((name, count)),
+            Err(err) => tracing::error!(error = %err, "could not count the old-format values of {name}"),
+        }
+    }
+    match old_format_audit_count(facade) {
+        Ok(count) => found.audit_copies = count,
+        Err(err) => tracing::error!(error = %err, "could not count the old-format audit copies of encrypted fields"),
+    }
+    found
 }
 
 fn count_of(value: &Value) -> u64 {
@@ -340,8 +432,8 @@ fn moved_row(
     Ok((!set.is_empty()).then_some(set))
 }
 
-/// The text of a value in a format of Moqui Java; refused for an entity marked "v2 only", where only a writer of the
-/// database could have put it.
+/// The text of a value in a format of Moqui Java, while a migration reads those (`crypt-read-java`); refused for an entity
+/// marked "v2 only", where only a writer of the database could have put it.
 fn old_plain(facade: &EntityFacade, entity: &str, field: &str, stored: &str, v2_only: bool) -> Result<String, Error> {
     if v2_only {
         return Err(Error::new(format!(
@@ -349,15 +441,18 @@ fn old_plain(facade: &EntityFacade, entity: &str, field: &str, stored: &str, v2_
              database put it there"
         )));
     }
-    let Some((primary, alts)) = facade.crypt() else {
-        return Err(Error::new(format!(
-            "field {field} of {entity} holds a value in a format of Moqui Java and there is no crypt pass to read it"
-        )));
-    };
-    match decrypt_with_alts(stored, &primary, &alts) {
+    match facade.java_plain(stored) {
         Ok(plain) => Ok(plain),
-        // plaintext stored by a migration is moved only while the migration asks for it (crypt-read-plain)
-        Err(_) if facade.crypt_read_plain() && !stored.contains(':') => Ok(stored.to_string()),
+        // plaintext stored by a migration is moved only while the migration asks for it (crypt-read-plain); text that may
+        // be Java's hex ciphertext only once Java's formats are tried too, or the rewrap would seal the ciphertext as
+        // if it were the value
+        Err(_)
+            if facade.crypt_read_plain()
+                && !stored.contains(':')
+                && (facade.crypt_read_java() || !is_hex_ciphertext(stored)) =>
+        {
+            Ok(stored.to_string())
+        }
         Err(err) => Err(err),
     }
 }
@@ -443,20 +538,7 @@ pub fn rewrap_audit_copies(facade: &EntityFacade, page_size: i64) -> Result<Rewr
     if !facade.table_ready(AUDIT_ENTITY) {
         return Ok(report);
     }
-    let audited: Vec<(String, String)> = facade.with_model(|model| {
-        let mut out = Vec::new();
-        for entity in model.entities() {
-            if entity.is_view {
-                continue;
-            }
-            for field in &entity.fields {
-                if field.encrypt && field.enable_audit_log.is_some() {
-                    out.push((entity.full_name.clone(), field.name.clone()));
-                }
-            }
-        }
-        out
-    });
+    let audited = audited_encrypted_fields(facade);
     let pk_names = vec!["auditHistorySeqId".to_string()];
     let columns = ["oldValueText".to_string(), "newValueText".to_string()];
     let selected: Vec<String> = [

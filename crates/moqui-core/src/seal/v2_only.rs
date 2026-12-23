@@ -20,6 +20,7 @@
 
 use std::sync::Arc;
 
+use moqui_entity::entity::rewrap::OldValues;
 use moqui_lib::error::Error as LibError;
 
 use super::{file, Error, Keeper};
@@ -122,6 +123,66 @@ pub fn start_rewrap(facade: EntityFacade) -> std::io::Result<()> {
                 sum(|report| report.skipped),
                 sum(|report| report.old_format_left)
             );
+        })
+        .map(|_| ())
+}
+
+/// The line a server's start logs of the values still in a format of Moqui Java, and whether it is an error: one while
+/// such values are refused (`entity-facade@crypt-read-java` off), naming the setting and the rewrap; a warning while the
+/// setting is on, with values to rewrap or with none left. `None` where there is nothing to say.
+#[must_use]
+pub fn old_values_line(old: &OldValues, read_java: bool) -> Option<(bool, String)> {
+    const REWRAP: &str = "org.moqui.impl.EntityServices.rewrap#EncryptedFields";
+    const SETTING: &str = "entity-facade@crypt-read-java";
+    if old.is_empty() {
+        return read_java.then(|| {
+            let text = format!(
+                "{SETTING} is true and no value is in a format of Moqui Java: once the migration is done set it to \
+                 false, so a value without an integrity check is refused"
+            );
+            (false, text)
+        });
+    }
+    let mut held: Vec<String> = old
+        .entities
+        .iter()
+        .map(|(entity, count)| format!("{entity} ({count})"))
+        .collect();
+    if old.audit_copies > 0 {
+        held.push(format!("copies in the audit log ({})", old.audit_copies));
+    }
+    let held = held.join(", ");
+    Some(if read_java {
+        let text = format!(
+            "Encrypted values are still in a format of Moqui Java, with no integrity check: {held}. Run {REWRAP}, then \
+             set {SETTING} to false"
+        );
+        (false, text)
+    } else {
+        let text = format!(
+            "Encrypted values are in a format of Moqui Java, which this server does not read, so each of them fails: \
+             {held}. They are kept as they are. Set {SETTING} to true, restart, run {REWRAP}, then set it back to false"
+        );
+        (true, text)
+    })
+}
+
+/// Look for values still in a format of Moqui Java on a thread of its own, once a server has started, and log what
+/// [`old_values_line`] says: the count reads each table with an encrypted field, so a start does not wait for it.
+///
+/// # Errors
+///
+/// The thread cannot be started.
+pub fn start_old_values_check(facade: EntityFacade) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("moqui-old-values".to_string())
+        .spawn(move || {
+            let old = moqui_entity::entity::rewrap::old_values(&facade);
+            match old_values_line(&old, facade.crypt_read_java()) {
+                Some((true, text)) => tracing::error!("{text}"),
+                Some((false, text)) => tracing::warn!("{text}"),
+                None => {}
+            }
         })
         .map(|_| ())
 }

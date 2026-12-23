@@ -304,6 +304,20 @@ that converts them.
   `originalKeyJson`. History that names no record, or several records, gets a `JH` or `JM` ID. An encrypted copy is opened
   with the Java key and sealed again.
 
+**Encrypted fields.** Java's formats (AES-CBC and DES-CBC, with no integrity check) are refused by default: a value in
+one reads as `_DECRYPT_FAILED_`, stays as it is stored, and the server's start logs an error naming what holds some. A
+migration turns them on, and off again once nothing needs them:
+
+- *An import* (`import-snapshot` with the source settings' `crypt`) refuses to start until
+  `entity-facade@crypt-read-java` is true in the target's runtime. It seals each value in the current format, so the
+  production server never needs the setting. `./moq import-rehearsal` sets it for its own targets when the settings give
+  `crypt`.
+- *Rows copied as they are* from a Java database (a dump of one table, a database moved by hand): set
+  `entity-facade@crypt-pass` to Java's `entity_ds_crypt_pass` (or `crypt-pass-old`, where the server has a pass of its own),
+  and `moqui_conf__entity_facade__crypt_read_java=true`; restart; run `org.moqui.impl.EntityServices.rewrap#EncryptedFields`
+  (Tools › Service Run, with the `ENCRYPTION_REWRAP` permission) until `oldFormatLeft` is 0; then take the setting out and
+  restart. The start warns for as long as it is on.
+
 ### What is left behind
 
 No set reads these tables. The Java snapshot keeps them for recovery. An empty table is excluded. A retired table with rows
@@ -337,7 +351,8 @@ reason and description stay on the decision.
   A wrong zone stops the run before it writes. A key in the hour that spring skips also stops it. Rows in the repeated
   autumn hour are counted ([The source's time zone](../../plans/archive/data-model-review/import/README.md#the-sources-time-zone)).
 - `crypt`: Java's `entity_ds_crypt_*` values. Without them, the encrypted fields (identifications, gateway logins, audit
-  copies) fail as `source-key-missing` or `source-decryption`.
+  copies) fail as `source-key-missing` or `source-decryption`. With them, the target's runtime needs
+  `moqui_conf__entity_facade__crypt_read_java=true` for the import ([Encrypted fields](#what-converts)).
 - `owner_as_of`, the frozen instant. Keep it on every resume.
 - `content_index`, the private index of the copied files. Copies are named by their SHA-256 and stay frozen through every
   restart. Give `originalHash` only where a trusted original digest exists
