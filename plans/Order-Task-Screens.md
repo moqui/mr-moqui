@@ -24,6 +24,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   so a hold is no way round one. The same holds for each part of an order approved part by part.
 - O6. Releasing a hold never authorizes a payment again that was authorized before it (the user, 2026-12-23). One not authorized yet
   is, as when the order is placed.
+- O7. Releasing a hold sends no message twice (the user, 2026-12-23). The order confirmation goes out again only when what it tells the
+  customer (lines, prices, delivery, totals) has changed since the last one sent, and goes out if none was sent yet. The notices that an
+  order was placed or approved follow the same rule. A person can still resend a confirmation.
 
 **Custom fields**
 
