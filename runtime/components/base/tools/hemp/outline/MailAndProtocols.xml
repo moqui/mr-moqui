@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Protocols/MailRelayDetail.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Protocols/MailQueue.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Protocols/ServerConfiguration.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols/XmppServers.xml"/>
     <section id="sqh7v" title="Protocols">
         <element id="e6ch7" kind="table" label="Protocols">
             <shows>for mail, calendars, files, SSH, Git, chat and calls whether each is ready, failing, off or not
@@ -68,6 +69,17 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailQueue.xml#MailQueueFind"/>
             <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailQueue.xml#MailQueueList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailQueue.xml#SettleOutcome"/>
+        </element>
+    </section>
+    <section id="sxm3d" title="XMPP servers">
+        <element id="exb7k" kind="table" label="XMPP servers, Block a server">
+            <shows>the other chat servers this one does not speak with, since when and why</shows>
+            <interaction>a server blocked by its domain with a comment, or a listed one's block lifted or put
+                back</interaction>
+            <response>nothing passes between the two while it is blocked, and its people leave the rooms</response>
+            <link type="designs" ref="story/ConnectSystems#axb4m"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/XmppServers.xml#ServerList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/XmppServers.xml#BlockServer"/>
         </element>
     </section>
 </screen-outline>

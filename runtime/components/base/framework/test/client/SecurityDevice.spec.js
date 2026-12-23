@@ -5,7 +5,7 @@
 // hashes). The rules of registering are the server spec DeviceCredential's. No Java counterpart.
 
 const CODE = "secd-evic-ecod-e234-5678"
-// the device's cookie: __Host- over https, where the plain name is still read once
+// the device's cookie: __Host- over https
 const DEVICE_COOKIE = server.secure ? "__Host-moqui.device" : "moqui.device"
 const REVOKED_SECRET = "sec-device-fixed-secret-of-43-characters-00"
 const refused = (res) => res.status == 403

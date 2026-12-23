@@ -292,6 +292,9 @@ pub struct Thread {
     pub mode_told: String,
     /// The modes there are, once the server said it; empty for none.
     pub modes: Option<Vec<String>>,
+    /// Whether it is private, as the server says; and chosen for the conversation that the first message makes.
+    pub private: Option<super::private::Private>,
+    pub private_new: bool,
     pub plan: Option<Plan>,
     /// The call Auto-approve denied last: its approval's id, and the call's line with the reason, until it is allowed once.
     pub denied: Option<(String, String)>,
@@ -489,6 +492,10 @@ impl Thread {
                     .collect(),
             );
             self.mode_is(&text(&conversation, "mode"));
+        }
+        if let Some(private) = conversation.get("private").filter(|private| private.is_object()) {
+            self.private = Some(super::private::Private::of(private));
+            self.private_new = false;
         }
         if let Some(plan) = json.get("plan") {
             self.plan = plan.is_object().then(|| Plan::over(self.plan.as_ref(), plan, ""));

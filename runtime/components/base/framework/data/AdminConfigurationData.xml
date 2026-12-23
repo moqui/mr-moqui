@@ -209,12 +209,13 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Admin P12 (mr-boss plan/impl-admin.md P12): protocols and the mail queue ========== -->
     <!-- The protocol services for every signed-in user: get#ProtocolReadiness checks ADMIN_CONNECTION_VIEW,
-        ADMIN_SETTINGS_VIEW or ADMIN_OPERATION_VIEW, test#Protocol ADMIN_CONNECTION_MANAGE. Inheritable, so their calls of
-        the server's own get#ProtocolFacts and probe#ProtocolTarget (which check the same permissions, and which no group is
-        authorized to call directly) run as them. -->
+        ADMIN_SETTINGS_VIEW or ADMIN_OPERATION_VIEW, test#Protocol ADMIN_CONNECTION_MANAGE; the block list of other XMPP
+        servers, find#XmppBlocks ADMIN_CONNECTION_VIEW and store#XmppBlock ADMIN_CONNECTION_MANAGE. Inheritable, so their
+        calls of the server's own get#ProtocolFacts and probe#ProtocolTarget (which check the same permissions, and which no
+        group is authorized to call directly), and their reads and writes, run as them. -->
     <moqui.security.ArtifactGroup artifactGroupId="AdminProtocolServices" description="Admin protocol services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminProtocolServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.admin\.ConfigurationServices\.(get#ProtocolReadiness|test#Protocol)"/>
+            artifactName="org\.moqui\.admin\.ConfigurationServices\.(get#ProtocolReadiness|test#Protocol|find#XmppBlocks|store#XmppBlock)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminProtocolServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminProtocolServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <!-- The operation services (org.moqui.admin.OperationServices; the mail queue in P12) for every signed-in user: each

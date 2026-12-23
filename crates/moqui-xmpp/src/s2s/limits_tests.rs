@@ -15,7 +15,7 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use super::{parent, Limits};
+use super::{parent, Blocks, Limits};
 
 fn address(last: u8) -> IpAddr {
     IpAddr::from([192, 0, 2, last])
@@ -63,4 +63,25 @@ fn a_parent_is_the_domain_a_party_holds() {
     assert_eq!(parent("a.example.co.uk"), "example.co.uk");
     assert_eq!(parent("example.co.uk"), "example.co.uk");
     assert_eq!(parent("localhost"), "localhost");
+}
+
+#[test]
+fn a_domains_own_list_holds_for_it_alone_and_the_nodes_for_every_domain() {
+    let blocks = Blocks::default();
+    let each = |ours: &str| [(ours.to_string(), vec!["Spam.Example.".to_string()])];
+    assert!(blocks.set_each(each("a.example")));
+    assert!(!blocks.set_each(each("A.example")), "the same lists");
+    assert!(
+        blocks.is_blocked_for("a.example", "rooms.spam.example"),
+        "its subdomains too"
+    );
+    assert!(!blocks.is_blocked_for("b.example", "spam.example"));
+    assert!(!blocks.is_blocked("spam.example"));
+    assert!(blocks.list().is_empty());
+    assert!(blocks.set(["bad.example".to_string()]));
+    assert!(blocks.is_blocked("bad.example"));
+    assert!(blocks.is_blocked_for("a.example", "bad.example") && blocks.is_blocked_for("b.example", "bad.example"));
+    assert!(blocks.set_each([]), "lifted");
+    assert!(!blocks.is_blocked_for("a.example", "spam.example"));
+    assert_eq!(blocks.list(), ["bad.example"], "the node's own stays");
 }

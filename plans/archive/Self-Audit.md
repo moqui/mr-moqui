@@ -1,6 +1,7 @@
 # Self audit: the system reviewed by the owner's model, with reports for upstream
 
-Status 2026-12-16: a plan, nothing built. For 0.1.0 (the user, 2026-12-16), so that it is there when the first users are: it
+Status: built 2026-12-23 and archived. The guide is [docs/ai/Self-Audit.md](../../docs/ai/Self-Audit.md);
+[what the code asked for](#what-the-code-asked-for) says where the build differs from the design of 2026-12-16. For 0.1.0 (the user, 2026-12-16), so that it is there when the first users are: it
 saves them and us trouble, and makes how an issue is reported to the project the same for everyone.
 
 What people ask Assist, and what they refuse or take back, says more of what is wrong than clicks do. With a self audit
@@ -23,6 +24,21 @@ it finds security problems.
 | Feature bindings with their own model, reasoning level and Local models only | Built | The model of the audit |
 | Monitoring: errors, slow requests, client errors | Built | Read beside the conversations |
 | `SECURITY.md`, the [issue guide](https://moqui.org/m/docs/moqui/Issue+and+Pull+Request+Guide) | Text; no issue template in `.github` | Extended in step 6 |
+
+## What the code asked for
+
+Found when the code was read for the build, 2026-12-23. Where a section below says otherwise, this table holds.
+
+| The design says | The code | So |
+| --- | --- | --- |
+| Private works as `AgentConversation.localOnly` does | That is a one-way hold, and with no local model the run fails (`run/model.rs`) | `isPrivate` is a softer rule beside it; the hold keeps its meaning |
+| Its searches and side calls are held | Dictation, read-aloud and text actions ignore it, and the tools that call another system (A2A, MCP, git hosting) stop only for a local worker under a remote manager | The three calls follow the rule, and each call to another system asks |
+| A Deny keeps out who has the System app | An Always inherited from `System.xml` is taken before any Deny is read (`user/authz.rs`), and `ADMIN` has no Always on all: grants are by group | `SELF_AUDIT` has an Always of its own for `ADMIN`, and the screens and services ask `isPermittedOwn` too, as Maps' configuration does |
+| Each step is an AI task | `run#AiTask` gives no cost, and a model named in the call drops the feature's local-only | The steps call `ec.llm.complete` |
+| A conversation held to local models is read by a local one | What was found in it would go to the remote model in the next step | With a remote model it is left out and counted; an audit on a local model reads it |
+| Monitoring's errors for the conversations | Requests and browser errors are kept for 7 days, error groups for 90 with no user | Matched by user, time and page for 7 days; before that the groups alone, and the report says so |
+| The examples open | `AgentAudit` is given to nobody by the seed data | Running an audit needs `SELF_AUDIT`, opening an example `AgentAudit` as well |
+| A site skill of the same name overrides | Only with `overrides:`; no diff, no way back, no word of a new shipped text | Built with the Instructions screen |
 
 ## The screens
 
@@ -66,7 +82,7 @@ that are there and only the new conversations.
 | Proof | The examples | Exact steps, or a spec that fails on the demo data. Without either a finding says "not reproduced" |
 | Names, records, texts of conversations | Links only, for who may follow them | None |
 | The site's own components | Named | None; a finding in them stays internal |
-| Security findings | With the rest, marked | In the second file only, with the private address of [SECURITY.md](../SECURITY.md) at its top |
+| Security findings | With the rest, marked | In the second file only, with the private address of [SECURITY.md](../../SECURITY.md) at its top |
 
 - **In doubt a finding is private.** The public file begins by asking its reader to check that nothing in it is a security
   problem, since a model misses some. Before 0.1.0 security findings may be filed openly, as SECURITY.md says; the
@@ -82,9 +98,11 @@ set and taken back at any time, not only at the start. This is of use without th
 
 - **No analysis reads it**: no self audit, no lessons or skills worded from it, no evaluation dataset, no search of other
   users' conversations. When it becomes private, what an earlier audit kept of it (its facets) is deleted.
-- **It keeps to local models** (SA7), as `AgentConversation.localOnly` holds one today: its model, its fallback, its workers,
+- **It asks before it calls another system** (SA8): a remote agent, an MCP server or a git host. The card names the system and
+  what would go there, and neither Auto-approve nor an Always allow passes it.
+- **It keeps to local models** (SA7), beside `AgentConversation.localOnly`, which holds one for good: its model, its fallback, its workers,
   its searches and side calls. A worker or another agent that gets something of it is held as well, and what would go from there to
-  a remote manager waits for its user ([Assist-Upgrades2 F5](archive/Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
+  a remote manager waits for its user ([Assist-Upgrades2 F5](Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
   - *With no local model available* it goes on with its remote model, and a note in the chat says so, with the model's name: no
     dialog, and who writes the next message has taken note. It is still left out of analysis and kept for 7 days. The
     note comes when the conversation becomes private, and again if the local model is gone later, before anything is sent: a
@@ -130,16 +148,16 @@ Deny, so administrators have it. A site that wants someone else to run audits gi
 
 | Step | What | Size |
 | --- | --- | --- |
-| 1 | Private conversations: the flag and its date, the button, local models, retention, and what must not keep or read them | small |
+| 1 | Private conversations: the flag and its date, the button, local models, retention, and what must not keep or read them | medium |
 | 2 | The entities (`AgentSelfAudit`, its facets, groups and findings), the gathering, the job with its steps | medium |
 | 3 | The skill `self-audit` with its instructions by kind of finding, and the steps' AI tasks | medium |
 | 4 | The screens: Audits, New audit, an audit, Instructions | medium |
 | 5 | The reports for upstream and security, the known issues in the release | small |
-| 6 | Our side: an issue template, a label, [SECURITY.md](../SECURITY.md) and the guide on reporting, and a job that runs a spec that came with an issue in a container before anybody reads the rest | small |
+| 6 | Our side: an issue template, a label, [SECURITY.md](../../SECURITY.md) and the guide on reporting | small |
 | 7 | The evaluation below, on Qwen4 and on Sonnet | small |
 
 Step 1 needs none of the others and may be built at any time. Step 2 comes after part F of
-[Assist-Upgrades2](archive/Assist-Upgrades2.md), which changes how runs are worked.
+[Assist-Upgrades2](Assist-Upgrades2.md), which changes how runs are worked.
 
 **The evaluation**: a seeded set of conversations with a question asked each month end, a screen whose entries are often
 taken back, a fault with a way to reproduce it, a security problem, an instruction planted in a mail, and a name and an amount that
@@ -164,12 +182,14 @@ The user's, 2026-12-16:
   much of one word, the two are split later. With no local model available, a note in the chat says that it goes to a
   remote one; no dialog.
 
-## To decide
+The user's, 2026-12-23:
 
-- **SA3** On a schedule: proposed for later, as a job that makes the internal report and tells the administrator.
-- **SA4** Where issues go: GitHub today. The tools are meant not to depend on it, so the address is one setting of the
-  release, and the report is plain Markdown.
-- **SA5** A minimum of use, below which an audit says that there is too little to see a pattern. Proposed: 20 conversations.
+- **SA3** No schedule in 0.1.0. Later, a job that makes the internal report and tells the administrator.
+- **SA4** The address for issues (GitHub today) and the private one for security problems are settings of the release,
+  `llm-facade/self-audit`, and the report is plain Markdown.
+- **SA5** No minimum of use: an audit runs on any number of conversations, and with few it says that they are few.
+- **SA8** A private conversation asks before every call to another system.
+- No job runs a spec that came with an issue: a person reads the issue first.
 
 ## What others do
 

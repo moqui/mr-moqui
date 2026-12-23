@@ -111,32 +111,83 @@ fn list(facade: &EntityFacade, entity: &str, field: &str, id: &str, order: &[&st
     Ok(find.list()?.values().to_vec())
 }
 
-/// Whether the viewer may read the content of `target`'s rows: their own, or with `AgentAudit`, which is logged.
-/// Out: (shown, audited).
+/// What a viewer may see of another's content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MayRead {
+    No,
+    /// It is their own.
+    Own,
+    /// With `AgentAudit`: the read was logged.
+    Audited,
+    /// With `AgentAudit`, but the conversation is private and the viewer gave no reason: nothing is shown or logged yet.
+    NeedsReason,
+}
+
+impl MayRead {
+    pub(crate) fn shown(self) -> bool {
+        matches!(self, MayRead::Own | MayRead::Audited)
+    }
+
+    pub(crate) fn audited(self) -> bool {
+        self == MayRead::Audited
+    }
+}
+
+/// Why a viewer reads another's content.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reason<'a> {
+    /// What the viewer said.
+    pub stated: Option<&'a str>,
+    /// What the log has when they said nothing.
+    pub otherwise: &'a str,
+}
+
+impl<'a> Reason<'a> {
+    pub(crate) fn of(otherwise: &'a str) -> Self {
+        Self {
+            stated: None,
+            otherwise,
+        }
+    }
+}
+
+/// What a private conversation asks of one who opens another's.
+const SAY_WHY: &str =
+    "This conversation is private. Say why you open it: the reason is kept in the audit log, and its \
+user is told who read it and why.";
+
+/// Whether the viewer may read the content of `target`'s rows: their own, or with `AgentAudit`, which is logged. A
+/// private conversation is read only for a stated reason, and its user is told ([`crate::private`]).
 pub(crate) fn may_read(
     facade: &EntityFacade,
     target: Option<&str>,
     conversation_id: Option<&str>,
     run_id: Option<&str>,
-    reason: &str,
-) -> Result<(bool, bool), Error> {
+    reason: Reason<'_>,
+) -> Result<MayRead, Error> {
     let viewer = moqui_core::user::current_user_id()
         .ok()
         .flatten()
         .filter(|id| !id.is_empty());
     let Some(viewer) = viewer else {
-        return Ok((false, false));
+        return Ok(MayRead::No);
     };
     // not to an agent on a model elsewhere, where the conversation keeps to local ones
     if conversation_id.is_some_and(|id| run::wall::closed(facade, id)) {
-        return Ok((false, false));
+        return Ok(MayRead::No);
     }
     if target == Some(viewer.as_str()) {
-        return Ok((true, false));
+        return Ok(MayRead::Own);
     }
     if !moqui_core::user::has_permission("AgentAudit").unwrap_or(false) {
-        return Ok((false, false));
+        return Ok(MayRead::No);
     }
+    let stated = reason.stated.map(str::trim).filter(|reason| !reason.is_empty());
+    let private = conversation_id.is_some_and(|id| crate::private::is_private(facade, id));
+    if private && stated.is_none() {
+        return Ok(MayRead::NeedsReason);
+    }
+    let reason = stated.unwrap_or(reason.otherwise);
     let mut log = facade.make_value("moqui.agent.AgentAuditLog")?;
     log.set_sequenced_id_primary(facade)?;
     log.set("auditorUserId", Value::string(&viewer));
@@ -152,7 +203,31 @@ pub(crate) fn may_read(
     log.set("reason", Value::string(reason));
     log.set("auditDate", moqui_core::user::now_value());
     log.create(facade)?;
-    Ok((true, true))
+    if let (true, Some(target)) = (private, target) {
+        tell_read(target, conversation_id.unwrap_or_default(), reason);
+    }
+    Ok(MayRead::Audited)
+}
+
+/// Its user is told in their inbox that a private conversation was read, by whom and why.
+fn tell_read(user_id: &str, conversation_id: &str, reason: &str) {
+    let auditor = moqui_core::user::current_username()
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "an administrator".to_string());
+    let title = format!(
+        "{auditor} read your private conversation: {}",
+        crate::tools::format::cut(reason, 200)
+    );
+    ExecutionContext::with_current(|ec| {
+        crate::trigger::inbox(
+            ec.factory(),
+            &[user_id.to_string()],
+            &title,
+            &serde_json::json!({"kind": "privateRead", "conversationId": conversation_id, "auditor": auditor,
+                "reason": reason}),
+        );
+    });
 }
 
 /// One transcript line of a message: its text parts, its tool calls as `→ name(arguments)` and its tool results as
@@ -266,7 +341,23 @@ fn fields_of(row: &EntityValue, fields: &[&str]) -> Value {
     Value::Map(map)
 }
 
-fn conversation_view(facade: &EntityFacade, conversation_id: &str, reason: &str, extra: &[String]) -> Out {
+/// What an answer says of the read itself.
+fn said(out: &mut BTreeMap<String, Value>, read: MayRead) {
+    out.insert("shown".to_string(), Value::Bool(read.shown()));
+    out.insert("audited".to_string(), Value::Bool(read.audited()));
+    out.insert("needsReason".to_string(), Value::Bool(read == MayRead::NeedsReason));
+}
+
+/// Why the content is not shown: `otherwise`, or what a private conversation asks.
+fn why_not(read: MayRead, otherwise: &str) -> Value {
+    Value::string(if read == MayRead::NeedsReason {
+        SAY_WHY
+    } else {
+        otherwise
+    })
+}
+
+fn conversation_view(facade: &EntityFacade, conversation_id: &str, reason: Reason<'_>, extra: &[String]) -> Out {
     let Some(row) = facade
         .find(run::CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))
@@ -277,10 +368,9 @@ fn conversation_view(facade: &EntityFacade, conversation_id: &str, reason: &str,
         return Ok(BTreeMap::new());
     };
     let target = text_of(&row, "userId");
-    let (shown, audited) = may_read(facade, target.as_deref(), Some(conversation_id), None, reason)?;
+    let read = may_read(facade, target.as_deref(), Some(conversation_id), None, reason)?;
     let mut out = BTreeMap::new();
-    out.insert("shown".to_string(), Value::Bool(shown));
-    out.insert("audited".to_string(), Value::Bool(audited));
+    said(&mut out, read);
     let runs = list(
         facade,
         run::RUN,
@@ -288,7 +378,7 @@ fn conversation_view(facade: &EntityFacade, conversation_id: &str, reason: &str,
         conversation_id,
         &["submittedDate", "agentRunId"],
     )?;
-    if !shown {
+    if !read.shown() {
         // who, which agent and how each run went, with no answer, reasons or error text
         out.insert(
             "runList".to_string(),
@@ -296,7 +386,10 @@ fn conversation_view(facade: &EntityFacade, conversation_id: &str, reason: &str,
         );
         out.insert(
             "reason".to_string(),
-            Value::string("The content of another user's conversation needs the AgentAudit permission."),
+            why_not(
+                read,
+                "The content of another user's conversation needs the AgentAudit permission.",
+            ),
         );
         return Ok(out);
     }
@@ -311,7 +404,7 @@ fn conversation_view(facade: &EntityFacade, conversation_id: &str, reason: &str,
     Ok(out)
 }
 
-fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String]) -> Out {
+fn run_view(facade: &EntityFacade, run_id: &str, reason: Reason<'_>, extra: &[String]) -> Out {
     let Some(row) = facade
         .find(run::RUN)?
         .eq("agentRunId", Value::string(run_id))
@@ -323,7 +416,7 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String])
     };
     let target = text_of(&row, "userId");
     let conversation_id = text_of(&row, "conversationId");
-    let (shown, audited) = may_read(
+    let read = may_read(
         facade,
         target.as_deref(),
         conversation_id.as_deref(),
@@ -331,8 +424,7 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String])
         reason,
     )?;
     let mut out = BTreeMap::new();
-    out.insert("shown".to_string(), Value::Bool(shown));
-    out.insert("audited".to_string(), Value::Bool(audited));
+    said(&mut out, read);
     let steps = list(facade, "moqui.agent.AgentRunStep", "agentRunId", run_id, &["stepSeq"])?;
     out.insert("stepList".to_string(), Value::List(steps.iter().map(row_map).collect()));
     let spent = run::spend::by_model(facade, run_id)?;
@@ -356,13 +448,16 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String])
         run_id,
         &["stepSeq", "startedDate"],
     )?;
-    if !shown {
+    if !read.shown() {
         // what was called and how it ended, with no arguments or results
         let bare = calls.iter().map(|call| fields_of(call, CALL_METADATA)).collect();
         out.insert("toolCallList".to_string(), Value::List(bare));
         out.insert(
             "reason".to_string(),
-            Value::string("The content of another user's run needs the AgentAudit permission."),
+            why_not(
+                read,
+                "The content of another user's run needs the AgentAudit permission.",
+            ),
         );
         return Ok(out);
     }
@@ -402,7 +497,7 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String])
     Ok(out)
 }
 
-fn approval_view(facade: &EntityFacade, approval_id: &str, reason: &str) -> Out {
+fn approval_view(facade: &EntityFacade, approval_id: &str, reason: Reason<'_>) -> Out {
     let Some(row) = facade
         .find("moqui.agent.AgentApproval")?
         .eq("agentApprovalId", Value::string(approval_id))
@@ -418,7 +513,7 @@ fn approval_view(facade: &EntityFacade, approval_id: &str, reason: &str) -> Out 
         Some(run_id) => run::load_run(facade, run_id)?.map(|run| run.conversation_id),
         None => None,
     };
-    let (shown, audited) = may_read(
+    let read = may_read(
         facade,
         target.as_deref(),
         conversation_id.as_deref(),
@@ -426,12 +521,14 @@ fn approval_view(facade: &EntityFacade, approval_id: &str, reason: &str) -> Out 
         reason,
     )?;
     let mut out = BTreeMap::new();
-    out.insert("shown".to_string(), Value::Bool(shown));
-    out.insert("audited".to_string(), Value::Bool(audited));
-    if !shown {
+    said(&mut out, read);
+    if !read.shown() {
         out.insert(
             "reason".to_string(),
-            Value::string("The arguments of another user's approval need the AgentAudit permission."),
+            why_not(
+                read,
+                "The arguments of another user's approval need the AgentAudit permission.",
+            ),
         );
         return Ok(out);
     }
@@ -465,14 +562,18 @@ fn get_audit_view(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let extra = ExecutionContext::with_current(|ec| crate::facade(ec.factory()).conf().content_log.redact_keys.clone())
         .unwrap_or_default();
-    let reason = text(parameters, "reason").unwrap_or_else(|| "System › LLM".to_string());
+    let stated = text(parameters, "reason");
+    let reason = Reason {
+        stated: stated.as_deref(),
+        otherwise: "System › LLM",
+    };
     quietly(|| {
         if let Some(conversation_id) = text(parameters, "conversationId") {
-            conversation_view(facade, &conversation_id, &reason, &extra)
+            conversation_view(facade, &conversation_id, reason, &extra)
         } else if let Some(run_id) = text(parameters, "runId") {
-            run_view(facade, &run_id, &reason, &extra)
+            run_view(facade, &run_id, reason, &extra)
         } else if let Some(approval_id) = text(parameters, "approvalId") {
-            approval_view(facade, &approval_id, &reason)
+            approval_view(facade, &approval_id, reason)
         } else {
             add_error("conversationId, runId or approvalId is required");
             Ok(BTreeMap::new())

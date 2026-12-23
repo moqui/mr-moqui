@@ -1265,6 +1265,7 @@
         <bind feature="summarize" reasoning="none"/>
         <bind feature="classify" reasoning="none"/>
         <bind feature="ai-field" reasoning="low"/>
+        <bind feature="self-audit" reasoning="low"/>
         <limits max-concurrent-runs="8" run-queue="64" max-steps="100" user-max-steps="400" max-run-seconds="1800"
                 user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" plan-ttl-minutes="240"
                 lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"
@@ -1281,7 +1282,13 @@
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->
-        <retention run-days="90" conversation-days="365"/>
+        <!-- private-days: a conversation its user made private goes this many days after its last message, or after it was made
+            private when that is later (docs/ai/Assist.md, Private conversations); 0 keeps it as any other -->
+        <retention run-days="90" conversation-days="365" private-days="7"/>
+        <!-- self audits (docs/ai/Self-Audit.md): how long one is kept, 0 for always; and where a person files its reports: the
+            page of a new issue, and the private address for security problems. Nothing is sent there by the server -->
+        <self-audit days="365" issue-url="https://github.com/moqui/mr-moqui/issues/new/choose"
+                security-address="moqui-board@googlegroups.com"/>
         <!-- a model whose window is under compact-below-tokens gets the Constitution's rule ids, titles and levels with its
             instructions, and reads a rule's text with the rule tool (plans/archive/LLM-A2A-Assist2.md AS32); 0 never -->
         <constitution compact-below-tokens="49152"/>
@@ -1941,6 +1948,11 @@
             <entity name="moqui.chat.ChatRoom" fields="federationEnabled"/>
             <entity name="moqui.call.PhoneNumber" fields="messagingBridgeId"/>
         </replicate>
+        <!-- the servers this node's administrator blocks (System, Mail and protocols, XMPP servers), which the edge
+            node's streams refuse for this node's domains alone -->
+        <replicate set="xmppBlocks">
+            <entity name="moqui.xmpp.XmppRemoteDomain" fields="blockedDate"/>
+        </replicate>
         <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link
@@ -2050,7 +2062,8 @@
         first start waits for its bootstrap bundle once unsealed. On a manager: link-url is the address its instances
         dial (its HTTPS listener), which a provision gives them; ssh-command is the ssh program of the SSH transport;
         address-change-wait-seconds is how long after an instance's link went down a link of it from another address is
-        refused unless an operator confirms the move; monitor-url is where its instances send their telemetry with their
+        refused unless an operator confirms the move, and address-confirm-hours how long an unused confirmation holds
+        (0: until it is used); monitor-url is where its instances send their telemetry with their
         ingest keys (https, on link-url's host unless monitor-other-host is true; empty, link-url's origin);
         deploy-wait-seconds is how long a deploy waits for a changed instance to report healthy and unsealed (§4.6) before
         it puts the old container back and stops the roll; drain-wait-seconds how long it lets a drained cluster member
@@ -2058,8 +2071,8 @@
         run; rotate-retry-days how long the rotation job leaves a due item whose last rotation failed, telling the
         administrators instead (plans/archive/Vault-Instances.md §4.7). -->
     <manage url="" pin="" token-file="/run/secrets/moqui-pairing-token" key-store="file" bootstrap-wait-seconds="120"
-            link-url="" ssh-command="ssh" address-change-wait-seconds="300" monitor-url="" monitor-other-host="false"
-            deploy-wait-seconds="600" drain-wait-seconds="30" backup-wait-seconds="3600" rotate-retry-days="7"/>
+            link-url="" ssh-command="ssh" address-change-wait-seconds="300" address-confirm-hours="24" monitor-url=""
+            monitor-other-host="false" deploy-wait-seconds="600" drain-wait-seconds="30" backup-wait-seconds="3600" rotate-retry-days="7"/>
 
     <!-- Rust: java names for fresh schemas; set sql-name-style="legacy" before opening an old Rust database.
         crypt-pass is the key of encrypted fields: at CHANGEME it is generated at the first start and kept in runtime/.env
@@ -2213,6 +2226,7 @@
         <load-data location="component://framework/data/SecurityTypeData.xml"/>
         <load-data location="component://framework/data/AgentTypeData.xml"/>
         <load-data location="component://framework/data/AgentEvalData.xml"/>
+        <load-data location="component://framework/data/SelfAuditData.xml"/>
         <load-data location="component://framework/data/DevToolsSecurityData.xml"/>
         <load-data location="component://framework/data/UnitData.xml"/>
         <load-data location="component://framework/data/MoquiSetupData.xml"/>

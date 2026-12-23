@@ -533,6 +533,18 @@ fn an_agents_run_keeps_its_conversation_s_words_wherever_it_asks_from() {
             vec![("conversationId", "IMG_CONV"), ("sentToEndpoint", "elsewhere")],
         ),
         (
+            run::CONVERSATION,
+            vec![("conversationId", "IMG_PRIVATE"), ("isPrivate", "Y")],
+        ),
+        (
+            "moqui.agent.AgentRun",
+            vec![
+                ("agentRunId", "IMG_PRIVATE_RUN"),
+                ("conversationId", "IMG_PRIVATE"),
+                ("agentId", "assist"),
+            ],
+        ),
+        (
             "moqui.agent.AgentRun",
             vec![
                 ("agentRunId", "IMG_RUN"),
@@ -565,6 +577,13 @@ fn an_agents_run_keeps_its_conversation_s_words_wherever_it_asks_from() {
     // a run that is gone is held to local models, and this one is not
     context.set_agent_origin(Some(origin("NO_SUCH_RUN")));
     assert_eq!(code(), "notConfigured");
+    // a private one's words make an image here, or where its user was told that they go
+    context.set_agent_origin(Some(origin("IMG_PRIVATE_RUN")));
+    assert_eq!(code(), "refused");
+    let registry = crate::facade(context.factory()).registry(&facade);
+    let away = registry.resolve_model("away-painter", Default::default()).unwrap();
+    crate::private::make(&facade, "IMG_PRIVATE", Some(&away)).unwrap();
+    assert_eq!(code(), "failed", "asked, and nothing listens");
     context.set_agent_origin(None);
 }
 

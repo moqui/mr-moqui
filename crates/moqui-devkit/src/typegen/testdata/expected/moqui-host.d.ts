@@ -1873,6 +1873,10 @@ interface MoquiLlmFacade {
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
         allowInTransaction?: boolean | "Y";
+        /** Only an endpoint marked local takes the call. */
+        localOnly?: boolean;
+        /** false: the content log keeps no text of the call. */
+        logContent?: boolean;
     }): {
         text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
@@ -1887,7 +1891,7 @@ interface MoquiLlmFacade {
         model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
-        allowInTransaction?: boolean | "Y";
+        allowInTransaction?: boolean | "Y"; localOnly?: boolean; logContent?: boolean;
     }, onText: (textSoFar: string) => boolean | void): {
         text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
@@ -1910,7 +1914,22 @@ interface MoquiLlmFacade {
         image: Uint8Array; mediaType: string; width: number; height: number; seed: number | null; steps: number | null;
         modelName: string; providerLabel: string; local: boolean; truncated: boolean;
     } | null;
+    /**
+     * What a call would take, with none made: `inputTokens` estimated from `text` (added to those given), and `cost`
+     * with all of `maxOutput` written, null for a model with no prices.
+     */
+    estimate(options: {
+        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough"; localOnly?: boolean;
+        text?: string; inputTokens?: number; maxOutput?: number;
+    }): {
+        modelId: string; modelName: string; isLocal: boolean; contextWindow: number | null; inputTokens: number;
+        cost: number | null;
+    };
+    /** Text of others as a prompt should have it, marked as untrusted. */
+    untrusted(from: string, text: string): string;
     isEnabled(): boolean;
+    /** Whether an agent's run made this call, by a tool of it, and no person or job. */
+    inAgentRun(): boolean;
     /** The summary of `text` (the `summarize` AI task). */
     summarize(text: string, options?: { maxWords?: number; allowInTransaction?: boolean | "Y" }): string;
     /** The label of `text` among `labels` (the `classify` AI task). */

@@ -56,6 +56,14 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If a trigger stopped after failures</condition>
         <action>reviews its events and runs and lets it start again</action>
     </activity>
+    <activity id="aq7sa" actors="framework:Administrator">
+        <condition>If they want to know what is wrong with the system</condition>
+        <action>has a model review what people asked, refused and took back, and works through what it found</action>
+    </activity>
+    <activity id="aw3up" actors="framework:Administrator">
+        <condition>If something it found is the software's own</condition>
+        <action>reads the report for the project and files it</action>
+    </activity>
     <activity id="a5341" actors="framework:Administrator">
         <action>records cases for an agent and what a good answer has</action>
     </activity>

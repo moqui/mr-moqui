@@ -96,6 +96,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'mode').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="private" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'private').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="summarize" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'summarize').disableAuthz().call()</script></actions>
         <default-response type="none"/>

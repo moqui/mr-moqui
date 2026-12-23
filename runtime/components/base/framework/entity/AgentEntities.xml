@@ -236,6 +236,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sentToEndpoint" type="text-medium"><description>The endpoint, with a digest of its address, that its user sent
             a local worker's answer to, which its history has: its runs keep to that one and to local ones
             (crates/moqui-llm/src/run/wall.rs)</description></field>
+        <field name="isPrivate" type="text-indicator"><description>Y: its user made it private (plans/archive/Self-Audit.md, Private
+            conversations). Its calls go to a local model while one can take them; no analysis reads it, it leaves no
+            memory, lesson or logged content, and it goes after llm-facade/retention@private-days. A worker's conversation
+            follows its manager's (crates/moqui-llm/src/private.rs)</description></field>
+        <field name="privateDate" type="date-time"><description>When it was made private, from which its days count when
+            that is later than its last message</description></field>
+        <field name="privateToEndpoint" type="text-medium"><description>The endpoint elsewhere, with a digest of its address,
+            that its user was told a private conversation goes to with no local model there: the only one that gets it</description></field>
         <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
@@ -824,6 +832,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="aliases" type="text-medium"/>
         <field name="sourceLocation" type="text-medium"/>
         <field name="contentHash" type="text-medium"/>
+        <field name="overridesHash" type="text-medium"><description>For a row that replaces a file's skill: the hash of the file's text
+            when it was saved, so that a newer file is told of</description></field>
         <field name="ownerUserId" type="id"/>
         <field name="locked" type="text-indicator"/>
         <field name="statusId" type="id"/>

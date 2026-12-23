@@ -536,10 +536,11 @@
                         try { if (storage.getItem(moqui.scopedKey(key)) === text) storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ }
                     };
                     if (!moqui.draftSeal.isSealed(text)) {
-                        const value = moqui.drafts.clearText(text);
+                        // a page that seals its drafts keeps none in the clear
+                        const value = moqui.draftSeal.able() ? null : moqui.drafts.clearText(text);
                         if (value === null) return drop("is not this user's");
                         cache.set(key, { value, files: [], updatedMs: 0 });
-                        return moqui.draftSeal.able() ? moqui.drafts.put(key, value) : null;
+                        return null;
                     }
                     return keyed().then(() => moqui.draftSeal.open(text)).then((value) => { if (!cache.has(key)) cache.set(key, { value, files: [], updatedMs: 0 }); },
                         (err) => {
@@ -754,7 +755,7 @@
         // user). In the desktop client the host keeps both with the account, and its own sign-out decides. A sign-out removes
         // them (forgetUnsent; the shell asks first when unsentCount is not 0), and a session that ended another way leaves
         // them for the same user's next sign-in: a sign-in as another user removes them (claimUnsent, as the shell starts).
-        // UNSENT_USER holds the user they are of: empty after a sign-out, absent in a browser that had no such marker yet.
+        // UNSENT_USER holds the user they are of: empty after a sign-out.
         UNSENT_OUTBOX: "moqui.chat.outbox.",
         UNSENT_USER: "moqui.unsent.user",
         // this page's user, whoever signs in elsewhere later
@@ -809,17 +810,8 @@
                 if (before === userId) return;
                 // first, so a page of the user before keeps nothing while theirs goes
                 root.localStorage.setItem(key, userId);
-                if (before === null) moqui.adoptUnsent(userId);
-                else moqui.removeUnsent(userId);
+                moqui.removeUnsent(userId);
             } catch (err) { /* no storage: nothing kept */ }
-        },
-        // The drafts an older version kept, which name no user: of the first to sign in after the upgrade, as before it.
-        adoptUnsent(userId) {
-            const storage = root.localStorage;
-            [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.storageKeys(storage, prefix))).forEach((key) => {
-                const text = storage.getItem(key);
-                if (!moqui.draftSeal.isSealed(text)) storage.setItem(key, moqui.drafts.clearRecord(userId, text));
-            });
         },
 
         // A WebSocket to url, or the host's in its place: a page of the desktop client cannot open one to its server, whose

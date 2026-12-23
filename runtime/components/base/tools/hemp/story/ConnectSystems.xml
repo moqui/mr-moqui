@@ -35,6 +35,10 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If a protocol is in doubt</condition>
         <action>has the name and the port its clients use tried from the server</action>
     </activity>
+    <activity id="axb4m" actors="framework:Administrator">
+        <condition>If another chat server is not to be spoken with</condition>
+        <action>blocks it, saying why, and later lifts the block</action>
+    </activity>
     <activity id="a8vux" actors="framework:Administrator">
         <condition>If another instance is to have the same records</condition>
         <action>records which records, with which instance and in which direction</action>
