@@ -104,7 +104,7 @@ listed under both.
 |  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The browser headers are sent on screen answers only, not on host routes (3.4.1, 3.4.4, 3.4.6), and the default CSP has no source allowlist (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). TRACE and the referrer policy need a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
+| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP has no source allowlist (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). TRACE and the referrer policy need a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
 |  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | part: `V16Logging` (its 16.5.1 feature) |  |
 |  | [v5.0.0-13.4.3](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.4](V13-Configuration.md) | Configuration | `V13Configuration` (deployment) |  |
@@ -117,11 +117,11 @@ listed under both.
 |  | [v5.0.0-3.3.1](V3-Web-Frontend-Security.md) | Gap | none |  |
 |  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Gap | none |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-|  | [v5.0.0-3.4.1](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |
-|  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
-|  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | A03:2025 Software Supply Chain Failures | [v5.0.0-15.1.1](V15-Secure-Coding-and-Architecture.md) | Gap | none | No patching deadlines, no SBOM export, and `cargo deny` runs in no pipeline. Integrity of externally hosted assets (3.6.1) and pinned repositories (15.2.4) are level 3, outside the matrix. |
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |

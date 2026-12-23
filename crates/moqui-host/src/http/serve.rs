@@ -50,6 +50,14 @@ pub(crate) type SiteHost = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 #[cfg(feature = "grpc")]
 pub(crate) type RefusingHost = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Gives an answer the security headers it lacks, for a request over https (or not) to a `Host` and a path
+/// ([`super::security_headers`]).
+pub(crate) type SecurityHeaders = Arc<dyn Fn(bool, &str, &str, &mut Response) + Send + Sync>;
+
+/// Marks an answer that came from a local node down the edge link: that node gave it its own headers, by its own conf.
+#[derive(Clone, Copy)]
+pub(crate) struct FromNode;
+
 /// Whether one of the listener's gRPC services is on now ([`WebApp::grpc_serves`]).
 #[cfg(feature = "grpc")]
 pub(crate) type GrpcServes = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -61,6 +69,8 @@ pub(crate) struct WebApp {
     pub router: Router,
     pub limits: ListenLimits,
     pub guard: Arc<Guard>,
+    /// The security headers of every answer made here, the refusals before the router among them; `None` adds none.
+    pub security_headers: Option<SecurityHeaders>,
     /// On an edge node: the terminate host names, whose requests go down a local node's link.
     pub edge: Option<Arc<crate::edge_link::WebFront>>,
     /// Whether a `Host` is a public-site host, where git requests at a page's URL go to the git handler
@@ -92,6 +102,7 @@ impl WebApp {
             router,
             limits,
             guard,
+            security_headers: None,
             allowed_hosts: None,
             edge: None,
             #[cfg(feature = "git")]
@@ -475,6 +486,7 @@ fn h2_answer(
     #[cfg(feature = "grpc")]
     if let Some(grpc) = grpc_routes(web, &request) {
         let mut request = request;
+        let (host, path) = (named_host(&request), request.uri().path().to_string());
         // the PASS authority reads the client's address from these (`crate::pass_authority`), the OTLP receiver tells
         // the guard of a refused key (`crate::monitor::grpc`)
         let caller = crate::grpc_listen::Caller {
@@ -487,9 +499,16 @@ fn h2_answer(
         request.extensions_mut().insert(caller);
         request.extensions_mut().insert(remote);
         let call = grpc.oneshot(request);
+        let security_headers = web.security_headers.clone();
         return Box::pin(async move {
             match call.await {
-                Ok(response) => Ok(response.map(axum::body::Body::new)),
+                Ok(response) => {
+                    let mut response = response.map(axum::body::Body::new);
+                    if let Some(add) = security_headers {
+                        add(true, &host, &path, &mut response);
+                    }
+                    Ok(response)
+                }
                 Err(never) => match never {},
             }
         });
@@ -685,13 +704,8 @@ where
         request.extensions_mut().insert(HttpsRequest);
     }
     let limits = &web.limits;
-    let raw_host = request
-        .headers()
-        .get(axum::http::header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .or_else(|| request.uri().authority().map(axum::http::uri::Authority::as_str))
-        .unwrap_or_default()
-        .to_string();
+    let raw_host = named_host(&request);
+    let path = request.uri().path().to_string();
     // the host a request is for, for the web protection rules of that host (plans/archive/Edge-Node2.md §4.3)
     let host = crate::guard::request_host(&raw_host);
     // a CI token whose answer says it was found good is recorded for web protection, here and on an edge node in front
@@ -802,20 +816,39 @@ where
     let guard = Arc::clone(&web.guard);
     // the edge node in front reads the marker from this node's answer, and removes it
     let keep_marker = peer.via == moqui_core::web::RequestVia::Edge;
+    let security_headers = web.security_headers.clone();
+    let https = peer.https;
     async move {
-        let Some(call) = call else {
-            return Ok(refused.unwrap_or_else(|| plain(500, "refused")));
+        let mut response = match call {
+            None => refused.unwrap_or_else(|| plain(500, "refused")),
+            Some(call) => {
+                let mut response = match deadline {
+                    Some(deadline) => match tokio::time::timeout(deadline, call).await {
+                        Ok(response) => response,
+                        Err(_) => plain(504, "the request took too long"),
+                    },
+                    None => call.await,
+                };
+                ci_token_answer(&guard, &host, ci_token.as_deref(), &mut response, keep_marker);
+                response
+            }
         };
-        let mut response = match deadline {
-            Some(deadline) => match tokio::time::timeout(deadline, call).await {
-                Ok(response) => response,
-                Err(_) => plain(504, "the request took too long"),
-            },
-            None => call.await,
-        };
-        ci_token_answer(&guard, &host, ci_token.as_deref(), &mut response, keep_marker);
+        if let Some(add) = security_headers.filter(|_| response.extensions().get::<FromNode>().is_none()) {
+            add(https, &raw_host, &path, &mut response);
+        }
         Ok(response)
     }
+}
+
+/// The host a request names: its `Host` header, else the authority of its URI; empty with neither.
+fn named_host<B>(request: &hyper::Request<B>) -> String {
+    request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .or_else(|| request.uri().authority().map(axum::http::uri::Authority::as_str))
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Record what the answer to a request with the CI token `token` says of it (crate::guard): found good (the

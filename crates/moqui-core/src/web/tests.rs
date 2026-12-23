@@ -1033,3 +1033,108 @@ fn a_deployments_csp_directives_join_the_responses_policy() {
     super::append_csp(&mut unchanged, "");
     assert_eq!(unchanged, headers);
 }
+
+/// A context whose webapp declares no `response-header`, so it has the shipped ones.
+fn headers_context() -> crate::context::ExecutionContext {
+    crate::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot"/></webapp-list></moqui-conf>"#,
+    )
+}
+
+fn pairs(headers: &[(&str, &str)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+        .collect()
+}
+
+/// ASVS 3.4.1, 3.4.4, 3.4.6, 3.4.8: an answer with none of the conf's security headers gets each once, HSTS over https
+/// to a real host only, and nothing it set itself is said again.
+#[test]
+fn an_answer_outside_the_screens_gets_the_security_headers_it_lacks() {
+    let context = headers_context();
+    let missing = |https: bool, host: &str, path: &str, status: u16, present: &[(&str, &str)]| {
+        super::missing_security_headers(context.factory(), https, host, path, status, pairs(present))
+    };
+    let value = |headers: &[(String, String)], name: &str| -> Option<String> {
+        let found: Vec<_> = headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .collect();
+        assert!(found.len() < 2, "{name} twice in {headers:?}");
+        found.first().map(|(_, value)| value.clone())
+    };
+
+    let (plain, policy) = missing(false, "erp.example.com", "/health", 200, &[("content-type", "text/plain")]);
+    assert_eq!(value(&plain, "X-Content-Type-Options").as_deref(), Some("nosniff"));
+    let shipped = value(&plain, "Content-Security-Policy").unwrap();
+    for directive in ["frame-ancestors 'none'"] {
+        assert!(shipped.contains(directive), "{directive} in {shipped}");
+    }
+    assert_eq!(
+        value(&plain, "Cross-Origin-Opener-Policy").as_deref(),
+        Some("same-origin-allow-popups")
+    );
+    assert_eq!(value(&plain, "Strict-Transport-Security"), None);
+    // how an answer may be kept is the route's own word
+    assert_eq!(value(&plain, "Cache-Control"), None);
+    assert_eq!(policy, None);
+
+    let hsts = |https, host: &str| value(&missing(https, host, "/dav", 401, &[]).0, "Strict-Transport-Security");
+    assert_eq!(
+        hsts(true, "erp.example.com:8443").as_deref(),
+        Some("max-age=31536000; includeSubDomains")
+    );
+    assert_eq!(hsts(true, "localhost:8443"), None);
+
+    // a screen's answer has them all
+    let mut whole = plain.clone();
+    whole.push(("Cache-Control".to_string(), "no-store".to_string()));
+    let whole: Vec<(&str, &str)> = whole.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    assert_eq!(missing(false, "erp.example.com", "/apps", 200, &whole), (Vec::new(), None));
+
+    // a 304 changes no policy the browser kept with the file
+    let (kept, policy) = missing(false, "erp.example.com", "/dav/file", 304, &[]);
+    assert_eq!(value(&kept, "Content-Security-Policy"), None);
+    assert_eq!(policy, None);
+
+    // a program's pop-up keeps its opener through the sign-in, and has the policy after it
+    for path in ["/Login", "/sso/callback", "/oauth/mcp/authorize"] {
+        let (added, _) = missing(false, "erp.example.com", path, 200, &[]);
+        assert_eq!(value(&added, "Cross-Origin-Opener-Policy"), None, "{path}");
+        assert!(value(&added, "Content-Security-Policy").is_some(), "{path}");
+    }
+}
+
+/// ASVS 3.4.6: a user's file in its sandbox says who may frame it, as its `X-Frame-Options` did, on both ways out; a
+/// browser takes no sandboxed page with an opener policy, so it has none.
+#[test]
+fn a_sandboxed_file_says_who_may_frame_it() {
+    let context = headers_context();
+    let own = [("Content-Security-Policy", super::USER_FILE_SANDBOX)];
+    let expected = format!("{}; frame-ancestors 'self'", super::USER_FILE_SANDBOX);
+
+    let (added, policy) =
+        super::missing_security_headers(context.factory(), false, "erp.example.com", "/dav/a.txt", 200, pairs(&own));
+    assert_eq!(policy.as_deref(), Some(expected.as_str()));
+    assert!(added.iter().all(|(name, _)| name != "Content-Security-Policy"
+        && name != "Cross-Origin-Opener-Policy"));
+
+    let mut response = super::WebResponse::new(200, Vec::new());
+    response.headers = pairs(&own);
+    let request = super::WebRequest::new("GET", "/apps/file");
+    let finished = super::finish_response(context.factory(), &request, response, false).headers;
+    let policies: Vec<_> = finished
+        .iter()
+        .filter(|(name, _)| name == "Content-Security-Policy")
+        .collect();
+    assert_eq!(policies.len(), 1);
+    assert_eq!(policies[0].1, expected);
+    assert!(finished.iter().all(|(name, _)| name != "Cross-Origin-Opener-Policy"));
+
+    // a policy that says it already is left as it is
+    let framed = [("content-security-policy", "sandbox; frame-ancestors https://a.example")];
+    let (_, policy) =
+        super::missing_security_headers(context.factory(), false, "erp.example.com", "/x", 200, pairs(&framed));
+    assert_eq!(policy, None);
+}

@@ -2743,11 +2743,14 @@ pub fn finish_response(
     mut response: WebResponse,
     preflight: bool,
 ) -> WebResponse {
-    let own_policy = response
-        .headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
+    let own_policy = has_header(&response.headers, "content-security-policy");
+    let own_opener = has_header(&response.headers, OPENER_POLICY);
     apply_conf_headers(Some(factory), "screen-render", &mut response.headers, true);
+    if !own_opener && (sign_in_path(&request.path) || sandboxed(&response.headers)) {
+        response
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case(OPENER_POLICY));
+    }
     vault_policy::apply(
         factory,
         request.header("host").unwrap_or(""),
@@ -2756,6 +2759,9 @@ pub fn finish_response(
         &mut response.headers,
     );
     append_csp(&mut response.headers, &factory.webapp_setting("webroot", "csp-append"));
+    if own_policy {
+        frame_ancestors_of_own_policy(&mut response.headers);
+    }
     // HSTS holds for every port of a host (RFC 6797), so on localhost a trusted dev certificate would send the plain
     // dev listener and any other local server to https for a year.
     if request.https && !is_localhost(request.header("host").unwrap_or("")) {
@@ -2768,6 +2774,98 @@ pub fn finish_response(
         }
     }
     response
+}
+
+const OPENER_POLICY: &str = "Cross-Origin-Opener-Policy";
+
+fn has_header(headers: &[(String, String)], name: &str) -> bool {
+    headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
+}
+
+/// Whether `path` is a step of signing in: the sign-in page, single sign-on, or this server's OAuth consent. A program on
+/// another site that opens the consent in a pop-up (an MCP client) is told of it by `window.opener` when the pop-up comes
+/// back to its page, which a `Cross-Origin-Opener-Policy` anywhere on the way cuts, so these have none; every page after
+/// the sign-in has it, and an opener loses its hold on the window there.
+fn sign_in_path(path: &str) -> bool {
+    matches!(path.split('/').nth(1), Some("Login" | "sso" | "oauth"))
+}
+
+/// Whether a policy of `headers` sandboxes the answer. A browser refuses a page that is both sandboxed and has a
+/// `Cross-Origin-Opener-Policy`, so a user's file opened in a tab gets no such policy; its origin is its own anyway.
+fn sandboxed(headers: &[(String, String)]) -> bool {
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+        .flat_map(|(_, value)| value.split([';', ',']))
+        .filter_map(|directive| directive.split_whitespace().next())
+        .any(|name| name.eq_ignore_ascii_case("sandbox"))
+}
+
+/// The security headers of the conf an answer made outside the screen chain lacks (a route of the host, a refusal before
+/// the router; [`finish_response`] has seen to a screen's): the `screen-render` headers but `Cache-Control`, which says
+/// how an answer may be kept, and `screen-secure` when `https` to a `host` not under `localhost`, each only where
+/// `present` has none. An answer's own policy without `frame-ancestors` is given one, as the second value: that policy,
+/// to put in place of the answer's. A 304 gets no policy, since a browser puts a 304's headers in place of those it kept,
+/// and a file's sandbox would be lost.
+#[must_use]
+pub fn missing_security_headers(
+    factory: &crate::context::ExecutionContextFactory,
+    https: bool,
+    host: &str,
+    path: &str,
+    status: u16,
+    present: Vec<(String, String)>,
+) -> (Vec<(String, String)>, Option<String>) {
+    let is_policy = |name: &str| name.eq_ignore_ascii_case("content-security-policy");
+    let had = present.len();
+    let own_policy = has_header(&present, "content-security-policy");
+    let mut headers = present;
+    let no_opener_policy = sign_in_path(path) || sandboxed(&headers);
+    apply_conf_headers(Some(factory), "screen-render", &mut headers, true);
+    if https && !is_localhost(host) {
+        apply_conf_headers(Some(factory), "screen-secure", &mut headers, true);
+    }
+    let framed = own_policy && status != 304 && frame_ancestors_of_own_policy(&mut headers);
+    let policy = framed
+        .then(|| headers.iter().find(|(name, _)| is_policy(name)).map(|(_, value)| value.clone()))
+        .flatten();
+    let mut added = headers.split_off(had);
+    added.retain(|(name, _)| {
+        !(name.eq_ignore_ascii_case("cache-control")
+            || (status == 304 && is_policy(name))
+            || (no_opener_policy && name.eq_ignore_ascii_case(OPENER_POLICY)))
+    });
+    if !own_policy && status != 304 {
+        append_csp(&mut added, &factory.webapp_setting("webroot", "csp-append"));
+    }
+    (added, policy)
+}
+
+/// An answer's own policy that says nothing of frames (a user's file in its sandbox, an application's print page) gets
+/// `frame-ancestors 'self'`: the word of the `X-Frame-Options: sameorigin` sent with it, for the browsers that go by the
+/// policy. Only the first policy header; whether it changed.
+fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) -> bool {
+    let policies = || {
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+    };
+    if policies().any(|(_, value)| value.to_ascii_lowercase().contains("frame-ancestors")) {
+        return false;
+    }
+    let Some((_, value)) = headers
+        .iter_mut()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+    else {
+        return false;
+    };
+    let kept = value.trim().trim_end_matches(';').trim_end();
+    *value = if kept.is_empty() {
+        "frame-ancestors 'self'".to_string()
+    } else {
+        format!("{kept}; frame-ancestors 'self'")
+    };
+    true
 }
 
 /// `webapp@csp-append`'s directives added to the response's `Content-Security-Policy` (each policy, with a semicolon),

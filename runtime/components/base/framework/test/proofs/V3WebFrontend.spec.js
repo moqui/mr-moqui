@@ -46,6 +46,82 @@ feature("v5.0.0-3.3.4: the session cookie is HttpOnly, out of reach of page scri
     },
 })
 
+// One answer of each way the server makes one: a page, a script file, REST's 401, a page that is not there, the health
+// probe and the DAV and git handlers (which no screen serves), a request refused before any of them, and the frame that
+// draws an Assist canvas, which has a policy of its own.
+let answers = null
+const everyAnswer = () => {
+    if (answers) return answers
+    const get = (path, options) => session().get(path, options)
+    answers = [
+        { what: "page", res: get("/Login"), page: true },
+        { what: "script", res: get("/js/MoquiLib.js") },
+        { what: "REST refusal", res: get("/rest/e1/moqui.basic.Enumeration", { accept: "json" }) },
+        { what: "not found", res: get("/no/such/page") },
+        { what: "health", res: get("/health") },
+        { what: "DAV", res: session().request("PROPFIND", "/dav/") },
+        { what: "git", res: get("/git/none/none.git/info/refs?service=git-upload-pack") },
+        { what: "refused origin", res: get("/Login", { headers: { Origin: EVIL_ORIGIN } }) },
+        { what: "canvas frame", res: get("/assist/sandbox"), sandboxed: true },
+    ]
+    return answers
+}
+const one = (res, name) => res.headers(name).length == 1 ? res.header(name) : `${res.headers(name).length} ${name} headers`
+
+// The control: the answers are of different status, so of different makers.
+// Does not prove: the 400 or 431 of a request that is no HTTP request, which the HTTP library answers before the server
+// sees it.
+feature("v5.0.0-3.4.4: every kind of answer says nosniff, once", {
+    when() { return { all: everyAnswer().map(({ what, res }) => ({ what, status: res.status, header: one(res, "X-Content-Type-Options") })) } },
+    then({ all }) {
+        new Set(all.map(({ status }) => status)).size >= 3
+        all.filter(({ header }) => header.toLowerCase() != "nosniff").map(({ what, status, header }) => `${what} ${status}: ${header}`) == []
+    },
+})
+
+// Does not prove: that a browser keeps the page out of a frame, which is its part, nor an application's own policy.
+feature("v5.0.0-3.4.6: every kind of answer names who may frame it", {
+    when() { return { all: everyAnswer().map(({ what, res, sandboxed }) => ({ what, sandboxed, header: one(res, "Content-Security-Policy") })) } },
+    then({ all }) {
+        // a page of the application may be framed by none, a file or frame with a policy of its own by this site alone
+        const ancestors = (header) => (header.match(/(?:^|;)\s*frame-ancestors ([^;]*)/) ?? [])[1]?.trim().toLowerCase()
+        const wanted = (answer) => answer.sandboxed ? ["'self'", OWN_ORIGIN] : ["'none'"]
+        all.filter((answer) => !(ancestors(answer.header) || "none named").split(/\s+/).every((source) => wanted(answer).includes(source))).map(({ what, header }) => `${what}: ${header}`) == []
+    },
+})
+
+// HSTS is https only, since a browser ignores it over http: a deployment's proof; the values of the shipped conf and the
+// answers that get them are the Rust proof's (web::tests::an_answer_outside_the_screens_gets_the_security_headers_it_lacks).
+feature("v5.0.0-3.4.1: over https every kind of answer keeps browsers on https for a year, subdomains too", {
+    given() { if (!server.secure) skip("this server is reached over plain http, where the header has no effect: a deployment's proof") },
+    when() { return { all: everyAnswer().map(({ what, res }) => ({ what, header: one(res, "Strict-Transport-Security") })) } },
+    then({ all }) {
+        const holds = (header) => Number((header.match(/max-age=(\d+)/i) ?? [])[1] ?? 0) >= 31536000 && /includeSubDomains/i.test(header)
+        all.filter(({ header }) => !holds(header)).map(({ what, header }) => `${what}: ${header}`) == []
+    },
+})
+
+// The sign-in steps are left out on purpose: an application's window that opens one to sign its user in, as an MCP client
+// does, waits for its answer, which the policy would cut off. A sandboxed answer is an origin of its own, and a browser
+// refuses the two together.
+// Does not prove: that a browser cuts the windows off, which is its part, and only over https or on localhost.
+feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but for the steps of a sign-in", {
+    when() {
+        const { username, password } = account()
+        const policy = (res) => res.headers("Cross-Origin-Opener-Policy").join(",")
+        return {
+            shell: policy(session({ user: username, password }).get("/qapps")),
+            others: everyAnswer().filter(({ page, sandboxed }) => !page && !sandboxed).map(({ res }) => policy(res)),
+            signIn: policy(session().get("/Login")),
+            canvas: policy(session().get("/assist/sandbox")),
+        }
+    },
+    then({ shell, others, signIn, canvas }) {
+        shell == "same-origin-allow-popups"
+        signIn == "" && canvas == ""
+    },
+})
+
 // test_a02_headers.py: test_cors_unknown_origin_is_401, test_cors_preflight_unknown_origin_is_401
 // Does not prove: the origins a deployment lists itself; /Login stands for the screen chain.
 feature("v5.0.0-3.4.2: a foreign origin is 401 with no Access-Control-Allow-Origin (#method)", {

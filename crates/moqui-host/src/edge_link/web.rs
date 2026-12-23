@@ -53,7 +53,7 @@ use super::accept::{EdgeServer, Picked};
 use super::balance::Affinity;
 use super::hosts::Mode;
 use super::{CLIENT_HEADER, PROTO_HEADER, TUNNEL_HEADER};
-use crate::http::{plain, ExtendedConnect, Peer, TlsConnection};
+use crate::http::{plain, ExtendedConnect, FromNode, Peer, TlsConnection};
 
 /// The offline page of a terminate host whose node's link is down, unless `edge@offline-page` names another.
 pub(crate) const DEFAULT_OFFLINE_PAGE: &str = r#"<!doctype html>
@@ -718,7 +718,9 @@ where
         server.count("moqui.edgelink.forwards", "terminate");
         // the request counts in flight on its member until its answer's body ends
         let flight = picked.flight;
-        return response.map(move |body| axum::body::Body::new(Counted { body, _flight: flight }));
+        let mut response = response.map(move |body| axum::body::Body::new(Counted { body, _flight: flight }));
+        response.extensions_mut().insert(FromNode);
+        return response;
     }
     drop(picked);
     let Some(on_upgrade) = on_upgrade else {
@@ -731,7 +733,9 @@ where
         (false, None) => return plain(400, "a WebSocket upgrade without its key"),
     };
     if !response.status().is_success() {
-        return response.map(axum::body::Body::new);
+        let mut response = response.map(axum::body::Body::new);
+        response.extensions_mut().insert(FromNode);
+        return response;
     }
     let mut answer = Response::new(axum::body::Body::empty());
     {

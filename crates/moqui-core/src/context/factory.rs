@@ -80,7 +80,12 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
         "max-age=86400, must-revalidate, public",
         false,
     ),
-    ("screen-secure", "Strict-Transport-Security", "max-age=31536000", false),
+    (
+        "screen-secure",
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+        false,
+    ),
     (
         "screen-render",
         "Cache-Control",
@@ -96,6 +101,12 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
     ("screen-render", "X-Frame-Options", "sameorigin", true),
     ("screen-render", "X-XSS-Protection", "1; mode=block", false),
     ("screen-render", "X-Content-Type-Options", "nosniff", true),
+    (
+        "screen-render",
+        "Cross-Origin-Opener-Policy",
+        "same-origin-allow-popups",
+        false,
+    ),
     ("cors-actual", "Vary", "Origin", false),
     ("cors-actual", "Access-Control-Allow-Credentials", "true", false),
     (

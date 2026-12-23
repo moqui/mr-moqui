@@ -2016,6 +2016,8 @@ fn send_page(sign_in_id: &str, outcome: &Outcome) {
             ("Content-Security-Policy".to_string(), csp),
             ("Referrer-Policy".to_string(), "no-referrer".to_string()),
             ("Cache-Control".to_string(), "no-store".to_string()),
+            // the pop-up comes here from the provider's page: any other policy would cut it from the page that opened it
+            ("Cross-Origin-Opener-Policy".to_string(), "unsafe-none".to_string()),
         ],
         page_html(sign_in_id, outcome, &nonce).into_bytes(),
     );

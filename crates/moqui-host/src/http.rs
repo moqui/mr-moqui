@@ -66,7 +66,7 @@ pub(crate) use upload::read_to_spool;
 use upload::{read_multipart, upload_has_user};
 // the edge link's down connection and its tunnels use these, and the tests
 #[cfg_attr(not(feature = "edge"), allow(unused_imports))]
-pub(crate) use serve::{serve_request, serve_tunneled, ExtendedConnect};
+pub(crate) use serve::{serve_request, serve_tunneled, ExtendedConnect, FromNode};
 
 pub(crate) struct HttpState {
     pub factory: Arc<ExecutionContextFactory>,
@@ -441,6 +441,7 @@ pub(crate) async fn listen(
         .with_state(state);
     let web = WebApp {
         allowed_hosts: serve::allowed_hosts_property(),
+        security_headers: Some(security_headers(&factory)),
         ..WebApp::new(app, limits, Arc::clone(&guard))
     };
     // git at a page's URL on a public-site host (docs/interfaces/Git-Hosting.md, Clone URLs)
@@ -1633,6 +1634,41 @@ async fn edge_forward(mut request: Request, next: Next) -> Response {
         Some(forward) => forward.send(request).await,
         None => next.run(request).await,
     }
+}
+
+/// Gives each answer made here the conf's security headers it does not set itself, over the router's routes and the
+/// refusals before it (`moqui_core::web::missing_security_headers`): `nosniff`, a policy of who may frame it, and HSTS over
+/// https. A WebSocket's 101 is left as it is.
+fn security_headers(factory: &Arc<ExecutionContextFactory>) -> serve::SecurityHeaders {
+    let factory = Arc::clone(factory);
+    Arc::new(move |https: bool, host: &str, path: &str, response: &mut Response| {
+        if response.status() == axum::http::StatusCode::SWITCHING_PROTOCOLS {
+            return;
+        }
+        let present = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+                (name.as_str().to_string(), value)
+            })
+            .collect();
+        let status = response.status().as_u16();
+        let (added, policy) =
+            moqui_core::web::missing_security_headers(&factory, https, host, path, status, present);
+        let headers = response.headers_mut();
+        for (name, value) in added {
+            if let (Ok(name), Ok(value)) = (
+                axum::http::HeaderName::try_from(name),
+                axum::http::HeaderValue::try_from(value),
+            ) {
+                headers.append(name, value);
+            }
+        }
+        if let Some(policy) = policy.and_then(|policy| axum::http::HeaderValue::try_from(policy).ok()) {
+            headers.insert(axum::http::header::CONTENT_SECURITY_POLICY, policy);
+        }
+    })
 }
 
 /// Whether the request log is on: the `logging` `request-log`, read once.
