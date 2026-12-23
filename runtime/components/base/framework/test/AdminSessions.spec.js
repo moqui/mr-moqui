@@ -30,6 +30,8 @@ const visit = n => "SPEC_SES_VISIT_" + n
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
+    // setFields leaves who made it to the create
+    if (fields.createdByUserId) row.set("createdByUserId", fields.createdByUserId)
     row.create()
 }
 const one = (entityName, conditions) => ec.entity.find(entityName).condition(conditions).disableAuthz().one()
@@ -137,6 +139,8 @@ spec({
         // what the target made: an ingest key, a room's invite link and a call link; and what it set that others use
         make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST", userId: targetId, source: "spec",
             createdDate: ec.user.nowTimestamp, revoked: "N"})
+        make("moqui.resource.GitWebhook", {webhookId: "SPEC_SES_WEBHOOK", url: "https://hooks.example.com/build/main?team=spec",
+            createdByUserId: targetId})
         make("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK", tokenHash: "spec-ses-link", name: "Spec meeting",
             ownerUserId: targetId, policyEnumId: "ClpLobby", createdDate: ec.user.nowTimestamp})
         make("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE", name: "Spec own bridge", typeEnumId: "CbtGroupMe",
@@ -186,6 +190,7 @@ spec({
             ["moqui.chat.ChatAddress", {userId: selfId}],
             ["moqui.chat.ChatAddress", {userId: sealedId}],
             ["moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}],
+            ["moqui.resource.GitWebhook", {webhookId: "SPEC_SES_WEBHOOK"}],
             ["moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}],
             ["moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}],
             ["moqui.agent.AgentMcpOAuthGrant", {userId: targetId}],
@@ -319,8 +324,8 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_OTHER"}).thruDate == null
         revoked.revokedCounts.ingestKeys == 1 && one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}).revoked == "Y"
         revoked.revokedCounts.callLinks == 1 && one("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}).revokedDate != null
-        // its chat bridge goes on, and the answer names it
-        revoked.leftList.length == 1 && revoked.leftList[0].kind == "chatBridge" && revoked.leftList[0].name == "Spec own bridge"
+        // its chat bridge and its webhook go on, and the answer names them, the webhook by its host
+        revoked.leftList.map(row => row.kind + " " + row.name).sort().join() == "chatBridge Spec own bridge,gitWebhook hooks.example.com"
         one("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}).statusId == "CbsNotConnected"
         // the operator's own sessions are untouched
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_4"}) != null

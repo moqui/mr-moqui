@@ -659,7 +659,8 @@ function endRows(entity, conditions, live, set, onError) {
 }
 
 // What the account set that goes on without it and that others may use, so revoke#AccountAccess ends none of it and names it
-// for the administrator to decide: {kind, id, name, where}, never a secret. At most 200 of a kind.
+// for the administrator to decide: {kind, id, name, where}, never a secret: an outside address by its host alone, since its
+// path or query may hold the receiver's key. At most 200 of a kind.
 function leftOfAccount(userId) {
     const left = []
     const add = (kind, entity, conditions, isOpen, view) => {
@@ -671,13 +672,14 @@ function leftOfAccount(userId) {
         }
     }
     const enabled = row => row.disabled !== "Y"
+    const host = url => WebUtilities.urlParts(String(url || ""))?.host
     const repository = row => one("moqui.resource.GitRepository", {repositoryId: row.repositoryId})?.name || row.repositoryId || ""
-    const mirror = row => ({id: row.mirrorId, name: row.url || row.mirrorId, where: repository(row)})
+    const mirror = row => ({id: row.mirrorId, name: host(row.url) || row.mirrorId, where: repository(row)})
     add("gitMirror", "moqui.resource.GitRepositoryMirror", {createdByUserId: userId}, enabled, mirror)
     add("gitMirror", "moqui.resource.GitRepositoryMirror", {credentialUserId: userId}, row => enabled(row) && row.createdByUserId !== userId, mirror)
     add("gitWebhook", "moqui.resource.GitWebhook", {createdByUserId: userId}, enabled, row => ({
         id: row.webhookId,
-        name: row.description || row.url || row.webhookId,
+        name: row.description || host(row.url) || row.webhookId,
         where: repository(row)
     }))
     add("chatBridge", "moqui.chat.ChatBridge", {ownerUserId: userId}, row => row.statusId !== "CbsDisabled", row => ({
@@ -691,29 +693,19 @@ function leftOfAccount(userId) {
     return left
 }
 
-// End one credential of the account, or every one of its kind: the number that were current.
-function endCredential(userId, kind, credentialId) {
+// End one credential of the account, or every one of its kind: the number that were current. With onError a row that one
+// write ends and that cannot be written is given to it and the rest go on; any other error is thrown.
+function endCredential(userId, kind, credentialId, onError = null) {
     const now = ec.user.nowTimestamp
-    const byId = (entity, idField, conditions = {}) => {
-        let found = find(entity, Object.assign({userId}, conditions))
-        if (credentialId) found = found.condition(idField, credentialId)
-        return Array.from(found.list())
-    }
+    const endOwn = (entity, idField, live, set) =>
+        endRows(entity, Object.assign({userId}, credentialId ? {[idField]: credentialId} : {}), live, set, onError)
     let ended = 0
     if (kind === "loginKeys" || kind === "accessToken" || kind === "deviceKey" || kind === "loginKey") {
         ended += endLoginKeys(userId, credentialId)
     } else if (kind === "appPasswords" || kind === "appPassword") {
-        for (const row of byId(APP_PASSWORD, "appPasswordId").filter(row => !row.revokedDate)) {
-            row.set("revokedDate", now)
-            row.update()
-            ended++
-        }
+        ended += endOwn(APP_PASSWORD, "appPasswordId", unset("revokedDate"), {revokedDate: now})
     } else if (kind === "sshKeys" || kind === "sshKey") {
-        for (const row of byId(SSH_KEY, "sshKeyId").filter(row => (ms(row.thruDate) ?? Infinity) > nowMs())) {
-            row.set("thruDate", now)
-            row.update()
-            ended++
-        }
+        ended += endOwn(SSH_KEY, "sshKeyId", before("thruDate"), {thruDate: now})
     } else if (kind === "sipDevices" || kind === "sipDevice") {
         const out = ec.resource
             .script("component://framework/service/org/moqui/call/SipDevices.js")
@@ -731,8 +723,7 @@ function endCredential(userId, kind, credentialId) {
             .execute("revokeUserLinks", {userId})
         ended += Number(out.revokedCount || 0)
     } else if (Object.hasOwn(heldRows, kind) && !credentialId) {
-        // an error is the caller's, which names the kind
-        ended += endHeldRows(kind, userId, null)
+        ended += endHeldRows(kind, userId, onError)
     } else if (kind === "agents") {
         // the triggers that run as the user (theirs, or their agent's run-as user) pause with their cron jobs
         const agentIds = new Set(rows("moqui.agent.AgentDefinition", {runAsUserId: userId}).map(row => row.agentId))
@@ -821,7 +812,8 @@ function revokeAccountAccess(p) {
     return {revokedCounts: counts, failedKinds: failed, leftList}
 }
 
-// Each kind of an account's access ended on its own (one that fails is logged and named in failed, the others still end):
+// Each kind of an account's access ended on its own (one that fails, or a row of it, is logged and the kind named in
+// failed; the others still end):
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
 // no row names yet signs out at its next request (the session refresh), and accessEndedDate, which ends the SSH
 // connections signed in by its password (user/standing.rs); the others by endCredential, all of the kind or
@@ -830,6 +822,10 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
     const counts = {}
     const failed = []
     for (const kind of kinds) {
+        const rowFailed = (entity, error) => {
+            ec.logger.error("Access of " + userId + ": a row of " + entity + " (" + kind + ") not revoked: " + error.message)
+            if (!failed.includes(kind)) failed.push(kind)
+        }
         try {
             if (kind === "sessions") {
                 counts.sessions = Number(UserSecurityChecks.endUserSessions(userId, null))
@@ -841,10 +837,10 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
                     value.setFields({userId, hasLoggedOut: "Y", accessEndedDate: ec.user.nowTimestamp}, true, null, null)
                     value.update()
                 }
-            } else counts[kind] = endCredential(userId, kind, credentialId)
+            } else counts[kind] = endCredential(userId, kind, credentialId, rowFailed)
         } catch (error) {
             ec.logger.error("Access of " + userId + ": " + kind + " not revoked: " + error.message)
-            failed.push(kind)
+            if (!failed.includes(kind)) failed.push(kind)
         }
     }
     return {counts, failed}

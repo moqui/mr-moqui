@@ -142,8 +142,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="revokedCounts" type="Map"/>
             <parameter name="failedKinds" type="List"/>
             <parameter name="leftList" type="List"><description>What goes on without the account: each kind (gitMirror,
-                gitWebhook, chatBridge, sharedDevice), id, name and where (its repository, network or display account); at most
-                200 of a kind, empty for one credential</description></parameter>
+                gitWebhook, chatBridge, sharedDevice), id, name (an outside address by its host alone) and where (its
+                repository, network or display account); at most 200 of a kind, empty for one credential</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAccountAccess', context))</script></actions>
