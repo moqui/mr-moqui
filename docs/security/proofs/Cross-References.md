@@ -130,7 +130,7 @@ listed under both.
 |  | [v5.0.0-11.1.2](V11-Cryptography.md) | Framework | `SecurityDocuments` |  |
 |  | [v5.0.0-11.2.1](V11-Cryptography.md) | Framework | `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (`tls_tests.rs`) |  |
 |  | [v5.0.0-11.2.2](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.2.3](V11-Cryptography.md) | Configuration | `with_md5_turned_off_a_phone_registers_with_sha_256_only` (`moqui-sip` `ua_phones_tests.rs`) |  |
+|  | [v5.0.0-11.2.3](V11-Cryptography.md) | Gap | `with_md5_turned_off_a_phone_registers_with_sha_256_only` (`moqui-sip` `ua_phones_tests.rs`) |  |
 |  | [v5.0.0-11.3.1](V11-Cryptography.md) | Framework | `equal_plaintexts_give_different_stored_values` (`crypto_tests.rs`) |  |
 |  | [v5.0.0-11.3.2](V11-Cryptography.md) | Framework | `the_java_formats_open_only_with_crypt_read_java` (`entity/tests.rs`) |  |
 |  | [v5.0.0-11.3.3](V11-Cryptography.md) | Framework | `a_changed_cut_or_moved_value_does_not_open` (`crypto_tests.rs`) |  |
