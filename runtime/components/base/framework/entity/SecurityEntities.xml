@@ -1230,8 +1230,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="discoveryUri" type="text-medium" enable-audit-log="true"/>
         <field name="issuer" type="text-medium" enable-audit-log="true"><description>Who the provider must be: the issuer its
             discovery document names and its ID tokens come from. Empty: the address of the discovery document without
-            /.well-known/openid-configuration. Microsoft's addresses for several tenants (common, organizations) need the
-            issuer of the one that signs in here, https://login.microsoftonline.com/{tenant id}/v2.0.</description></field>
+            /.well-known/openid-configuration. Microsoft's addresses for several tenants (common, organizations), for
+            personal accounts (consumers) and by a tenant's domain name need the issuer of the one that signs in here,
+            https://login.microsoftonline.com/{tenant id}/v2.0; a test of the provider says which its document names.</description></field>
         <field name="preferredJwsAlgorithmEnumId" type="id"/>
         <field name="useNonce" type="text-indicator">
             <description>

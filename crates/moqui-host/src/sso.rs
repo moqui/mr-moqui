@@ -348,21 +348,36 @@ fn expected_issuer(config: &OidcConfig, discovery: &str, named: &str) -> Result<
         bare(&config.issuer)
     };
     if named.trim().is_empty() || bare(named) != expected {
-        // what it names goes to the log alone: a test of the provider (`check#Flow`) shows this message
+        // a test of the provider (`check#Flow`) shows this message, so an issuer that is one, and nothing else a document
+        // may hold there; the log has it in any case
         tracing::warn!(
             "the discovery document {discovery} names the issuer {named:?}, and the flow expects {expected}"
         );
+        let says = if is_issuer(named) {
+            format!("it names another issuer, {}", named.trim())
+        } else {
+            "it names another issuer (the server's log has it)".to_string()
+        };
         return Err(Error::new(format!(
-            "{discovery} is not the document of {expected}: it names another issuer (the server's log has it). If that \
-             one is right, set the flow's issuer to it"
+            "{discovery} is not the document of {expected}: {says}. If that one is right, set the flow's issuer to it"
         )));
     }
     // the tokens name it letter for letter as the document does
     Ok(named.to_string())
 }
 
+/// Whether `named` is what an issuer is, an https URL with no query and no fragment (OpenID Connect Core 1.2), and short.
+fn is_issuer(named: &str) -> bool {
+    let named = named.trim();
+    named.len() <= 200
+        && !named.contains(['?', '#', '@'])
+        && !named.chars().any(|c| c.is_whitespace() || c.is_control())
+        && reqwest::Url::parse(named).is_ok_and(|url| url.scheme() == "https" && url.has_host())
+}
+
 /// Refuse an authorization answer that says it is of another issuer (RFC 9207), whether or not the provider's document
-/// says that its answers name it; the grant itself refuses one with none where the document says so.
+/// says that its answers name it. The grant of the huskarl revision in use refuses it too, and one with none where the
+/// document says so; its release 0.11.11 looks at neither unless the document says so, and this keeps the rule there.
 fn same_issuer(
     auth_flow_id: &str,
     metadata: Option<&AuthorizationServerMetadata>,

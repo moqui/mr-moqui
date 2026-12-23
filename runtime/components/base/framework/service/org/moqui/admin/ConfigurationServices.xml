@@ -256,7 +256,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="secret"><description>Write-only: the client secret (Apple: the private key), replaced when given</description></parameter>
             <parameter name="discoveryUri"/>
             <parameter name="issuer"><description>OpenID Connect: who the provider must be, where the discovery URL does not say
-                it</description></parameter>
+                it (Azure AD by a tenant's domain name, consumers, or for several tenants); test#IdentityProvider says which
+                issuer the provider names</description></parameter>
             <parameter name="realm"/>
             <parameter name="baseUri"/>
             <parameter name="preferredJwsAlgorithmEnumId"/>

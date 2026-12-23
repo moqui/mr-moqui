@@ -555,7 +555,14 @@ fn a_provider_is_taken_only_as_the_issuer_the_flow_expects() {
     // a document that speaks for another issuer
     let posing = Idp::naming(&["ES256"], &keys, |_| OTHER.to_string());
     let err = refused(&posing.flow("POSING"));
-    assert!(err.contains("another issuer") && !err.contains(OTHER), "{err}");
+    // the message is the page's that sets the provider up, which says what to enter
+    assert!(err.contains(&format!("another issuer, {OTHER}.")), "{err}");
+    let odd = Idp::naming(&["ES256"], &keys, |_| "https://idp.example.com/?secret=1".to_string());
+    let err = refused(&odd.flow("ODD"));
+    assert!(
+        err.contains("the server's log has it") && !err.contains("secret=1"),
+        "{err}"
+    );
     assert!(!posing.asked.lock().unwrap().contains(&"/token".to_string()));
     let known = expecting(&posing, "POSING_KNOWN", OTHER);
     let as_other = |claims: &Json| {
@@ -666,7 +673,9 @@ fn an_id_token_is_taken_only_with_the_nonce_of_its_sign_in() {
 
 /// ASVS 10.2.2, the half of the provider's own word (RFC 9207): an authorization answer that names another issuer than
 /// the provider the browser was sent to is refused, and its code is sent to no token endpoint, though the provider's
-/// document does not say that its answers name one. The other half, each provider's own callback address, is
+/// document does not say that its answers name one. Two checks refuse it, `same_issuer` and the library's own
+/// (huskarl's `check_response_issuer`): the message is the first's, and without it the code still goes nowhere, so this
+/// does not prove that ours is needed. The other half, each provider's own callback address, is
 /// `an_answer_at_another_providers_address_is_refused` (moqui-core) and moqui-host's `tests/it/sso.rs`.
 #[test]
 fn an_answer_that_names_another_issuer_is_refused_and_its_code_goes_nowhere() {
@@ -682,7 +691,11 @@ fn an_answer_that_names_another_issuer_is_refused_and_its_code_goes_nowhere() {
     let (started, mut callback) = idp.begin(&sso, &flow, sign);
     callback.insert("iss".to_string(), "https://login.example.com".to_string());
     let err = sso.complete(&flow, &started.pending, &callback).unwrap_err();
-    assert!(err.to_string().contains("another issuer"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("SSO flow ANSWERS: the answer is of another issuer"),
+        "{err}"
+    );
     assert!(!idp.asked.lock().unwrap().contains(&"/token".to_string()));
     // the control: the same answer naming the provider
     callback.insert("iss".to_string(), idp.issuer.clone());
