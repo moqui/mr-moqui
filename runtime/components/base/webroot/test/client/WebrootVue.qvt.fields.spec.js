@@ -6,16 +6,19 @@ spec({ server: false, timeout: 60 })
 // browser refused a completed form. Required now checks the selected value.
 // And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText. A
 // refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
+// It stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
 feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
             <m-form action="/staff" :fields-initial="{projectId:''}" v-slot="form">
                 <m-drop-down id="staff-project" name="projectId" label="Project" required required-manual-select v-model="form.fields.projectId"
                     :options="[{value:'SUPP',label:'Support'},{value:'IRON',label:'IronStone'}]"></m-drop-down>
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
-            <m-editable id="priority" label-value="High (3)" url="/save" :url-parameters="{field:'priority'}" widget-type="select" load-url="/load" :load-parameters="{field:'priority'}"></m-editable>
+            <div class="m-show-all-box"><div class="m-field-text m-empty" id="other">–</div><div class="m-field-text m-empty">
+                <m-editable id="priority" label-value="High (3)" url="/save" :url-parameters="{field:'priority'}" widget-type="select" load-url="/load" :load-parameters="{field:'priority'}"></m-editable></div>
+                <m-show-all preference-key="facts"></m-show-all></div>
             <m-editable id="title" label-value="Old title" url="/title" widget-type="text-line" load-url="/loadTitle"></m-editable>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
@@ -36,10 +39,10 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 }
                 return realFetch(url,init);
             };
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
-                methods:{getCsrfToken(){},addNotify(){},setUrl(url){window.shownUrl=url;}}});
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0,userId:'JD'};},
+                methods:{getCsrfToken(){},addNotify(){},setPreference(key,value){(window.kept=window.kept||[]).push(key+'='+value);},setUrl(url){window.shownUrl=url;}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-drop-down','m-editable'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-drop-down','m-editable','m-show-all'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => window.vm && document.querySelector('#staff-submit'))
@@ -53,6 +56,13 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.waitFor(() => requests.length === 1)
         assert.equal(page.evaluate(() => requests[0].projectId), 'SUPP')
 
+        // [the button, the row of the priority, the other row] as they are shown
+        const shown = () => page.evaluate(() => { const button = document.querySelector('.m-show-all')
+            return [button.querySelector('.block').textContent + ' ' + button.getAttribute('aria-expanded')].concat(['priority', 'other'].map((id) => !!document.getElementById(id).offsetParent)) })
+        const toggle = () => { const before = shown()[0]; page.locator('.m-show-all').click(); page.waitFor((was) => !document.querySelector('.m-show-all').textContent.includes(was), before.split(' ').slice(0, 2).join(' ')) }
+        assert.deepEqual(shown(), ['Show all fields false', false, false])
+        toggle()
+        assert.deepEqual(shown(), ['Show fewer true', true, true])
         page.evaluate(() => { document.getElementById('priority').focus(); return true })
         page.keyboard.press('Enter')
         page.waitFor(() => /4/.test((document.querySelector('.q-popup-edit .q-field__native') || {}).textContent))
@@ -61,6 +71,9 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
         page.waitFor(() => document.getElementById('priority').textContent === 'High (2)')
         assert.deepEqual(page.evaluate(() => [requests[1].field, requests[1].currentValue, requests[1].value, shownUrl]), ['priority', '4', '2', '/again'])
+        toggle()
+        assert.deepEqual(shown(), ['Show all fields false', true, false], 'what got a value stays')
+        assert.deepEqual(page.evaluate(() => kept), ['facts=all', 'facts=some'])
 
         page.allowProblems(/^notification: warning Bob set Bob title at/)
         const field = '.q-popup-edit input'

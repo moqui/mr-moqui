@@ -716,6 +716,9 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-fact-grid > * { min-width:0; }
 .m-fact-grid .m-field-text { padding:3px 0; grid-template-columns:7rem minmax(0, 1fr); }
 .m-fact-grid > .m-fact-wide { grid-column:1 / -1; }
+/* m-show-all starts in line with what is over it; while it is off, what has no value in its box is not shown */
+.m-show-all { margin-left:-8px; }
+.m-show-all-box:has(.m-show-all:not(.m-show-all--on)) .m-empty { display:none; }
 .markdown-preview { border: 1px solid rgba(0,0,0,0.12); margin-top: 4px; }
 
 /* dashboard and number-card (style-guide §3.1, §8.2): a grid of columns at least --m-dashboard-min wide, as many as fit; a

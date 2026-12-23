@@ -15895,6 +15895,25 @@
                 : _createCommentVNode("", true)
             }
         } },
+        "m-show-all": { hash: "b72b5850", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_openBlock(), _createBlock(_component_q_btn, {
+                class: _normalizeClass(["m-show-all m-btn-flat", {'m-show-all--on': _ctx.shown}]),
+                flat: "",
+                dense: "",
+                "no-caps": "",
+                color: "primary",
+                icon: _ctx.shown ? 'sym_o_unfold_less' : 'sym_o_unfold_more',
+                label: _ctx.label,
+                "aria-expanded": String(_ctx.shown),
+                onClick: _ctx.toggle
+              }, null, 8, ["class", "icon", "label", "aria-expanded", "onClick"]))
+            }
+        } },
         "m-status-bar": { hash: "161da308", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, mergeProps: _mergeProps, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode } = Vue
 

@@ -2879,7 +2879,7 @@
                     const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
-                    if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params } }));
+                    if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     if (answer.screenUrl) this.$root.setUrl(answer.screenUrl);
                 }, (err) => {
                     this.saving = false;
@@ -3046,6 +3046,33 @@
         }
     };
     moqui.checkboxSetMixin = checkboxSetMixin;
+
+    // m-show-all: in a box of class m-show-all-box, the button that shows what in the box has no value (class m-empty), or hides it
+    // again; the choice is kept as the user preference of preference-key (all, or some). What gets a value in its place (m-editable)
+    // stays when the rest is hidden.
+    component("m-show-all", {
+        name: "mShowAll",
+        props: { all: Boolean, preferenceKey: String, more: { type: String, default: "Show all fields" }, fewer: { type: String, default: "Show fewer" } },
+        data() { return { shown: this.all }; },
+        template:
+            '<q-btn class="m-show-all m-btn-flat" :class="{\'m-show-all--on\': shown}" flat dense no-caps color="primary" :icon="shown ? \'sym_o_unfold_less\' : \'sym_o_unfold_more\'"' +
+                ' :label="label" :aria-expanded="String(shown)" @click="toggle"></q-btn>',
+        computed: { label() { return moqui.t(this.shown ? this.fewer : this.more); } },
+        mounted() { root.document.addEventListener("m-editable-saved", this.filled); },
+        beforeUnmount() { root.document.removeEventListener("m-editable-saved", this.filled); },
+        methods: {
+            toggle() {
+                this.shown = !this.shown;
+                if (this.preferenceKey && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.preferenceKey, this.shown ? "all" : "some");
+            },
+            filled({ detail }) {
+                const box = this.$el.closest(".m-show-all-box");
+                const editable = detail.value && root.document.getElementById(detail.id);
+                if (!box || !editable || !box.contains(editable)) return;
+                for (let place = editable.closest(".m-empty"); place; place = place.closest(".m-empty")) place.classList.remove("m-empty");
+            }
+        }
+    });
 
     component("m-checkbox-set", {
         name: "mCheckboxSet",
