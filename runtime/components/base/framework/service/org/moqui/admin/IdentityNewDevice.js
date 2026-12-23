@@ -130,12 +130,11 @@ function notifyNewDeviceSignIn(p) {
 function notifyLapsedFactorUsed(p) {
     const userId = text(p.userId)
     if (!find("moqui.security.UserAccount", {userId}).one()) return
-    const factorTypeEnumId = text(p.factorTypeEnumId)
+    const kind = find("moqui.basic.Enumeration", {enumId: text(p.factorTypeEnumId), enumTypeId: "UserAuthcFactorType"}).one()
     const message = {
         userId,
         lapsedFactor: true,
-        factorTypeEnumId,
-        factorText: text(find("moqui.basic.Enumeration", {enumId: factorTypeEnumId}).one()?.description) || factorTypeEnumId,
+        factorText: text(kind?.description),
         signInText: ec.l10n.format(new Date(), "yyyy-MM-dd HH:mm z")
     }
     ec.makeNotificationMessage()

@@ -121,7 +121,7 @@ One function answers it for every pathway and page: `sign_in_factors` (`crates/m
 | The account has | A sign-in asks for |
 |---|---|
 | a factor in date (a phone only once it was verified; an authenticator or an email also before) | one of those, and no other |
-| none in date, and one that only passed its end date | that one again, or a code sent to the account's email address, for whoever lost the device since |
+| none in date, and one that only passed its end date (printed codes left over from a year ago too) | that one again, or a code sent to the account's email address, for whoever lost the device since |
 | the same, and no email address | that one; an administrator ends it |
 | only one that nobody confirmed: a phone never verified, or a factor that passed its end date before it was | a code sent to the account's email address |
 | the same, and no email address | the password alone, and the server logs a warning |

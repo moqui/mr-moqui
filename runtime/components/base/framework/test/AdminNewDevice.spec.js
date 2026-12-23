@@ -189,3 +189,32 @@ feature("a sign-in from a new client sends one notice to the account, and one fr
         out.direct != ""
     }
 })
+
+// notify#LapsedFactorUsed (crates/moqui-core/src/user/factor.rs keep_lapsed; SignInCodes has the sign-in that sends it)
+// sends the same mail with its own words.
+feature("the mail of a second factor used past its end date names the factor, and a new device's the client", {
+    when() {
+        const mail = (mode, message) => {
+            ec.context.push()
+            try {
+                Object.assign(context, {title: "The title", link: "/account", message})
+                return String(ec.screen.makeRender().rootScreen("classpath://screen/AccountSignInEmail.xml").webappName("webroot")
+                    .renderMode(mode).render())
+            } finally { ec.context.pop() }
+        }
+        return {
+            lapsed: mail("text", {lapsedFactor: true, factorText: "Email Code", signInText: "2026-12-23 10:00 UTC"}),
+            device: mail("html", {clientSummary: "Chrome on Windows", network: "192.0.2.x", signInText: "2026-12-23 10:00 UTC"}),
+        }
+    },
+    then({lapsed, device}) {
+        lapsed.includes("past its end date")
+        lapsed.includes("Second factor: Email Code")
+        lapsed.includes("Open your account: ")
+        !lapsed.includes("Device:")
+        !lapsed.includes("Network:")
+        device.includes("Device: Chrome on Windows")
+        device.includes("Network: 192.0.2.x")
+        device.includes("Sign out that session")
+    }
+})

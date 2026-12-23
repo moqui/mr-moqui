@@ -157,9 +157,7 @@ feature("a factor that only ran out is offered beside the account's email and ta
         const left = factor("SIGNINCODES_MAIL").thruDate != null
         const byFactor = compare(call("create#SingleUseAuthcFactor", {userId: USER, fromFactorId: "SIGNINCODES_MAIL"}).code)
         const kept = factor("SIGNINCODES_MAIL").thruDate == null, after = offers()
-        sys(() => ec.service.sync().name("org.moqui.admin.IdentityServices.notify#LapsedFactorUsed")
-            .parameters({userId: USER, factorTypeEnumId: "UafEmail"}).requireNewTransaction(true).call())
-        ec.message.clearErrors()
+        ec.factory.waitWorkerPoolEmpty() // the notice goes once the code's transaction has committed
         const told = notices()
         noFactors()
         // another factor stands: the old one is listed, to be removed, and neither offered nor taken

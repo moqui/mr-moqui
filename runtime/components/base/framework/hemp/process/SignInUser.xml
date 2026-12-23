@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.login#User"/>
     <link type="implements" artifact="service:org.moqui.sso.AuthServices.handle#Callback"/>
     <link type="implements" artifact="service:org.moqui.admin.IdentityServices.notify#NewDeviceSignIn"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.notify#LapsedFactorUsed"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.renew#UserDeviceKey"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.revoke#UserDeviceKey"/>
     <link type="implements" artifact="service:org.moqui.public.AccountServices.issue#Delegation"/>
@@ -35,7 +36,8 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="tvzdh"><text>Where the account has a second factor, ask for its code before the session has a
         user.</text></step>
     <step id="t51gs"><text>Start the session as the user and record the sign-in.</text></step>
-    <step id="t1xlz"><text>Tell the user of a sign-in from a device not seen before.</text></step>
+    <step id="t1xlz"><text>Tell the user of a sign-in from a device not seen before, and of one by a second
+        factor past its end date.</text></step>
     <step id="tikpb"><text>Give a client app a key of its own for the device, and a new one before it
         ends.</text></step>
     <step id="teok9"><text>Give a registered program a credential for the user for minutes, renewed while it is
