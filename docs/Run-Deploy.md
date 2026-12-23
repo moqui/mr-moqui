@@ -1852,7 +1852,7 @@ removing their `UserPreferenceKey` enumeration rows.
 
 | Method | Unattended reboot | For |
 |---|---|---|
-| `tpm` | Yes: `systemd-creds` with the TPM2 (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path); it names no PCRs, so systemd's default decides which boot measurements bind it | A home or office server; the default for BOSS |
+| `tpm` | Yes: `systemd-creds` with the TPM2 (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path); it protects the key on a copied disk; against someone who holds the whole host, use Secure Boot and a firmware password too, or another method | A home or office server; the default for BOSS |
 | `passphrase` | No: Argon2id at m=256 MiB, t=3; a production instance refuses less | A laptop, or the highest care |
 | `shamir` | No: `seal@threshold` of `seal@shares` operators each enter a share | Separation of duties |
 | `kms` | Yes: a cloud KMS key wraps the root key, and unwraps it at each start (below) | A cloud host; the default for an edge node in the cloud |

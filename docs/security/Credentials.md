@@ -62,10 +62,10 @@ outside services' keys out of it before it reaches a network. Without the seal t
 | Credential, and who has it | Made and shown | Stored | Lives | Ended by | What remains |
 | --- | --- | --- | --- | --- | --- |
 | **Account password**: its owner | By the owner, or by an administrator with `ADMIN_PASSWORD` and a recent sign-in. At least 8 characters, [screened](Sign-In-Pathways.md#what-a-new-password-may-not-be). Never shown | Argon2id. A hash of an older kind is made anew at the next sign-in | 104 weeks (`password@change-weeks`, 0 for no end) | A change, which ends more than the password: see [Ending access](#ending-access) | The hashes of the last 5 (`@history-limit`), which a new password may not repeat |
-| **Reset password**: who reads the account's mailbox | Anyone who names the account can ask, once in 5 minutes. 22 characters, in one mail that is not kept; the answer is the same for an unknown name | Argon2id | 48 hours (`@email-expire-hours`), at most three at once. Good only to set a new password, with the second factor where one is owed | Any change of the password ends them all | Nothing: those out of date are deleted at the next request |
+| **Reset password**: who reads the account's mailbox | Anyone who names the account can ask, within a limit. 22 characters, in one mail that is not kept; the answer is the same for an unknown name | Argon2id | 48 hours (`@email-expire-hours`); a request by someone else does not end the one the owner has. Good only to set a new password, with the second factor where one is owed | Any change of the password ends them all | Nothing: those out of date are deleted at the next request |
 | **Authenticator app**: its owner | By the owner or an administrator, after a recent sign-in. 160 bits, shown until the first right code confirms it | Encrypted field | No end date unless one is given. Each code once, about 90 seconds | Owner or administrator, after a recent sign-in | The ended row |
 | **Printed codes**: their owner | Six of 8 digits, after a recent sign-in; shown once | Argon2id | A year, each code once | A new list ends the earlier one | Used rows |
-| **Sent code**: who reads the mail or phone | 6 digits, one each half minute and 10 an hour for an account (5 for the one that confirms who is signed in); the message is not kept | Digest | 10 minutes, once, only in the sign-in that asked for it | A newer code of the same factor; the end of the factor | Used rows |
+| **Sent code**: who reads the mail or phone | 6 digits, within the account's limits (`login@sent-codes-per-hour`, `@reauth-email-codes-per-hour`); the message is not kept | Digest | 10 minutes, once, only in the sign-in that asked for it | A newer code of the same factor; the end of the factor | Used rows |
 | **Web session**: a browser | At the first request: an id and a token of 160 bits each. The id goes to the browser alone (`__Host-moqui.session`, HttpOnly), the token to the session's pages. A new id at each sign-in, confirmation and sign-out | The row, with id and token. The cookie also carries a signature whose key is not in the database, so a row makes no cookie | 60 minutes without use. A limit from the sign-in and a number for each account can be set ([Session limits](../Run-Deploy.md#session-limits)) | Sign-out, which ends the account's other browser sessions too; the owner in "Where you are signed in"; an administrator; a password change | Idle rows go within a minute; the visit stays, as the record |
 | **Proof of a recent sign-in**, and the step between password and code | By the server, when a person proves who they are | In the session; for an installed app beside its key | 5 minutes; the step between, 10 minutes and only while the password is the same | The end of the session, or another user in it | Nothing |
 | **Login as**: an administrator | With `ADMIN_LOGIN_AS` and a recent sign-in, never for an account with access the administrator lacks. No credential of the user is made or seen: the administrator's session becomes the user's | The administrator's session | As that session, from the administrator's own sign-in. It never counts as a recent sign-in of the user | As the session | A line in the log |
@@ -114,9 +114,9 @@ it or in a mail. A link opens its one thing and signs nobody in, and what it ope
 | **Voicemail PIN**: the box's user | By the user; 6 to 12 digits (`voicemail@pin-min-digits`), never a run or one digit repeated | Argon2id | No end date. After wrong ones the box is closed to a PIN for a while | A new PIN, or clearing it | Nothing |
 | **Chat file address** `/xmpp-upload/` | To every reader of a message with a file, over XMPP; 32 characters or a signature of 40 | Digest | One upload within an hour; then as long as the file, for whoever has the address, as the protocol defines it | The deletion of the message or file. An upload no message has goes after a day | Nothing |
 | **File address for a phone network** `/channels/` | By the server for each file sent as a text message | Signed, not stored | 60 minutes (`channels@media-minutes`) | By time; the deletion of the file | Nothing |
-| **Location link** `/location/` | By the owner of a share, one for a share; the secret stands after the `#`, so no request carries it in its address | Digest | As the share: 24 hours (`location@max-share-hours`) unless ongoing shares are allowed | The owner; the end of the share. Wrong secrets end it | Deleted 30 days after the share ends |
+| **Location link** `/location/` | By the owner of a share, one for a share; the secret stands after the `#`, so no request carries it in its address | Digest | As the share: 24 hours (`location@max-share-hours`) unless ongoing shares are allowed | The owner; the end of the share | Deleted 30 days after the share ends |
 | **Portal link**: a customer's or supplier's, for one invoice, order, quote, request, return, case, survey or reservation | By a user with the record's permission, or by the server for a mail; 48 characters | Digest | 60 days, at most 366. An order's and a reservation's 366, a case's feedback 14. A record that is closed, cancelled or moved to another party no longer opens | A user with the record's permission. Some kinds keep one link, which a new one replaces: payment, queue, feedback and sales quote. It is the organization's, so it stays when the user who made it leaves | The ended row: who made and ended it |
-| **Order change code**: who reads the order's mailbox | By the server when an order link asks; 8 digits, to the order's own address only | Digest | 15 minutes, once, 5 tries, only with that link | A newer code | The ended row |
+| **Order change code**: who reads the order's mailbox | By the server when an order link asks; 8 digits, to the order's own address only | Digest | 15 minutes, once, within a limit on tries, only with that link | A newer code | The ended row |
 | **Download address** | By the server for one file of an order | Digest | 10 minutes. The order's right to the file and its count are read again | A refund or return, with the right | The ended row |
 | **Portal invitation**: a contact's, a mailing list's, a site member's | By a user with the app's permission, the list's owner or the site's owner; 64 characters, once | Digest, of the address too | 14 days; a site member's 7 unless another date is given. Once, for an account whose verified address is the invited one | The site's owner or an operator | Removed as the site's retention says |
 | **A contact's portal access**: a signed-in person, for one customer or supplier | By a redeemed invitation | A plain row, no secret | While the relationship lasts | A user who may invite contacts (`end#Contact`), which ends the links the contact made too; the end of the relationship; a closed account | The ended row |
@@ -169,8 +169,8 @@ An administrator types these, or the other service gives them. They have one lif
 - **Stored** in an encrypted field, or in the conf where the deployer sets it there
   ([secret inventory](Attack-Surface-Data.md#secret-inventory)). Where changes of the field are audited, the earlier
   value stays in the audit log, encrypted too.
-- **Lives** with no end date here; the other service may have one. A new address, user or client clears the key, so it
-  goes only where it was given for; for a mirror the change is refused without a new key.
+- **Lives** with no end date here; the other service may have one. With a new address, user or client, give the key
+  again, so it goes only where it was given for; for a mirror the change is refused without one.
 - **Ended** in two places: delete or turn off the connection here, and end the key at the other service. No revoke
   command ends one. Except where the table says so, it does not depend on the account of the person who typed it.
 
@@ -182,7 +182,7 @@ An administrator types these, or the other service gives them. They have one lif
 | Mail by Google or Microsoft ([Mail OAuth](../interfaces/Mail-OAuth.md)): refresh and access token | The provider, after a sign-in there that is waited for 10 minutes | Signing the mailbox out deletes both, and asks the provider to end the grant where it takes such a call; Microsoft does not |
 | Model servers, outside MCP servers and agents, endpoints of outside chat members | An administrator | - |
 | Receiver of an A2A task's notifications | The caller of the task | 7 days. Dropped when the caller's key, account or permission has ended |
-| Repository remotes and deployed components: access token | An administrator | Clear or replace it on the repository when its address changes or the component is removed. The one-time token of a signed deploy is not stored |
+| Repository remotes and deployed components: access token | An administrator | Replace it with a new address, and clear it when the component is no longer used. The one-time token of a signed deploy is not stored |
 | Push mirrors | Who may delete the repository | The mirror pauses when that person loses the right or their account is closed, until the key is given again |
 | Webhooks | Who may delete the repository | Signs deliveries and is never sent. In Smithy it stops when that person loses the repository or their account is closed |
 | CI secrets | A repository's or organization's administrator | Given to trusted runs only, each use recorded; deleted with the repository |
@@ -204,7 +204,7 @@ touched.
 | Family | `revoke#OwnAccess` | `revoke#AccountAccess` | `revoke#AllAccess` | Account closed | Password changed | Device removed | Employment ended |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Web sessions, with browser notices and PASS sign-ins | Yes, this one too | Yes | Yes, but the one that asks | Yes, at the next request | Yes, but the one that changes it | - | Yes, when it takes effect now and they work for no other organization here |
-| SSH connections signed in by the password | Yes | Yes | Yes, the caller's too | Yes | Yes | - | - |
+| SSH connections signed in by the password | Yes | Yes | Yes, the caller's too | Yes | Yes | - | As the web sessions |
 | Login and device keys, access tokens, scoped keys, MCP connections | Yes | Yes | Yes | Refused | When chosen; always when mailed or by an administrator | That device's key, with its notices and location shares | - |
 | App passwords, with XMPP tokens | Yes | Yes | Yes | Refused | As the keys | Those made for the device | - |
 | Linked radios | Yes | Yes | Yes | Refused | As the keys | The command key its app made | - |
@@ -234,7 +234,7 @@ Who runs each, and what to do besides:
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date
   alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`.
-- **A password changed** ends the reset passwords too. SSH keys and phones stay.
+- **A password changed** ends the reset passwords too. SSH keys and phones stay, and so does the device key the change was made with.
 - **A device removed** from the device list ends its key and what was made with it. For a shared device it is
   `revoke#Device`, in Admin.
 - **Employment ended** in People ends the person's relationships to the employer, and, when they work for no other

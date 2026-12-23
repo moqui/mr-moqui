@@ -35,6 +35,8 @@ To report an issue that should stay private until it is fixed, write to [moqui-b
 
 ## How to read this
 
+Where a limit on tries, requests, connections or sizes protects a sign-in or a service, the map says that there is one, what it protects, what it can disrupt and the setting that changes it. The defaults and how to choose a value are in the settings reference ([Run-Deploy](../Run-Deploy.md)) and in the comments of the conf (`MoquiDefaultConf.xml`, a component's `MoquiConf.xml`). A limit that is a constant of the code is named by the constant or its file.
+
 A request goes from the client, through a reverse proxy or TLS, to hyper and axum in `crates/moqui-host/src/http.rs`, then screen dispatch, artifact authorization, and on to the database, search, mail, and jobs.
 
 This server terminates TLS itself with rustls (`crates/moqui-host/src/tls.rs`) when the HTTPS listener is started. It is still meant to run behind a proxy. `webapp-list/webapp[webroot]@https-enabled` defaults to false and is the flag generated URLs use when they pick https. Starting the listener is the separate rule in [HTTP container](Attack-Surface-Web.md#http-container).
