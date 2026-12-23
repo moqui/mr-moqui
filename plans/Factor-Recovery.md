@@ -1,6 +1,7 @@
 # Recovering a lost second factor
 
-Status 2026-12-23: design approved as written; not built. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
+Status 2026-12-23: design approved as written, and built: the guide is
+[docs/security/Factor-Recovery](../docs/security/Factor-Recovery.md), and [As built](#as-built) has where it differs. It closes ASVS v5.0.0-6.4.4 for PASS and BOSS and the open half of
 SEC-BOS-145 ([proofs](../docs/security/proofs/V6-Authentication.md), [Remaining-Work](Remaining-Work.md)).
 
 ## The problem
@@ -71,3 +72,20 @@ in clear, and a sealed account needs a second administrator.
 2. An account with sealed permissions needs a second administrator. Where an instance has only one, `moqui operator`
    approves.
 3. PASS customers may start a recovery themselves; it is on by default.
+
+## As built
+
+Where the design left a choice or did not work as written, the safer way was taken (2026-12-23):
+
+- **The old factors end when the new one gave its first code**, in one transaction, not when the recovery's code is entered. An
+  enrolment left half done never leaves the account with its password alone. The enrolment lasts 30 minutes, in the session that
+  gave the code.
+- **A second administrator** also approves for a member of a privileged group, not only for a holder of a sealed permission. A
+  request waits a day for it. Who asked shows the code; who approved does not.
+- **`moqui operator` approves only where no second administrator could**, and starts nothing: an instance's only administrator who
+  loses their own factor has nobody to ask for it. Printed codes or a second person are the answer; it was not widened.
+- **An account in any user group**, now or from a later date, is an administrator's to recover, whether or not it opens BOSS.
+- **A changed address or password cancels** an administrator's recovery too.
+- **No other way:** an administrator neither ends nor adds a factor of an account whose sign-in asks for one.
+- **On web pages only.** The terminal's sign-in dialog, `ssh`, `/rest/login` and the client apps' own sign-in forms do not take a
+  recovery's code; the person uses the sign-in page of the server or the site.
