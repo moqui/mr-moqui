@@ -217,7 +217,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="endCredentials" type="Boolean" default="false"><description>Also end the account's login keys
                 (device keys, access tokens, connected MCP clients), app passwords and linked mesh radios, but for the device
                 key the change is made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
-                password makes the change and when an administrator sets another account's password.</description></parameter>
+                password makes the change and when an administrator sets another account's password. The pages where a user
+                changes their own password offer it ticked; a caller that leaves it out ends none.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="username"/>

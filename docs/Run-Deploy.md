@@ -2363,6 +2363,10 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    `calls/queue@prompt-location`) are set alike in the edge node's, which plays only what its own conf names and the
    paired node's uploads.
 
+   Since late December 2026 the pages where a person changes their own password offer "Also end my keys, app passwords,
+   connected AI clients and mesh radios" ticked: a person who wants to keep them unticks it. A caller of
+   `update#Password` or of REST that leaves `endCredentials` out still ends none.
+
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
 ### Optional services
