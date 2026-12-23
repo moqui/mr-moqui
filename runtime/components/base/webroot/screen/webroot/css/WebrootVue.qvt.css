@@ -679,6 +679,8 @@ span.hover-image-container:hover img.hover-image { display: initial; margin: 10p
 .m-status-bar { gap: 6px 12px; }
 .m-status-stages { gap: 4px; }
 .m-status-actions { gap: 6px; }
+/* a row of controls that stand as far apart whatever margins each has (a dialog's button, a link's form, a chip) */
+.m-row-gap { gap:4px 6px; }
 form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-status-sep { margin: 0 -2px; }
 
@@ -693,6 +695,15 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 @media (min-width:1024px) {
     .m-record-status .m-status-bar { flex-direction:column; align-items:flex-end; }
     .m-record-status .m-status-stages, .m-record-status .m-status-actions, .m-record-actions { justify-content:flex-end; }
+    /* m-status-with-actions: an m-record-status with the record's actions (m-record-foot m-record-actions) under its status-bar;
+       with no divider, and from 1280px in the row of the status-bar's buttons */
+    .m-status-with-actions > .m-record-foot { margin-top:6px; padding-top:0; border-top:0; }
+}
+@media (min-width:1280px) {
+    .m-status-with-actions { display:grid; grid-template-columns:auto auto; justify-content:end; align-items:center; gap:6px 16px; }
+    .m-status-with-actions > .m-status-bar { display:contents; }
+    .m-status-with-actions .m-status-stages { grid-column:1 / -1; }
+    .m-status-with-actions > .m-record-foot { grid-column:2; margin-top:0; }
 }
 
 /* the body of a long record page (style-guide §3.3): in m-record-body, m-record-columns holds the main sections (m-record-main),
@@ -709,6 +720,8 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 @container (min-width:1100px) {
     .m-record-columns { grid-template-columns:minmax(0, 1fr) minmax(20rem, 27%); grid-template-rows:auto 1fr; }
     .m-record-side { grid-area:1 / 2 / span 2; }
+    /* a list in m-name-wraps, whose first column is the name: here only the name wraps, and another value of more than 16rem */
+    .m-name-wraps .td:not(:first-child) > .form-group { width:max-content; min-width:100%; max-width:16rem; }
 }
 /* the facts of a record as label and value (m-field-text) in groups (each a child) that stand beside each other, as many as fit;
    m-fact-wide is a line of its own under them */
@@ -1029,7 +1042,6 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-board-card--selected { border-color:var(--q-primary) !important; box-shadow:0 0 0 1px var(--q-primary); }
 /* the tree (view-tree, style-guide §3.15): the first column indented a level at a time, a chevron or an empty gutter before the label,
    guide lines down the open branches; a parent's label medium, a row placed only for a descendant muted; the drop lines and target */
-.m-tree-bar { margin:4px 0 -4px; min-height:32px; }
 .m-list-tree .q-table__container { overflow-x:auto; }
 .m-tree-row:focus { outline:none; }
 .m-tree-row:focus-visible .td { box-shadow:inset 0 0 0 1px var(--q-primary); }

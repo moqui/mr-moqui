@@ -7412,6 +7412,8 @@
     // never counts: a row's time stamp (epoch millis) is read in the zone, and a moved one is posted back as epoch millis.
     const lvText = (value) => (value === null || value === undefined ? "" : String(value));
     const lvLocalize = (text) => moqui.t(text);
+    // the levels a tree is expanded to
+    const lvTreeLevels = () => ["1", "2", "3"].map((value) => ({ value, label: lvLocalize("Level") + " " + value })).concat([{ value: "all", label: lvLocalize("All") }]);
     const LV_DAY_MS = 86400000;
     const LV_PALETTE = ["primary", "secondary", "accent", "info", "positive", "warning", "negative"];
     const lvFormatters = {};
@@ -7808,14 +7810,18 @@
             return { current: "list", uid: "mlv" + (++listViewsCount), moved: {}, dirty: false, info: null, infoKey: "", dragging: null, dragEnded: 0,
                 calMode: "", anchor: 0, drag: null, preview: null, selection: null, pop: { open: false, index: null, when: "" }, anchorRect: { left: 0, top: 0, width: 0, height: 0 },
                 create: { open: false, initial: {}, url: "", dateType: "date-time" }, hourPx: 44, nowAbs: 0, range: { key: "", seq: 0, rows: null },
-                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekWidth: 0, treeKeys: [] };
+                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekWidth: 0, treeKeys: [], treeLevel: "" };
         },
         template:
             '<div class="m-list-views" :id="id" :class="[\'m-list-views--\' + current, {\'m-list-views--peek\': peekShown}]" :data-view="current">' +
-                '<div v-if="viewOptions.length > 1 || peekAvailable" class="m-list-views-bar row items-center no-wrap">' +
+                '<div v-if="viewOptions.length > 1 || peekAvailable || expandOptions.length" class="m-list-views-bar row items-center no-wrap">' +
                     '<q-btn-dropdown v-if="current === \'board\' && groupOptions.length > 1" flat dense no-caps class="m-board-group" :label="labels.groupBy + \': \' + groupLabel">' +
                         '<q-list dense><q-item v-for="option in groupOptions" :key="option.field" clickable v-close-popup :active="option.field === boardView.groupField"' +
                                 ' :data-group="option.field" @click="setGroup(option.field)"><q-item-section>{{option.label}}</q-item-section></q-item></q-list>' +
+                    '</q-btn-dropdown>' +
+                    '<q-btn-dropdown v-if="expandOptions.length" flat dense no-caps icon="sym_o_unfold_more" class="m-tree-expand" :label="labels.expand">' +
+                        '<q-list dense><q-item v-for="option in expandOptions" :key="option.value" clickable v-close-popup :active="treeLevel === option.value"' +
+                                ' :data-level="option.value" @click="$refs.tree.expandTo(option.value)"><q-item-section>{{option.label}}</q-item-section></q-item></q-list>' +
                     '</q-btn-dropdown>' +
                     '<q-space></q-space>' +
                     '<q-btn v-if="peekAvailable" flat dense no-caps icon="sym_o_right_panel_open" class="m-peek-toggle q-mr-sm" :class="{\'text-primary\': peekOn}"' +
@@ -7833,7 +7839,7 @@
                 // ---- the tree ----
                 '<m-list-tree v-if="current === \'tree\' && tree" ref="tree" :tree="tree" :items="items" :pref-key="prefKey" :find="findOf" :post="post"' +
                         ' :peekable="peekShown" :selected="peekShown ? peekKey : \'\'" :peek-field="peek ? peek.keyField : \'\'" @select="(row) => peekSelect(peekKeyOf(row))"' +
-                        ' @moved="reloadRows" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
+                        ' @moved="reloadRows" @level="(level) => { treeLevel = level; }" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
                     '<template v-for="name in treeSlotNames()" :key="name" v-slot:[name]="props"><slot :name="name" v-bind="props"></slot></template>' +
                 '</m-list-tree>' +
                 // ---- the board ----
@@ -7978,7 +7984,7 @@
                 const l = lvLocalize;
                 return { list: l("List"), board: l("Board"), calendar: l("Calendar"), today: l("Today"), previous: l("Previous"), next: l("Next"), allDay: l("All day"),
                     more: l("more"), noCards: l("No cards"), noEvents: l("Nothing to show"), newEvent: l("New"), title: l("Title"), starts: l("Starts"), ends: l("Ends"),
-                    create: l("Create"), month: l("Month"), week: l("Week"), day: l("Day"), agenda: l("List"), tree: l("Tree"), groupBy: l("Group by"), peek: l("Peek"),
+                    create: l("Create"), month: l("Month"), week: l("Week"), day: l("Day"), agenda: l("List"), tree: l("Tree"), groupBy: l("Group by"), peek: l("Peek"), expand: l("Expand"),
                     peekTip: l("Open a row beside the list"), openFull: l("Open full"), close: l("Close"), peekEmpty: l("Select a row to see it here") };
             },
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
@@ -7986,6 +7992,7 @@
             // ---- group by (view-board group-fields) and all-rows ----
             boardView() { return moqui.listViews.boardFor(this.board, this.groupBy); },
             groupOptions() { return (this.board && this.board.groups) || []; },
+            expandOptions() { return this.current === "tree" && this.tree ? lvTreeLevels() : []; },
             groupLabel() { const found = this.groupOptions.find((option) => option.field === this.boardView.groupField); return found ? found.label : ""; },
             allOn() { return !!(this.board && this.board.allRows && this.board.rowsUrl); },
             boardItems() { return this.allOn && this.all.rows ? this.all.rows : this.items; },
@@ -8853,19 +8860,13 @@
         inject: { mScreen: { default: null } },
         props: { tree: { type: Object, required: true }, items: { type: Array, default: () => [] }, prefKey: String, find: Function, post: Function,
             peekable: Boolean, selected: String, peekField: String },
-        emits: ["select", "moved", "focusrow", "keys"],
+        emits: ["select", "moved", "focusrow", "keys", "level"],
         data() {
             return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: null, level: "", focusKey: "", armed: "", dragKey: "",
                 dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false };
         },
         template:
             '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
-                '<div class="m-tree-bar row items-center no-wrap">' +
-                    '<q-btn-dropdown flat dense no-caps icon="sym_o_unfold_more" class="m-tree-expand" :label="labels.expand">' +
-                        '<q-list dense><q-item v-for="option in levelOptions" :key="option.value" clickable v-close-popup :active="level === option.value"' +
-                                ' :data-level="option.value" @click="expandTo(option.value)"><q-item-section>{{option.label}}</q-item-section></q-item></q-list>' +
-                    '</q-btn-dropdown>' +
-                '</div>' +
                 '<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat"' +
                         ' :class="{\'q-table--dark\': $q.dark.isActive, \'q-table__card--dark\': $q.dark.isActive, \'q-dark\': $q.dark.isActive}">' +
                     '<div class="table q-table m-tree-table" role="treegrid" :aria-label="labels.tree">' +
@@ -8911,8 +8912,8 @@
         computed: {
             labels() {
                 const l = lvLocalize;
-                return { expand: l("Expand"), tree: l("Tree"), failed: l("Could not load these rows"), retry: l("Retry"), more: l("Show 200 more"),
-                    empty: l("Nothing to show"), open: l("Open"), close: l("Close"), all: l("All"), level: l("Level"), total: l("Total") };
+                return { tree: l("Tree"), failed: l("Could not load these rows"), retry: l("Retry"), more: l("Show 200 more"),
+                    empty: l("Nothing to show"), open: l("Open"), close: l("Close"), total: l("Total") };
             },
             lt() { return moqui.listTree; },
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
@@ -8920,9 +8921,6 @@
             canMove() { return !!this.tree.transition; },
             rollups() { return this.tree.rollups || []; },
             fillers() { return Math.max(0, (this.tree.columns || []).length + this.rollups.length - 1); },
-            levelOptions() {
-                return ["1", "2", "3"].map((value) => ({ value, label: this.labels.level + " " + value })).concat([{ value: "all", label: this.labels.all }]);
-            },
             children() { return moqui.listTree.childrenOf(this.known); },
             // the rows of the page by key, for a fetched row that is on the page (its slot)
             pageIndex() {
@@ -8961,6 +8959,7 @@
         },
         watch: {
             itemsKey() { this.rebuild(); },
+            level: { handler(level) { this.$emit("level", level); }, immediate: true },
             rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); }, immediate: true }
         },
         mounted() { this.$el.addEventListener("focusin", this.onFocusIn); },
@@ -8969,7 +8968,7 @@
             let stored = null;
             try { stored = JSON.parse(root.sessionStorage.getItem("moqui." + this.prefKey + "_tree") || "null"); } catch (err) { stored = null; }
             if (Array.isArray(stored)) { this.openState = {}; stored.forEach((key) => { this.openState[String(key)] = true; }); }
-            if (params.treeLevel && this.levelOptions.some((option) => option.value === String(params.treeLevel))) this.level = String(params.treeLevel);
+            if (params.treeLevel && lvTreeLevels().some((option) => option.value === String(params.treeLevel))) this.level = String(params.treeLevel);
             this.rebuild();
         },
         methods: {
@@ -9876,19 +9875,21 @@
     // request, so the app's authorization applies to it. Nothing (logged once) when the theme names no screen, the page is in no
     // app, or the app does not mount the screen. The panel gets the record and hints from its query, and a .qvue panel, which
     // does not see the query of its own request, from inject: ['mRecordPanel'] ({kind, recordEntity, recordId, appRoot,
-    // defaultTab, hide, containerId}).
+    // defaultTab, hide, containerId}), with mRecordPanelFloat for the window it can open in.
     const recordPanelLogged = {};
     let recordPanelCount = 0;
     const recordPanel = (kind, name) => ({
         name,
         props: { id: String, recordEntity: [String, Number], recordId: [String, Number], defaultTab: String, hide: String },
         data() { recordPanelCount += 1; return { containerId: this.id || "m-" + kind + "-" + recordPanelCount }; },
-        provide() { return { mRecordPanel: root.Vue ? root.Vue.computed(() => this.panel) : null }; },
         // Open in a window (Terminal-Fancy2 §4.8): the panel's screen in a window of its own, with the record's provide; the
-        // panel in the page stays
+        // panel in the page stays. The panel draws the button in its title bar (mRecordPanelFloat, what opens the window; null
+        // where nothing floats)
+        provide() {
+            const given = (get) => (root.Vue ? root.Vue.computed(get) : null);
+            return { mRecordPanel: given(() => this.panel), mRecordPanelFloat: given(() => (this.canFloat ? this.float : null)) };
+        },
         template: '<div v-if="loadUrl" :class="\'m-record-panel m-record-panel-\' + kind">' +
-            '<div v-if="canFloat" class="row justify-end"><q-btn flat dense round size="sm" icon="sym_o_open_in_new" class="m-record-panel-float"' +
-            ' :aria-label="$root.labels.openInWindow" @click="float"><q-tooltip>{{$root.labels.openInWindow}}</q-tooltip></q-btn></div>' +
             '<m-dynamic-container ref="container" :id="containerId" :url="loadUrl"></m-dynamic-container></div>',
         methods: {
             float() {
