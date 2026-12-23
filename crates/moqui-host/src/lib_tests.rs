@@ -531,12 +531,10 @@ fn a_failure_of_the_random_source_is_never_ignored() {
 /// ASVS v5.0.0-11.2.4 for the framework's scripts: the hash of a code or a token somebody sent is compared with
 /// `System.secretEquals`, in constant time, never with `===` or `==`. In the scripts of the framework's services, a line
 /// that compares an operand named for one (`codeHash`, `tokenHash`, `verifierHash`, `singleUseCodeHash(...)`,
-/// `passSsoHandoffId`) with anything but null, true or false is named, unless it is listed. A heuristic on names, as the one for Rust
+/// `passSsoHandoffId`) with anything but null, true or false is named. A heuristic on names, as the one for Rust
 /// below; the components' scripts are theirs to check.
 #[test]
 fn a_script_compares_the_hash_of_a_secret_with_secret_equals() {
-    // a sent code's hash against the user's own factors, read after the sign-in's limit on tries
-    const LISTED: [&str; 1] = ["impl/UserServices.xml"];
     const NAMES: [&str; 5] = [
         "codehash",
         "tokenhash",
@@ -573,7 +571,7 @@ fn a_script_compares_the_hash_of_a_secret_with_secret_equals() {
             let name = path.strip_prefix(&services).unwrap().display().to_string();
             for (at, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
                 let lower = line.to_lowercase();
-                if compares(&lower) && NAMES.iter().any(|n| lower.contains(n)) && !LISTED.contains(&name.as_str()) {
+                if compares(&lower) && NAMES.iter().any(|n| lower.contains(n)) {
                     found.push(format!("{name}:{}: {}", at + 1, line.trim()));
                 }
             }
