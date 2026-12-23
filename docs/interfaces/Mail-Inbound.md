@@ -168,7 +168,8 @@ A gateway that filters viruses refuses such mail before the server sees it. Wher
 set the server's own scanner ([Run-Deploy](../Run-Deploy.md#malware-scan)); it is off as shipped. Each file of a message, from the
 listener, a sync or an import, is then scanned before the message is stored, a rule reads it or it is filed. The message
 is never lost for it: a file the scan refuses is taken out, and a short text under its name with `.txt` after it says so
-in its place. The sender is told nothing.
+in its place. The files of a message attached to it are scanned too, up to five messages deep: with a bad file in it, or one
+nested deeper, the attached message is taken out whole. The sender is told nothing.
 
 While the scanner does not answer, no message is taken: the listener answers `451` and the gateway tries again, and a sync
 or a poll stops at the message, leaves it on its server and starts with it the next time.

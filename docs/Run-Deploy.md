@@ -2444,10 +2444,12 @@ date, and sends it each file by clamd's `INSTREAM` command; nothing of ClamAV co
   chat files and the media of bridged numbers, PASS, git pushes, git LFS and mirrors, CI artifacts, and mail. The list, and what is not
   scanned, is in [Attack-Surface-Files](security/Attack-Surface-Files.md#the-malware-scan).
 - A file in which something is found is refused; its sender is told that and no more. What was found, with the file's name, the
-  way it came, the user and their address, is a line of the log and a row of `moqui.security.MalwareFinding`
-  ([Logs](security/Logs.md)).
+  way it came, who gave it and their address, is a line of the log and a row of `moqui.security.MalwareFinding`, which holders
+  of `ADMIN_ACCESS_VIEW` read ([Logs](security/Logs.md)).
 - While the scanner does not answer, every file is refused ("Try again later", HTTP 503), and mail waits on its server. The System
   home lists it under Needs attention.
+- `max-scans` (8) files are scanned at a time, and one user or address has at most half of them; the others wait. The files of one
+  request have `timeout-seconds` (60) together, the wait included, and are refused as above when it is over.
 - Mail with a bad attachment is delivered with a short text in the attachment's place
   ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)).
 
@@ -2478,6 +2480,8 @@ group that `LocalSocketGroup` names.
   may then be refused as one that could not be checked, even with `over-size="allow"`. For larger files raise clamd's
   `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` together with it. `over-size="allow"` lets larger files through unscanned: anyone
   can make a bad file larger.
+- `max-scans` stays under clamd's `MaxThreads` (10 as shipped), which all servers that use the clamd share: raise both together,
+  for each server its part. A larger `max-bytes` may need a larger `timeout-seconds`, and `MaxScanTime` in `clamd.conf` under it.
 - To try it, upload the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/): it is refused.
 
 ## Several sites by host name
