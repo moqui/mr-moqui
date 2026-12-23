@@ -35,7 +35,7 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   their findings fixed (2026-12-22); the reading units are next.
 - [Proofs-Complete.md](Proofs-Complete.md) completes the security proofs (OWASP ASVS levels 1 to 3 and the clients), approved
   2026-12-23 and under way, after [Proofs-Initial](Proofs-Initial.md); [Factor-Recovery](Factor-Recovery.md) is its design for a
-  lost second factor, waiting for the owner.
+  lost second factor, approved and not built.
 - [HEMP-Code-Findings.md](HEMP-Code-Findings.md) lists the code faults, open decisions and outdated texts of Mantle, Marble,
   BOSS and PASS found by reading while their HEMP sets were written (2026-12-22); none is fixed or run yet.
 

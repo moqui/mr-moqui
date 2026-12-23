@@ -83,6 +83,7 @@ pub mod protection_view;
 pub mod reached;
 pub mod reserved;
 pub mod servlet;
+pub mod status;
 pub mod stream;
 pub(crate) mod upstream;
 pub mod vault_policy;

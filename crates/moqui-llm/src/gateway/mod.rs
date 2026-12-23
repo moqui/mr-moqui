@@ -1072,9 +1072,8 @@ fn call(
     if let Some(refused) = pictures::refusal(&prepared, &target, &alias.name) {
         return Err(Answer::Reply(refused));
     }
-    // a chat on the built-in engine: read here, so what it does not take is refused before the call is admitted, with
-    // its output limit (at most the model's context) the reserve's
-    let local_ask = if crate::local::is_local(&target) && matches!(kind, Kind::Chat | Kind::Responses) {
+    // a chat on the built-in engine: its output limit (at most the model's context) is the reserve's
+    let local_limit = if crate::local::is_local(&target) && matches!(kind, Kind::Chat | Kind::Responses) {
         if !local_chat::is_chat_model(&target) {
             return Err(Answer::Reply(invalid(
                 Some("model"),
@@ -1082,24 +1081,13 @@ fn call(
                 &format!("model {} is on the built-in engine and is not a chat model", alias.name),
             )));
         }
-        let mut ask = match kind {
-            Kind::Chat => local_chat::read_chat(&prepared.fields),
-            _ => local_chat::read_responses(&prepared.fields),
-        }
-        .map_err(|error| Answer::Reply(error.into()))?;
-        #[cfg(feature = "ml")]
-        moqui_ml_proto::image::check(ask.images.iter().map(Vec::len)).map_err(|why| {
-            let field = moqui_ml_api::chat::messages_field(kind);
-            Answer::Reply(invalid(Some(field), "invalid_image", &why))
-        })?;
-        ask.max_tokens = moqui_ml_api::chat::output_limit(
+        let limit = moqui_ml_api::chat::output_limit(
             asked_output(&prepared.fields),
             target.model.max_output.map(u64::from),
             local_chat::known_context(&target),
         );
-        local_chat::reason(&mut ask, prepared.level, bound_level, &target);
-        moqui_ml_api::request::set_output_limit(kind, &mut prepared.fields, ask.max_tokens);
-        Some(ask)
+        moqui_ml_api::request::set_output_limit(kind, &mut prepared.fields, limit);
+        Some(limit)
     } else {
         None
     };
@@ -1115,6 +1103,26 @@ fn call(
         open,
     )
     .map_err(Answer::Reply)?;
+    // its messages are read once the call is admitted, so the quotas and limits hold for that work too; what the engine
+    // does not take is refused here, and gives back what was held
+    let local_ask = match local_limit {
+        Some(max_tokens) => {
+            let mut ask = match kind {
+                Kind::Chat => local_chat::read_chat(&prepared.fields),
+                _ => local_chat::read_responses(&prepared.fields),
+            }
+            .map_err(|error| Answer::Reply(error.into()))?;
+            #[cfg(feature = "ml")]
+            moqui_ml_proto::image::check(ask.images.iter().map(Vec::len)).map_err(|why| {
+                let field = moqui_ml_api::chat::messages_field(kind);
+                Answer::Reply(invalid(Some(field), "invalid_image", &why))
+            })?;
+            ask.max_tokens = max_tokens;
+            local_chat::reason(&mut ask, prepared.level, bound_level, &target);
+            Some(ask)
+        }
+        None => None,
+    };
     let level = prepared.level.or(bound_level);
     let factory = Arc::clone(factory);
     let caller = caller.clone();

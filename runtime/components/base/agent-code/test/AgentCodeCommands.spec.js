@@ -12,9 +12,12 @@ const OTHER = "AGENT_CODE_SPEC_OTHER"
 const STRANGER = "AGENT_CODE_SPEC_STRANGER"
 const ADMIN = "AGENT_CODE_SPEC_ADMIN"
 const ADMIN_GROUP = "AGENT_CODE_SPEC_ADMINS"
+const HOST = "AGENT_CODE_SPEC_HOST"
 const PREFERENCE = "moqui.server.InstancePreference"
 const FETCH_KEY = "code.server.automaticGitFetchInterval"
 const POLICY_KEY = "code.policy.limits.maxRuntimeMode"
+const DEFAULT_MODE_KEY = "code.server.defaultRuntimeMode"
+const SEALED = "user-facade/authz@sealed-permissions"
 const THREAD = "agcspec-thread-1"
 const THREAD2 = "agcspec-thread-2"
 
@@ -62,7 +65,7 @@ function clean() {
         ec.entity.find("moqui.agent.code.AgentCodeCommand").condition("commandId", "like", "agcspec-%").deleteAll()
         ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", "in", [THREAD, THREAD2, "agcspec-run-thread"]).deleteAll()
         ec.entity.find("moqui.security.UserPreference").condition("userId", OWNER).condition("preferenceKey", "like", "code.%").deleteAll()
-        ec.entity.find(PREFERENCE).condition("settingKey", "in", [FETCH_KEY, POLICY_KEY]).deleteAll()
+        ec.entity.find(PREFERENCE).condition("settingKey", "in", [FETCH_KEY, POLICY_KEY, DEFAULT_MODE_KEY]).deleteAll()
     })
 }
 
@@ -88,6 +91,9 @@ spec({
             // the users group gives the services, the spec group the permissions
             makeUser(ADMIN, "AGENT_CODE_USERS")
             makeUser(ADMIN, ADMIN_GROUP)
+            // AgentCodeHost is sealed, so only a holder makes another: the seal is off for this one membership
+            const sealed = String(ec.factory.getConfValue(SEALED)).split(",")
+            withConf(SEALED, sealed.filter(id => id.trim() != "AgentCodeHost").join(","), () => makeUser(HOST, "AGENT_CODE_HOSTS"))
         })
         clean()
     },
@@ -201,6 +207,48 @@ feature("a policy is written through Agent Code alone, and a stored one the sche
         generic.result.reasonCode == "NOT_REGISTERED"
         above.errors.includes("above the limit")
         lowest.errors == ""
+    }
+})
+
+feature("full-access is refused without AgentCodeHost, for a new thread and an existing one, and a default of it is lowered", {
+    when() {
+        clean()
+        let n = 0
+        const command = (userId, fields) => as(userId, CMD, {command: {commandId: `agcspec-full-${++n}`, threadId: THREAD, ...fields}})
+        const modeOf = threadId => sys(() => ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", threadId).one()?.runtimeModeEnumId ?? null)
+        const created = command(OWNER, {type: "thread.create", runtimeMode: "full-access"})
+        const afterRefusal = modeOf(THREAD)
+        command(OWNER, {type: "thread.create", runtimeMode: "auto-accept-edits"})
+        const raised = command(OWNER, {type: "thread.runtime-mode.set", runtimeMode: "full-access"})
+        const afterRaise = modeOf(THREAD)
+        const byHost = command(HOST, {type: "thread.create", threadId: THREAD2, runtimeMode: "approval-required"})
+        const hostRaised = command(HOST, {type: "thread.runtime-mode.set", threadId: THREAD2, runtimeMode: "full-access"})
+        const hostMode = modeOf(THREAD2)
+        clean()
+        sys(() => {
+            const row = ec.entity.makeValue(PREFERENCE)
+            row.setFields({settingKey: DEFAULT_MODE_KEY, preferenceValue: '"full-access"'}, true, null, null)
+            row.createOrUpdate()
+        })
+        const byDefault = command(OWNER, {type: "thread.create"})
+        const defaultMode = modeOf(THREAD)
+        const hostByDefault = command(HOST, {type: "thread.create", threadId: THREAD2})
+        const hostDefaultMode = modeOf(THREAD2)
+        clean()
+        return {created, afterRefusal, raised, afterRaise, byHost, hostRaised, hostMode, byDefault, defaultMode, hostByDefault, hostDefaultMode}
+    },
+    then({created, afterRefusal, raised, afterRaise, byHost, hostRaised, hostMode, byDefault, defaultMode, hostByDefault, hostDefaultMode}) {
+        created.errors.includes("AgentCodeHost")
+        afterRefusal == null
+        raised.errors.includes("AgentCodeHost")
+        afterRaise == "AgrmAutoEdits"
+        byHost.errors == ""
+        hostRaised.errors == ""
+        hostMode == "AgrmFull"
+        byDefault.errors == ""
+        defaultMode == "AgrmApproval"
+        hostByDefault.errors == ""
+        hostDefaultMode == "AgrmFull"
     }
 })
 

@@ -17,7 +17,7 @@ Java's Spock suite (`Security*.groovy`) was not ported. A row below that names o
 ./moq test-client framework --serve
 ```
 
-`--serve` starts `moqui test framework --spec ClientFixtures --db snapshot --serve` on a scratch database, under `conf/MoquiLoadTestConf.xml` (`test/client/suite.js`, and `test/acceptance/client/suite.js` for the acceptance specs). That file is the production conf with the screen, transition, and service tarpits off, so `LoadBasic` (an acceptance test) is not answered 429. `SecurityTarpit`, an acceptance test too (`./moq accept framework`), skips on that conf. A skip there is the expected result of `--serve`.
+`--serve` starts `moqui test framework --spec ClientFixtures --db snapshot --serve` on a scratch database, under `conf/MoquiLoadTestConf.xml` (`test/client/suite.js`, and `test/acceptance/client/suite.js` for the acceptance specs). That file is the production conf with the screen, transition, and service tarpits off, so `LoadBasic` (an acceptance test) is not answered 429. `SecurityTarpit`, an acceptance test too (`./moq accept framework`), skips on that conf. A skip there is the expected result of `--serve`, as it is for `ClientLimits`, which is opt-in; `./moq test-limits` runs both.
 
 The cross-origin proofs (`V3WebFrontend` and `V4ApiWebService` in `test/proofs/`) fail when the server allows every origin (the dev conf, `moqui_conf__webapp_list__webapp__WEBROOT__allow_origins=*`), as they should. The client specs run on any conf.
 
@@ -30,19 +30,17 @@ moqui test framework --spec ClientFixtures --db existing
 
 Features that need a missing fixture user skip and name that command. The other proofs log in as `john.doe` / `moqui` (`--param user=`, `--param password=`). None sends that user a wrong password (the fourth failure locks the account, `max-failures="3"`), and none logs it out over REST (`UserAccount.hasLoggedOut` ends its other sessions). Wrong-password and lockout use `sec.lock.test`.
 
-### Tarpit on the production conf
-
-`runtime/conf/MoquiProductionConf.xml` leaves the tarpits on. Start a scratch server with the fixtures, then run only `SecurityTarpit` against it. Both features must be 429. A skip on this conf means the tarpit or the fixture did not engage.
+### The limits on one client, and the tarpits
 
 ```sh
-MOQUI_CONF=conf/MoquiProductionConf.xml \
-  ./moq test framework --spec ClientFixtures --db snapshot \
-  --serve 127.0.0.1:0 --ready-file /tmp/moqui-tarpit.url
-# when the ready file holds a URL:
-./moq test-client framework --acceptance --spec SecurityTarpit --server "$(cat /tmp/moqui-tarpit.url)"
+./moq test-limits
 ```
 
-Stop the server when the client exits (its standard input is the terminal). The screen proof is the demo `ALL_SCREENS` row (120 hits in 60 seconds) on `GET /apps/tools/Home` as `john.doe`. The transition proof is `sec.tap.user`, 3 hits in 60 seconds, on `POST /apps/setPreference`.
+starts a server with web protection and the tarpits on, at an address that is not loopback (which web protection exempts),
+and runs the proofs of the limits, `ClientLimits` and `SecurityTarpit` against it; there a skip fails the run
+([Build-Test](../Build-Test.md#the-limits-on-one-client)). In `SecurityTarpit` the screen proof is the demo `ALL_SCREENS`
+row (120 hits in 60 seconds) on `GET /apps/tools/Home` as `john.doe`, and the transition proof is `sec.tap.user`, 3 hits
+in 60 seconds, on `POST /apps/setPreference`.
 
 ## Catalog
 
@@ -83,6 +81,9 @@ A spec marked (proof) is one of the security proofs in `test/proofs/`, named for
 | `/htmlr` and `/htmlr/...` are 404, not a PDF and not a stack trace | A10 | `SecurityScreens` (the renderer is not mounted) |
 | `/status` from loopback is public JSON (no heap, datasources, or VmVendor) | A01 | `SecurityAccess` |
 | `X-Forwarded-For` and `Forwarded` do not change that loopback result | A01 | `SecurityAccess` |
+| A client's connections past 64 at once are closed, and its anonymous uploads past 16 are 503 | A06 | `ClientLimits` (`./moq test-limits`) |
+| Anonymous git past 240 requests at once is 429; other requests and a signed-in client are not | A06 | `ClientLimits` (`./moq test-limits`) |
+| Twenty failed sign-ins ban the client, for the right password too | A07 | `ClientLimits` (`./moq test-limits`) |
 | `/search` and `/dashboard` without a login are 401; without `SearchRemote` the denial is not 401 | A01 | `SecurityAccess` |
 | Basic and `api_key` on `/search`: no permission 403, bad password 401, garbage key does not authenticate, `SearchRemote` is past authorization | A01 | `SecurityAccess` |
 | Entity REST and service REST authz, method override, CSRF on create, password fields omitted, identity fields, email server host, `UserLoginKey` | A01 | `SecurityRest`; the method override is `V8Authorization` and CSRF on create `V3WebFrontend` (proof) |
@@ -339,7 +340,7 @@ Three `SecurityScreens` assertions are tighter than the Python ones they port. A
 ## Proof strength
 
 - `--serve` does not prove the tarpit. `SecurityTarpit` skips while the status is not 429, which is correct for the load-test conf and is a failed proof on the production conf.
-- `/status` is requested from loopback. The three features prove the public JSON shape and that forwarded headers do not hide it. They do not prove that a TCP source outside `webapp-list/webapp[webroot]@status-ips` is rejected.
+- `/status` is requested from loopback. The three features prove the public JSON shape and that a request with a forwarding header is answered 404, as `/health` answers it. That a TCP source outside `webapp-list/webapp[webroot]@status-ips` is told nothing is the 13.4.5 proof of `V13Configuration`, which `./moq test-limits` runs.
 - The HMAC replay keys are rows of `moqui.security.SignatureReplay`, which every server of a cluster sees; the proof runs one server, so it does not show a replay refused on a second one (`replay_store_tests` `a_replay_key_is_taken_once_across_members` does).
 - With `search-facade@backend` at its default `postgres`, `/search` and `/dashboard` are 404 after authentication. The `SearchRemote` feature asserts the response is neither 401 nor 403.
 - The `/resources` feature posts `cmd=put` at the volume root `v0_cm9vdA` and expects JSON containing `write not allowed` or `error`, and not `changed`. That is the root-refusal on every conf. It does not prove a production-only block of writes under `component://`.

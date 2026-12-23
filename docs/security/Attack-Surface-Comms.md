@@ -95,6 +95,9 @@ has no per-client limit.
 - `/callws` holds at most 64 sockets on a node that have not yet sent a credential, 4 of them from one client address,
   each for up to 5 seconds (SEC-COM-04). Another socket is answered 503. A socket refused for its first frame (none,
   not a credential, or one that does not work) counts as a failed sign-in of its client for web protection.
+- A leg, a guest's or a member's, joins at most 20 times a minute, and sends 600 offers, answers, candidates, tracks and
+  layer choices a minute; past that they are answered `rateLimited`. The media node keeps at most 256 candidates and 512
+  layer choices of a leg. A guest's credential has at most 4 sockets on a node: the oldest closes for a new one.
 - `guestState` shows a waiting guest nothing but their admission. Once admitted, a guest sees the names of those in the
   call. They never see the room, its members or its history.
 - A guest leg can negotiate media only once admitted (`bind#GuestConnection`).
@@ -228,7 +231,8 @@ cluster member may open a link for any room id: the cluster's members are truste
 
 ICE-TCP (`media-server@tcp-port`, off unless set) takes TCP connections on the same address: at most 1,000, and 64 from one
 source address. A connection that sends
-nothing for 30 seconds is closed. Each carries
+nothing for 30 seconds is closed, and so is one of which no peer took a frame (its first is the ICE check that proves
+the leg's password) within 15 seconds of its open; at most 500 wait for that, 16 from one source. Each carries
 RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. The frames
 have a queue of their own (2,048, 16 of one connection; `rtc/tcp.rs`), of which the media thread takes 4 a turn, and 64
 signaling commands, before it runs the media and reads UDP again. A connection is read at 3,000 frames a second at most
@@ -275,7 +279,9 @@ BasicComms Calls `Recordings` screen's `recordingFile` transition: the one who r
 file, anyone else "not found" (an empty JSON answer) for the same id. No route serves those `dbresource://` locations
 to users, and an app's record links (BOSS) go through the same services. The guest page's `ackRecording` and
 `withdrawRecording` take the guest's credential and act on its own leg only. Every leg gets the notice, and each is
-logged (`CallNoticeConsent`, with every earlier acknowledgement and withdrawal in `CallNoticeConsentHistory`).
+logged (`CallNoticeConsent`, with every earlier acknowledgement and withdrawal in `CallNoticeConsentHistory`). One
+person consents again after a withdrawal at most 5 times in 10 minutes, on a recording and on a transcript; a withdrawal
+is always taken.
 The files count toward the owner's personal drive quota only when the owner has a personal drive with `quotaBytes`
 (`CallRecordings.js:162`): then a full drive refuses a start, and a recording that fills it stops, so recording cannot
 fill the database past the quota by more than a segment. With no personal drive or no `quotaBytes` the bounds are
@@ -693,41 +699,47 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   count only, and goes to the app server by federation while it is on, else nowhere.
 - **Federation** (C3b, `crates/moqui-xmpp/src/s2s/`, host `src/xmpp/s2s.rs`; off by default, `xmpp-server@s2s-enabled`).
   `xmpp-server@s2s-port` (5269) takes any server's stream on `xmpp-server@s2s-host`; STARTTLS is required before
-  anything else (a stanza or dialback before it ends the stream with `policy-violation`), and the TLS handshake asks
-  for a client certificate but takes any chain, so what a certificate proves is decided once the stream names its
-  domain: SASL EXTERNAL only for a chain under the public roots (or `s2s-ca-file`'s) that names the domain as a DNS-ID,
-  else dialback (XEP-0220), which proves only control of the domain's DNS; `s2s-require-valid-certs` turns dialback
-  off both ways. Dialback keys are HMAC-SHA256 under the hashed `dialback-secret` over both domains and the stream id
-  (XEP-0185), compared in constant time; a node without the secret makes one per process. Every stanza must come
-  `from` a domain authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`,
-  `host-unknown`, `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`; past it a stanza is
-  dropped), four times it for the domains of one parent and for those at one source address and twenty times for all, a
-  block list, and at most 16 pending dialback verifications and 128 authenticated domains a stream; a dialback answer
-  counts only for a request the stream made and waits for. The services of other servers' stanzas run at most a quarter
-  of the request workers at once, the streams unread while they are taken; stanza size and depth as the client
-  streams'; connections counted per source with the client ports'. Outbound, at most `s2s-max-domains` streams, idle
-  ones closed, the subdomains of one domain a quarter at most, and streams opened only to verify a key a quarter with a
-  small share for a source address or parent domain; at the limit the one unused the longest closes for a new one; a remote's servers come from its SRV records (or `s2s-hosts`), which another domain's owner writes, so
-  the connection goes only to public addresses (`moqui_lib::net::public_addresses`, resolved once and connected to
-  as checked) unless `s2s-allow-internal`, which still refuses link-local and cloud metadata addresses. What comes in is
-  routed by the host: the server's ping and disco#info are answered and a pending request's answer taken; any other iq
-  is refused `service-unavailable`. A message or presence to a local user goes to `XmppServices.receive#RemoteStanza`
-  (internal, `allow-remote="false"`, as authorization-off work): its `from` must be of the stream's authenticated
-  domain; refused for a domain an administrator blocked, a JID or domain the user blocked, and a sender the user's
-  `CHAT_XMPP_REMOTE` does not take (contacts by default: a JID the user added or accepted, never one that only asked, or an existing conversation), and dropped without
-  an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event` as the federation
-  bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is a
-  `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a
-  probe is answered only for a contact subscribed to them. A remote file link is fetched by the federation bridge's
-  adapter with the SMS adapters' guards: public addresses over HTTPS only (`s2s-allow-internal` lifts both, never for
-  link-local or metadata), three redirects, the bridge's size cap, an unsafe content type stored as
-  `application/octet-stream`. A room is reached from another server only when its owner opened it
-  (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity but an
-  outside member from joining (agents keep out of the room from then on), a nickname
-  clash is refused (with a local member's name, on an exact match only), and its messages are reflected only to the room's remote occupants. One a moderator took out loses
-  every occupant row with the removal and is refused until a moderator invites them; a blocked domain's occupants get
-  nothing. Stanzas are not logged; a
-  refusal is logged at debug with the domain and reason.
+  anything else (a stanza or dialback before it ends the stream with `policy-violation`), and the TLS handshake asks for
+  a client certificate but takes any chain, so what a certificate proves is decided once the stream names its domain:
+  SASL EXTERNAL only for a chain under the public roots (or `s2s-ca-file`'s) that names the domain as a DNS-ID, else
+  dialback (XEP-0220), which proves only control of the domain's DNS; `s2s-require-valid-certs` turns dialback off both
+  ways. Dialback keys are HMAC-SHA256 under the hashed `dialback-secret` over both domains and the stream id (XEP-0185),
+  compared in constant time; a node without the secret makes one per process. Every stanza must come `from` a domain
+  authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`, `host-unknown`,
+  `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`; past it a stanza is dropped), four times it
+  for the domains of one parent and for those at one source address and twenty times for all, a block list, and at most
+  16 pending dialback verifications and 128 authenticated domains a stream; a dialback answer counts only for a request
+  the stream made and waits for. The services of other servers' stanzas run at most a quarter of the request workers at
+  once, the streams unread while they are taken; stanza size and depth as the client streams'; connections counted per
+  source with the client ports'. Outbound, at most `s2s-max-domains` streams, idle ones closed, the subdomains of one
+  domain a quarter at most, and streams opened only to verify a key a quarter with a small share for a source address or
+  parent domain; at the limit the one unused the longest closes for a new one; a remote's servers come from its SRV
+  records (or `s2s-hosts`), which another domain's owner writes, so the connection goes only to public addresses
+  (`moqui_lib::net::public_addresses`, resolved once and connected to as checked) unless `s2s-allow-internal`, which
+  still refuses link-local and cloud metadata addresses. What comes in is routed by the host: the server's ping and
+  disco#info are answered and a pending request's answer taken; any other iq is refused `service-unavailable`. A message
+  or presence to a local user goes to `XmppServices.receive#RemoteStanza` (internal, `allow-remote="false"`, as
+  authorization-off work): its `from` must be of the stream's authenticated domain; refused for a domain an
+  administrator blocked, a JID or domain the user blocked, and a sender the user's `CHAT_XMPP_REMOTE` does not take
+  (contacts by default: a JID the user added or accepted, never one that only asked, or an existing conversation), and
+  dropped without an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event`
+  as the federation bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is
+  a `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a
+  probe is answered only for a contact subscribed to them. A receipt counts only for a message of the conversation with
+  the JID it came from. A remote file link is fetched by the federation bridge's adapter with the SMS adapters' guards:
+  public addresses over HTTPS only (`s2s-allow-internal` lifts both, never for link-local or metadata), three redirects,
+  the bridge's size cap, an unsafe content type stored as `application/octet-stream`. A room is reached from another
+  server only when its owner opened it (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant
+  is never a local identity but an outside member from joining (agents keep out of the room from then on), a nickname
+  clash is refused (with a local member's username or shown name too, compared without case, letter width, spaces and
+  invisible characters; look-alike letters of two alphabets are not compared), the members see each as `<nick>
+  (<server>)`, a room holds at most 1000 people of other servers and 500 of one, a person at most 10 apps, and its
+  messages are reflected only to the room's remote occupants. One a moderator took out loses every occupant row with the
+  removal and is refused until a moderator invites them; a blocked domain's occupants, and its subdomains', are out with
+  the block. The block closes the domain's streams both ways and ends its federated calls within 10 seconds on each node
+  (`xmpp/blocks.rs`), refuses new ones, and holds in the script at once. A `from` of one of this server's own domains is
+  refused on any stream and from the edge queue. Stanzas are not logged; a refusal is logged at debug with the domain
+  and reason.
 - **A JMP number's JID on another server** (J6, `crates/moqui-xmpp/src/client.rs`, moqui-channels `jmp_client.rs`;
   only for a bridge an administrator or the number's person made with adapter `sms-jmp-client`). The node holding the
   bridge's lease connects out to the account's server: the host its config names or the domain's SRV targets, at public
@@ -754,13 +766,15 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   `edge@xmpp-s2s-port`). The edge node's 5269 takes any server's stream for its paired nodes' domains, with the same
   stream checks, limits and dialback as above, under its own certificates and dialback secret. What names a JID its
   pairing does not replicate (`xmppJids`: users not disabled, rooms open to other servers, numbers with messaging) is
-  answered `item-not-found` or dropped there, so a stranger cannot fill the queue with stanzas for invented users once
-  the set is whole; before it is, stanzas are queued and the local node decides as above. Each item names the
-  authenticated domain, and the local node's `receive#QueuedStanza` takes only the queue's own call (the edge user, an
-  item with its receipt). Outbound, `send#QueuedStanza` refuses a stanza not from the sending pairing's domains, so one
-  paired node cannot send as another. The queue's size caps and retention bound what waits for an away node, and
-  stanzas may fill half of a pairing's cap: past it a message is returned `resource-constraint`, so mail and other items
-  are not pushed out. 64 stanzas at most wait in memory to be queued, the streams unread meanwhile.
+  answered `item-not-found` (a room or number) or dropped with no answer (a username, so nobody is told which names have
+  an account) there, so a stranger cannot fill the queue with stanzas for invented users once the set is whole; before
+  it is, stanzas are queued and the local node decides as above. Each item names the authenticated domain, and the local
+  node's `receive#QueuedStanza` takes only the queue's own call (the edge user, an item with its receipt), from the
+  domain the item names, never one of the local node's own or a blocked one. Outbound, `send#QueuedStanza` refuses a
+  stanza not from the sending pairing's domains, so one paired node cannot send as another. The queue's size caps and
+  retention bound what waits for an away node, and stanzas may fill half of a pairing's cap: past it a message is
+  returned `resource-constraint`, so mail and other items are not pushed out. 64 stanzas at most wait in memory to be
+  queued, the streams unread meanwhile.
 - **Upload files** (XEP-0363; the route's row is in
   [Attack-Surface-Routes.md](Attack-Surface-Routes.md#host-routes-and-servlets)). An upload is stored at
   `dbresource://xmpp-upload/<xmppUploadId>/<name>` (`xmpp-server/upload@root` names another root). The token is 32 random
@@ -818,10 +832,11 @@ user's number that nobody answers, and on the access number (`PnrVoicemail`) whe
 - **Mail out.** The email notice carries only a link unless the owner turns on the audio or the transcript in it; the
   screen warns that mail cannot be recalled. Transcription sends the audio to the speech provider only when
   `voicemail@transcribe` is on.
-- **Limits.** A message is at most `voicemail@max-seconds` (120; at most 600), spooled to disk as it is recorded; one
-  under a second is dropped.
-  `voicemail@prompt-location` names a folder (any resource location) of prompts the engine plays; it is empty by
-  default.
+- **Limits.** A box holds at most `voicemail@max-messages` (500, the trash not counted) and takes 10 messages an hour
+  from one number (30 from callers with none); past either the caller hears so and nothing is recorded or deleted. A
+  message is at most `voicemail@max-seconds` (120; at most 600), spooled to disk as it is recorded; one under a second
+  is dropped. `voicemail@prompt-location` names a folder (any resource location) of prompts the engine plays; it is
+  empty by default.
 
 ## Chat bridges
 

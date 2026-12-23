@@ -269,9 +269,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (the SIP engine): an inbound call goes to voicemail, reason noAnswer, busy, declined or access
             (the access number). The call moves there (CallServices, Calls.js phoneToVoicemail: the users rung missed it) and
             the answer is mode deposit with the box of the user it rang (made with the defaults when they have none): its
-            greetingLocation (else greetingText), hasPin, maxSeconds (voicemail@max-seconds), and the caller's fromNumber and fromName; or mode
-            access. V3: a call with a handling plan (CallHandlingServices, CallRoute) goes to its next step instead when it has
-            one: mode ring with ringSeconds (a ring group's next member, a forward; the engine rings on with a new timer), or the
+            greetingLocation (else greetingText), hasPin, maxSeconds (voicemail@max-seconds), and the caller's
+            fromNumber and fromName; full when the box has voicemail@max-messages messages, or the caller left it 10 in
+            the last hour: the engine says so and takes none; or mode access. V3: a call with a handling plan
+            (CallHandlingServices, CallRoute) goes to its next step instead when it has one: mode ring with ringSeconds (a ring group's next member, a forward; the engine rings on with a new timer), or the
             plan's box (a ring group's shares it among its members); noRoute when the plan ends with no box (the call ends).
             Refused (reasonCode) when the call has ended, someone answered it (answered) or it is not an inbound phone call
             (notFound); stale when stepToken, the step the engine's timer or the voicemail control came from, is not the
@@ -292,6 +293,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="maxSeconds" type="Integer"/>
             <parameter name="fromNumber"/>
             <parameter name="fromName"/>
+            <parameter name="full" type="Boolean"/>
             <parameter name="ringSeconds" type="Integer"/>
             <parameter name="stepToken"/>
             <parameter name="reasonCode"/>

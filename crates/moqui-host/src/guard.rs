@@ -1198,14 +1198,23 @@ impl Guard {
     }
 }
 
-/// Routes that the HTTP edge shedder never sheds: health/metrics probes, recovery callbacks, and OTLP ingest paths
-/// (which shed by `IngestKey` inside the telemetry receiver). The cluster's `/cluster/{topic}` is not one: its members
-/// post to a listener of their own (`cluster_edge/listen.rs`), so on this one it is a client's path as any other is
-/// (SEC-CLU-201).
+/// Routes that the HTTP edge shedder never sheds: health/metrics probes, recovery callbacks, and OTLP ingest paths over
+/// HTTP and gRPC (which shed by `IngestKey` inside the telemetry receiver). The cluster's `/cluster/{topic}` is not one:
+/// its members post to a listener of their own (`cluster_edge/listen.rs`), so on this one it is a client's path as any
+/// other is (SEC-CLU-201).
 fn is_shed_exempt_path(path: &str) -> bool {
     matches!(
         path,
-        "/health" | "/metrics" | "/v1/traces" | "/v1/logs" | "/v1/metrics" | "/v1/annotations" | "/v1/recovery"
+        "/health"
+            | "/metrics"
+            | "/v1/traces"
+            | "/v1/logs"
+            | "/v1/metrics"
+            | "/v1/annotations"
+            | "/v1/recovery"
+            | "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+            | "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
+            | "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export"
     )
 }
 

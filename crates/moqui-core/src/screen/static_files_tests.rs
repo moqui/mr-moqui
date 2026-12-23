@@ -21,8 +21,12 @@ fn names(parts: &[&str]) -> Vec<String> {
 #[test]
 fn traversal_hidden_and_odd_names_are_refused() {
     assert!(safe_segments(&names(&["css", "moqui-html.css"])));
+    assert!(safe_segments(&names(&["my files", "a. b.txt"])));
     for bad in [
-        &["..", "etc", "passwd"][..],
+        &["name."][..],
+        &["name "],
+        &["dir%20", "x"],
+        &["..", "etc", "passwd"],
         &["css", "..", "..", "x"],
         &["."],
         &[".hidden"],

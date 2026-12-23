@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 
 use super::client::VaultClient;
 use super::remote::Remote;
-use super::{open_key, open_shared, segment, shown, text, vault_err};
+use super::{open_key, open_shared, segment, shown, shown_field, text, vault_err};
 
 /// Opens a personal vault of this user's (shared-key) in `client`; its key version.
 fn open_personal(remote: &mut Remote, client: &mut VaultClient, vault_id: &str) -> Result<u64, Error> {
@@ -87,8 +87,8 @@ pub(super) fn shares(remote: &mut Remote, client: &mut VaultClient, vault_id: &s
             None => {
                 println!("{}:", shown(&name));
                 let value: Value = serde_json::from_str(opened["value"].as_str().unwrap_or("")).unwrap_or(Value::Null);
-                println!("  share:    {}", text(&value, "share"));
-                println!("  link key: {}", text(&opened, "link_fingerprint"));
+                println!("  share:    {}", shown_field(&value, "share"));
+                println!("  link key: {}", shown_field(&opened, "link_fingerprint"));
                 println!(
                     "  Keep both where only you can reach them; with --vault they are filed in your vault instead."
                 );

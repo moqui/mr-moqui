@@ -129,7 +129,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="ack" noun="RecordingNotice" authenticate="anonymous-all">
         <description>The current user's leg in the call (a guest's by its credential) acknowledges the recording notice
             (a click; a phone presses 1 instead, ack#LegRecordingNotice). A withdrawal before is taken back. When
-            every current leg has acknowledged, a recording held for that resumes.</description>
+            every current leg has acknowledged, a recording held for that resumes. A person who withdrew and consented
+            again 5 times in 10 minutes waits before the next (tooManyChanges); a withdrawal is always taken.</description>
         <in-parameters>
             <parameter name="callSessionId"/>
             <parameter name="credential"/>

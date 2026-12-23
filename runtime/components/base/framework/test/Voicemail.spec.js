@@ -237,6 +237,40 @@ feature("a declined call keeps its user's decline and still goes to voicemail", 
     }
 })
 
+feature("a box takes its most messages and then says it is full; the trash is not counted, and one caller leaves ten in an hour", {
+    when() {
+        const begin = () => {
+            const call = receive(NUMBER_A)
+            return engine("begin#Voicemail", {callSessionId: call.callSessionId, callLegId: call.callLegId, reason: "noAnswer"})
+        }
+        const ids = [1, 2, 3].map((n) => "VM_SPEC_FULL_" + n)
+        const put = (voicemailId, fields) => sys(() => {
+            const row = ec.entity.makeValue(VOICEMAIL)
+            row.setFields(Object.assign({voicemailId, voicemailBoxId: boxA, receivedDate: ec.user.nowTimestamp, durationMs: 2000,
+                folder: "inbox", statusId: "VmsStored"}, fields), true, null, null)
+            row.create()
+        })
+        const held = sys(() => ec.entity.find(VOICEMAIL).condition("voicemailBoxId", boxA).condition("folder", "!=", "trash").count())
+        const most = String(held + 2)
+        ids.forEach((id, index) => put(id, {folder: index == 2 ? "trash" : "inbox"}))
+        const full = withConf("voicemail@max-messages", most, () => begin())
+        sys(() => ec.entity.find(VOICEMAIL).condition("voicemailId", ids[0]).updateAll({folder: "trash"}))
+        const roomAgain = withConf("voicemail@max-messages", most, () => begin())
+        sys(() => ec.entity.find(VOICEMAIL).condition("voicemailId", "in", ids).deleteAll())
+        const many = Array.from({length: 10}, (_, n) => "VM_SPEC_MANY_" + n)
+        many.forEach((id) => put(id, {fromNumber: CALLER}))
+        const caller = begin()
+        sys(() => ec.entity.find(VOICEMAIL).condition("voicemailId", "in", many).deleteAll())
+        return {full, roomAgain, caller, after: begin()}
+    },
+    then({full, roomAgain, caller, after}) {
+        full.mode == "deposit" && full.full == true
+        roomAgain.full == false
+        caller.full == true
+        after.full == false
+    }
+})
+
 feature("a stored message is its owner's: the same voicemail is refused for another user", {
     when() {
         const stored = leave(boxA)

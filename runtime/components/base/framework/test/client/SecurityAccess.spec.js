@@ -244,9 +244,10 @@ feature("A01 Basic auth with SearchRemote gets past authorization on /search", {
 // From SecurityStatus.spec.js, merged here to share a spec run.
 // A01 Broken Access Control for /status over HTTP, ported from Moqui Java's pytest proofs
 // (framework/test/test_a01_more.py; the catalog in README.md). Each request connects from loopback, as that suite
-// does. With webapp-list/webapp[webroot]@client-ip-header empty, X-Forwarded-For and Forwarded are ignored, so they neither hide the
-// loopback JSON nor grant the sensitive map. /status calls getStatusMap() with no flag, so DataSources is omitted;
-// Heap and VmVendor are Java keys this server never sends. Passes on any conf.
+// does. A forwarding header says that a proxy passed the request on, so its client is not this machine: /status answers
+// it as /health does, 404, unless a believed client-ip-header names a client in status-ips (moqui-core web/status.rs).
+// Here Moqui Java differs: it answers both. /status calls getStatusMap() with no flag, so DataSources is omitted; Heap
+// and VmVendor are Java keys this server never sends. Passes on any conf that does not list 8.8.8.8.
 
 // test_a01_more.py: test_status_from_loopback_is_json
 feature("A01 /status from loopback is JSON", {
@@ -269,39 +270,27 @@ feature("A01 /status from loopback is JSON", {
 })
 
 // test_a01_more.py: test_status_x_forwarded_for_does_not_grant_access_from_spoofed_loopback
-feature("A01 X-Forwarded-For does not grant a spoofed loopback on /status", {
-    when() { return { res: session().get("/status", { headers: { "X-Forwarded-For": "8.8.8.8" } }) } },
-    then({ res }) {
-        // still the loopback map: the header is not the client address, and it adds no DataSources or VmVendor
-        res.status == 200
-        res.contentType.includes("json")
-        res.text.trim().startsWith("{")
-        res.text.toLowerCase().includes("utilization")
-        !res.text.toLowerCase().includes("heap")
-        !res.text.toLowerCase().includes("datasources")
-        !res.text.toLowerCase().includes("vmvendor")
-        res.json().Utilization != null
-        res.json().DataSources == null
-        res.json().Heap == null
-        res.json().VmVendor == null
+feature("A01 /status answers a request a proxy passed on with X-Forwarded-For as /health does: not found", {
+    when() {
+        const headers = { "X-Forwarded-For": "8.8.8.8" }
+        return { res: session().get("/status", { headers }), health: session().get("/health", { headers }) }
+    },
+    then({ res, health }) {
+        res.status == 404
+        health.status == 404
+        !res.text.toLowerCase().includes("utilization")
     },
 })
 
 // test_a01_more.py: test_status_forwarded_for_header_does_not_hide_loopback
-feature("A01 Forwarded does not hide /status from loopback", {
-    when() { return { res: session().get("/status", { headers: { Forwarded: "for=8.8.8.8" } }) } },
-    then({ res }) {
-        // the header does not hide the loopback JSON, and DataSources stays out
-        res.status == 200
-        res.contentType.includes("json")
-        res.text.trim().startsWith("{")
-        res.text.toLowerCase().includes("utilization")
-        !res.text.toLowerCase().includes("heap")
-        !res.text.toLowerCase().includes("datasources")
-        !res.text.toLowerCase().includes("vmvendor")
-        res.json().Utilization != null
-        res.json().DataSources == null
-        res.json().Heap == null
-        res.json().VmVendor == null
+feature("A01 /status answers a request a proxy passed on with Forwarded as /health does: not found", {
+    when() {
+        const headers = { Forwarded: "for=8.8.8.8" }
+        return { res: session().get("/status", { headers }), health: session().get("/health", { headers }) }
+    },
+    then({ res, health }) {
+        res.status == 404
+        health.status == 404
+        !res.text.toLowerCase().includes("utilization")
     },
 })

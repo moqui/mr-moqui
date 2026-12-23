@@ -4850,6 +4850,13 @@
             post(name, params) {
                 return moqui.request(this.base + "/" + name, { method: "POST", params }).then((result) => result.json || {});
             },
+            // the guest's own answer to a notice; why one is not taken now is shown
+            answer(name) {
+                return this.post(name, { credential: this.credential }).then((json) => {
+                    if (json.errors && moqui.notifyMessages) moqui.notifyMessages([], json.errors);
+                    return json;
+                });
+            },
             startPreview() {
                 call.getMedia(this.video).then((stream) => { this.preview = stream; });
             },
@@ -4903,14 +4910,14 @@
                         }
                     },
                     iceServers: () => this.post("iceServers", { credential: this.credential }),
-                    recording: (name) => this.post(name, { credential: this.credential }),
-                    transcript: (name) => this.post(name, { credential: this.credential }) })
+                    recording: (name) => this.answer(name),
+                    transcript: (name) => this.answer(name) })
                     .catch(() => { this.phase = "ended"; });
                 // the names in the call, now and then (a guest hears of no one by push)
                 this.poll = setInterval(() => this.checkState(), 5000);
             },
             recAction(name) {
-                this.post(name, { credential: this.credential }).then(() => this.post("recordingState", { credential: this.credential }))
+                this.answer(name).then(() => this.post("recordingState", { credential: this.credential }))
                     .then((json) => call.noteRecording(this.callSessionId, json), () => null);
             },
             leave() {

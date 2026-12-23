@@ -104,10 +104,10 @@ listed under both.
 |  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The browser headers are sent on screen answers only, not on host routes (3.4.1, 3.4.4, 3.4.6), and the default CSP has no source allowlist (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). TRACE and the referrer policy need a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
+| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The browser headers are sent on screen answers only, not on host routes (3.4.1, 3.4.4, 3.4.6), and the default CSP has no source allowlist (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). The referrer policy needs a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
 |  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | part: `V16Logging` (its 16.5.1 feature) |  |
 |  | [v5.0.0-13.4.3](V13-Configuration.md) | Framework | `V13Configuration` |  |
-|  | [v5.0.0-13.4.4](V13-Configuration.md) | Configuration | `V13Configuration` (deployment) |  |
+|  | [v5.0.0-13.4.4](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-15.2.3](V15-Secure-Coding-and-Architecture.md) | Configuration | `V15SecureCoding` |  |
 |  | [v5.0.0-13.2.2](V13-Configuration.md) | Gap | none |  |
@@ -249,7 +249,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API1:2023 Broken Object Level Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | Entity REST rows are held to the caller only by `EntityFilterSet` row filters and checks in services, which the application writes. A2A tasks and MCP approvals are found by the caller's user id (map, not a proof). The PASS authority holds a delegation to its client and site (mr-mantle `PassAuthority`). |
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
-| API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection and counts POST only (SEC-WEB-89). Keys and app passwords ask no second factor (6.3.4). A password in the query string signs in (14.2.1). None of these servers takes OAuth access tokens (10.3, N/A). |
+| API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection. Keys and app passwords ask no second factor (6.3.4). A password in the query string signs in (14.2.1). None of these servers takes OAuth access tokens (10.3, N/A). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
@@ -279,7 +279,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-4.1.2](V4-API-and-Web-Service.md) | Gap | none |  |
 |  | [v5.0.0-4.1.3](V4-API-and-Web-Service.md) | Configuration | `V4ApiWebService` |  |
 |  | [v5.0.0-4.2.1](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
-|  | [v5.0.0-13.4.4](V13-Configuration.md) | Configuration | `V13Configuration` (deployment) |  |
+|  | [v5.0.0-13.4.4](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |
 | API9:2023 Improper Inventory Management | [v5.0.0-13.1.1](V13-Configuration.md) | Framework | document | The inventory is the routes map ([Attack-Surface-Routes](../Attack-Surface-Routes.md)). `/rest/v1` is still served as a deprecated alias of `/rest/e1`. REST schemas need `REST_SCHEMA`. |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |

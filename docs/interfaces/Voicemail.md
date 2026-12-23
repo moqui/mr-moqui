@@ -54,6 +54,10 @@ rings of its own: the group rings by its seconds.
 4. The caller's audio, decoded by the leg (G.711 or Opus to 48 kHz), each 20 ms written as Opus in Ogg to a spool
    file under `runtime/tmp/voicemail` (a missing packet is silence, so the length is the call's).
 5. It ends when the caller hangs up, presses `#`, or `voicemail@max-seconds` passes; then goodbye and the hang-up.
+   In place of 2 to 5, a caller of a box that is full (`voicemail@max-messages`, 500, the trash not counted) or that they
+   left 10 messages in the last hour (30 for all callers who show no number) hears that it takes no more now, and the
+   call ends; `*` still opens the phone access. No message is ever deleted to make room, and one already being recorded
+   is kept. The notice of the message that fills a box says that it is full.
 6. `store#Voicemail` moves the file (`store#VoicemailFile`, which takes only that spool and writes only under
    `dbresource://moqui/call/voicemail/`) and makes the `Voicemail` in the inbox. A message shorter than a second is
    dropped. Audio that does not store keeps the message without it (`VmsAudioFailed`, with why), so its owner still
@@ -131,6 +135,7 @@ format is made WAV first (with the media helper, as an IVR prompt upload does, [
 | `pin-refused.wav` | A refused PIN | 480, 380 Hz |
 | `menu.wav` | After each message: "7 delete, 9 save, # next" | 700, 900 Hz |
 | `no-messages.wav` | No new messages, or no more | 600 Hz |
+| `mailbox-full.wav` | The box takes no message now; without it, spoken as text where the `speak` model is bound | 480 Hz three times |
 | `goodbye.wav` | Before the engine hangs up | 880, 660, 440 Hz |
 
 ### Prompts from text
@@ -211,6 +216,7 @@ the default.
 | Property | Default | |
 | --- | --- | --- |
 | `voicemail@max-seconds` | `120` | The longest message, 10 to 600 |
+| `voicemail@max-messages` | `500` | The most messages a box holds, its trash not counted; 0 is no limit |
 | `voicemail@prompt-location` | empty | The folder of the prompts' recorded speech ([Prompts](#prompts)) |
 | `voicemail@trash-days` | `30` | Days in the trash before a message goes; 0 keeps them |
 | `voicemail@transcribe` | `false` | Send each message to the speech provider for a transcript |

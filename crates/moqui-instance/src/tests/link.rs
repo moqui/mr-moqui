@@ -150,6 +150,10 @@ fn a_pairing_token_works_once_in_time_for_its_instance_only_and_pins_the_approve
     assert_eq!(linked.app_instance_id, "pair-a");
     assert_eq!(linked.bundle_key, bundle_key);
     assert!(sys(|| link::linked(&facade, "fp-unknown")).unwrap().is_none());
+    assert!(sys(|| link::pinned_keys(&facade))
+        .unwrap()
+        .iter()
+        .any(|key| key == "fp-a"));
     sys(|| link::revoke(&facade, "pair-a")).unwrap();
     assert!(sys(|| link::linked(&facade, "fp-a")).unwrap().is_none());
     assert_eq!(
@@ -399,6 +403,39 @@ fn a_caller_outside_instance_admin_or_the_environment_group_is_refused() {
         field_of(&facade, INSTANCE, "appInstanceId", "authz-a", "pairingTokenHash"),
         hash("unused-authz")
     );
+}
+
+/// Where an instance last linked from is on its row, for every cluster member: up, down and since when, and whether its
+/// next link may come from a new address, as after a pairing or an operator's confirmation.
+#[test]
+fn the_row_says_where_an_instance_last_linked() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let (environment, _) = rows(&facade, "last");
+    instance(&facade, "last-a", &environment, "token-last", 60_000);
+    let last = || sys(|| link::last_link(&facade, "last-a")).unwrap();
+    assert!(last().address.is_none() && !last().move_allowed, "never linked");
+    let bundle_key = [7_u8; moqui_vault::hpke::PUBLIC_LEN];
+    sys(|| link::pair(&facade, "token-last", "fp-last", &bundle_key)).unwrap();
+    assert!(last().move_allowed, "paired: it links from wherever it is");
+    sys(|| link::allow_move(&facade, "last-a", false)).unwrap();
+    link::note_state(&facade, "last-a", "linked", Some("sealed"), "192.0.2.7");
+    let up = last();
+    assert_eq!(up.address, Some("192.0.2.7".parse().unwrap()));
+    assert!(up.down_millis.is_none() && !up.move_allowed);
+    // a link that closes after a newer one was noted leaves the row to that one
+    assert!(!link::note_down(
+        &facade,
+        "last-a",
+        moqui_core::user::now_millis() - 60_000
+    ));
+    assert!(last().down_millis.is_none());
+    assert!(link::note_down(&facade, "last-a", moqui_core::user::now_millis()));
+    let down = last();
+    assert_eq!(down.address, up.address);
+    assert!(down.down_millis.is_some_and(|millis| millis < 60_000), "{down:?}");
+    sys(|| link::allow_move(&facade, "last-a", true)).unwrap();
+    assert!(last().move_allowed);
 }
 
 /// A field set on an instance's extensions that no extension holds is refused by the store, which writes nothing,

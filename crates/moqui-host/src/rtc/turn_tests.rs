@@ -192,6 +192,9 @@ fn tcp_connections_are_capped_per_source_and_closed_by_their_deadlines() {
         max_connections: 8,
         per_source: 2,
         handshake: Duration::from_millis(500),
+        allocate: Duration::from_secs(5),
+        max_unproven: 8,
+        unproven_per_source: 2,
         idle: Duration::from_millis(900),
         max_queued: 4,
     };
@@ -219,6 +222,60 @@ fn tcp_connections_are_capped_per_source_and_closed_by_their_deadlines() {
         elapsed >= Duration::from_millis(800) && elapsed < Duration::from_secs(2),
         "{elapsed:?}"
     );
+    drop(node);
+}
+
+/// A client the server allocated a relay keeps its connection past the time it had for that, idle in between.
+#[test]
+fn a_connection_with_a_relay_stays_open_past_the_deadline_for_one() {
+    use turn_client_proto::api::{Transmit, TurnClientApi, TurnConfig, TurnEvent};
+    use turn_client_proto::types::{TransportType, TurnCredentials};
+    let (mut s, live) = of(&[
+        ("media-server/turn-server@port", "0"),
+        ("media-server/turn-server@host", "127.0.0.1"),
+        ("media-server/turn-server@auth-secret", "s3cret"),
+    ])
+    .unwrap()
+    .unwrap();
+    s.limits.allocate = Duration::from_millis(700);
+    let (node, _) = start(&std::env::temp_dir(), &s, &live).unwrap();
+    let server = node.bound().tcp.unwrap();
+    let mut stream = TcpStream::connect(server).unwrap();
+    stream.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    let local = stream.local_addr().unwrap();
+    let in_an_hour = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3_600;
+    let (username, password) = moqui_rtc::turn::credential(b"s3cret", "leg-1", in_an_hour);
+    let mut config = TurnConfig::new(TurnCredentials::new(&username, &password));
+    config.set_anonymous_username(turn_client_proto::stun::auth::Feature::Disabled);
+    let mut client = turn_client_proto::tcp::TurnClientTcp::allocate(local, server, config);
+    let began = Instant::now();
+    let now = || turn_client_proto::types::Instant::from_nanos(began.elapsed().as_nanos() as i64);
+    let mut buf = [0_u8; 2_048];
+    let mut allocated = false;
+    while !allocated {
+        assert!(began.elapsed() < Duration::from_millis(600), "allocated in time");
+        let _ = client.poll(now());
+        while let Some(transmit) = client.poll_transmit(now()) {
+            stream.write_all(transmit.data.as_ref()).unwrap();
+        }
+        if let Ok(n) = stream.read(&mut buf) {
+            let transmit = Transmit {
+                data: &buf[..n],
+                transport: TransportType::Tcp,
+                from: server,
+                to: local,
+            };
+            let _ = client.recv(transmit, now());
+        }
+        while let Some(event) = client.poll_event() {
+            allocated |= matches!(event, TurnEvent::AllocationCreated(..));
+        }
+    }
+    assert!(!closed_within(&mut stream, Duration::from_secs(1)));
     drop(node);
 }
 

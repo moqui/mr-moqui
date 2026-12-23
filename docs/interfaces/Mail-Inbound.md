@@ -221,7 +221,10 @@ relay answering).
 The SMTP listener runs in internet mode (`moqui_conf__smtp_server__internet=true`): set `moqui_conf__smtp_server__enabled=true`, `moqui_conf__smtp_server__listen_port=25`, `moqui_conf__smtp_server__listen_host=0.0.0.0`
 (or `::`) and `smtp-server@hostname` (the MX name, also the authserv-id of its `Authentication-Results`) in the edge node's
 `.env`. It offers STARTTLS with the web certificate, limits each address (`max-connections-per-ip`,
-`connections-per-minute`), checks SPF, DKIM, DMARC and ARC after the data, removes any `Authentication-Results`
+`connections-per-minute`), leaves the addresses of one network (an IPv4 /24, an IPv6 /48) at most a quarter of
+`max-connections` together (or `max-connections-per-ip`, when that is more; clients named in `allowed-addresses` have no
+such share), closes a connection that has no accepted recipient within 60 seconds of its opening or of its last message,
+checks SPF, DKIM, DMARC and ARC after the data, removes any `Authentication-Results`
 claiming its name, refuses a DMARC failure whose policy is reject (550) and files a quarantine one in Junk. A message
 whose author is not one domain (two `From` fields, no `From` address, or `From` addresses of two domains), which DMARC
 cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1). So is a message whose header block cannot be read, one
@@ -230,13 +233,15 @@ with a line that is neither a field nor the continuation of one.
 - **Hourly limits.** `smtp-server` `internet-messages-per-hour` (1000) and `internet-bytes-per-hour` (1073741824, 1 GiB)
   limit the messages stored in an hour from one client address (IPv6 by its /64), over all its connections, and from
   one envelope sender (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
-  its `SIZE` counted toward the bytes, is answered `451 4.7.1` and the peer tries again later. A message counts once,
+  its `SIZE` counted toward the bytes, is answered `451 4.7.1` and the peer tries again later. Mail counts as its
+  sender's only when SPF passed for it; other mail that names the sender counts by the network it comes from, with the
+  same limits, and past them is answered `451 4.7.1` after its data. A message counts once,
   whatever its recipients; a bounce (the null reverse path) counts only against its client address.
 
 - **Spam.** With `smtp-server@rspamd-url` (Rspamd's HTTP API, `http://127.0.0.1:11333`) Rspamd's verdict sets `X-Spam-Flag`
   and `X-Spam-Status` (any that came are removed); without it there is no spam check. Both fail open: Rspamd not
   reached, or a check that fails, is logged and the mail taken (as not spam); checks that do not finish in 45 seconds
-  answer 451.
+  answer 451. The names Rspamd is given are the client's, in UTF-8, without control characters.
 - **DMARC** is RFC 9989's (`t=y` lowers the policy; there is no `pct`), and a passing ARC chain sealed by one of
   `smtp-server@arc-trusted-sealers` (a forwarder or list you trust) overrides a reject or quarantine when that sealer's
   `ARC-Authentication-Results` records `dmarc=pass` for the From domain (the stored `dmarc=fail` then says it was

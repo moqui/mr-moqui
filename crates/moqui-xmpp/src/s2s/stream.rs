@@ -324,6 +324,7 @@ impl Inbound {
     async fn run(&mut self) {
         let (verdicts_tx, mut verdicts) = mpsc::channel::<Verdict>(PENDING_DIALBACK);
         let mut stop = self.s2s.stopping();
+        let mut blocks = self.s2s.limits.blocks.changes();
         let mut tick = tokio::time::interval(tick_every(&self.s2s));
         tick.tick().await;
         let opened = Instant::now();
@@ -352,6 +353,12 @@ impl Inbound {
                         self.fail("connection-timeout", Some("not authenticated")).await;
                     } else if last_heard.elapsed() > self.s2s.config.idle {
                         self.close().await;
+                    }
+                }
+                Ok(()) = blocks.changed() => {
+                    let limits = &self.s2s.limits;
+                    if self.remote.iter().chain(&self.authed).any(|domain| limits.is_blocked(domain)) {
+                        self.fail("policy-violation", Some("this domain is blocked")).await;
                     }
                 }
                 () = stopped(&mut stop) => self.fail("system-shutdown", None).await,
@@ -671,7 +678,8 @@ impl Inbound {
         let (Some(from), Some(to)) = (jids::parse(&attr(&stanza, "from")), jids::parse(&attr(&stanza, "to"))) else {
             return self.fail("improper-addressing", None).await;
         };
-        if !self.authed.contains(&from.domain) {
+        // none of ours sends from another server, whatever proved the name
+        if !self.authed.contains(&from.domain) || self.s2s.is_local(&from.domain) {
             return self.fail("invalid-from", None).await;
         }
         if !self.s2s.is_local(&to.domain) {
@@ -733,6 +741,7 @@ pub(crate) async fn outbound(
 ) {
     let started = Instant::now();
     let mut stop = s2s.stopping();
+    let mut blocks = s2s.limits.blocks.changes();
     let negotiated = tokio::select! {
         negotiated = tokio::time::timeout(s2s.config.timeout, negotiate(&s2s, &domain)) => Some(match negotiated {
             Ok(Ok(negotiated)) => Ok(negotiated),
@@ -765,7 +774,7 @@ pub(crate) async fn outbound(
             if negotiated.external {
                 stream.authed.insert(s2s.primary());
             }
-            let ending = stream.run(&mut rx, started, &mut stop).await;
+            let ending = stream.run(&mut rx, started, &mut stop, &mut blocks).await;
             queue = stream.queue;
             ending
         }
@@ -948,6 +957,7 @@ impl Outgoing {
         rx: &mut mpsc::Receiver<Cmd>,
         started: Instant,
         stop: &mut watch::Receiver<bool>,
+        blocks: &mut watch::Receiver<HashSet<String>>,
     ) -> Ending {
         let primary = self.s2s.primary();
         if !self.authed.contains(&primary) && !self.ask(&primary).await {
@@ -1008,6 +1018,12 @@ impl Outgoing {
                     if let Some(ending) = self.on_tick(&primary, started) {
                         self.xml.raw(framing::STREAM_FOOTER).await;
                         return ending;
+                    }
+                }
+                Ok(()) = blocks.changed() => {
+                    if self.s2s.limits.is_blocked(&self.domain) {
+                        self.xml.raw(framing::STREAM_FOOTER).await;
+                        return Ending::Failed("remote-server-not-found");
                     }
                 }
                 () = stopped(stop) => {

@@ -54,7 +54,10 @@
 //! any address, with STARTTLS on by default and per-address limits (`max-connections-per-ip`,
 //! `connections-per-minute`, 421 past them), and hourly limits (`internet-messages-per-hour`,
 //! `internet-bytes-per-hour`) on the messages stored from each client address (IPv6 by its /64) and from each envelope
-//! sender, whichever is reached first: a `MAIL` that would go past one is answered 451 4.7.1 (SEC-MAIL-07). After the data and before the answer it checks SPF, DKIM, DMARC and ARC
+//! sender, whichever is reached first: a `MAIL` that would go past one is answered 451 4.7.1 (SEC-MAIL-07). Mail counts
+//! as its sender's when SPF passed for it, and else as that sender's from the client's network ([`sender_key`]). One
+//! network's connections are at most a quarter of `max-connections` ([`NETWORK_SHARE`]), and a connection names an
+//! accepted recipient within [`INTERNET_IDLE`]. After the data and before the answer it checks SPF, DKIM, DMARC and ARC
 //! (`moqui_mail::auth`) and asks Rspamd (`rspamd-url`, `smtp-server@rspamd-url`) for its verdict: its own
 //! `Authentication-Results` and spam fields go on top, any that came claiming its authserv-id, and any spam fields,
 //! are removed; a DMARC failure under a reject policy and Rspamd's reject are 550, quarantine and Rspamd's "add
@@ -106,6 +109,12 @@ const MAX_ERRORS: usize = 20;
 const MAX_INTERNET_MESSAGES: usize = 100;
 /// In internet mode, the bytes of the messages one connection may bring, as [`MAX_INTERNET_MESSAGES`] (SEC-MAIL-07).
 const MAX_INTERNET_BYTES: usize = 256 * 1024 * 1024;
+/// In internet mode, how long a connection may take until its first accepted recipient, and after each message until the
+/// next one's: a sender that has mail names it at once.
+const INTERNET_IDLE: Duration = Duration::from_secs(60);
+/// In internet mode, the part of `max-connections` one network's addresses hold together (one in this many): a large
+/// sender's hosts share it, and other senders keep room.
+const NETWORK_SHARE: usize = 4;
 /// The window of the internet mode's hourly limits.
 const HOUR: Duration = Duration::from_secs(3600);
 /// An hourly window keeps its counts in steps of this long, so it holds at most 61 of them whatever the traffic.
@@ -878,7 +887,9 @@ struct Shared<B> {
     sessions: AtomicU64,
     /// In internet mode, each address's connections open now, its recent connection times and its last hour's mail.
     per_ip: std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>,
-    /// In internet mode, each envelope sender's last hour of mail (lower case; the null reverse path is not counted).
+    /// In internet mode, each network's connections open now ([`network_of`], [`NETWORK_SHARE`]).
+    per_network: moqui_lib::source_guard::SourceSlots,
+    /// In internet mode, each envelope sender's last hour of mail, by [`sender_key`].
     per_sender: std::sync::Mutex<std::collections::HashMap<String, Hourly>>,
 }
 
@@ -936,15 +947,37 @@ impl Hourly {
     }
 }
 
+/// The answer to mail past the internet mode's hourly limits.
+const OVER_HOUR: &str = "451 4.7.1 Too much mail from this address in the last hour, try again later";
+
 /// The key an envelope sender is limited by: its address in lower case, none for the null reverse path (a bounce has
-/// no sender to count; its client address still is).
-fn sender_key(mail_from: &str) -> Option<String> {
+/// no sender to count; its client address still is). Anyone can name a sender, so mail counts as the address's only when
+/// SPF passed for it (`unproven` none); any other counts as the address from the client's network, `unproven`.
+fn sender_key(mail_from: &str, unproven: Option<IpAddr>) -> Option<String> {
     let address = mail_from.trim();
-    (!address.is_empty()).then(|| address.to_ascii_lowercase())
+    if address.is_empty() {
+        return None;
+    }
+    let address = address.to_ascii_lowercase();
+    Some(match unproven {
+        None => address,
+        // a space is in no address, so this is never another's key
+        Some(client) => format!("{address} from {}", network_of(client)),
+    })
 }
 
-/// A connection counted against its address's limit, given back on drop.
+/// The network of an address, by its first one: an IPv4 address's /24, an IPv6 address's /48, as one site or one mail
+/// service's hosts share.
+fn network_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => IpAddr::V4(std::net::Ipv4Addr::from(u32::from(v4) & !0xff)),
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) >> 80 << 80)),
+    }
+}
+
+/// A connection counted against its address's limit and its network's, given back on drop.
 struct IpSlot<'a> {
+    _network: Option<moqui_lib::source_guard::SourceSlot>,
     per_ip: &'a std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>,
     ip: IpAddr,
 }
@@ -968,12 +1001,24 @@ fn limit_key(ip: IpAddr) -> IpAddr {
     moqui_lib::source_guard::source_key(ip)
 }
 
-/// Count a connection from `ip` against the internet mode's limits: none when it is over one of them (why).
-fn take_ip_slot<'a>(
-    per_ip: &'a std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>,
+/// Count a connection from `ip` against the internet mode's limits: none when it is over one of them (why). A client
+/// named in `allowed-addresses` has no network share, only its address's limits.
+fn take_ip_slot<'a, B>(
+    shared: &'a Shared<B>,
+    config: &SmtpConfig,
     internet: &Internet,
     ip: IpAddr,
 ) -> Result<IpSlot<'a>, String> {
+    let per_ip = &shared.per_ip;
+    let network = if config.allowed.is_empty() {
+        let share = (config.max_connections / NETWORK_SHARE).max(internet.max_per_ip);
+        shared.per_network.set_limits(usize::MAX, share);
+        let network = network_of(ip);
+        let slot = shared.per_network.take(network);
+        Some(slot.map_err(|_| format!("{share} connections open from the network of {network}"))?)
+    } else {
+        None
+    };
     let ip = limit_key(ip);
     let mut map = moqui_lib::sync::lock(per_ip);
     let now = Instant::now();
@@ -1003,11 +1048,17 @@ fn take_ip_slot<'a>(
     }
     entry.open += 1;
     entry.recent.push_back(now);
-    Ok(IpSlot { per_ip, ip })
+    Ok(IpSlot {
+        _network: network,
+        per_ip,
+        ip,
+    })
 }
 
 /// Why a message of `size` bytes from `ip` (by its [`limit_key`]) and from the envelope sender `mail_from` would go
-/// past the internet mode's hourly limits, whichever is reached first, or none (SEC-MAIL-07).
+/// past the internet mode's hourly limits, whichever is reached first, or none (SEC-MAIL-07). At `MAIL` nothing tells
+/// yet whether the client may send as that address, so its own allowance is asked; [`unproven_refusal`] asks for the
+/// other mail that names it once SPF is checked.
 fn hourly_refusal(
     per_ip: &std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>,
     per_sender: &std::sync::Mutex<std::collections::HashMap<String, Hourly>>,
@@ -1024,20 +1075,42 @@ fn hourly_refusal(
     if let Some(why) = by_ip {
         return Some(format!("{ip}: {why}"));
     }
-    let key = sender_key(mail_from)?;
-    let by_sender = moqui_lib::sync::lock(per_sender)
-        .get_mut(&key)
-        .and_then(|hour| hour.over(now, internet, size));
-    by_sender.map(|why| format!("<{}>: {why}", clip(&key)))
+    sender_refusal(per_sender, internet, &sender_key(mail_from, None)?, now, size)
 }
 
-/// Count a stored message of `size` bytes against its client address and its envelope sender: once, however many
-/// recipients it had.
+/// As [`hourly_refusal`], for a message SPF did not pass for: the allowance of its sender from the client's network.
+fn unproven_refusal(
+    per_sender: &std::sync::Mutex<std::collections::HashMap<String, Hourly>>,
+    internet: &Internet,
+    ip: IpAddr,
+    mail_from: &str,
+    size: u64,
+) -> Option<String> {
+    let key = sender_key(mail_from, Some(ip))?;
+    sender_refusal(per_sender, internet, &key, Instant::now(), size)
+}
+
+fn sender_refusal(
+    per_sender: &std::sync::Mutex<std::collections::HashMap<String, Hourly>>,
+    internet: &Internet,
+    key: &str,
+    now: Instant,
+    size: u64,
+) -> Option<String> {
+    let by_sender = moqui_lib::sync::lock(per_sender)
+        .get_mut(key)
+        .and_then(|hour| hour.over(now, internet, size));
+    by_sender.map(|why| format!("<{}>: {why}", clip(key)))
+}
+
+/// Count a stored message of `size` bytes against its client address and its envelope sender (`proven` when SPF passed
+/// for it, [`sender_key`]): once, however many recipients it had.
 fn charge_hourly(
     per_ip: &std::sync::Mutex<std::collections::HashMap<IpAddr, PerIp>>,
     per_sender: &std::sync::Mutex<std::collections::HashMap<String, Hourly>>,
     ip: IpAddr,
     mail_from: &str,
+    proven: bool,
     size: u64,
 ) {
     let now = Instant::now();
@@ -1046,7 +1119,7 @@ fn charge_hourly(
         .or_default()
         .hour
         .charge(now, size);
-    let Some(key) = sender_key(mail_from) else {
+    let Some(key) = sender_key(mail_from, (!proven).then_some(ip)) else {
         return;
     };
     let mut map = moqui_lib::sync::lock(per_sender);
@@ -1101,6 +1174,7 @@ fn shared<B: Backend>(config: Arc<ArcSwap<SmtpConfig>>, tls: Option<TlsAcceptor>
         active: AtomicUsize::new(0),
         sessions: AtomicU64::new(0),
         per_ip: std::sync::Mutex::new(std::collections::HashMap::new()),
+        per_network: moqui_lib::source_guard::SourceSlots::new(usize::MAX, 0),
         per_sender: std::sync::Mutex::new(std::collections::HashMap::new()),
     })
 }
@@ -1276,7 +1350,7 @@ async fn connection<B: Backend>(
     let _slot = Slot(&shared.active);
     // behind PROXY the limits count the client the header names, once it is read (Session::session)
     let _ip_slot = match config.internet.as_ref().filter(|_| !proxied) {
-        Some(internet) => match take_ip_slot(&shared.per_ip, internet, peer_ip) {
+        Some(internet) => match take_ip_slot(shared, &config, internet, peer_ip) {
             Ok(slot) => Some(slot),
             Err(why) => {
                 tracing::warn!("SMTP connection {id} from {peer_ip} refused: {why}");
@@ -1312,6 +1386,7 @@ async fn connection<B: Backend>(
         refused: 0,
         ip_slot: None,
         proxied,
+        idle_since: Some(started),
     };
     let end = session.run().await;
     let _ = session.stream.get_mut().shutdown().await;
@@ -1435,6 +1510,9 @@ struct Session<'a, B> {
     ip_slot: Option<IpSlot<'a>>,
     /// It starts with a PROXY header: `proxy-protocol` is on, or it came down a front link.
     proxied: bool,
+    /// Since when the connection waits for the first accepted recipient of a message ([`INTERNET_IDLE`]); none once it
+    /// has one, until that message ends.
+    idle_since: Option<Instant>,
 }
 
 impl<B: Backend> Session<'_, B> {
@@ -1442,9 +1520,14 @@ impl<B: Backend> Session<'_, B> {
         &self.config
     }
 
-    /// The time left for one read: the command timeout, within the session's.
+    /// The time left for one read: the command timeout, within the session's and, in internet mode while no recipient is
+    /// accepted, within [`INTERNET_IDLE`].
     fn wait(&self) -> Result<Duration, End> {
-        let left = self.deadline.saturating_duration_since(Instant::now());
+        let mut deadline = self.deadline;
+        if let Some(since) = self.idle_since.filter(|_| self.config().internet.is_some()) {
+            deadline = deadline.min(since + INTERNET_IDLE);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(End::Timeout);
         }
@@ -1454,6 +1537,12 @@ impl<B: Backend> Session<'_, B> {
     async fn reply(&mut self, line: &str) -> Result<(), End> {
         let wait = self.wait()?;
         reply_now(self.stream.get_mut(), wait, line).await
+    }
+
+    /// The transaction ends, and the connection waits for its next message's recipient from now if it had one.
+    fn end_transaction(&mut self) {
+        self.transaction = None;
+        self.idle_since.get_or_insert_with(Instant::now);
     }
 
     /// A reply that counts as an error; too many of them close the connection.
@@ -1550,7 +1639,7 @@ impl<B: Backend> Session<'_, B> {
                 )));
             }
             if let Some(internet) = self.config().internet.as_ref() {
-                match take_ip_slot(&self.shared.per_ip, internet, self.client_ip) {
+                match take_ip_slot(self.shared, self.config(), internet, self.client_ip) {
                     Ok(slot) => self.ip_slot = Some(slot),
                     Err(why) => {
                         let _ = self
@@ -1592,7 +1681,7 @@ impl<B: Backend> Session<'_, B> {
                 "BDAT" if chunking => self.bdat(&rest).await?,
                 "STARTTLS" if starttls => self.starttls(&rest).await?,
                 "RSET" => {
-                    self.transaction = None;
+                    self.end_transaction();
                     self.reply("250 2.0.0 Ok").await?;
                 }
                 "NOOP" => self.reply("250 2.0.0 Ok").await?,
@@ -1629,7 +1718,7 @@ impl<B: Backend> Session<'_, B> {
         }
         self.helo = Some(name.chars().take(255).collect());
         self.esmtp = verb != "HELO";
-        self.transaction = None;
+        self.end_transaction();
         let hostname = self.config().hostname.clone();
         if !self.esmtp {
             return self.reply(&format!("250 {hostname}")).await;
@@ -1684,7 +1773,7 @@ impl<B: Backend> Session<'_, B> {
         self.tls = true;
         self.helo = None;
         self.esmtp = false;
-        self.transaction = None;
+        self.end_transaction();
         Ok(())
     }
 
@@ -1775,9 +1864,7 @@ impl<B: Backend> Session<'_, B> {
                 self.id,
                 clip(&address)
             );
-            return self
-                .reply("451 4.7.1 Too much mail from this address in the last hour, try again later")
-                .await;
+            return self.reply(OVER_HOUR).await;
         }
         self.transaction = Some(Transaction {
             mail_from: address,
@@ -1857,6 +1944,7 @@ impl<B: Backend> Session<'_, B> {
                     transaction.recipients.push(Rcpt { address, account, dsn });
                 }
                 self.accepted += 1;
+                self.idle_since = None;
                 self.reply("250 2.1.5 Ok").await
             }
             RcptAnswer::Unknown => {
@@ -1938,7 +2026,9 @@ impl<B: Backend> Session<'_, B> {
         let Some(transaction) = self.transaction.take() else {
             return self.reply("503 5.5.1 Need MAIL command").await;
         };
-        self.finish_message(transaction, raw).await
+        let answered = self.finish_message(transaction, raw).await;
+        self.end_transaction();
+        answered
     }
 
     /// `BDAT size [LAST]`: the chunk is read whatever the answer, so the next command is where the client expects.
@@ -1976,7 +2066,9 @@ impl<B: Backend> Session<'_, B> {
         } else {
             Some(transaction.chunks.take().unwrap_or_default())
         };
-        self.finish_message(transaction, raw).await
+        let answered = self.finish_message(transaction, raw).await;
+        self.end_transaction();
+        answered
     }
 
     /// Read a `BDAT` chunk of `size` bytes as it is, onto the transaction's when `keep` (dropped once over the limit).
@@ -2058,12 +2150,12 @@ impl<B: Backend> Session<'_, B> {
                 }
             }
         }
-        let raw = match self.config().internet.clone() {
+        let (raw, sender_proven) = match self.config().internet.clone() {
             Some(internet) => match self.check(&internet, &transaction, raw).await {
-                Ok(raw) => raw,
+                Ok(checked) => checked,
                 Err(reply) => return self.reply_all(&transaction, &reply).await,
             },
-            None => raw,
+            None => (raw, false),
         };
         let protocol = received_protocol(self.config().lmtp, self.esmtp, transaction.utf8, self.tls);
         let message = Message {
@@ -2129,6 +2221,7 @@ impl<B: Backend> Session<'_, B> {
                             &self.shared.per_sender,
                             self.client_ip,
                             &transaction.mail_from,
+                            sender_proven,
                             size as u64,
                         );
                     }
@@ -2184,8 +2277,14 @@ impl<B: Backend> Session<'_, B> {
     /// The message with this listener's `Authentication-Results` and spam verdict fields on top (any that came claiming
     /// its authserv-id, and any spam verdict fields, removed), or the reply refusing it: 550 for a DMARC failure under a
     /// reject policy or Rspamd's reject, 451 for Rspamd's soft reject or greylist. Quarantine and Rspamd's "add header"
-    /// mark it as spam, so it goes to Junk.
-    async fn check(&mut self, internet: &Internet, transaction: &Transaction, raw: Vec<u8>) -> Result<Vec<u8>, String> {
+    /// mark it as spam, so it goes to Junk. With the message, whether SPF passed for its envelope sender; one it did not
+    /// pass for is answered 451 once its sender's allowance from that network is used ([`unproven_refusal`]).
+    async fn check(
+        &mut self,
+        internet: &Internet,
+        transaction: &Transaction,
+        raw: Vec<u8>,
+    ) -> Result<(Vec<u8>, bool), String> {
         let config = self.config();
         let session = moqui_mail::auth::Session {
             client_ip: Some(self.client_ip),
@@ -2220,6 +2319,19 @@ impl<B: Backend> Session<'_, B> {
                 "550 5.7.1 Rejected by the DMARC policy of {}",
                 clip(&verdict.domain)
             ));
+        }
+        if !verdict.sender_proven {
+            let over = unproven_refusal(
+                &self.shared.per_sender,
+                internet,
+                self.client_ip,
+                &transaction.mail_from,
+                raw.len() as u64,
+            );
+            if let Some(why) = over {
+                tracing::warn!("SMTP session {} answered a message with 451: {why}", self.id);
+                return Err(OVER_HOUR.to_string());
+            }
         }
         let mut spam = verdict.dmarc == moqui_mail::auth::DmarcAction::Quarantine;
         let mut status = if spam {
@@ -2267,12 +2379,8 @@ impl<B: Backend> Session<'_, B> {
             };
             fields.push(format!("{name}: {value}\r\n"));
         }
-        Ok(moqui_mail::auth::rewrite_head(
-            &raw,
-            &config.authserv_id,
-            &internet.spam_fields,
-            &fields,
-        ))
+        let raw = moqui_mail::auth::rewrite_head(&raw, &config.authserv_id, &internet.spam_fields, &fields);
+        Ok((raw, verdict.sender_proven))
     }
 
     /// The message up to `CRLF.CRLF`, dot-unstuffed; none when it is larger than the limit (read to its end anyway).
@@ -2333,6 +2441,14 @@ fn rspamd_client() -> Result<&'static reqwest::Client, String> {
         .map_err(Clone::clone)
 }
 
+/// A name or address the client gave as a header's value: in UTF-8, as Rspamd reads it, without its control characters,
+/// which no header holds. The check runs whatever the client called itself.
+fn header_text(text: &str) -> reqwest::header::HeaderValue {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    reqwest::header::HeaderValue::from_bytes(clean.as_bytes())
+        .unwrap_or_else(|_| reqwest::header::HeaderValue::from_static(""))
+}
+
 /// Ask Rspamd at `url` about `raw` from `session` (its address, EHLO name, sender and this node's name), to
 /// `recipients`, within 20 seconds; `queue_id` names it in Rspamd's log. The URL is the administrator's
 /// (`smtp-server@rspamd-url`), so it may be this machine or the private network, as for any configured endpoint
@@ -2355,12 +2471,12 @@ async fn rspamd(
     let mut request = rspamd_client()?
         .post(endpoint)
         .header("IP", ip)
-        .header("Helo", session.helo.as_str())
-        .header("From", session.mail_from.as_str())
+        .header("Helo", header_text(&session.helo))
+        .header("From", header_text(&session.mail_from))
         .header("Queue-Id", queue_id)
-        .header("Hostname", session.hostname.as_str());
+        .header("Hostname", header_text(&session.hostname));
     for recipient in recipients {
-        request = request.header("Rcpt", recipient.as_str());
+        request = request.header("Rcpt", header_text(recipient));
     }
     let response = request.body(raw.to_vec()).send().await.map_err(|err| {
         let reason = moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string());

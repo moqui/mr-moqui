@@ -34,8 +34,11 @@ that `LoadBasic` is not answered 429. Against another server:
   wrong password, since an account locks on its fourth failed login, and none logs it out over REST, which
   would end its other sessions (`UserAccount.hasLoggedOut`).
 
-Each feature's name starts with its OWASP id, and a comment above it names the Python tests it ports, so
-`grep -n test_<name> *.spec.js` finds the proof.
+- **`ClientLimits`** skips, except in `./moq test-limits`, which runs it against a server of its own that is not on loopback
+  ([Build-Test](../../../../../../docs/Build-Test.md#the-limits-on-one-client)).
+
+The name of a feature ported from Java starts with its OWASP id, and a comment above it names the Python tests it ports,
+so `grep -n test_<name> *.spec.js` finds the proof. The others, as those of `ClientLimits`, are named for what they show.
 
 [Java-Port-Catalog.md](Java-Port-Catalog.md) maps each of Java's 143 HTTP tests to its proof here (125 ported, 18 not
 applicable) and lists the deliberate differences from Java (also in

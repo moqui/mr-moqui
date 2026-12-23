@@ -132,6 +132,21 @@ impl JingleSignal {
     }
 }
 
+/// The legs among `signals` that federation carries with a domain of `blocks`: a bridge's own session is not federation.
+pub(super) fn blocked_legs(
+    signals: &std::collections::HashMap<String, JingleSignal>,
+    blocks: &moqui_xmpp::s2s::limits::Blocks,
+) -> Vec<String> {
+    signals
+        .iter()
+        .filter(|(_, signal)| {
+            signal.via == Via::Federation
+                && jids::parse(&signal.peer).is_some_and(|peer| blocks.is_blocked(&peer.domain))
+        })
+        .map(|(leg, _)| leg.clone())
+        .collect()
+}
+
 impl Engine {
     /// A Jingle stanza (or a JMI message) for one of this server's numbers, from the federation or a bridge's session.
     pub(super) async fn jingle(&mut self, from: &JingleFrom, stanza: Element) {
@@ -447,6 +462,20 @@ impl Engine {
                 .send(&iq(&next_id("jt"), &signal.ours, &signal.peer, &terminate));
         }
         true
+    }
+
+    /// End the legs that federation carries with a domain of `blocks`.
+    pub(super) fn jingle_blocked(&mut self, blocks: &moqui_xmpp::s2s::limits::Blocks) {
+        for leg in blocked_legs(&self.jingle, blocks) {
+            // its server gets no session-terminate, as nothing goes to it any more; the leg's media ends here
+            self.jingle.remove(&leg);
+            self.voicemail.remove(&leg);
+            self.forget_ivr(&leg);
+            self.ring_timers.clear(&leg);
+            if let Some(entry) = self.legs.remove(&leg) {
+                self.note_leg(&entry.room, &leg, "ended", None, "the far end's server is blocked");
+            }
+        }
     }
 
     /// Hold or resume a Jingle leg toward the far end (`session-info`); false when it is not one.
