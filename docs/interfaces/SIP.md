@@ -39,7 +39,7 @@ The engine needs:
 | `sip-server@public-address` | the bound address | The address in Contact headers and SDP, for a server behind 1:1 NAT. A host bound to every address does not start without it |
 | `sip-server@tls-ca-file` | the system bundle (`/etc/ssl/certs/ca-certificates.crt`) | The CA certificates that verify a trunk's TLS certificate |
 | `sip-server/limits@request-rate`, `sip-server/limits@request-burst` | `20`, `100` | New requests (outside a dialog: INVITE, REGISTER, OPTIONS and the rest) a second from one source, and how many it may send at once; past them its requests are dropped unanswered. `0` turns it off |
-| `sip-server/limits@max-transactions` | `2000` | New requests are dropped while the engine runs this many transactions; calls going on are not cut. `0` turns it off |
+| `sip-server/limits@max-transactions` | `2000` | New requests are dropped while the engine runs this many transactions (those of sources it does not know at three quarters of it); calls going on are not cut. `0` turns it off |
 | `sip-server/limits@max-connections` | `500` | TCP and TLS connections open at once; one past it is closed. `0` turns it off |
 | `sip-server/limits@max-connections-per-source` | `100` | TCP and TLS connections open at once from one source (an IPv6 /64 is one), so one source cannot hold every connection phones keep open; one past it is closed. `0` turns it off |
 | `sip-server/limits@max-connections-per-unknown-source` | `10` | The same for a source with no trunk's address, no phone's binding and no connection that authenticated, so unauthenticated hosts hold few of the slots. `0` turns it off |
@@ -690,7 +690,10 @@ gate.
 - **Floods are held.** New requests from one source are held to `sip-server/limits@request-rate` (`sip-server/limits@request-burst` at once), and
   dropped while the engine runs `sip-server/limits@max-transactions`; TCP and TLS connections past `sip-server/limits@max-connections`, or past
   `sip-server/limits@max-connections-per-source` from one source, are closed
-  ([Settings](#settings); moqui-lib `source_guard.rs` `RequestGate`). Requests in a dialog and responses always pass.
+  ([Settings](#settings); moqui-lib `source_guard.rs` `RequestGate`). While that rate is on, the sources the engine does
+  not know (no trunk's address, no bound phone's, no connection that signed in) also share 200 new requests a second,
+  2,000 at once, 50 and 500 of them INVITEs, and three quarters of the transactions: the rest is the trunks' and phones'.
+  Requests in a dialog and responses always pass.
 - **Failed digests block the source address, not the account.**
   - A request from an address that is not a trunk's is challenged: expiring nonces, and nonce counts that cannot be
     replayed (`moqui-sip` `digest.rs`).

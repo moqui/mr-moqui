@@ -523,7 +523,11 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   `sip-server/limits@request-rate` a second per source (`sip-server/limits@request-burst` at once; 20 and 100 by default, an IPv6
   source as its /64), drops them while `sip-server/limits@max-transactions` (2,000) run, and closes TCP and TLS connections past
   `sip-server/limits@max-connections` (500), or past `sip-server/limits@max-connections-per-source` (100) from one source, so one source cannot
-  hold the connections the registrar's phones keep open. What is over is dropped unanswered; requests in a dialog and responses pass, so calls
+  hold the connections the registrar's phones keep open. All unknown sources together (no trunk's address, bound phone's
+  or authenticated connection's) have 200 new requests a second (2,000 at once), 50 INVITEs among them (500), and three
+  quarters of the transactions (`strangers.rs`): this bounds what rsipstack keeps of answered requests for 32 seconds
+  and the cost of clearing it, and leaves the known the rest. What is over is dropped unanswered; requests in a dialog
+  and responses pass, so calls
   going on are not cut. A request is in a dialog only when
   `DialogLayer::get_dialog` finds its Call-ID and both tags (`ua.rs` `is_new_request` with `Known`); a CANCEL, or the ACK
   of a non-2xx answer, passes only when it names an INVITE the inspector let through (`AdmittedInvites`: the top Via's

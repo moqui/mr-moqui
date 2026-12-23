@@ -28,7 +28,8 @@
 //!   ([`crate::guard`]): at the limit everything from that address is dropped unanswered, before a transaction is made.
 //!   No account is locked. An `inbound` range wider than /8 (IPv4) or /32 (IPv6) is ignored.
 //! - **Floods.** New requests are held to a rate per source, and dropped while the endpoint runs its most
-//!   transactions; stream connections past their cap are closed ([`crate::guard::RequestGate`]). A TLS client is
+//!   transactions; those of sources it does not know to a rate for all of them too, with a quarter of the transactions
+//!   kept for the known (`strangers`); stream connections past their cap are closed ([`crate::guard::RequestGate`]). A TLS client is
 //!   counted from its accept: at most [`MAX_TLS_HANDSHAKES`] handshakes at once, [`TLS_HANDSHAKES_PER_SOURCE`] from one
 //!   source, each within [`TLS_HANDSHAKE`] or closed (plans/archive/High-Level-Review.md HL-031); this UA accepts TLS itself
 //!   and hands the stream to rsipstack, whose own TLS listener has no handshake deadline.
@@ -76,6 +77,7 @@ use crate::guard::{Admit, Failure, GuardPolicy, RequestGate, RequestLimits, Sour
 use crate::race::{self, Race};
 use crate::registrar::{Binding, Registrar};
 use crate::resolve::{self, Resolver, SystemResolver};
+use crate::strangers::{room_for_strangers, Strangers};
 
 #[path = "ua_phones.rs"]
 mod phones;
@@ -466,6 +468,8 @@ pub struct Ua {
 struct BlockInspector {
     guard: Arc<Mutex<SourceGuard>>,
     gate: Arc<Mutex<RequestGate>>,
+    /// The new requests of unknown sources, all together; none while the rate per source is off.
+    strangers: Option<Mutex<Strangers>>,
     /// The endpoint, once built, for its running transactions.
     endpoint: Arc<std::sync::OnceLock<std::sync::Weak<EndpointInner>>>,
     /// The dialogs, once made, which say whether a request with a To tag is in one.
@@ -559,6 +563,18 @@ struct Known<'a> {
 }
 
 impl BlockInspector {
+    /// Whether a new request from `ip` still has room beside what all unknown sources sent ([`Strangers`]) and the
+    /// `running` transactions; a known source always has. The source is looked up only when there is no room for a
+    /// stranger.
+    fn room_for(&self, message: &SipMessage, ip: IpAddr, running: usize, now: Instant) -> bool {
+        let Some(strangers) = &self.strangers else {
+            return true;
+        };
+        let invite = matches!(message, SipMessage::Request(request) if request.method == Method::Invite);
+        let most = lock(&self.gate).limits().max_transactions;
+        (room_for_strangers(running, most) && lock(strangers).admit(invite, now)) || self.source_known(ip)
+    }
+
     /// Whether `ip` is known (SEC-COM-26): a trunk's address, a phone's binding from it, or a connection from it that
     /// authenticated.
     fn source_known(&self, ip: IpAddr) -> bool {
@@ -620,6 +636,13 @@ impl TransportEventInspector for BlockInspector {
                             tracing::warn!("SIP: {running} transactions running, a new request from {addr} dropped");
                             return None;
                         }
+                    }
+                    if !self.room_for(message, addr.ip(), running, now) {
+                        tracing::debug!(
+                            "SIP: {} is not known and strangers have their share, dropped",
+                            addr.ip()
+                        );
+                        return None;
                     }
                 }
                 // an INVITE let through: its CANCEL and non-2xx ACK will name it
@@ -903,6 +926,7 @@ impl Ua {
             .with_transport_inspector(Box::new(BlockInspector {
                 guard: Arc::clone(&guard),
                 gate: Arc::new(Mutex::new(RequestGate::new(config.limits))),
+                strangers: (config.limits.rate > 0.0).then(|| Mutex::new(Strangers::new(Instant::now()))),
                 endpoint: Arc::clone(&endpoint_slot),
                 dialogs: Arc::clone(&dialogs_slot),
                 phones: phones.as_ref().map(|p| (Arc::clone(&p.registrar), events.clone())),
