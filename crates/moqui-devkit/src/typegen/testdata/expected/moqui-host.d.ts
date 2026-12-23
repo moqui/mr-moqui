@@ -678,10 +678,11 @@ interface MoquiEntityFacade {
     /**
      * MR Moqui: make the index that serves ranges and order of one key of a `type="json"` field
      * (`customFields.weight:number-decimal`), without blocking the table. True when the index is there; false when the
-     * database did not make it, which is logged. Finds work without it.
+     * database did not make it, which is logged. Finds work without it. An error with a transaction open: call it from a
+     * service with `transaction="ignore"` registered on commit.
      */
     addJsonKeyIndex(entityName: string, fieldName: string): boolean;
-    /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. */
+    /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. An error with a transaction open. */
     dropJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** The time zone of the database timestamps: UTC. Accepted and ignored as the fourth argument of `ec.l10n.format`. */
     readonly databaseTimeZone: string;

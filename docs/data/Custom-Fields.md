@@ -147,11 +147,39 @@ Finds need none of these; they make them fast on a large table.
   ```
 
   Both answer true when the index is there, or gone. Two servers that change one index at once take turns, and both answer
-  true. When the database cannot make one, or another server is still at it after a minute, the server logs it with the
-  field's name and answers false, and finds go on without it. Text and date keys have one index, number keys another. The
-  statements run on a connection of their own and wait, a minute at most, for the transactions that wrote to the table:
-  call them where the current transaction has no write to it, as from a job. They check no permission; the service that
-  calls them does.
+  true. When the database cannot make one, the server logs it with the field's name and answers false, and finds go on
+  without it. Text and date keys have one index, number keys another. They check no permission; the service that calls them
+  does.
+
+  **No transaction may be open**, the caller's or one suspended around it: the change waits for every transaction that has
+  used the table, on Postgres for any of the database that holds a snapshot, so it would wait for its own caller. Both
+  refuse with an error that says so. Give the service `transaction="ignore"`, which begins none, and have it run once the
+  transaction that asks for it is over:
+
+  ```xml
+  <service verb="index" noun="OrderField" transaction="ignore">
+      <in-parameters><parameter name="fieldName" required="true"/></in-parameters>
+      <actions><script>
+          if (!ec.entity.addJsonKeyIndex("mantle.order.OrderHeader", fieldName)) ec.logger.warn("No index on " + fieldName)
+      </script></actions>
+  </service>
+  ```
+
+  ```js
+  // in the service that saves the field's definition
+  ec.service.special().name("my.FieldServices.index#OrderField")
+      .parameters({fieldName: "customFields.weight:number-decimal"}).registerOnCommit()
+  ```
+
+  Called from a service with a transaction, a `transaction="ignore"` service runs inside that transaction, and
+  `requireNewTransaction(true)` only suspends it: neither will do.
+
+  A change waits a minute at most in all, for another server's turn and for the transactions that have used the table;
+  then it logs and answers false. The time the database takes to build the index on a large table is not in the minute,
+  and on Postgres a build that has begun waits for the transactions it then finds, each no longer than what was left of
+  the minute. Finds and writes of the table go on meanwhile there. On MySQL and MariaDB every statement on a table waits
+  behind one that waits for its lock, so the change asks for the lock for two seconds at a time with a second between, and
+  another session's statement is held up no longer than that.
 
   A build that fails is taken back. On Postgres what is left of it can stay when that has to wait too, an invalid index:
   every write keeps it up and no find reads it. The next `addJsonKeyIndex` of the key makes it again, and the next start
@@ -160,7 +188,7 @@ Finds need none of these; they make them fast on a large table.
 | Database | One key's index |
 |---|---|
 | Postgres | An index on the key's expression, made `CONCURRENTLY` |
-| MySQL, MariaDB | A generated column that is not stored and its index, made without locking the table |
+| MySQL, MariaDB | A generated column that is not stored and its index, made while the table is read and written, but for a moment's lock at its start and end |
 | SQLite | An index on the expression |
 
 A text's index has its first 255 characters; where those are the same, the find reads the rows for the rest. The schema

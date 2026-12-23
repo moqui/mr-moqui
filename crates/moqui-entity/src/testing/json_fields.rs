@@ -17,7 +17,9 @@
 //! entities are `moqui.test.TestCustom` and `TestCustomLocked`, whose tables the caller makes with [`ENTITIES`].
 
 use std::sync::{Arc, Barrier, Mutex};
+use std::time::{Duration, Instant};
 
+use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, to_plain_string, Value, ValueMap};
 
 use crate::entity::cache::condition_matches;
@@ -972,6 +974,64 @@ pub fn check_index_races(facade: &EntityFacade, ready: &dyn Fn(&str) -> i64) {
         assert!(facade.drop_json_key_index(CUSTOM, &key).unwrap());
         assert_eq!(ready(&format!("jk_race{round}")), 0, "round {round}");
     }
+}
+
+/// An index is not changed with a transaction open, joined or suspended: the change would wait for the caller's own.
+pub fn check_index_in_transaction(facade: &EntityFacade) {
+    let key = "customFields.within";
+    let tx = facade.default_transactions().unwrap();
+    let refused = |change: Result<bool, Error>| {
+        let err = change.unwrap_err();
+        assert!(err.message().contains("a transaction open"), "{err}");
+    };
+    tx.begin(None).unwrap();
+    facade.find(CUSTOM).unwrap().list().unwrap();
+    refused(facade.add_json_key_index(CUSTOM, key));
+    refused(facade.drop_json_key_index(CUSTOM, key));
+    tx.suspend().unwrap();
+    refused(facade.add_json_key_index(CUSTOM, key));
+    tx.resume().unwrap();
+    tx.commit().unwrap();
+    assert!(facade.add_json_key_index(CUSTOM, key).unwrap());
+    assert!(facade.drop_json_key_index(CUSTOM, key).unwrap());
+}
+
+/// While an index waits for a transaction that has read the table, the finds of other sessions go on: none waits longer
+/// than one try of the index does. The transaction is open for `held`. The index is made once it ends.
+pub fn check_index_wait(facade: &EntityFacade, held: Duration) {
+    let key = "customFields.waiting";
+    let read = Barrier::new(2);
+    let (made, longest, finds) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let tx = facade.default_transactions().unwrap();
+            tx.begin(None).unwrap();
+            facade.find(CUSTOM).unwrap().list().unwrap();
+            read.wait();
+            std::thread::sleep(held);
+            tx.commit().unwrap();
+        });
+        read.wait();
+        let began = Instant::now();
+        let add = scope.spawn(move || (facade.add_json_key_index(CUSTOM, key).unwrap(), began.elapsed()));
+        let mut longest = Duration::ZERO;
+        let mut finds = 0;
+        while !add.is_finished() {
+            let start = Instant::now();
+            facade.find(CUSTOM).unwrap().list().unwrap();
+            longest = longest.max(start.elapsed());
+            finds += 1;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (made, took) = add.join().unwrap();
+        assert!(took + Duration::from_millis(200) > held, "it did not wait: {took:?}");
+        (made, longest, finds)
+    });
+    assert!(made);
+    assert!(
+        longest < Duration::from_secs(3),
+        "a find waited {longest:?}, of {finds}"
+    );
+    assert!(facade.drop_json_key_index(CUSTOM, key).unwrap());
 }
 
 /// The index of a key made, made again, and dropped: finds answer the same with and without it.

@@ -580,6 +580,21 @@ impl TransactionManager {
         result
     }
 
+    /// [`Self::with_reserve`], and the connection is closed instead of going back to the pool, however `body` ends, a
+    /// panic included. For one that takes what a session holds, such as a session lock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with_reserve`].
+    pub fn with_reserve_closed_after<T, F>(&self, body: F) -> Result<T, Error>
+    where
+        F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+    {
+        let mut pooled = self.inner.pool.checkout_reserve()?;
+        pooled.discard_on_return();
+        body(pooled.conn())
+    }
+
     /// Parks the enlisted client on the frame, off the free list. Returns `false` when nothing is active. The linked
     /// managers suspend their frames too. An open stream stays open on the parked client, as a Java cursor stays open
     /// on its connection while a nested transaction runs on another: its iterator reads only in its own frame (the
@@ -847,6 +862,12 @@ impl TransactionManager {
     /// frames are all suspended, as in an `ignore` plus `force-new` body, has no transaction in place.
     pub fn in_transaction(&self) -> bool {
         self.has_active()
+    }
+
+    /// Whether this thread has any transaction open on this manager or one linked with it, a suspended one included: its
+    /// connection holds the locks and the snapshot it has until it ends.
+    pub fn any_open(&self) -> bool {
+        self.depth() > 0 || self.linked().iter().any(|other| other.depth() > 0)
     }
 
     /// When the active transaction began, in epoch milliseconds, as Java's `getCurrentTransactionStartTime`: every

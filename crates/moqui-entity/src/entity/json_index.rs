@@ -22,17 +22,21 @@ use moqui_db::sql::{is_mysql, is_sqlite, key_index, physical_name, KeyIndex};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::exec::{execute_conn, query_conn};
+use super::exec::{execute_conn, is_mysql_lock_timeout, query_conn};
 use super::facade::EntityFacade;
 use super::fence::{check_effect, Effect};
 use crate::driver::DbConnection;
 
-/// How many seconds a statement waits for the table's lock: a concurrent build on Postgres waits for every transaction
-/// that wrote to the table.
-const LOCK_SECONDS: u32 = 60;
-/// The same for dropping what a failed build left, which most often failed on that very lock: the next add or start does
-/// it else.
-const CLEAN_UP_SECONDS: u32 = 5;
+/// How long a change of an index waits in all: for another server's turn, and for the transactions that have used the
+/// table. The time the database takes to build the index is not waiting.
+const WAIT: Duration = Duration::from_secs(60);
+/// The end of [`WAIT`], kept for dropping what a failed build left, which most often failed on such a transaction: what
+/// it cannot drop, the next add or start does.
+const CLEAN_UP: Duration = Duration::from_secs(5);
+/// How many seconds one statement waits on MySQL and MariaDB, where every later query of the table waits behind it, and
+/// the pause that lets them run before it is tried again.
+const MYSQL_LOCK_SECONDS: u32 = 2;
+const MYSQL_PAUSE: Duration = Duration::from_secs(1);
 /// How often a server asks for the lock of an index another one is changing.
 const TURN_POLL: Duration = Duration::from_millis(250);
 
@@ -56,16 +60,20 @@ impl EntityFacade {
     ///
     /// True when the index is there now, at once when it was. One change of an index runs at a time, over every server of
     /// the database: a second caller waits for the first and finds what it made. When the database cannot make it, an
-    /// error naming the field is logged and the answer is false; so it is when another server is still at it after a
-    /// minute, and on a database with `use-indexes="false"`. What a failed build leaves is dropped, or when that must
-    /// wait too, by the next add, which makes it again, or the next start.
+    /// error naming the field is logged and the answer is false; so it is when the wait for another server and for the
+    /// transactions that have used the table comes to a minute ([`WAIT`]), and on a database with `use-indexes="false"`.
+    /// What a failed build leaves is dropped, or when that must wait too, by the next add, which makes it again, or the
+    /// next start.
     ///
-    /// Its statements run on a connection of their own and wait for each transaction that wrote to the table, so call
-    /// it when the caller's transaction has no write to `entity_name`.
+    /// Its statements run on a connection of their own and wait for each open transaction that has used the table, on
+    /// Postgres for each that holds a snapshot. The caller's would be one, so a call with a transaction open, a suspended
+    /// one included, is refused: a service that changes an index has `transaction="ignore"`, and runs on commit of the
+    /// one that asks for it.
     ///
     /// # Errors
     ///
-    /// Returns an error for an unknown entity, and for a name that is not a key of one of its json fields.
+    /// Returns an error with a transaction open, for an unknown entity, and for a name that is not a key of one of its
+    /// json fields.
     pub fn add_json_key_index(&self, entity_name: &str, key: &str) -> Result<bool, Error> {
         self.key_index_change(entity_name, key, true)
     }
@@ -81,6 +89,7 @@ impl EntityFacade {
     }
 
     fn key_index_change(&self, entity_name: &str, key: &str, add: bool) -> Result<bool, Error> {
+        let ends = Instant::now() + WAIT;
         let (index, name, target, tx) = self.with_group(entity_name, |entity, dialect, _, tx| {
             let key = json_key(entity, key)?;
             let target = Target {
@@ -92,6 +101,12 @@ impl EntityFacade {
             Ok((key_index(entity, &key, dialect)?, name, target, tx.clone()))
         })?;
         check_effect(Effect::Sql, &format!("the index on {name}"))?;
+        if tx.any_open() {
+            return Err(Error::new(format!(
+                "The index on {name} is not changed with a transaction open, which it would wait for: do it in a service \
+                 with transaction=\"ignore\", registered to run on commit"
+            )));
+        }
         if add && !target.indexes {
             return Ok(false);
         }
@@ -101,16 +116,19 @@ impl EntityFacade {
             }
             self.check_tables(&[entity_name])?;
         }
-        let done = tx.with_reserve(|conn| {
-            if !target.take_turn(conn, &index.name)? {
+        let change = |conn: &mut dyn DbConnection| {
+            if !target.take_turn(conn, &index.name, ends - CLEAN_UP)? {
                 return Ok(false);
             }
-            target.lock_wait(conn, Some(LOCK_SECONDS));
-            let done = target.change(conn, &index, &name, add);
-            target.lock_wait(conn, None);
+            let done = target.change(conn, &index, &name, add, ends);
             target.end_turn(conn, &index.name);
             done
-        });
+        };
+        // the session has a lock and a lock timeout of its own; SQLite's has neither
+        let done = match target.family {
+            Family::Sqlite => tx.with_reserve(change),
+            _ => tx.with_reserve_closed_after(change),
+        };
         match done {
             Ok(true) => Ok(true),
             Ok(false) => {
@@ -180,8 +198,8 @@ impl Target {
     }
 
     /// Take the index's lock, asking for it again and again rather than waiting on it: a waiting statement is a
-    /// transaction the other server's concurrent build would wait for in turn. False when another still has it.
-    fn take_turn(&self, conn: &mut dyn DbConnection, name: &str) -> Result<bool, Error> {
+    /// transaction the other server's concurrent build would wait for in turn. False when another still has it at `until`.
+    fn take_turn(&self, conn: &mut dyn DbConnection, name: &str, until: Instant) -> Result<bool, Error> {
         let Some(lock) = self.turn() else {
             return Ok(true);
         };
@@ -189,21 +207,19 @@ impl Target {
             Family::Postgres => format!("SELECT CASE WHEN pg_try_advisory_lock({lock}) THEN 1 ELSE 0 END AS locked"),
             _ => format!("SELECT GET_LOCK({lock}, 0) AS locked"),
         };
-        let started = Instant::now();
         loop {
             let rows = query_conn(conn, &sql, &[Value::string(name)])?;
             let locked = rows.first().and_then(|row| row.columns.first()).map(|(_, value)| value);
             match locked.map(to_plain_string).as_deref() {
                 Some("1") => return Ok(true),
-                Some("0") if started.elapsed() < Duration::from_secs(u64::from(LOCK_SECONDS)) => {
-                    std::thread::sleep(TURN_POLL);
-                }
+                Some("0") if Instant::now() < until => std::thread::sleep(TURN_POLL),
                 Some("0") => return Ok(false),
                 _ => return Err(Error::new("the database gave no answer for the lock of the index")),
             }
         }
     }
 
+    /// Give the lock back now: the end of the session, which the caller closes, would a moment later.
     fn end_turn(&self, conn: &mut dyn DbConnection, name: &str) {
         let Some(lock) = self.turn() else {
             return;
@@ -217,29 +233,58 @@ impl Target {
         }
     }
 
-    /// Set how many seconds this connection's statements wait for a lock, or put it back.
-    fn lock_wait(&self, conn: &mut dyn DbConnection, seconds: Option<u32>) {
-        let sql = match (self.family, seconds) {
-            (Family::Postgres, Some(seconds)) => format!("SET lock_timeout = '{seconds}s'"),
-            (Family::Postgres, None) => "RESET lock_timeout".to_string(),
-            (Family::MySql, Some(seconds)) => format!("SET SESSION lock_wait_timeout = {seconds}"),
-            (Family::MySql, None) => "SET SESSION lock_wait_timeout = DEFAULT".to_string(),
-            (Family::Sqlite, _) => return,
+    /// Run `statements` in order, none of them waiting for a lock past `until`.
+    fn run(&self, conn: &mut dyn DbConnection, statements: &[String], until: Instant) -> Result<(), Error> {
+        for sql in statements {
+            self.run_one(conn, sql, until)
+                .map_err(|err| Error::new(format!("{}, running {sql}", err.message())))?;
+        }
+        Ok(())
+    }
+
+    fn run_one(&self, conn: &mut dyn DbConnection, sql: &str, until: Instant) -> Result<(), Error> {
+        let wait = match self.family {
+            // it holds up nobody while it waits
+            Family::Postgres => {
+                let left = until.saturating_duration_since(Instant::now()).as_millis().max(1);
+                format!("SET lock_timeout = '{left}ms'")
+            }
+            Family::MySql => format!("SET SESSION lock_wait_timeout = {MYSQL_LOCK_SECONDS}"),
+            Family::Sqlite => return execute_conn(conn, sql, &[]).map(|_| ()),
         };
-        if let Err(err) = execute_conn(conn, &sql, &[]) {
-            tracing::warn!(error = %err, "Could not set the lock wait of a json key's index");
+        execute_conn(conn, &wait, &[])?;
+        loop {
+            match execute_conn(conn, sql, &[]) {
+                Err(err)
+                    if self.family == Family::MySql
+                        && is_mysql_lock_timeout(&err)
+                        && Instant::now() + MYSQL_PAUSE < until =>
+                {
+                    std::thread::sleep(MYSQL_PAUSE);
+                }
+                done => return done.map(|_| ()),
+            }
         }
     }
 
-    /// Run what is left to do for the index of `what`. False when another session is making it.
-    fn change(&self, conn: &mut dyn DbConnection, index: &KeyIndex, what: &str, add: bool) -> Result<bool, Error> {
+    /// Run what is left to do for the index of `what`, waiting until `ends` at most. False when another session is making
+    /// it.
+    fn change(
+        &self,
+        conn: &mut dyn DbConnection,
+        index: &KeyIndex,
+        what: &str,
+        add: bool,
+        ends: Instant,
+    ) -> Result<bool, Error> {
+        let until = ends - CLEAN_UP;
         let mut found = self.find(conn, &index.name)?;
         if found == Found::Building {
             return Ok(false);
         }
         if add && found == Found::Invalid {
             tracing::warn!("The index on {what} is invalid, from a build that failed; making it again");
-            run(conn, &index.drop)?;
+            self.run(conn, &index.drop, until)?;
             found = Found::Nothing;
         }
         // MySQL: the column first when made, last when dropped
@@ -248,7 +293,7 @@ impl Target {
             Found::Nothing => (&index.create[..], &[][..]),
             _ => (&[][..], &index.drop[..]),
         };
-        let made = run(conn, if add { create } else { drop });
+        let made = self.run(conn, if add { create } else { drop }, until);
         if made.is_err() && add {
             let left = match self.find(conn, &index.name) {
                 // made by someone who takes no turn, such as an operator
@@ -258,8 +303,7 @@ impl Target {
                 _ => &[][..],
             };
             // what a failed build leaves goes, so that writes do not keep it up
-            self.lock_wait(conn, Some(CLEAN_UP_SECONDS));
-            if let Err(err) = run(conn, left) {
+            if let Err(err) = self.run(conn, left, ends) {
                 tracing::warn!(
                     error = %err,
                     "Could not drop what the failed index on {what} left; the next add makes it again"
@@ -304,9 +348,32 @@ impl Target {
     }
 }
 
-fn run(conn: &mut dyn DbConnection, statements: &[String]) -> Result<(), Error> {
-    for sql in statements {
-        execute_conn(conn, sql, &[]).map_err(|err| Error::new(format!("{}, running {sql}", err.message())))?;
+/// Run `drop` for the index `name` of `table`, a json key's on Postgres that a failed build left invalid, unless another
+/// server is at it, which made it good or is about to. For the check of the tables at a start, on a connection that is
+/// closed after it.
+pub(super) fn drop_if_invalid(
+    conn: &mut dyn DbConnection,
+    table: &str,
+    name: &str,
+    drop: impl FnOnce(&mut dyn DbConnection),
+) {
+    let target = Target {
+        table: table.to_string(),
+        family: Family::Postgres,
+        indexes: true,
+    };
+    match target.take_turn(conn, name, Instant::now()) {
+        Ok(true) => {
+            if matches!(target.find(conn, name), Ok(Found::Invalid)) {
+                drop(conn);
+            }
+            target.end_turn(conn, name);
+        }
+        Ok(false) => {}
+        Err(err) => tracing::warn!(error = %err, "Could not take the lock of the invalid index {name}"),
     }
-    Ok(())
 }
+
+#[cfg(test)]
+#[path = "json_index_tests.rs"]
+mod tests;

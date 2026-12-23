@@ -46,6 +46,7 @@ fn check_all(facade: &EntityFacade, driver: &Arc<dyn DbDriver>, ready: &str) {
     checks::check_finds(facade);
     checks::check_hostile_names(facade);
     checks::check_key_indexes(facade);
+    checks::check_index_in_transaction(facade);
     checks::check_index_races(facade, &|name| {
         let name = moqui_lib::object::Value::string(format!("{name}%"));
         let rows = driver.connect().unwrap().query(ready, &[name]).unwrap();
@@ -79,14 +80,15 @@ fn json_fields_on_postgres() {
     check_all(&facade, &driver, ready);
     an_invalid_index_is_made_again(&facade, &driver);
     plans_use_the_indexes(&facade, &driver);
-    scripts_services_and_data_files(&facade, &dir);
+    checks::check_index_wait(&facade, Duration::from_millis(700));
+    scripts_services_and_data_files(&facade, &driver, &dir);
     drop(facade);
     drop(cluster);
 }
 
 /// What scripts, entity-auto services, the entity REST calls and data files do with a json field.
 #[cfg(all(unix, feature = "embedded-postgres"))]
-fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path) {
+fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDriver>, dir: &std::path::Path) {
     let others = [
         "moqui.security.ArtifactTarpit",
         "moqui.security.ArtifactAuthz",
@@ -101,7 +103,15 @@ fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path)
     ];
     facade.check_tables(&others).unwrap();
     let runtime = dir.join("runtime");
-    std::fs::create_dir_all(&runtime).unwrap();
+    let component = runtime.join("components/addon/jsonfields");
+    std::fs::create_dir_all(component.join("service/jsonfields")).unwrap();
+    std::fs::write(
+        runtime.join("components/components.xml"),
+        r#"<components><component-dir location="addon"/></components>"#,
+    )
+    .unwrap();
+    std::fs::write(component.join("component.xml"), r#"<component name="jsonfields"/>"#).unwrap();
+    std::fs::write(component.join("service/jsonfields/Fields.xml"), INDEX_SERVICE).unwrap();
     let factory = moqui_core::context::ExecutionContextFactory::boot_with_framework(&runtime, framework()).unwrap();
     moqui_host::db::entity_facade::attach(&factory, facade.clone());
     let context = factory.new_context();
@@ -118,6 +128,18 @@ fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path)
     )
     .unwrap();
     moqui_core::script::run_script(SCRIPT).unwrap_or_else(|err| panic!("{err}"));
+    let made = || {
+        let sql = "SELECT COUNT(*) AS indexes FROM pg_class WHERE relkind = 'i' AND relname LIKE 'jk_oncommit%'";
+        let rows = driver.connect().unwrap().query(sql, &[]).unwrap();
+        moqui_lib::object::to_plain_string(&rows[0].columns[0].1) == "1"
+    };
+    assert!(!made());
+    moqui_core::script::run_script(INDEX_ON_COMMIT).unwrap_or_else(|err| panic!("{err}"));
+    let began = std::time::Instant::now();
+    while !made() {
+        assert!(began.elapsed() < Duration::from_secs(10), "no index was made on commit");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let text = |value: &str| moqui_lib::object::Value::string(value);
     let parameters = |fields: &str| {
@@ -143,6 +165,29 @@ fn scripts_services_and_data_files(facade: &EntityFacade, dir: &std::path::Path)
     assert_eq!(stored["weight"], "7.1");
     assert!(stored.get("note").is_none(), "{stored}");
 }
+
+/// The guide's service that changes an index, and the call that has it run once the caller's transaction is over.
+#[cfg(all(unix, feature = "embedded-postgres"))]
+const INDEX_SERVICE: &str = r#"<services>
+    <service verb="index" noun="Field" transaction="ignore" authenticate="anonymous-all">
+        <in-parameters><parameter name="fieldName" required="true"/></in-parameters>
+        <actions><script>
+            if (!ec.entity.addJsonKeyIndex("moqui.test.TestCustom", fieldName)) ec.logger.warn("No index on " + fieldName)
+        </script></actions>
+    </service>
+</services>"#;
+
+#[cfg(all(unix, feature = "embedded-postgres"))]
+const INDEX_ON_COMMIT: &str = r#"(() => {
+    let refused = null
+    ec.transaction.runUseOrBegin(null, "index", () => {
+        ec.entity.find("moqui.test.TestCustom").list()
+        try { ec.entity.addJsonKeyIndex("moqui.test.TestCustom", "customFields.oncommit") } catch (e) { refused = String(e) }
+        ec.service.special().name("jsonfields.Fields.index#Field").parameters({fieldName: "customFields.oncommit"}).registerOnCommit()
+    })
+    if (!refused || !refused.includes("a transaction open")) throw new Error("in a transaction: " + refused)
+    if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+})()"#;
 
 const SCRIPT: &str = r#"(() => {
     const ENTITY = "moqui.test.TestCustom";
@@ -393,4 +438,6 @@ fn json_fields_on_mysql() {
     let ready = "SELECT COUNT(*) AS indexes FROM information_schema.statistics WHERE table_schema = DATABASE() AND \
                  table_name = 'TEST_CUSTOM' AND index_name LIKE ?";
     check_all(&facade, &driver, ready);
+    // longer than one lock wait of the change
+    checks::check_index_wait(&facade, Duration::from_secs(6));
 }
