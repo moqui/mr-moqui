@@ -75,6 +75,7 @@ mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
 pub mod model_image;
+mod object_store;
 pub mod optional;
 mod outbox;
 pub mod overlay;

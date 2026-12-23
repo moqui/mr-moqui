@@ -765,6 +765,7 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         keys(&[RESOURCE, "script-runner"]),
         None,
     );
+    base.merge_child_with_child_key(over, RESOURCE, "object-store", keys(&[RESOURCE, "object-store"]), None);
     // the share link limits (SEC-BOS-83) and the rich-text image limits (SEC-CLI-92), one element each
     if let (Some(base_resource), Some(over_resource)) = (base.first_named(RESOURCE), over.first_named(RESOURCE)) {
         base_resource.merge_single_child(&over_resource, "drive-share");

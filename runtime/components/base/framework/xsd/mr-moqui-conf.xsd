@@ -1420,6 +1420,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="max-bytes-per-user" type="non-neg-int-expandable" default="209715200"><xs:annotation><xs:documentation>The most bytes of rich-text images one user stores in all, as stored (after the metadata is taken out); empty or 0 is the default.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="object-store"/>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
             <xs:attribute name="xsl-fo-handler-factory" type="xs:string"><xs:annotation><xs:documentation>
@@ -1494,6 +1495,24 @@ along with this software (see the LICENSE.md file). If not, see
                     be cached in the "resource.script${extension}.location" cache.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="object-store">
+        <xs:annotation><xs:documentation>A named server-side object storage profile used by
+            org.moqui.storage.ObjectStoreServices: a local directory (file:///path) or an S3 / S3-compatible bucket
+            (s3://bucket?region=...&amp;endpoint=...). Credentials stay server-side only and are never returned to callers
+            or scripts. No Java counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>Unique profile name passed as storeName to ObjectStoreServices.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>Store location: file:///abs/dir for local filesystem storage, or s3://bucket[?region=...&amp;endpoint=...] for S3 / S3-compatible storage.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="region" type="xs:string"><xs:annotation><xs:documentation>Optional S3 region overriding the URL query parameter (default us-east-1).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="endpoint" type="xs:string"><xs:annotation><xs:documentation>Optional S3-compatible http(s) endpoint overriding the URL query parameter.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prefix" type="xs:string"><xs:annotation><xs:documentation>Optional key prefix applied server-side to isolate this profile within a shared bucket.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="access-key" type="xs:string"><xs:annotation><xs:documentation>S3 access key ID (secret; never exposed to scripts or service callers).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="secret-key" type="xs:string"><xs:annotation><xs:documentation>S3 secret access key (secret; never exposed to scripts or service callers).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-private-network" type="boolean" default="false"><xs:annotation><xs:documentation>Allow an S3-compatible endpoint on loopback or private LAN addresses (link-local and cloud metadata addresses remain refused).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-read-bytes" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>Maximum bytes returned by a single get#ObjectRange call (default 16 MiB).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-part-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>Maximum bytes accepted by a single put#Object or put#MultipartPart call (default 64 MiB).</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

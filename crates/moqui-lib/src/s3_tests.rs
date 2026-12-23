@@ -76,12 +76,33 @@ fn urls_name_a_bucket_region_and_endpoint() {
     );
 }
 
-/// An in-memory S3 of one bucket: list, put, copy, delete, multipart.
+/// One stored object in the fake S3 server.
+#[derive(Clone, Debug)]
+struct StoredObject {
+    data: Vec<u8>,
+    content_type: Option<String>,
+    etag: String,
+    last_modified: String,
+    sha256_header: Option<String>,
+}
+
+/// One in-progress multipart upload in the fake S3 server.
+#[derive(Clone, Debug, Default)]
+struct PendingUpload {
+    key: String,
+    content_type: Option<String>,
+    parts: BTreeMap<usize, (Vec<u8>, String)>,
+}
+
+/// An in-memory S3 of one bucket: list, head, get/range, put, copy, delete, multipart.
 #[derive(Default)]
 struct Store {
-    objects: BTreeMap<String, Vec<u8>>,
-    uploads: BTreeMap<String, BTreeMap<usize, Vec<u8>>>,
+    objects: BTreeMap<String, StoredObject>,
+    uploads: BTreeMap<String, PendingUpload>,
     requests: Vec<String>,
+    last_headers: BTreeMap<String, String>,
+    list_parts_page_size: Option<usize>,
+    forced_error: Option<(u16, String, String)>,
 }
 
 fn fake_s3() -> (S3Client, Arc<Mutex<Store>>) {
@@ -102,7 +123,7 @@ fn fake_s3() -> (S3Client, Arc<Mutex<Store>>) {
         access_key: "a".into(),
         secret_key: "s".into(),
     };
-    (S3Client::new(config), store)
+    (S3Client::new(config).max_attempts(1), store)
 }
 
 fn serve(stream: TcpStream, store: &Mutex<Store>) {
@@ -133,12 +154,15 @@ fn serve(stream: TcpStream, store: &Mutex<Store>) {
         assert!(headers
             .get("authorization")
             .is_some_and(|v| v.starts_with("AWS4-HMAC-SHA256 ")));
-        let (status, extra, reply) = answer(&method, &target, &headers, body, store);
-        let response = format!(
-            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\n{extra}\r\n{reply}",
-            reply.len()
-        );
-        out.write_all(response.as_bytes()).unwrap();
+        let (status, extra, reply, declared_len) = answer(&method, &target, &headers, body, store);
+        let content_len = declared_len.unwrap_or(reply.len());
+        let head = format!("HTTP/1.1 {status} X\r\ncontent-length: {content_len}\r\n{extra}\r\n");
+        if out.write_all(head.as_bytes()).is_err() {
+            return;
+        }
+        if method != "HEAD" && !reply.is_empty() && out.write_all(&reply).is_err() {
+            return;
+        }
     }
 }
 
@@ -148,7 +172,7 @@ fn answer(
     headers: &BTreeMap<String, String>,
     body: Vec<u8>,
     store: &Mutex<Store>,
-) -> (u16, String, String) {
+) -> (u16, String, Vec<u8>, Option<usize>) {
     let mut store = store.lock().unwrap();
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query: BTreeMap<String, String> = query
@@ -161,63 +185,208 @@ fn answer(
         .collect();
     let key = percent_decode(path.strip_prefix("/bk").unwrap().trim_start_matches('/'));
     store.requests.push(format!("{method} {key}"));
+    store.last_headers = headers.clone();
+    if let Some((status, code, message)) = store.forced_error.take() {
+        let xml = format!("<?xml version=\"1.0\"?><Error><Code>{code}</Code><Message>{message}</Message></Error>");
+        return (status, String::new(), xml.into_bytes(), None);
+    }
     match method {
-        "GET" => {
+        "HEAD" => match store.objects.get(&key) {
+            Some(obj) => {
+                let mut extra = format!("etag: {}\r\nlast-modified: {}\r\n", obj.etag, obj.last_modified);
+                if let Some(ct) = &obj.content_type {
+                    extra.push_str(&format!("content-type: {ct}\r\n"));
+                }
+                (200, extra, Vec::new(), Some(obj.data.len()))
+            }
+            None => (404, String::new(), Vec::new(), Some(0)),
+        },
+        "GET" if query.get("list-type").map(String::as_str) == Some("2") => {
             let prefix = query.get("prefix").cloned().unwrap_or_default();
             let mut xml = String::from(
                 "<?xml version=\"1.0\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><IsTruncated>false</IsTruncated>",
             );
-            for (name, data) in store.objects.iter().filter(|(name, _)| name.starts_with(&prefix)) {
+            for (name, obj) in store.objects.iter().filter(|(name, _)| name.starts_with(&prefix)) {
                 xml.push_str(&format!(
                     "<Contents><Key>{name}</Key><Size>{}</Size></Contents>",
-                    data.len()
+                    obj.data.len()
                 ));
             }
             xml.push_str("</ListBucketResult>");
-            (200, String::new(), xml)
+            (200, String::new(), xml.into_bytes(), None)
         }
+        "GET" if query.contains_key("uploadId") => {
+            let upload_id = &query["uploadId"];
+            let Some(upload) = store.uploads.get(upload_id) else {
+                return (
+                    404,
+                    String::new(),
+                    b"<?xml version=\"1.0\"?><Error><Code>NoSuchUpload</Code><Message>missing</Message></Error>"
+                        .to_vec(),
+                    None,
+                );
+            };
+            assert_eq!(upload.key, key);
+            let marker: usize = query
+                .get("part-number-marker")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let matching: Vec<(&usize, &(Vec<u8>, String))> =
+                upload.parts.iter().filter(|(num, _)| **num > marker).collect();
+            let page_size = store.list_parts_page_size.unwrap_or(matching.len().max(1));
+            let truncated = matching.len() > page_size;
+            let page = &matching[..matching.len().min(page_size)];
+            let next_marker = page.last().map(|(num, _)| **num).unwrap_or(0);
+            let mut xml = format!(
+                "<?xml version=\"1.0\"?><ListPartsResult><IsTruncated>{}</IsTruncated><NextPartNumberMarker>{next_marker}</NextPartNumberMarker>",
+                if truncated { "true" } else { "false" }
+            );
+            for (num, (data, etag)) in page {
+                xml.push_str(&format!(
+                    "<Part><PartNumber>{num}</PartNumber><ETag>{}</ETag><Size>{}</Size></Part>",
+                    xml_escape(etag),
+                    data.len()
+                ));
+            }
+            xml.push_str("</ListPartsResult>");
+            (200, String::new(), xml.into_bytes(), None)
+        }
+        "GET" => match store.objects.get(&key) {
+            Some(obj) => {
+                let mut extra = format!("etag: {}\r\n", obj.etag);
+                if let Some(ct) = &obj.content_type {
+                    extra.push_str(&format!("content-type: {ct}\r\n"));
+                }
+                if let Some(range_header) = headers.get("range") {
+                    let total = obj.data.len();
+                    let spec = range_header.strip_prefix("bytes=").unwrap_or("");
+                    let (start_s, end_s) = spec.split_once('-').unwrap_or(("", ""));
+                    let start: usize = start_s.parse().unwrap_or(usize::MAX);
+                    let end: usize = end_s.parse().unwrap_or(usize::MAX);
+                    if total == 0 || start >= total || end < start {
+                        return (
+                            416,
+                            format!("content-range: bytes */{total}\r\n"),
+                            b"<?xml version=\"1.0\"?><Error><Code>InvalidRange</Code><Message>out of range</Message></Error>".to_vec(),
+                            None,
+                        );
+                    }
+                    let clamped_end = end.min(total - 1);
+                    extra.push_str(&format!("content-range: bytes {start}-{clamped_end}/{total}\r\n"));
+                    (206, extra, obj.data[start..=clamped_end].to_vec(), None)
+                } else {
+                    (200, extra, obj.data.clone(), None)
+                }
+            }
+            None => (
+                404,
+                String::new(),
+                b"<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code><Message>not found</Message></Error>".to_vec(),
+                None,
+            ),
+        },
         "POST" if query.contains_key("uploads") => {
             let id = format!("up{}", store.uploads.len());
-            store.uploads.insert(id.clone(), BTreeMap::new());
+            store.uploads.insert(
+                id.clone(),
+                PendingUpload {
+                    key,
+                    content_type: headers.get("content-type").cloned(),
+                    parts: BTreeMap::new(),
+                },
+            );
             (
                 200,
                 String::new(),
-                format!("<InitiateMultipartUploadResult><UploadId>{id}</UploadId></InitiateMultipartUploadResult>"),
+                format!("<InitiateMultipartUploadResult><UploadId>{id}</UploadId></InitiateMultipartUploadResult>")
+                    .into_bytes(),
+                None,
             )
         }
         "POST" => {
-            let parts = store.uploads.remove(&query["uploadId"]).unwrap();
-            let named = String::from_utf8(body).unwrap().matches("<Part>").count();
-            assert_eq!(named, parts.len());
-            let data: Vec<u8> = parts.into_values().flatten().collect();
-            store.objects.insert(key, data);
-            (200, String::new(), "<CompleteMultipartUploadResult/>".into())
+            let Some(upload) = store.uploads.remove(&query["uploadId"]) else {
+                return (
+                    404,
+                    String::new(),
+                    b"<?xml version=\"1.0\"?><Error><Code>NoSuchUpload</Code><Message>missing</Message></Error>"
+                        .to_vec(),
+                    None,
+                );
+            };
+            assert_eq!(upload.key, key);
+            let xml = String::from_utf8(body).unwrap();
+            let named = xml.matches("<Part>").count();
+            assert_eq!(named, upload.parts.len());
+            let data: Vec<u8> = upload.parts.into_values().flat_map(|(bytes, _)| bytes).collect();
+            let etag = format!("\"{}-mp\"", &hex(&Sha256::digest(&data))[..16]);
+            store.objects.insert(
+                key,
+                StoredObject {
+                    data,
+                    content_type: upload.content_type,
+                    etag: etag.clone(),
+                    last_modified: "Wed, 23 Dec 2026 00:00:00 GMT".into(),
+                    sha256_header: None,
+                },
+            );
+            (
+                200,
+                format!("etag: {etag}\r\n"),
+                format!(
+                    "<CompleteMultipartUploadResult><ETag>{}</ETag></CompleteMultipartUploadResult>",
+                    xml_escape(&etag)
+                )
+                .into_bytes(),
+                None,
+            )
         }
         "PUT" if query.contains_key("partNumber") => {
             let number: usize = query["partNumber"].parse().unwrap();
-            store.uploads.get_mut(&query["uploadId"]).unwrap().insert(number, body);
-            (200, format!("etag: \"e{number}\"\r\n"), String::new())
+            let Some(upload) = store.uploads.get_mut(&query["uploadId"]) else {
+                return (
+                    404,
+                    String::new(),
+                    b"<?xml version=\"1.0\"?><Error><Code>NoSuchUpload</Code><Message>missing</Message></Error>"
+                        .to_vec(),
+                    None,
+                );
+            };
+            let etag = format!("\"e{number}\"");
+            upload.parts.insert(number, (body, etag.clone()));
+            (200, format!("etag: {etag}\r\n"), Vec::new(), None)
         }
         "PUT" => {
-            let data = match headers.get("x-amz-copy-source") {
+            let (data, content_type) = match headers.get("x-amz-copy-source") {
                 Some(source) => {
                     let from = percent_decode(source.strip_prefix("/bk/").unwrap());
-                    store.objects[&from].clone()
+                    let src = &store.objects[&from];
+                    (src.data.clone(), src.content_type.clone())
                 }
-                None => body,
+                None => (body, headers.get("content-type").cloned()),
             };
-            store.objects.insert(key, data);
-            (200, String::new(), String::new())
+            let etag = format!("\"{}\"", &hex(&Sha256::digest(&data))[..16]);
+            let sha256_header = headers.get("x-amz-content-sha256").cloned();
+            store.objects.insert(
+                key,
+                StoredObject {
+                    data,
+                    content_type,
+                    etag: etag.clone(),
+                    last_modified: "Wed, 23 Dec 2026 00:00:00 GMT".into(),
+                    sha256_header,
+                },
+            );
+            (200, format!("etag: {etag}\r\n"), Vec::new(), None)
         }
         "DELETE" if query.contains_key("uploadId") => {
             store.uploads.remove(&query["uploadId"]);
-            (204, String::new(), String::new())
+            (204, String::new(), Vec::new(), None)
         }
         "DELETE" => {
             store.objects.remove(&key);
-            (204, String::new(), String::new())
+            (204, String::new(), Vec::new(), None)
         }
-        _ => (400, String::new(), "<Error><Code>Bad</Code></Error>".into()),
+        _ => (400, String::new(), b"<Error><Code>Bad</Code></Error>".to_vec(), None),
     }
 }
 
@@ -234,7 +403,7 @@ fn objects_go_up_in_one_put_or_in_parts_and_are_copied_and_deleted() {
         upload.write_all(piece).unwrap();
     }
     assert_eq!(upload.finish().unwrap(), big.len() as u64);
-    assert_eq!(store.lock().unwrap().objects["p/big"], big);
+    assert_eq!(store.lock().unwrap().objects["p/big"].data, big);
     assert!(store.lock().unwrap().requests.contains(&"POST p/big".to_string()));
 
     let mut listed = client.list("p/").unwrap();
@@ -256,7 +425,7 @@ fn objects_go_up_in_one_put_or_in_parts_and_are_copied_and_deleted() {
     client.delete("p/small one").unwrap();
     let keys: Vec<String> = client.list("p/").unwrap().into_iter().map(|o| o.key).collect();
     assert_eq!(keys, ["p/big", "p/renamed"]);
-    assert_eq!(store.lock().unwrap().objects["p/renamed"], b"tiny");
+    assert_eq!(store.lock().unwrap().objects["p/renamed"].data, b"tiny");
 }
 
 #[test]
@@ -268,4 +437,186 @@ fn an_upload_dropped_unfinished_is_aborted() {
     let store = store.lock().unwrap();
     assert!(store.uploads.is_empty());
     assert!(!store.objects.contains_key("p/half"));
+}
+
+#[test]
+fn head_returns_metadata_and_none_on_404() {
+    let (client, _) = fake_s3();
+    assert_eq!(client.head("missing/key").unwrap(), None);
+
+    let put = client
+        .put_with_meta("docs/hello.txt", b"hello world".to_vec(), Some("text/plain"), None)
+        .unwrap();
+    assert_eq!(put.bytes, 11);
+    assert!(put.etag.is_some());
+
+    let meta = client.head("docs/hello.txt").unwrap().expect("object should exist");
+    assert_eq!(meta.key, "docs/hello.txt");
+    assert_eq!(meta.size, 11);
+    assert_eq!(meta.etag, put.etag);
+    assert_eq!(meta.content_type.as_deref(), Some("text/plain"));
+    assert_eq!(meta.last_modified.as_deref(), Some("Wed, 23 Dec 2026 00:00:00 GMT"));
+}
+
+#[test]
+fn get_range_supports_full_partial_out_of_range_and_max_bytes_cap() {
+    let (client, store) = fake_s3();
+    let payload: Vec<u8> = (0_u8..100).collect();
+    let put = client
+        .put_with_meta(
+            "bin/sample.dat",
+            payload.clone(),
+            Some("application/octet-stream"),
+            None,
+        )
+        .unwrap();
+
+    // Full 200 read
+    let full = client.get_range("bin/sample.dat", None, 1024).unwrap();
+    assert!(!full.partial);
+    assert_eq!(full.bytes, payload);
+    assert_eq!(full.total_size, Some(100));
+    assert_eq!(full.etag, put.etag);
+    assert_eq!(full.content_type.as_deref(), Some("application/octet-stream"));
+    assert!(!store.lock().unwrap().last_headers.contains_key("range"));
+
+    // Partial 206 byte-range slice
+    let slice = client.get_range("bin/sample.dat", Some((10, 24)), 1024).unwrap();
+    assert!(slice.partial);
+    assert_eq!(slice.bytes, payload[10..=24]);
+    assert_eq!(slice.total_size, Some(100));
+    assert_eq!(slice.content_range.as_deref(), Some("bytes 10-24/100"));
+    assert_eq!(
+        store.lock().unwrap().last_headers.get("range").map(String::as_str),
+        Some("bytes=10-24")
+    );
+
+    // 416 Range Not Satisfiable
+    let out_of_range = client.get_range("bin/sample.dat", Some((200, 210)), 1024).unwrap_err();
+    assert_eq!(error_kind(&out_of_range), S3ErrorKind::RangeNotSatisfiable);
+    assert_eq!(error_status(&out_of_range), Some(416));
+
+    // Inverted range rejected before network
+    let inverted = client.get_range("bin/sample.dat", Some((30, 10)), 1024).unwrap_err();
+    assert_eq!(error_kind(&inverted), S3ErrorKind::RangeNotSatisfiable);
+
+    // Hard memory cap enforced on full read and range read
+    let too_big_full = client.get_range("bin/sample.dat", None, 50).unwrap_err();
+    assert!(too_big_full.to_string().contains("max_bytes"), "{too_big_full}");
+    let too_big_range = client.get_range("bin/sample.dat", Some((0, 60)), 50).unwrap_err();
+    assert!(too_big_range.to_string().contains("max_bytes"), "{too_big_range}");
+}
+
+#[test]
+fn put_with_meta_verifies_sha256_and_sends_headers() {
+    let (client, store) = fake_s3();
+    let data = b"checksummed payload".to_vec();
+    let good_sha = hex(&Sha256::digest(&data));
+
+    // Mismatched SHA-256 fails locally before any HTTP request
+    let bad = client
+        .put_with_meta(
+            "chk/fail",
+            data.clone(),
+            Some("application/octet-stream"),
+            Some(&"0".repeat(64)),
+        )
+        .unwrap_err();
+    assert_eq!(error_kind(&bad), S3ErrorKind::ChecksumMismatch);
+    assert!(store.lock().unwrap().requests.is_empty());
+
+    // Valid SHA-256 uploads with Content-Type and x-amz-content-sha256
+    let ok = client
+        .put_with_meta("chk/ok", data, Some("application/json"), Some(&good_sha))
+        .unwrap();
+    assert_eq!(ok.bytes, 19);
+    assert!(ok.etag.is_some());
+    let stored = store.lock().unwrap();
+    let obj = &stored.objects["chk/ok"];
+    assert_eq!(obj.content_type.as_deref(), Some("application/json"));
+    assert_eq!(obj.sha256_header.as_deref(), Some(good_sha.as_str()));
+}
+
+#[test]
+fn resumable_multipart_upload_lists_parts_across_restart_and_completes() {
+    let (client, store) = fake_s3();
+    store.lock().unwrap().list_parts_page_size = Some(1);
+
+    let upload_id = client.create_multipart("mp/video.bin", Some("video/mp4")).unwrap();
+    let part1_data = b"first-part-bytes-".to_vec();
+    let part1_sha = hex(&Sha256::digest(&part1_data));
+    let part1 = client
+        .upload_part("mp/video.bin", &upload_id, 1, part1_data.clone(), Some(&part1_sha))
+        .unwrap();
+    assert_eq!(part1.part_number, 1);
+    assert_eq!(part1.size, part1_data.len() as u64);
+
+    // Simulated restart: a fresh client with the same config resumes by calling list_parts
+    let resumed_client = S3Client::new(client.config().clone()).max_attempts(1);
+    let listed_before = resumed_client.list_parts("mp/video.bin", &upload_id).unwrap();
+    assert_eq!(listed_before, vec![part1.clone()]);
+
+    let part2_data = b"second-part-bytes-".to_vec();
+    let part3_data = b"third-part-tail".to_vec();
+    let part2 = resumed_client
+        .upload_part("mp/video.bin", &upload_id, 2, part2_data.clone(), None)
+        .unwrap();
+    let part3 = resumed_client
+        .upload_part("mp/video.bin", &upload_id, 3, part3_data.clone(), None)
+        .unwrap();
+
+    // Paginated list_parts (page_size = 1) returns all 3 parts
+    let listed_all = resumed_client.list_parts("mp/video.bin", &upload_id).unwrap();
+    assert_eq!(listed_all, vec![part1, part2, part3]);
+
+    let completed = resumed_client
+        .complete_multipart("mp/video.bin", &upload_id, &listed_all)
+        .unwrap();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&part1_data);
+    expected.extend_from_slice(&part2_data);
+    expected.extend_from_slice(&part3_data);
+    assert_eq!(completed.bytes, expected.len() as u64);
+    assert!(completed.etag.is_some());
+
+    let fetched = resumed_client.get_range("mp/video.bin", None, 4096).unwrap();
+    assert_eq!(fetched.bytes, expected);
+    assert_eq!(fetched.content_type.as_deref(), Some("video/mp4"));
+}
+
+#[test]
+fn abort_multipart_cleans_up_orphaned_upload() {
+    let (client, _) = fake_s3();
+    let upload_id = client.create_multipart("mp/aborted.bin", None).unwrap();
+    client
+        .upload_part("mp/aborted.bin", &upload_id, 1, b"orphan".to_vec(), None)
+        .unwrap();
+    assert_eq!(client.list_parts("mp/aborted.bin", &upload_id).unwrap().len(), 1);
+
+    client.abort_multipart("mp/aborted.bin", &upload_id).unwrap();
+    let err = client.list_parts("mp/aborted.bin", &upload_id).unwrap_err();
+    assert_eq!(error_kind(&err), S3ErrorKind::NotFound);
+    assert_eq!(error_status(&err), Some(404));
+}
+
+#[test]
+fn http_errors_are_classified_into_typed_kinds() {
+    let (client, store) = fake_s3();
+    let cases = [
+        (403, "AccessDenied", S3ErrorKind::AccessDenied),
+        (404, "NoSuchKey", S3ErrorKind::NotFound),
+        (412, "PreconditionFailed", S3ErrorKind::PreconditionFailed),
+        (429, "SlowDown", S3ErrorKind::RateLimited),
+        (500, "InternalError", S3ErrorKind::Transient),
+    ];
+    for (status, code, expected_kind) in cases {
+        store.lock().unwrap().forced_error = Some((status, code.to_string(), "boom".to_string()));
+        let err = client.get_range("any/key", None, 1024).unwrap_err();
+        assert_eq!(error_kind(&err), expected_kind, "status {status} code {code}: {err}");
+        assert_eq!(error_status(&err), Some(status));
+        let s3_err = S3Error::from_error(&err).expect("structured S3Error should be attached");
+        assert_eq!(s3_err.kind(), expected_kind);
+        assert_eq!(s3_err.status_code(), Some(status));
+        assert_eq!(s3_err.code(), Some(code));
+    }
 }
