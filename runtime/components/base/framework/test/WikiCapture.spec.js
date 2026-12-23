@@ -320,20 +320,29 @@ feature("with a malware scanner set, an image it refuses stays a link and a file
             const bad = captures("scan-bad", EICAR)
             scanner.stop()
             const down = captures("scan-down", "2")
+            // of several images one is sent, and the rest stay links too
+            const at = scanner.connections()
+            const url = index => `https://example.com/scan-several-${index}.png`
+            const several = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", sourceTitle: "scan-several",
+                markdown: [3, 4, 5].map(index => `![several](${url(index)})`).join("\n"),
+                images: [3, 4, 5].map(index => ({url: url(index), contentType: "image/png", data: withTail(String(index))}))})
+            const asked = scanner.connections() - at
             scanner.start()
-            return {good, bad, down}
+            return {good, bad, down, several, asked}
         })
         const before = scanner.connections()
         const off = captures("scan-off", EICAR)
         return Object.assign(scanned, {off, contacted: scanner.connections() - before})
     },
-    then({good, bad, down, off, contacted}) {
+    then({good, bad, down, several, asked, off, contacted}) {
         /!\[scan-good\]\([^)]*_attachments\/capture-/.test(good.text)
         good.error == "" && good.path
         bad.kept.error == "" && bad.text.includes("![scan-bad](https://example.com/scan-bad.png)")
         bad.error.includes("the check for malware found something in it") && !bad.path
         down.text.includes("![scan-down](https://example.com/scan-down.png)")
         down.error.includes("could not be checked for malware just now") && !down.path
+        several.error == "" && several.imagesKept == 0
+        asked == 1
         // with no scanner set none is contacted and the same file is kept: the scan is what refused it
         contacted == 0
         off.error == "" && off.path
