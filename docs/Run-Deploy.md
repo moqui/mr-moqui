@@ -2185,9 +2185,23 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
    Dev Assist's `dev-explore` and `dev-review` find nothing.
 
-   Since December 2026 a write outside the entity filters of the user's grant is refused (`write-filters`, `refuse` by
-   default). Load the filters that say what a user may create, which the upgrade notes of mr-mantle and mr-marble name, before
-   the start; with `write-filters="log"` in the deployment's `MoquiConf.xml` such a write goes on and is a warning in the log.
+   Since December 2026 a write outside the entity filters of the user's grant is refused. Load the filters that say what a
+   user may create, which the upgrade notes of mr-mantle and mr-marble name, before the start. A person who may not write a
+   record sees `User ... is not authorized for AT_ENTITY [the record's entity] action create` (or `update`), or that the value
+   does not exist. The log has a warning that starts `Write outside the entity filters, refused:` and names the record, the
+   filter, what it asks, what the record has, and the user. If work that should go on is stopped, set this in the
+   deployment's `MoquiConf.xml` and restart; such a write then goes on, with the same warning:
+
+   ```xml
+   <artifact-execution-facade>
+       <artifact-execution type="AT_ENTITY" write-filters="log"/>
+   </artifact-execution-facade>
+   ```
+
+   In the environment it is `moqui_conf__artifact_execution_facade__artifact_execution__AT_ENTITY__write_filters=log`. The
+   default is `refuse`; `off` does not check writes. No data changes with the setting. An entity filter of the installation's
+   own that lists records by their ids needs a `writeMap` saying what a user may create, or each new record is refused
+   ([Practices-App-Dev](dev/Practices-App-Dev.md), Entity filters hold writes too).
 
    The framework's `GIT_REPOSITORY_ADMIN` and `WIKI_ANY_HTML` (Big-Reviews1 2.2) are such seed rows: on a database made
    before them ADMIN holds neither until that seed load, so until then no one makes or repoints a drive's or a wiki
