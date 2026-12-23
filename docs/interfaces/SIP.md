@@ -163,7 +163,8 @@ last error, and the admins hear of it as of a failed registration. The status is
 **Incoming calls** are taken:
 
 - from a trunk's host addresses (every SRV target's, [Host and port](#trunks)) and the signaling addresses listed on
-  it (a registering trunk's calls come from its host too), or
+  it (a registering trunk's calls come from its host too). With several trunks at one address, a call is on the trunk
+  its number's person set up ([JMP](#jmp-not-yet-verified)), else on the administrators' first, or
 - for a trunk with the profile "PBX on a private network" only, from another address with a digest answer for that
   trunk's username: a PBX that authenticates its calls.
 
@@ -277,6 +278,14 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
   the number's JMP trunk with it (`JmpServices.apply#SipAccount`: the JMP preset, registering) and sets the number's
   trunk, so `reset sip account` needs no copying. System, Voice, Trunks also starts its add dialog from a provider's
   preset (`get#TrunkPresets`; JMP: UDP, plain RTP, registering, port 5008, not emergency-capable).
+- **The number's own trunk** (`VoiceTrunk.ownPhoneNumber`) is what such a command makes. It carries that number alone,
+  so several people's JMP numbers can be at one carrier host, and it is reached at public addresses only. It is removed
+  when a voice administrator routes the number to someone else or sets it to another trunk; choose a trunk for the number
+  then. A JMP trunk an administrator made for the number stays theirs, and takes the new username and password while the
+  account is at the same host and port. A number on another provider's trunk keeps it, and the person is told to ask an
+  administrator.
+- With the JID on another server the account's host must be one of `chat@jmp-sip-hosts` (`auth.bandwidth.com`) or a name
+  under it; an administrator adds a trunk at any other host in System, Voice, Trunks.
 - A home or office that needs emergency calls keeps another trunk marked emergency-capable.
 
 ### Calls by Jingle (JMP, not yet verified)

@@ -372,7 +372,8 @@ channel is one per process and cleared by the stop that owns it. An exposed SIP 
 rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 
 - **Who is answered.** An INVITE from a trunk's host (each address of its SRV targets, for a trunk set up by name
-  with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call; any other
+  with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call (on a
+  trunk a number's person set up from their own account, only one to that number: "JMP's account commands"); any other
   INVITE or REGISTER is challenged with SIP Digest (SHA-256 and MD5, nonces that expire after 5 minutes and carry
   random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
   (profile "PBX on a private network") answer it: a provider trunk's are the provider account's password, so a digest
@@ -439,8 +440,8 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   A nonce's MAC covers the address the challenge was sent to (`NonceBook::nonce`, `verify`; an IPv4-mapped IPv6
   address is the same address): an answer with a nonce not issued to its own source is challenged again and not
   counted, so only a source that received the challenge counts failures against itself. A failed answer from a trunk's
-  target or listed inbound address is refused (403) and never counted (`authenticate`, `trunk_by_address`; SEC-COM-25,
-  fixed); a block an operator set or one reloaded from `VoiceAuthFailure` still applies to it.
+  target or listed inbound address is refused (403) and never counted (`authenticate`, `trunk_address`; SEC-COM-25,
+  fixed; a number's own trunk is not one of these); a block an operator set or one reloaded from `VoiceAuthFailure` still applies to it.
 - **What an incoming call reaches.** Only a number in `PhoneNumber` rings anyone, through the call services'
   ringing; the SDP must be audio with a codec in common, and SRTP when the trunk's profile requires it (488
   otherwise).
@@ -752,8 +753,17 @@ sign-ins by source are kept across its starts (one guard for every start of it),
 - **JMP's account commands** (J7, moqui-channels `jmp_commands.rs`). `JmpServices.list#Commands` and `run#Command`
   (not remote) run only for the JMP bridge's owner or a ChatBridgeAdmin, and send only to that bridge's gateway, from
   its number's address; the answers are data forms shown as text and fields, never markup. A result's SIP account
-  changes only that number's JMP trunk (`apply#SipAccount`, internal), with the JMP preset's transport and media and
-  never emergency-capable, so a command cannot point another number's calls elsewhere.
+  becomes that number's own trunk (`apply#SipAccount`, internal; `VoiceTrunk.ownPhoneNumber`), with the JMP preset's
+  transport and media and never emergency-capable, while the number is still the bridge's and routed to its owner. So a
+  person who is no voice administrator names a trunk's host; what holds it: over this server's federation the answer is
+  from the authenticated gateway, and over a JID on another server, whose word it only is, the host must be one of
+  `chat@jmp-sip-hosts` or a name under it (`auth.bandwidth.com`, JMP's carrier). The engine reaches such a trunk, and
+  sends its sound, at public addresses only (`moqui_lib::net::internal_address`). It carries its number's calls alone:
+  calls in from its address are taken on it only when they are to that number, else on an administrator's trunk at the
+  address; a number with no trunk never goes out by it; no other number can be set to it; and its address is neither
+  known nor free of the block, as an administrator's trunk's is. It never replaces another provider's trunk, nor the host
+  of a trunk an administrator made. It is removed when the number is routed to someone else, set to another trunk or
+  removed. People who may present the number as their caller ID call by it.
 - **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the

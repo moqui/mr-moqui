@@ -1283,6 +1283,8 @@ async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::No
 struct TrunkInfo {
     emergency: bool,
     srtp: bool,
+    /// A number's own trunk ([`TrunkConfig::own_number`]): its media is at public addresses only.
+    public_only: bool,
 }
 
 /// A leg here: its room, its media and its SDP; an inbound one's caller, and whether its user answered.
@@ -1732,11 +1734,13 @@ impl Engine {
                         error: String::new(),
                     });
                 }
+                let own_number = Some(text(trunk, "ownPhoneNumber")).filter(|n| !n.is_empty());
                 self.trunks.insert(
                     id.clone(),
                     TrunkInfo {
                         emergency: flag(trunk, "emergencyCapable"),
                         srtp,
+                        public_only: own_number.is_some(),
                     },
                 );
                 trunks.push(TrunkConfig {
@@ -1763,6 +1767,7 @@ impl Engine {
                     inbound: texts(trunk, "inboundAddresses"),
                     inbound_digest: flag(trunk, "inboundDigest"),
                     srtp,
+                    own_number,
                 });
             }
         }
@@ -2018,7 +2023,9 @@ impl Engine {
             );
             return false;
         }
-        let started = self.local_media(offer.secure).and_then(|(socket, local)| {
+        let public_only = self.trunks.get(&call.trunk_id).is_some_and(|t| t.public_only);
+        let started = self.local_media(offer.secure).and_then(|(socket, mut local)| {
+            local.public_only = public_only;
             let (answer, settled) = sdp::answer(&offer, &local).map_err(|e| e.to_string())?;
             let notes = self.notes_sender();
             let media = LegMedia::start(room, leg, socket, Some(settled), notes)?;
@@ -2340,7 +2347,8 @@ impl Engine {
             return refuse(self, "tooManyCalls");
         }
         let from = text(body, "fromNumber");
-        let started = self.local_media(trunk.srtp).and_then(|(socket, local)| {
+        let started = self.local_media(trunk.srtp).and_then(|(socket, mut local)| {
+            local.public_only = trunk.public_only;
             let media = LegMedia::start(&room, &leg, socket, None, self.notes_sender())?;
             Ok((media, local))
         });

@@ -289,19 +289,37 @@ function disconnectMine(p) {
   return { chatBridgeId: bridge.chatBridgeId }
 }
 
+/** Whether host is one of chat@jmp-sip-hosts, or a name under it. */
+function sipHostAllowed(host) {
+  const name = String(host || '').toLowerCase().replace(/\.$/, '')
+  return String(ec.factory.getConfValue('chat@jmp-sip-hosts') || '').split(',').map((entry) => entry.trim().toLowerCase().replace(/^\./, ''))
+    .some((entry) => entry && (name === entry || name.endsWith('.' + entry)))
+}
+
 /**
  * Internal (run#Command, J7): the SIP account a JMP command's result names (`reset sip account`) as the number's JMP
  * trunk: made or changed through Voice.js (profile JMP: UDP, plain RTP, registering, never emergency-capable), and the
- * number's trunk set to it. The server is host:port (JMP gives a Bandwidth host and its port).
+ * number's trunk set to it. The server is host:port (JMP gives a Bandwidth host and its port). Only while the number is
+ * still the bridge's and its owner's (notMine). Over a JID on another server the answer is as that server gives it, so the
+ * host must be one of chat@jmp-sip-hosts or a name under it (badServer); over this server's federation the gateway is
+ * authenticated, and any public host it names is taken.
  */
 function applySipAccount(p) {
   const bridge = one(BRIDGE, { chatBridgeId: p.chatBridgeId })
   if (!isJmp(bridge)) return refuse('notJmp', 'Not a JMP bridge')
   const number = String(configOf(bridge).number || '')
-  if (!one(NUMBER, { phoneNumber: number })) return refuse('noNumber', 'The JMP bridge\'s number is not one of this server\'s')
+  const row = one(NUMBER, { phoneNumber: number })
+  if (!row) return refuse('noNumber', 'The JMP bridge\'s number is not one of this server\'s')
+  if (row.messagingBridgeId !== bridge.chatBridgeId ||
+      (!blank(bridge.ownerUserId) && !(row.routeTypeEnumId === 'PnrUser' && row.routeId === bridge.ownerUserId))) {
+    return refuse('notMine', 'That number is not routed to you')
+  }
   const server = String(p.server || '').trim().replace(/^sips?:/i, '')
   const match = /^\[?([A-Za-z0-9.:-]+?)\]?(?::(\d{1,5}))?$/.exec(server)
   if (!match) return refuse('badServer', 'The SIP account\'s server is not a host and port')
+  if (bridge.adapterName === CLIENT_ADAPTER && !sipHostAllowed(match[1])) {
+    return refuse('badServer', 'The SIP account is at a server this one does not know as JMP\'s: ask an administrator to add its trunk')
+  }
   const out = ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('storeJmpTrunk', {
     phoneNumber: number, host: match[1], port: match[2] ? Number(match[2]) : 5060, username: String(p.username || '').trim(),
     password: String(p.password || '') }) || {}

@@ -2932,6 +2932,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>The JMP numbers whose JID is kept on another server (adapter sms-jmp-client)
                     one node holds a session of at once; the others go to another node of the cluster.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="jmp-sip-hosts" type="xs:string" default="auth.bandwidth.com">
+                <xs:annotation><xs:documentation>The host names, comma separated, that a SIP account a JMP command answers over a
+                    JID kept on another server (adapter sms-jmp-client) may be at, one of them or a name under it, to become the
+                    number's trunk; a voice administrator adds a trunk at any other host. An account answered over this
+                    server's own federation, where JMP's gateway is authenticated, is not held to them.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="jmp-self-service" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users connect the texts of their own JMP number (one routed to them)
                     in Settings, Chat; false leaves it to an administrator.</xs:documentation></xs:annotation>

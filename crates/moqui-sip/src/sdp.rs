@@ -104,6 +104,8 @@ pub struct LocalMedia {
     /// `o=` session id and version (the version goes up with each new offer of the session).
     pub session_id: u64,
     pub version: u64,
+    /// The other side's media must be at a public address: a leg of a number's own trunk, whose host its person named.
+    pub public_only: bool,
 }
 
 impl LocalMedia {
@@ -118,6 +120,7 @@ impl LocalMedia {
             direction: Direction::SendRecv,
             session_id: u64::from(u32::from_be_bytes(id)),
             version: 1,
+            public_only: false,
         }
     }
 }
@@ -170,6 +173,8 @@ pub enum SdpError {
     /// Plain RTP offered to a trunk whose profile requires SRTP, or SRTP with no usable key (D-V4: never a silent
     /// downgrade).
     Security,
+    /// Media at an address inside the network, on a leg that takes public ones only ([`LocalMedia::public_only`]).
+    Address,
 }
 
 impl std::fmt::Display for SdpError {
@@ -178,6 +183,7 @@ impl std::fmt::Display for SdpError {
             SdpError::NoAudio => "no audio stream",
             SdpError::NoCodec => "no codec in common",
             SdpError::Security => "the media security does not match the trunk's profile",
+            SdpError::Address => "the media address is not a public one",
         })
     }
 }
@@ -449,10 +455,19 @@ fn remote_key(media: &RemoteMedia, local: &LocalMedia) -> Result<Option<MasterKe
     }
 }
 
+/// Where the other side takes its media, as this side's leg may send it. An unspecified address is a hold (RFC 2543).
+fn remote_address(media: &RemoteMedia, local: &LocalMedia) -> Result<SocketAddr, SdpError> {
+    if local.public_only && !media.address.is_unspecified() && moqui_lib::net::internal_address(media.address) {
+        return Err(SdpError::Address);
+    }
+    Ok(SocketAddr::new(media.address, media.port))
+}
+
 /// This side's answer to the other side's offer, and what it settles. `local.key` decides the security: SRTP with a
 /// key, plain RTP without; an offer of the other kind is refused, never downgraded.
 pub fn answer(offer: &RemoteMedia, local: &LocalMedia) -> Result<(String, Negotiated), SdpError> {
     let remote_key = remote_key(offer, local)?;
+    let remote = remote_address(offer, local)?;
     // the offerer's order first (RFC 3264 §6.1), among what this side takes
     let codec = offer
         .formats
@@ -473,7 +488,7 @@ pub fn answer(offer: &RemoteMedia, local: &LocalMedia) -> Result<(String, Negoti
         Negotiated {
             codec,
             dtmf,
-            remote: SocketAddr::new(offer.address, offer.port),
+            remote,
             local_key: local.key.clone(),
             remote_key,
             direction,
@@ -484,6 +499,7 @@ pub fn answer(offer: &RemoteMedia, local: &LocalMedia) -> Result<(String, Negoti
 /// What the other side's answer to this side's offer settles.
 pub fn accept(local: &LocalMedia, answer: &RemoteMedia) -> Result<Negotiated, SdpError> {
     let remote_key = remote_key(answer, local)?;
+    let remote = remote_address(answer, local)?;
     let codec = answer
         .formats
         .iter()
@@ -496,7 +512,7 @@ pub fn accept(local: &LocalMedia, answer: &RemoteMedia) -> Result<Negotiated, Sd
     Ok(Negotiated {
         codec,
         dtmf: telephone_event(answer, codec.clock_rate),
-        remote: SocketAddr::new(answer.address, answer.port),
+        remote,
         local_key: local.key.clone(),
         remote_key,
         direction: Direction::from_flows(we_send && they_receive, we_receive && they_send),
