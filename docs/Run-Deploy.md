@@ -2408,7 +2408,7 @@ group that `LocalSocketGroup` names.
 - In `clamd.conf`, set `AlertExceedsMax yes`. Without it a file in an archive past clamd's own limits (`MaxFileSize`, `MaxScanSize`)
   is called clean unread. `AlertEncrypted yes` refuses archives with a password, which no scanner reads.
 - `max-bytes` stays at or under clamd's `StreamMaxLength` (both are 100 MB as shipped): clamd hangs up on a larger file, which
-  is then refused as one that could not be checked. For larger files raise clamd's
+  may then be refused as one that could not be checked, even with `over-size="allow"`. For larger files raise clamd's
   `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` together with it. `over-size="allow"` lets larger files through unscanned: anyone
   can make a bad file larger.
 - To try it, upload the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/): it is refused.
