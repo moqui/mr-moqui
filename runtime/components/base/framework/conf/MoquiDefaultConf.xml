@@ -959,7 +959,13 @@
         <artifact-execution type="AT_OTHER" authz-enabled="true" tarpit-enabled="true"/>
     </artifact-execution-facade>
     <user-facade>
-        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="1" min-others="1"
+        <!-- min-digits, min-others: no kind of character is asked for by default (a rule such as "one digit" makes
+            passwords easier to guess, not harder). screen: a new password may not be common or breached (a list the
+            server ships) nor contain a name of the account, the host or the organization (crates/moqui-core/src/user/
+            screen.rs). refuse-words: more words it may not contain, comma separated. refuse-words-service: a service that
+            answers the organization's names as the list words. None of these stops a sign-in with a password set before. -->
+        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0"
+                  screen="true" refuse-words="" refuse-words-service=""
                   history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
                   argon2-memory-kib="65536" argon2-passes="3"/>
         <login-key encrypt-hash-type="SHA-256" expire-hours="144" device-expire-hours="2160"/><!-- default expire 6 days, 144 hours; a device's key 90 days -->

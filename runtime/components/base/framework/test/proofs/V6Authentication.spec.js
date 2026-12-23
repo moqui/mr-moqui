@@ -146,10 +146,10 @@ feature("v5.0.0-6.3.2: no initial administrator can be created over HTTP once ac
         s.get("/Login")
         assert(s.token(), "GET /Login did not give a session token")
         const res = s.post("/Login/createInitialAdminAccount", {
-            form: { username: "sec.should.not.exist", newPassword: "SecAdmin1!!", newPasswordVerify: "SecAdmin1!!" },
+            form: { username: "sec.should.not.exist", newPassword: "Fjord-ridge-56!", newPasswordVerify: "Fjord-ridge-56!" },
             accept: "json",
         })
-        const probe = restLogin("sec.should.not.exist", "SecAdmin1!!")
+        const probe = restLogin("sec.should.not.exist", "Fjord-ridge-56!")
         return { res, probe }
     },
     then({ res, probe }) {
@@ -280,6 +280,61 @@ feature("v5.0.0-6.6.3: wrong codes sent at once are each counted, and the accoun
         burst.results.every((result) => !result.asked || result.status == 403)
         // locked: the right password is refused
         after.status == 401
+    },
+})
+
+const SCREEN_USER = "sec.pw.screen"
+const SCREEN_PW = "Zinnia-ridge-88!"
+const newPassword = (password) => changePassword({
+    username: SCREEN_USER, oldPassword: SCREEN_PW, newPassword: password, newPasswordVerify: password,
+}).text.toLowerCase()
+
+// The list is the UK NCSC's 100,000 most used of Have I Been Pwned (crates/moqui-core/src/user/screen.rs), compared
+// without regard to case, so it answers for breached passwords (6.2.12) as well as common ones.
+// Does not prove: the list's size (screen_tests.rs), nor a breached password that is not among the most used.
+feature("v5.0.0-6.2.4: a common or breached password is refused as a new one, in any case", {
+    given() { requireFixture(SCREEN_USER, SCREEN_PW) },
+    when() {
+        return { tries: ["password1", "PassWord1", "iloveyou1"].map(newPassword), still: restLogin(SCREEN_USER, SCREEN_PW) }
+    },
+    then({ tries, still }) {
+        tries.every((text) => text.includes("list of common and breached passwords") && !text.includes("password updated"))
+        loggedIn(still)
+    },
+})
+
+// Does not prove: the names of an organization, which the conf's refuse-words-service gives (mr-mantle), nor a word of
+// the deployment's own list (user-facade/password@refuse-words, empty as shipped).
+feature("v5.0.0-6.2.11: a new password with the user's name or the system's in it is refused", {
+    given() { requireFixture(SCREEN_USER, SCREEN_PW) },
+    when() {
+        return { own: newPassword("quartz-SCREEN-lantern"), system: newPassword("quartz-Moqui-lantern") }
+    },
+    then({ own, system }) {
+        own.includes("may not contain your user name")
+        !own.includes("password updated")
+        system.includes("may not contain the name of this system")
+        !system.includes("password updated")
+    },
+})
+
+// After the two above, and their control: the same user's change is taken when nothing is wrong with the password.
+// ClientFixtures sets the password again on the next run.
+// Does not prove: a deployment that asks for digits or others (@min-digits, @min-others).
+feature("v5.0.0-6.2.5: a new password of lower-case letters alone is taken, and so is one with markup in it", {
+    given() { requireFixture(SCREEN_USER, SCREEN_PW) },
+    when() {
+        const letters = "harbourquietlanternfold", markup = "<b>quiet harbour & fold</b>"
+        const first = newPassword(letters)
+        const second = changePassword({ username: SCREEN_USER, oldPassword: letters, newPassword: markup, newPasswordVerify: markup })
+        return { first, second, withMarkup: restLogin(SCREEN_USER, markup), withOld: restLogin(SCREEN_USER, letters), markup }
+    },
+    then({ first, second, withMarkup, withOld, markup }) {
+        first.includes("password updated")
+        second.text.toLowerCase().includes("password updated")
+        !second.text.includes(markup)
+        loggedIn(withMarkup)
+        withOld.status == 401
     },
 })
 

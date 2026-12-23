@@ -126,15 +126,6 @@ function unusablePassword() {
         '!'.repeat(Number(rules.minOthers) || 0)
     )
 }
-function passwordAllowed(password) {
-    const rules = ec.user.passwordRules
-    return !(
-        password.length < Number(rules.minLength) ||
-        (password.match(/\p{Nd}/gu) || []).length < Number(rules.minDigits) ||
-        (password.match(/[^\p{Nd}\p{L}]/gu) || []).length <
-            Number(rules.minOthers)
-    )
-}
 /* The account a registration's address names, by its email address or its user name, either ignoring case, as
    create#UserAccount refuses one (SEC-PSA-06). */
 function accountNamed(field, email) {
@@ -295,8 +286,7 @@ function verifyRegistration(p) {
         })
     if (c.newAccount === 'Y') {
         const password = String(p.newPassword || '')
-        if (!passwordAllowed(password))
-            fail('Unprocessable', ec.l10n.localize('Password does not satisfy account policy'))
+        const told = ec.message.getPublicMessages().length
         const out = ec.service
             .sync()
             .name('org.moqui.impl.UserServices.update#PasswordInternal')
@@ -309,7 +299,9 @@ function verifyRegistration(p) {
             .call()
         if (ec.message.hasError() || !out.updateSuccessful) {
             ec.message.clearErrors()
-            fail('Unprocessable', ec.l10n.localize('Password does not satisfy account policy'))
+            // what update#PasswordInternal found wrong with it, which the visitor can put right
+            const issues = ec.message.getPublicMessages().slice(told).join('. ')
+            fail('Unprocessable', issues || ec.l10n.localize('Password does not satisfy account policy'))
         }
     }
     c.set('usedDate', ec.user.nowTimestamp)

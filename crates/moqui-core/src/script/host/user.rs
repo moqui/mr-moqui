@@ -107,6 +107,7 @@ pub(super) static USER: HostClass = HostClass {
             [Value, Value, OptValue, OptValue, OptValue],
             passwords_match
         ),
+        method!("ec.user", "passwordRefused", [OptNullableText, OptNullableText], None, password_refused),
         method!("ec.user", "singleUseCodeHash", [Value], single_use_code_hash),
         method!("ec.user", "randomCode", [OptInt], random_code),
         method!("ec.user", "randomString", [Int], random_string),
@@ -777,6 +778,15 @@ fn single_use_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::single_use_hash(&call.text_or_empty(0))
         .map(Ret::from)
         .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.passwordRefused(password, userId)`: why the password may not become the account's, as the message to show
+/// ([`crate::user::password_refused`]), else null.
+fn password_refused(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    text_or_null(crate::user::password_refused(
+        &call.text_or_empty(0),
+        &call.text_or_empty(1),
+    ))
 }
 
 fn random_code(call: &mut Call<'_>) -> Result<Ret, HostError> {

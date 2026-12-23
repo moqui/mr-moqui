@@ -184,7 +184,7 @@ listed under both.
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_rejects_secret_and_accepts_a_mixed_password` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No common or breached password screening (6.2.4, 6.2.12) and composition rules on by default (6.2.5). No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
+| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-6.2.12](V6-Authentication.md) | Gap | none |  |
@@ -336,7 +336,7 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 | [2.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2reauth) Reauthentication (AAL2) | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) | The 60-minute idle timeout fits AAL2. There is no overall timeout, which every level asks for (2.1.3, 2.2.3, 2.3.3). |
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
-| [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_rejects_secret_and_accepts_a_mixed_password` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The defaults `min-digits` and `min-others` 1 and `change-weeks` 104 are composition rules and rotation that 3.1.1.2 forbids; set them to 0. No blocklist. argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
+| [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The default `change-weeks` 104 is a rotation that 3.1.1.2 forbids; set it to 0. A blocklist screens new passwords (`user/screen.rs`). argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-6.2.6](V6-Authentication.md) | Framework | `V6Authentication` |  |

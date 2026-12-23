@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo"/>
         <in-parameters>
             <parameter name="username"/>
-            <parameter name="password"/>
+            <parameter name="password" allow-html="any"/>
             <parameter name="code"/>
         </in-parameters>
         <out-parameters>
@@ -87,8 +87,8 @@ along with this software (see the LICENSE.md file). If not, see
             </auto-parameters>
             <parameter name="deferIdentityLink" type="Boolean" default="false"><description>Public registration defers application identity provisioning until verified membership.</description></parameter>
             <parameter name="username" required="true"/>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="requirePasswordChange" default-value="N"/>
             <parameter name="disabled" default-value="N"/>
             <parameter name="emailAddress"><text-email/></parameter>
@@ -206,11 +206,11 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="userId"><description>Defaults to the current userId in the ExecutionContext.</description></parameter>
             <parameter name="username"><description>May be used instead of userId to identify user.</description></parameter>
-            <parameter name="oldPassword" required="true"><description>Ignored when a password administrator (ADMIN_PASSWORD) sets
+            <parameter name="oldPassword" required="true" allow-html="any"><description>Ignored when a password administrator (ADMIN_PASSWORD) sets
                 another account's password, one that holds no access the administrator lacks, after signing in in the last
                 five minutes (require#RecentAuth).</description></parameter>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="code"><description>Second factor authentication, required if second factor required for user (via group or authc factors configured)</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -335,8 +335,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="PasswordInternal" authenticate="false" allow-remote="false">
         <in-parameters>
             <parameter name="userId" required="true"/>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="requirePasswordChange" default-value="N"/>
             <parameter name="disabled"><description>Written when given. Not given, a tarpit lock (disabled with a
                 disabledDateTime) ends and an account disabled for good stays disabled (SEC-ADM-01).</description></parameter>
@@ -378,6 +378,14 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="others" from="(newPassword.match(/[^\p{Nd}\p{L}]/gu) || []).length"/>
             <if condition="others &lt; minOthers">
                 <message public="true" type="warning">Password needs ${minOthers} other characters (not letter or digit)</message>
+                <set field="passwordIssues" from="true"/>
+            </if>
+
+            <!-- long enough, but common or breached, or holding a name of the account or the system, or a word the conf
+                refuses (user-facade/password@screen, @refuse-words; crates/moqui-core/src/user/screen.rs) -->
+            <set field="refusedMessage" from="ec.user.passwordRefused(newPassword, userId)"/>
+            <if condition="refusedMessage">
+                <message public="true" type="warning">${refusedMessage}</message>
                 <set field="passwordIssues" from="true"/>
             </if>
 
@@ -619,8 +627,8 @@ along with this software (see the LICENSE.md file). If not, see
             exists and create the first administrator. Only this new account receives the initial memberships.</description>
         <in-parameters>
             <parameter name="username" required="true"/>
-            <parameter name="newPassword" required="true"/>
-            <parameter name="newPasswordVerify" required="true"/>
+            <parameter name="newPassword" required="true" allow-html="any"/>
+            <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="userFullName"/>
             <parameter name="emailAddress"><text-email/></parameter>
             <parameter name="setupSecret"><description>The one-time setup secret the server writes to its startup log

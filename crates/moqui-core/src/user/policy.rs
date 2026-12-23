@@ -16,7 +16,8 @@
 
 use crate::context::{Error, ExecutionContext};
 
-/// Reject a password that is short, has too few digits, or has no non-alphanumeric character.
+/// Reject a password that is short, or has fewer digits or other characters than the conf asks (none by default). What
+/// is easy to guess although long enough is [`super::screen`]'s.
 pub fn password_acceptable(password: &str) -> Result<(), Error> {
     let PasswordRules {
         min_length,
@@ -53,9 +54,25 @@ pub(crate) struct PasswordRules {
 pub(crate) fn password_rules() -> PasswordRules {
     PasswordRules {
         min_length: conf_number("password", "min-length", 8),
-        min_digits: conf_number("password", "min-digits", 1),
-        min_others: conf_number("password", "min-others", 1),
+        min_digits: conf_number("password", "min-digits", 0),
+        min_others: conf_number("password", "min-others", 0),
     }
+}
+
+/// `password/@screen`: unless `false`, a new password is refused when it is common or breached or contains a name of the
+/// account or the system ([`super::screen`]).
+pub(crate) fn password_screen() -> bool {
+    conf_text("password", "screen", "true") != "false"
+}
+
+/// `password/@refuse-words`: further words a new password may not contain, comma separated; none by default.
+pub(crate) fn password_refuse_words() -> String {
+    conf_text("password", "refuse-words", "")
+}
+
+/// `password/@refuse-words-service`: the service that answers the organization's names as `words`; none when empty.
+pub(crate) fn password_refuse_words_service() -> String {
+    conf_text("password", "refuse-words-service", "").trim().to_string()
 }
 
 pub(crate) fn history_limit() -> i64 {
@@ -256,16 +273,20 @@ mod tests {
             shipped(conf, "login", "history-store"),
             super::login_history_store().to_string()
         );
+        assert_eq!(
+            shipped(conf, "password", "screen"),
+            super::password_screen().to_string()
+        );
+        assert_eq!(shipped(conf, "password", "refuse-words"), super::password_refuse_words());
     }
 
+    /// ASVS v5.0.0-6.2.1 and 6.2.5: by default only the length is asked, of any characters.
     #[test]
-    fn password_acceptable_rejects_secret_and_accepts_a_mixed_password() {
+    fn password_acceptable_asks_a_length_and_no_kind_of_character() {
         let short = password_acceptable("secret").unwrap_err();
         assert!(short.to_string().contains("shorter"), "{short}");
-        let no_digit = password_acceptable("Secret!!").unwrap_err();
-        assert!(no_digit.to_string().contains("digit"), "{no_digit}");
-        let no_other = password_acceptable("Secret12").unwrap_err();
-        assert!(no_other.to_string().contains("other"), "{no_other}");
+        password_acceptable("onlysmallletters").unwrap();
         password_acceptable("Secret1!").unwrap();
+        password_acceptable("<<<<>>>>").unwrap();
     }
 }

@@ -1098,6 +1098,8 @@ interface MoquiUserFacade {
     /** `nowTimestamp`, date filters with no date, and the entity-auto `fromDate` and audit log stamps use this time for this execution context; null clears it. */
     setEffectiveTime(time: TimestampInput | null): void;
     readonly passwordRules: { minLength: number; minDigits: number; minOthers: number };
+    /** Why the password may not become the account's, as the message to show, or null when it may: it is common or breached, contains a name of the account, the host or the organization (user-facade/password@screen), or a word of @refuse-words. The length and character minimums are passwordRules. For a new password only, never a sign-in. */
+    passwordRefused(password: string | null, userId: string | null): string | null;
     getPreference(key: string): string | null;
     /** The kind of login key this request's user signed in with (the `api_key` or `login_key` header, or `loginUserKey`): `device` (a device's key), `token` (an access token or a key for git alone, which only git over HTTP and the REST resources that declare `key-scope` git take), `session` (a `getLoginKey` key) or `scoped` (a key for one service, tasks or the gateway, which only that service's login and the REST resources that declare its `key-scope` take); null for any other login. A key made for one service signs in its request alone, never the web session. */
     readonly loginKeyKind: "device" | "token" | "session" | "scoped" | null;

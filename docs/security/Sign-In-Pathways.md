@@ -75,3 +75,23 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | `/i` | invitation token, and the invited account or a new one | factor key set up at acceptance | wrong codes counted | per invitation | `Invitations.js` |
 | **Internal** | | | | | |
 | Jobs, queued work, run-as | a stored user id, through the account gate | none | not applicable | per job | `login.rs` `internal_login`; callers of `internalLoginUser` |
+
+## What a new password may not be
+
+Every place that sets an account's password (the account pages, an administrator, the first administrator, an
+invitation, a registration, a recovery) goes through `update#PasswordInternal` and asks the same check
+(`crates/moqui-core/src/user/screen.rs`). It asks for a length (`user-facade/password@min-length`, 8) and no kind of
+character, and refuses, without regard to case:
+
+- **a common or breached password**: the UK NCSC's 100,000 most used of Have I Been Pwned, kept as shortened hashes in
+  the binary;
+- **a name of the account**: a password with the username, the part of the email address before the `@`, or the person's
+  name in it, whole or any of its words of 4 letters or more;
+- **a name of the system or its organization**: `moqui`, the words of the server's host name, and the names of the
+  organization, which an application gives through `user-facade/password@refuse-words-service` (mr-mantle answers its
+  internal organizations' names);
+- **a word of the deployment's own list**: `user-facade/password@refuse-words`, comma separated, empty as shipped; put
+  the names of products, sites and projects here.
+
+`user-facade/password@screen` `false` turns off all but the last. A sign-in is never refused by any of this: a password
+set before still signs in, and is checked when it is next changed.

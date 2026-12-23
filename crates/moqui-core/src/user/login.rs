@@ -2582,6 +2582,9 @@ pub fn change_password(user_id: &str, new_password: &str) -> Result<(), Error> {
     if password_ok(&account, new_password)? {
         return Err(Error::new("New password is same as current password"));
     }
+    if let Some(refused) = super::screen::password_refused(new_password, user_id)? {
+        return Err(Error::new(refused));
+    }
     reject_history(&facade, &account, user_id, new_password)?;
     let hashed = hash_password(new_password)?;
     let tx = facade.transactions_for(USER_ACCOUNT)?;

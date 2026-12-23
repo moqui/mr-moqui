@@ -24,6 +24,7 @@ mod login;
 mod password;
 pub(crate) mod policy;
 mod preference;
+mod screen;
 pub mod session;
 mod setup;
 pub mod signin_core;
@@ -83,6 +84,7 @@ pub(crate) use login::{AUTHC_FACTOR_REQUIRED, PRE_AUTHC_USERNAME};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::password_acceptable;
+pub use screen::password_refused;
 pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,
     is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER, EXTERNAL_WITHHELD,

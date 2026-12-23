@@ -311,6 +311,15 @@ pub fn ported_notices(name: &str, texts: &[(String, String)]) -> Vec<(String, St
         .collect()
 }
 
+/// The third-party data compiled into our own crates that asks for its notice: the crate, what it is, and the notice.
+const EMBEDDED_DATA: &[(&str, &str, &str)] = &[(
+    "moqui-core",
+    "the common and breached passwords a new password may not be (data/common_passwords.bin): shortened hashes of \
+     100k-most-used-passwords-NCSC.txt of github.com/danielmiessler/SecLists, from the UK NCSC's list of Have I Been \
+     Pwned",
+    include_str!("../../moqui-core/data/common_passwords.LICENSE"),
+)];
+
 /// A text with LF line ends, no trailing spaces and no blank lines at either end, so copies differing only there are
 /// one text.
 pub fn normalize(text: &str) -> String {
@@ -412,6 +421,11 @@ pub fn render(title: &str, command: &str, ours: &[String], crates: &[Linked]) ->
             n + 1,
             covers.join("; ")
         ));
+    }
+    for (name, what, text) in EMBEDDED_DATA {
+        if ours.contains(name) {
+            out.push_str(&format!("\n{RULE}\nData in {name}: {what}\n{RULE}\n\n{}\n", normalize(text)));
+        }
     }
     if !bare.is_empty() {
         out.push_str(&format!(

@@ -34,6 +34,7 @@ const USERS = [
     // the security proofs' password users (test/proofs/V6Authentication), whose passwords they change: set again below
     { username: "sec.pw.proof", password: "Violet-ridge-72!", group: "SEC_NONE_GROUP" },
     { username: "sec.pw.long", password: "Umber-ridge-71!", group: "SEC_NONE_GROUP" },
+    { username: "sec.pw.screen", password: "Zinnia-ridge-88!", group: "SEC_NONE_GROUP" },
     // the MCP OAuth proofs' user (test/proofs/V10OAuth), in the seed's group that may use the MCP server
     { username: "sec.mcp.oauth", password: "Pewter-ridge-66!", group: "AGENT_MCP_USERS" },
 ]
@@ -205,7 +206,7 @@ spec({
             for (const user of USERS) ensureUser(user)
             // the proofs change sec.pw.proof's and sec.pw.long's passwords and try wrong ones: their passwords and their
             // counts of failed logins are set again on every run, so a database kept between runs takes the proofs again
-            for (const [username, password] of [["sec.pw.proof", "Violet-ridge-72!"], ["sec.pw.long", "Umber-ridge-71!"]]) {
+            for (const [username, password] of [["sec.pw.proof", "Violet-ridge-72!"], ["sec.pw.long", "Umber-ridge-71!"], ["sec.pw.screen", "Zinnia-ridge-88!"]]) {
                 updateAccount({
                     userId: one("moqui.security.UserAccount", { username }).userId,
                     currentPassword: ec.user.hashPassword(password), passwordSalt: "", passwordHashType: "argon2",
