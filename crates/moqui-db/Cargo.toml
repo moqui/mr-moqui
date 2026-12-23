@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 moqui-lib = { workspace = true }
+rust_decimal = { workspace = true }
+serde_json = { workspace = true }
 tracing = { workspace = true }
 
 [lints]
