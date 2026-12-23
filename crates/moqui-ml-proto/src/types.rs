@@ -112,6 +112,14 @@ pub enum Request {
         #[serde(skip)]
         images: Vec<Vec<u8>>,
     },
+    /// From [`crate::MAKES_IMAGES`] on. `options` are the script's (`width`, `height`, `steps`, `seed`).
+    GenerateImage {
+        prompt: String,
+        options: Value,
+        /// The files of the images to edit (the payload); none makes a new image.
+        #[serde(skip)]
+        images: Vec<Vec<u8>>,
+    },
 }
 
 /// A part of a response that streams.
@@ -126,6 +134,10 @@ pub enum Chunk {
     },
     Token {
         token: Value,
+    },
+    /// How far an image is (`{step, steps, stage}`).
+    Step {
+        step: Value,
     },
 }
 
@@ -151,6 +163,16 @@ pub enum Response {
     Info(Value),
     Generated {
         tokens: usize,
+        stopped: bool,
+        result: Value,
+    },
+    /// An image, `width` by `height`, its RGB bytes row by row the payload: none where it was stopped. `result` is the
+    /// rest of what the script gave (the seed, the steps, its times).
+    Image {
+        #[serde(skip)]
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
         stopped: bool,
         result: Value,
     },

@@ -1371,7 +1371,7 @@ ec.makeNotificationMessage().topic("OrderApproved").userIds([salesRepUserId])
 
 Model calls of app code. `ec.llm` is there only in a build with the `llm` feature (`ec.factory.hasFeature("llm")`).
 A model call is refused while a transaction is open, unless its options give `allowInTransaction: true` (`complete`,
-`stream`, `summarize`, `classify`, `extract` and `embed` take it), which suspends the transaction for the call and cuts the
+`stream`, `summarize`, `classify`, `extract`, `embed` and `generateImage` take it), which suspends the transaction for the call and cuts the
 call to the time the transaction has left.
 
 | Member | |
@@ -1383,6 +1383,7 @@ call to the time the transaction has left.
 | `summarize(text, options)` | A summary; `options` `{maxWords, allowInTransaction}` |
 | `classify(text, labels, options)` | One of the labels; `options` `{allowInTransaction}` |
 | `extract(text, fields, options)` | A value for each field of `{name: description}`, from the text, or from `file`: an image or a PDF (a receipt, an invoice, a scan); `options` `{file, pages, allowInTransaction}`. See below |
+| `generateImage(options, onStep)` | An image for the current user, who needs the `ImageGenerate` permission, by the model bound to the `image` feature: `{prompt, width, height, seed, images, purpose, timeoutSeconds, allowInTransaction}` gives `{image, mediaType, width, height, seed, steps, modelName, providerLabel, local, truncated}`. `image` is the bytes of a PNG that says a model made it. A side is 256 to 2048 pixels in steps of 16. `images`, a `Uint8Array` or up to four, are changed as the prompt says: the first is the one changed, whose shape the image has when no size is given. A model that changes none refuses them. `onStep(step, steps)`, when given, is called on the calling thread as a built-in model goes; returning `false` stops it, and the result is `null`. A refusal throws. `org.moqui.agent.ImageServices.generate#Image` is the same as a service, which answers `reasonCode` instead |
 | `startRun(agentId, text)` | Starts a background agent run as the current user; its run id |
 
 **`extract` with a file.** `file` is one of these, at most 20 MB:

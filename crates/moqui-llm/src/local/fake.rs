@@ -50,8 +50,8 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
-    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions,
-    Timing, TranscribeOptions, TranscribeStream, Transcript, Voice, STT_RATE, TTS_RATE,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, ModelStatus,
+    Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, Voice, STT_RATE, TTS_RATE,
 };
 use crate::conf::ModelConf;
 
@@ -555,6 +555,64 @@ impl LocalEngine for FakeEngine {
         })
     }
 
+    fn edits_at_once(&self, _model: &ModelConf) -> usize {
+        moqui_ml_api::making::MAX_IMAGES
+    }
+
+    /// A gradient that turns with the seed, `steps` (4) steps, or for an edit the middle of each image given, side by
+    /// side; `step_ms` of its api-config is a slow model's step.
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        if config(model, "fail").and_then(Json::as_bool) == Some(true) {
+            return Err(LocalError::Failed("the fake engine was set to fail".to_string()));
+        }
+        let steps = options.steps.unwrap_or(4);
+        let pause = config(model, "step_ms").and_then(Json::as_u64).unwrap_or(0).min(10_000);
+        for step in 0..=steps {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(pause);
+            while std::time::Instant::now() < until {
+                call.check()?;
+                std::thread::sleep(std::time::Duration::from_millis(pause.min(10)));
+            }
+            call.check()?;
+            if !on_step(step, steps) {
+                return Ok(None);
+            }
+        }
+        let (width, height) = (options.width.unwrap_or(64), options.height.unwrap_or(64));
+        let seed = options.seed.unwrap_or(7);
+        let mut middles = Vec::new();
+        for image in &options.images {
+            let pixels = moqui_core::service::model_image::pixels(image)
+                .map_err(|error| LocalError::Invalid(format!("the image to edit was not read: {error}")))?;
+            let middle = ((pixels.height / 2 * pixels.width + pixels.width / 2) * 3) as usize;
+            middles.push([0, 1, 2].map(|part| pixels.rgb.get(middle + part).copied().unwrap_or(0)));
+        }
+        let pixel = |x: u32, y: u32| match middles.get((x as usize * middles.len()) / width.max(1) as usize) {
+            Some(middle) => *middle,
+            None => [x as u8, y as u8, seed as u8],
+        };
+        let rgb = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| pixel(x, y))
+            .collect();
+        Ok(Some(MadeImage {
+            width,
+            height,
+            rgb,
+            seed: Some(seed),
+            steps: Some(steps),
+            tokens: (prompt.chars().count() as u64).div_ceil(4).max(1),
+            truncated: false,
+        }))
+    }
+
     /// The `tool_format` of its api-config (`llama3`), else Hermes' tags.
     fn tool_format(&self, model: &ModelConf, _request: &ChatRequest, _call: &Call<'_>) -> Option<String> {
         Some(config_text(model, "tool_format").unwrap_or_else(|| "hermes".to_string()))
@@ -565,7 +623,7 @@ impl LocalEngine for FakeEngine {
         model
             .name
             .strip_prefix("fake:")
-            .filter(|label| ["embed", "classify", "stt", "tts", "chat"].contains(label))
+            .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image"].contains(label))
             .map(str::to_string)
     }
 

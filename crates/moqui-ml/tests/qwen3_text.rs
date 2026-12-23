@@ -660,6 +660,19 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
             _ => "",
         };
         for file in &entry.files {
+            // an image model's text encoder and decoder are other repositories' files, each at its own pinned revision
+            let pinned = format!("https://huggingface.co/{repository}/resolve/{revision}/");
+            if entry.mode == Mode::Image && !file.url.starts_with(&pinned) {
+                let (_, rest) = file.url.split_once("/resolve/").expect("a repository's file");
+                let (at, path) = rest.split_once('/').expect("a revision");
+                assert!(
+                    at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "{}",
+                    file.url
+                );
+                assert_eq!(path, file.path, "{}", file.url);
+                continue;
+            }
             assert_eq!(
                 file.url,
                 format!(
@@ -668,9 +681,9 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                 )
             );
         }
-        // a chat model is its publisher's GGUF, the others safetensors (one file, or shards with their index: the 1.7B
+        // a chat or image model is a GGUF, the others safetensors (one file, or shards with their index: the 1.7B
         // speech to text)
-        let weights = if entry.mode == Mode::Chat {
+        let weights = if matches!(entry.mode, Mode::Chat | Mode::Image) {
             ".gguf"
         } else {
             ".safetensors"

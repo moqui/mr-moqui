@@ -59,12 +59,12 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | --- | --- |
 | `format` | 1. A file of another format is refused whole. |
 | `id` | Lower case letters, digits, `.`, `_` and `-`, at most 64: the model's directory in the store. Unique across all catalogs. |
-| `mode` | `embed`, `classify`, `stt`, `tts`, `vad` or `chat`: the contract its script implements (below). |
+| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat` or `image`: the contract its script implements (below). |
 | `name`, `description` | For System; `name` defaults to the id. |
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
-| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). |
+| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). `device_setting` names the setting that says where its script loads the file: with `cpu` there it takes nothing of the GPU (an image model's text encoder, `encoder_device`). |
 | `vision` | For `chat`, optional: the model's vision tower, one GGUF given as a file of `files` is. The model answers text without it and sees images with it. No download of the model takes it along; it is asked for by itself ([Images](#images)). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
@@ -73,7 +73,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `voices` | For `tts`: `id`, and optional `name`, `language`, `gender`. |
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
 | `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16). |
-| `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). Its script's heap is given it too; where its calls take less of a GPU, its setting `gpu_working_mb` says how much, and that is what admission counts there. |
+| `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). Its script's heap is given it too; where its calls take less of a GPU, its setting `gpu_working_mb` (never more than this) says how much, and that is what admission counts there. |
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
 | `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on a Mac's Metal; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
@@ -85,7 +85,7 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen and Glimmer models. Each entry pins
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen, Z-Image, FLUX.2 klein and Glimmer models. Each entry pins
 a revision and names the files its script reads.
 
 | Id | Mode | Script | Settings |
@@ -98,6 +98,10 @@ a revision and names the files its script reads.
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA and Vulkan (`keeps_up_on` `["cpu", "cuda", "vulkan"]`: on candle's Vulkan RTF 0.32 on an RTX 5070 Ti, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
+| `z-image-turbo-q4_k_m` | `image` | `z_image.js` | [Z-Image-Turbo](#making-images) for a GPU of 8 GB: `transformer_file`, `encoder_file` (Qwen3-4B's Q4_K_M, the file of `qwen3-4b-q4_k_m`), `encoder_device` (cpu; gpu), `vae_tile` (512: a larger image is decoded in parts of this size), `max_side` (1536), `steps` (8), `width` and `height` (1024), `max_text_tokens` (512), `vae_dtype` (float16 on a GPU) |
+| `z-image-turbo-q8_0` | `image` | `z_image.js` | the same at 8 bits, for a GPU of 16 GB |
+| `flux2-klein-4b-q4_k_m` | `image` | `flux2_klein.js` | [FLUX.2 klein 4B](#making-images), which also changes images, for a GPU of 8 GB: Z-Image's settings with 4 `steps`, and `max_images` (2; up to 4), the most images one call may give it |
+| `flux2-klein-4b-q8_0` | `image` | `flux2_klein.js` | the same at 8 bits, for a GPU of 16 GB: `encoder_device` gpu, `vae_tile` 1024, `max_images` 4 |
 | `muse-glimmer-1.5-30b-int4` | `chat` | `glimmer.js` | [Meta INT4](#muse-glimmer-15-30b) with `max_tokens` 131072, `contexts` 1, `kv_cache` auto and `drafts` 15 |
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
@@ -377,6 +381,77 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   them, within the working area the plan keeps; they are let go when the prompt has run.
 - **A model added from disk** sees with an `mmproj*.gguf` beside its files.
 
+## Making images
+
+A model of mode `image` makes an image from a prompt, or changes images it is given, on the built-in engine or on an OpenAI-compatible endpoint, once it
+is bound to the `image` feature (`<bind feature="image" model="..."/>`, or Bind on the Built-in page). The code is
+`crates/moqui-llm/src/imagine.rs`.
+
+| From | How |
+| --- | --- |
+| A service or a screen's transition | `org.moqui.agent.ImageServices.generate#Image`, or `stream#Image`, which answers the request with a line for each step and then the image |
+| A script | `ec.llm.generateImage(options, onStep)` ([JS-Core-API](../dev/JS-Core-API.md#ecllm)) |
+| Another program | `POST /images/generations` and `POST /images/edits` on the gateway ([Gateway](Gateway.md#images)) or a standalone helper |
+| Assist | the `make_image` tool ([Assist](Assist.md)) |
+| A person | System, LLM and Agents, Models, Images: a prompt, images to change, a size, a seed, the steps, Cancel, and Save to Files |
+
+**Which model.** Both have the Apache-2.0 licence, and one is bound to `image` at a time.
+
+| GPU | Mostly new images | Mostly changes to images, or speed first |
+| --- | --- | --- |
+| 8 GB | `z-image-turbo-q4_k_m` | `flux2-klein-4b-q4_k_m` |
+| 16 GB | `z-image-turbo-q8_0` | `flux2-klein-4b-q8_0` |
+
+Z-Image follows the prompt more closely. In a small comparison (six prompts, two images each) it wrote the words of a sign
+without a mistake where klein misspelled some in both, and drew the five apples asked for once in two where klein drew three
+both times. klein takes less than half the time and is the only one of the two that changes images.
+
+- **Who may.** A signed-in user with the `ImageGenerate` permission, which ADMIN has, and never an external user. Each image
+  counts against the user's `api` quota as a token for each 16 by 16 pixels, and is kept as an `LlmCall`; one stopped
+  part way counts the share of its steps. In a conversation kept to one endpoint, an agent's image is made there or on
+  the built-in engine, whether its tool, a service or a script asks.
+- **The size** is 256 to 2048 pixels a side in steps of 16, and at most the model's own `max_side` (1536): a larger one is
+  refused as `invalid` (400), naming the limit. Without one it is the model's own, 1024 by 1024.
+- **Changing images.** A call may give up to four images (`imageList`, `images`, the form's `image`): the first is changed
+  as the prompt says, the others show what to put in it. Say what should change; the rest is mostly kept. The model
+  must take images, with as many as its `max_images` setting: Z-Image refuses them as `invalid`. With no size the
+  image has the shape of the first one given, within the model's limits. Each image is read at up to 1024 by 1024
+  pixels, larger ones made smaller. `generate#Image`, the page and Assist draw each image again before it goes to
+  the model, so nothing its file says of the place or the camera does; the gateway passes the caller's file as it is.
+- **The seed** makes the same image again with the same prompt, size, model and device. Another device rounds
+  differently, so its image differs in small things.
+- **The file says that a model made it.** The PNG has IPTC's digital source type `trainedAlgorithmicMedia` in its XMP, the
+  model's name and the seed. The prompt is left out, since the file may go to people who should not read it.
+- **There is no content filter.** Nothing checks the prompt or the image, and a model that changes images will change a
+  photo of a real person as asked. Give the permission to people you trust with that. Black Forest Labs asks those who
+  offer klein to others to filter what goes in and comes out.
+- **What it needs and takes**, at 1024 by 1024 with the catalog's settings:
+
+  | | GPU memory at most | RTX 5070 Ti, CUDA | RTX 5060 Ti, Vulkan |
+  | --- | --- | --- | --- |
+  | `z-image-turbo-q4_k_m` | 5.5 GB (7.2 GB at 1536 by 1536) | 7.3 s | 18.8 s |
+  | `z-image-turbo-q8_0` | 8.8 GB | 7.3 s | 19.0 s |
+  | `flux2-klein-4b-q4_k_m` | 5.0 GB (5.6 GB at 1536 by 1536) | 5.2 s | 9.9 s |
+  | the same, changing one image | 5.6 GB (7.0 GB for two at 1536 by 1536) | 8.0 s | 17.3 s |
+  | `flux2-klein-4b-q8_0` | 10.7 GB | 3.0 s | 7.2 s |
+  | the same, changing one image | 11.2 GB (13.1 GB for four at 1536 by 1536) | 5.8 s | 14.4 s |
+
+  The first image after the model loads takes 1 to 6 seconds more. On Vulkan the memory shown in use is higher, as freed
+  memory is kept until something asks for it; both cards made the images of the two `q4_k_m` models with 7.9 GB free. No CPU is meant for it.
+  Z-Image is decoded in tiles of 512 pixels (the setting `vae_tile`): whole (0) it takes 0.6 s less and 3 GB more. A
+  higher `max_side` takes more than admission counts: 2048 by 2048 takes about 2 GB more than 1536 by 1536.
+- **Beside speech and chat.** On one card of 16 GB the Q8_0 model, the 0.6B text to speech and the 4B chat model fit
+  together. An image waits between its steps while speech runs, so speech starts within half a second on CUDA (0.9 s on
+  Vulkan) and does not stall for it, and the image takes as much longer. Chat has no such turn: a reply on the same card
+  comes at about a token for each step until the image is done. Where that matters, give one of them another GPU
+  (its `device`).
+- **One at a time.** A model makes one image at a time, and other callers wait for their turn in the order they came, within
+  their own time limit; with 16 waiting, the next is refused. A caller that goes away leaves the line. They take none of
+  the places that speech, embeddings and the other built-in calls share.
+- **Room.** The model's parts load one beside another; its text encoder runs on the CPU where the model's settings say so
+  (all but `flux2-klein-4b-q8_0`), which costs a fraction of a second an image and saves its size on the GPU. An idle chat model makes room as it
+  does for another chat model, and comes back at its next call.
+
 ## Performance
 
 Measured on an M1 Pro (6 performance cores, 32 GB) in release builds, one model per process
@@ -606,6 +681,7 @@ has returned. The contracts:
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})` → `{language, segments: [{start, end, text, words}]}`; `open(model, opts)` → `{push(pcm) → partial, finish() → final}` | PCM in as a `Float32Array`, or an `Int16Array` when given as 16-bit samples |
 | `tts` | `voices(model)`; `speak(model, text, {voice, rate}, onFrame)`, `onFrame(pcm24k, timings)` per chunk | each frame streams back (an `Int16Array` frame is made [-1, 1]); `onFrame` answers `false` once the caller stops or goes away |
 | `vad` | `open(model)` → `{push(pcm) → [{speech, start, end}]}` | |
+| `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep)` → `{pixels, width, height, seed, ...}` | `onStep({step, steps, stage})` streams each step; `false` stops, and there are no `pixels` then |
 | `chat` | `info(model)` → `{context, template, tool_format}`; `generate(model, messages, opts, onToken)`; for a model that batches, `start(model, messages, opts, onToken)` → job and `step(model, jobs)` → `[result or null]` | each token streams back; `onToken` answers `false` on a stop, and the script ends the call with its answer (a stop the caller asks of a chat interrupts nothing); a batching model's sessions share it, their calls stepped together (docs/dev/JS-ML.md, Model scripts) |
 
 A contract function may be `async`; its promise is settled before the response. A failure stays in its session:

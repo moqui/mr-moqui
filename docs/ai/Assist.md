@@ -1876,6 +1876,16 @@ Both tools are there with each value, and a conversation's prompt and tool list 
 context of each message sent from a tab that answers for its page, so a change holds from the next message on. The terminal
 client has no such page, and its settings do not show it.
 
+### Making an image
+
+`make_image` (`crates/moqui-llm/src/tools/make_image.rs`) makes an image from a prompt the agent writes, or changes images
+of the conversation, with the model bound to
+`image` ([Built-In-Models, Making images](Built-In-Models.md#making-images)): `prompt`, and optional `width`, `height`,
+`seed` and `images`: up to four names of the user's own conversation, such as F12, when the bound model changes images. It is a lazy tool (`run_tool name=make_image`), so a conversation that makes none carries nothing for it. The image
+shows in the tool's step and is kept with the conversation, as a file that says a model made it. The user needs
+`ImageGenerate`, it counts against their `api` quota, and a turn makes four at most. A run that keeps to local models asks
+only a local one, and a conversation held to one endpoint asks that one or a local one.
+
 ### Acts in the page
 
 `js/WebrootAssistAct.js` does an act, on the lists and forms of ordinary screens: it opens a menu, a dialog or a section, types,

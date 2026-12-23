@@ -161,7 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:data-statement/Model#djxqy -->
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
         <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
-            transcribe-live, speak, text-action, or a component's own),
+            transcribe-live, speak, image, text-action, or a component's own),
             the model to fall back to when that one is disabled or not configured, the reasoning level, and whether the
             feature's calls keep to endpoints marked local (LlmEndpoint.isLocal).</description>
         <field name="featureId" type="id" is-pk="true"/>

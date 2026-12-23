@@ -831,6 +831,436 @@
       }
     },
     {
+      "id": "z-image-turbo-q4_k_m",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "Z-Image-Turbo (Q4_K_M)",
+      "description": "Images from a prompt, in English or Chinese, also with words written in them, for a GPU of 8 GB: 1024 by 1024 in about 7 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/z_image.js",
+      "settings": {
+        "transformer_file": "z-image-turbo-Q4_K_M.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "gpu_working_mb": 3584
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 0.2 seconds more an image, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 7.2 GB for 1536 by 1536, 9.3 GB for 2048 by 2048."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/Z-Image-Turbo-GGUF",
+      "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+      "files": [
+        {
+          "path": "z-image-turbo-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/resolve/b40f712c569ecfff42f2307dcc43399ae1d71318/z-image-turbo-Q4_K_M.gguf",
+          "sha256": "4ab6bceb1f0b82c9e725f123848018eac662a6fc1d467c019e13e701afb7b55c",
+          "size": 3850130496
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+          "size": 167666902,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/config.json",
+          "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd",
+          "size": 805
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Z-Image-Turbo by Tongyi-MAI, Alibaba (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "z-image-turbo-q8_0",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "Z-Image-Turbo (Q8_0)",
+      "description": "Images from a prompt, in English or Chinese, also with words written in them, for a GPU of 16 GB: the weights at 8 bits, closest to the original. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/z_image.js",
+      "settings": {
+        "transformer_file": "z-image-turbo-Q8_0.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "gpu_working_mb": 3584
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 0.2 seconds more an image, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 11.5 GB for 1536 by 1536, 12.6 GB for 2048 by 2048."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/Z-Image-Turbo-GGUF",
+      "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+      "files": [
+        {
+          "path": "z-image-turbo-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/resolve/b40f712c569ecfff42f2307dcc43399ae1d71318/z-image-turbo-Q8_0.gguf",
+          "sha256": "f163d60b0eb427469510b8226243d196574a18139a2e40c017409cfbda95ecfe",
+          "size": 7224707136
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+          "size": 167666902,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/config.json",
+          "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd",
+          "size": 805
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Z-Image-Turbo by Tongyi-MAI, Alibaba (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "flux2-klein-4b-q4_k_m",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FLUX.2 klein 4B (Q4_K_M)",
+      "description": "Images from a prompt in English, and changes to images it is given, faster than Z-Image but less exact with written words and counts, for a GPU of 8 GB: 1024 by 1024 in about 5 seconds on an RTX 5070 Ti, and a change to one in about 8. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/flux2_klein.js",
+      "settings": {
+        "transformer_file": "flux-2-klein-4b-Q4_K_M.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "max_images": 2,
+        "gpu_working_mb": 4096
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 1.5 to 8 seconds more an image, by the CPU, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 5.0 GB for 1024 by 1024, 5.6 GB for 1536 by 1536."
+        },
+        {
+          "name": "max_images",
+          "title": "Most images to change",
+          "type": "integer",
+          "min": 1,
+          "max": 4,
+          "description": "How many images one call may give it. Each more is about 3 seconds and up to 1 GB of the GPU's memory: 9.1 GB for four with an image of 1536 by 1536."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/FLUX.2-klein-4B-GGUF",
+      "revision": "a09d5bb51ac4000ccd9643d10e9db3ed14200508",
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q4_K_M.gguf",
+          "sha256": "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15",
+          "size": 2604311104
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "size": 168120878,
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json",
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "size": 821
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "FLUX.2 klein 4B by Black Forest Labs (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en"
+      ],
+      "working_memory_mb": 6144
+    },
+    {
+      "id": "flux2-klein-4b-q8_0",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FLUX.2 klein 4B (Q8_0)",
+      "description": "Images from a prompt in English, and changes to images it is given, faster than Z-Image but less exact with written words and counts, for a GPU of 16 GB: 1024 by 1024 in about 3 seconds on an RTX 5070 Ti, and a change to one in about 6. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/flux2_klein.js",
+      "settings": {
+        "transformer_file": "flux-2-klein-4b-Q8_0.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "gpu",
+        "vae_tile": 1024,
+        "max_side": 1536,
+        "max_images": 4,
+        "gpu_working_mb": 6144
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 1.5 to 8 seconds more an image, by the CPU, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 10.7 GB for up to 1536 by 1536."
+        },
+        {
+          "name": "max_images",
+          "title": "Most images to change",
+          "type": "integer",
+          "min": 1,
+          "max": 4,
+          "description": "How many images one call may give it. Each more is about 3 seconds and up to 1 GB of the GPU's memory: 13.1 GB for four with an image of 1536 by 1536."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/FLUX.2-klein-4B-GGUF",
+      "revision": "a09d5bb51ac4000ccd9643d10e9db3ed14200508",
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q8_0.gguf",
+          "sha256": "24a812e8f9b640e21c784164ea48571d8017ca22873696f4badeeabb006d509c",
+          "size": 4300644928
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "size": 168120878,
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json",
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "size": 821
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "FLUX.2 klein 4B by Black Forest Labs (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en"
+      ],
+      "working_memory_mb": 6144
+    },
+    {
       "id": "muse-glimmer-1.5-30b-int4",
       "comparison_group": "muse-glimmer-1.5-30b",
       "mode": "chat",

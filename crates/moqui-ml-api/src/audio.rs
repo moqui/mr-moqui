@@ -34,6 +34,19 @@ pub const MAX_FORM_PARTS: usize = 16;
 pub const MAX_FORM_FIELD: usize = 4096;
 /// The bytes of a transcription form's text fields (and part names) together.
 pub const MAX_FORM_FIELDS: usize = 16 * 1024;
+
+/// The most bytes of a form's text: of one field, and of all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormText {
+    pub field: usize,
+    pub all: usize,
+}
+
+/// A transcription's.
+pub const FORM: FormText = FormText {
+    field: MAX_FORM_FIELD,
+    all: MAX_FORM_FIELDS,
+};
 /// The audio types an OpenAI-shaped server takes (OpenAI's list); the built-in engine reads WAV and Ogg Opus only.
 pub const UPSTREAM_AUDIO: &str = "flac, mp3, mp4, m4a, ogg, wav or webm";
 /// The most characters spoken in one call (`speak#Text`'s limit too).
@@ -270,12 +283,12 @@ impl<'a> Speech<'a> {
     }
 }
 
-/// A transcription request's `Content-Type`: `multipart/form-data`.
+/// The `Content-Type` of a request that is a form, a transcription's or an image edit's: `multipart/form-data`.
 ///
 /// # Errors
 ///
 /// The 400 of another type.
-pub fn check_form_type(content_type: Option<&str>) -> Result<&str, ApiError> {
+pub fn check_form_type(kind: Kind, content_type: Option<&str>) -> Result<&str, ApiError> {
     let content_type = content_type.unwrap_or_default();
     if !content_type
         .trim_start()
@@ -285,7 +298,11 @@ pub fn check_form_type(content_type: Option<&str>) -> Result<&str, ApiError> {
         return Err(ApiError::invalid(
             None,
             "invalid_value",
-            "a transcription is a multipart/form-data request with the audio in its file part",
+            if kind == Kind::ImageEdits {
+                "an image edit is a multipart/form-data request with the image in its image part"
+            } else {
+                "a transcription is a multipart/form-data request with the audio in its file part"
+            },
         ));
     }
     Ok(content_type)
@@ -341,8 +358,8 @@ pub fn check_part_count(body: &[u8], boundary: &str) -> Result<(), ApiError> {
 pub const MAX_TRANSCRIPTION_PROMPT_CHARS: usize = MAX_FORM_FIELD;
 
 /// A form's part names, each of the allowlist ([`Kind::fields`]).
-fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), ApiError> {
-    let allowed = Kind::Transcriptions.fields();
+pub(crate) fn check_names<'a>(kind: Kind, names: impl Iterator<Item = &'a str>) -> Result<(), ApiError> {
+    let allowed = kind.fields();
     for name in names {
         if !allowed.contains(&name) {
             let shown: String = name.chars().take(60).collect();
@@ -374,6 +391,7 @@ pub fn check_parts(fields: &[(String, String)], files: &[FilePart<'_>], max_audi
         return Err(too_many_parts());
     }
     check_names(
+        Kind::Transcriptions,
         fields
             .iter()
             .map(|(name, _)| name.as_str())
@@ -490,7 +508,7 @@ fn transcription_fields(form: &[(String, String)]) -> Result<Map<String, Json>, 
 ///
 /// The 400 naming the field at fault.
 pub fn read_transcription(form: &[(String, String)], bytes: Vec<u8>, declared: &str) -> Result<Request, ApiError> {
-    check_names(form.iter().map(|(name, _)| name.as_str()))?;
+    check_names(Kind::Transcriptions, form.iter().map(|(name, _)| name.as_str()))?;
     let mut fields = transcription_fields(form)?;
     let model = model_of(&mut fields)?;
     let prompt_chars = fields.get("prompt").map_or(0, string_chars);
@@ -516,6 +534,7 @@ pub fn read_transcription(form: &[(String, String)], bytes: Vec<u8>, declared: &
             media_type,
             declared,
         }),
+        images: Vec::new(),
     })
 }
 

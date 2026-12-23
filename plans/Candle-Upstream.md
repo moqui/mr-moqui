@@ -369,11 +369,11 @@ gotchas).
   - OCR: LightOnOCR-2-1B (#3772).
   - mr-home's photo search: CLIP or SigLIP (#4087; both are in candle-transformers).
   - SAM 2 (#3966) is lower: segmentation has no use case yet.
-- **Image generation.**
-  - candle-transformers' FLUX, Stable Diffusion and Z-Image are references. Our engine runs model scripts over
-    `ec.ml`, so the work is the ops on each device: conv2d and group norm, attention at image sizes, the VAE.
-  - Vulkan's convolution speed is unmeasured.
-  - CUDA convolutions gain from #4170's cuDNN algorithm caching, and Z-Image from #3798.
+- **Image generation** is built on our own scripts ([Image-Generation](Image-Generation.md)); candle-transformers' FLUX,
+  Stable Diffusion and Z-Image were references. The fork's branch `image/bounded-conv2d` has CUDA's conv2d in blocks with
+  its columns laid out by whole lines, a group norm kernel, and attention of every key on the tensor cores.
+  - Vulkan's group norm (28 ms for 128 channels of 1024 by 1024, CUDA's kernel 2.7) and its attention are where its time is.
+  - #4170's cuDNN algorithm caching is not needed: the convolutions use no cuDNN.
   - Check each model's weight licence before it is offered: a catalog entry shows the weights' licence before a download
     ([Built-In-Models](../docs/ai/Built-In-Models.md), `licence`), and some are non-commercial (FLUX.1-dev).
 

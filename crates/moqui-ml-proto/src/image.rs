@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The images of a chat request: what one may be, in one place for every side that takes one (the server before it
+//! The images of a chat request, and those an image model is to edit: what one may be, in one place for every side that takes one (the server before it
 //! sends them, the helper's API, the frame's reader, and the engine as it decodes one), and how many tokens it makes.
 //!
 //! A message's content names an image by its place in the request's list ([`part`]); the bytes cross beside the JSON, as
@@ -41,6 +41,9 @@ pub const MAX_TOKENS: usize = 46 * 46;
 /// What an error that refuses an image begins with, wherever it is found, so that the request is answered as the
 /// caller's mistake and not the engine's failure ([`refusal`]).
 pub const REFUSED: &str = "image refused: ";
+
+/// What an error that refuses to make an image as asked begins with (its size), for the same reason ([`making_refusal`]).
+pub const MAKING_REFUSED: &str = "image not made as asked: ";
 
 /// What an error says when there is no memory to read an image in now: no fault of the request's, which may be made
 /// again.
@@ -179,8 +182,48 @@ pub fn text_part(text: &str) -> Value {
 
 /// What an error says of an image it refuses ([`REFUSED`]), to its line's end.
 pub fn refusal(error: &str) -> Option<&str> {
-    let (_, said) = error.split_once(REFUSED)?;
+    after(error, REFUSED)
+}
+
+/// What an error says of an image it does not make as asked ([`MAKING_REFUSED`]).
+pub fn making_refusal(error: &str) -> Option<&str> {
+    after(error, MAKING_REFUSED)
+}
+
+fn after<'a>(error: &'a str, begins: &str) -> Option<&'a str> {
+    let (_, said) = error.split_once(begins)?;
     Some(said.lines().next().unwrap_or_default().trim())
+}
+
+/// What is asked of an image model, held to its settings: a side to `max_side`, and the `images` to edit to `max_images`,
+/// without which it edits none.
+///
+/// # Errors
+///
+/// [`MAKING_REFUSED`] with what was asked and the limit.
+pub fn check_making(settings: &Value, options: &Value, images: usize) -> Result<(), String> {
+    let edits = settings.get("max_images").and_then(Value::as_u64).unwrap_or(0);
+    if images > 0 && edits == 0 {
+        return Err(format!(
+            "{MAKING_REFUSED}this model edits no images: it makes one from a prompt alone"
+        ));
+    }
+    if images as u64 > edits {
+        return Err(format!(
+            "{MAKING_REFUSED}this model edits at most {edits} images together, not {images}"
+        ));
+    }
+    let Some(most) = settings.get("max_side").and_then(Value::as_u64) else {
+        return Ok(());
+    };
+    for name in ["width", "height"] {
+        if let Some(side) = options.get(name).and_then(Value::as_u64).filter(|side| *side > most) {
+            return Err(format!(
+                "{MAKING_REFUSED}the {name} {side} is over the {most} pixels this model makes"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -234,6 +277,24 @@ mod tests {
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn what_is_past_a_models_own_limits_is_refused() {
+        let settings = json!({"max_side": 1536, "max_images": 2});
+        assert_eq!(
+            check_making(&settings, &json!({"width": 1536, "height": null}), 2),
+            Ok(())
+        );
+        assert_eq!(check_making(&json!({}), &json!({"width": 2048}), 0), Ok(()));
+        for (settings, images, says) in [(&settings, 3, "at most 2"), (&json!({}), 1, "edits no images")] {
+            let refused = check_making(settings, &json!({}), images).unwrap_err();
+            assert!(making_refusal(&refused).unwrap().contains(says), "{refused}");
+        }
+        let refused = check_making(&settings, &json!({"width": 1024, "height": 2048}), 0).unwrap_err();
+        let said = making_refusal(&refused).unwrap();
+        assert!(said.contains("height 2048") && said.contains("1536"), "{said}");
+        assert_eq!(refusal(&refused), None);
     }
 
     #[test]

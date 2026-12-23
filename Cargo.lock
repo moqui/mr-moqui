@@ -710,7 +710,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=a907b157a160487e18bbb47833143f5be6eb4307#a907b157a160487e18bbb47833143f5be6eb4307"
+source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
 dependencies = [
  "accelerate-src",
  "ash",
@@ -745,7 +745,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=a907b157a160487e18bbb47833143f5be6eb4307#a907b157a160487e18bbb47833143f5be6eb4307"
+source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
 dependencies = [
  "cudaforge",
 ]
@@ -753,7 +753,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=a907b157a160487e18bbb47833143f5be6eb4307#a907b157a160487e18bbb47833143f5be6eb4307"
+source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
 dependencies = [
  "block2",
  "half",
@@ -768,7 +768,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=a907b157a160487e18bbb47833143f5be6eb4307#a907b157a160487e18bbb47833143f5be6eb4307"
+source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
 dependencies = [
  "accelerate-src",
  "candle-core",
@@ -787,7 +787,7 @@ dependencies = [
 [[package]]
 name = "candle-vulkan-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=a907b157a160487e18bbb47833143f5be6eb4307#a907b157a160487e18bbb47833143f5be6eb4307"
+source = "git+https://github.com/moqui/candle?rev=1690ee89cc2bc1f741436139ff55a6aefbc6d792#1690ee89cc2bc1f741436139ff55a6aefbc6d792"
 
 [[package]]
 name = "castaway"
@@ -5971,6 +5971,7 @@ name = "moqui-ml-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "png",
  "serde_json",
  "sha2 0.11.3",
 ]

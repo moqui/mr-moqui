@@ -12,15 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A transcription's `multipart/form-data` body read in memory (plans/Candle-Vulkan.md §6, RH2), within the form's
+//! A transcription's or an image edit's `multipart/form-data` body read in memory (plans/Candle-Vulkan.md §6, RH2), within the form's
 //! bounds (moqui-ml-api's `audio`): the parts counted before the parse, at most [`MAX_HEAD`] bytes of headers a part,
-//! each text field at most [`MAX_FORM_FIELD`] bytes and all of them [`MAX_FORM_FIELDS`]. The body was read whole
+//! each text field and all of them within the API's [`FormText`]. The body was read whole
 //! within the route's own limit; a file part is a range of it, copied once when the audio is taken. The server's
 //! gateway reads its forms with the framework's reader, which the helper does not link.
 
 use std::ops::Range;
 
-use moqui_ml_api::audio::{check_part_count, too_many_parts, MAX_FORM_FIELD, MAX_FORM_FIELDS, MAX_FORM_PARTS};
+use moqui_ml_api::audio::{check_part_count, too_many_parts, FormText, MAX_FORM_PARTS};
 use moqui_ml_api::ApiError;
 
 /// The most bytes of one part's headers.
@@ -123,7 +123,7 @@ fn read_head(head: &str) -> Result<(String, Option<String>, String), ApiError> {
 ///
 /// 400 `invalid_multipart` for a body that does not follow its boundary, `invalid_value` for more than
 /// [`MAX_FORM_PARTS`] parts or text past the bounds.
-pub fn read(content_type: &str, body: &[u8]) -> Result<Form, ApiError> {
+pub fn read(content_type: &str, body: &[u8], text: FormText) -> Result<Form, ApiError> {
     let boundary = parameter(content_type, "boundary")
         .filter(|boundary| (1..=70).contains(&boundary.len()))
         .ok_or_else(|| malformed("the form's Content-Type names no boundary of 1 to 70 characters"))?;
@@ -169,12 +169,8 @@ pub fn read(content_type: &str, body: &[u8]) -> Result<Form, ApiError> {
         } else {
             let size = end - content;
             text_bytes += size;
-            if size > MAX_FORM_FIELD || text_bytes > MAX_FORM_FIELDS {
-                let limit = if size > MAX_FORM_FIELD {
-                    MAX_FORM_FIELD
-                } else {
-                    MAX_FORM_FIELDS
-                };
+            if size > text.field || text_bytes > text.all {
+                let limit = if size > text.field { text.field } else { text.all };
                 return Err(ApiError::invalid(
                     Some(&name),
                     "invalid_value",

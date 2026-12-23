@@ -1746,3 +1746,119 @@ fn a_caller_arriving_mid_load_joins_once_the_capacity_is_known() {
         drop((held, joiner));
     });
 }
+
+const IMAGE: &str = r"
+({
+  load(weights, conf) { return {}; },
+  generate_image(model, prompt, opts, onStep) {
+    const {width, height, steps} = opts;
+    for (let i = 0; i <= steps; i++) {
+      if (onStep({step: i, steps, stage: 'step'}) === false) return {width, height, seed: opts.seed};
+    }
+    const pixels = new Uint8Array(prompt === 'short' ? 5 : width * height * 3).fill(7);
+    return {width, height, pixels, seed: opts.seed, noise: opts.noise === undefined};
+  },
+})
+";
+
+/// An image's steps stream, its pixels come back as bytes apart from the rest, and a stop gives none.
+#[test]
+fn an_image_streams_its_steps_and_gives_its_pixels() {
+    let scratch = Scratch::new("image");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "tiny-image", Mode::Image, IMAGE, 1);
+    let session = engine
+        .open(&model, "call-1", serde_json::json!({"width": 4, "height": 2}))
+        .expect("opens");
+    let image = |prompt: &str, steps: u64| Request::GenerateImage {
+        prompt: prompt.to_string(),
+        options: serde_json::json!({"steps": steps, "seed": 9, "noise": [1]}),
+        images: Vec::new(),
+    };
+    let mut steps = Vec::new();
+    let mut pending = session.send(image("a fox", 2));
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(Chunk::Step { step }) => steps.push(step["step"].as_u64()),
+            Event::Chunk(other) => panic!("{other:?}"),
+            Event::Done(result) => break result,
+        }
+    };
+    assert_eq!(steps, [Some(0), Some(1), Some(2)]);
+    assert_eq!(
+        done.expect("an image"),
+        Response::Image {
+            pixels: vec![7; 24],
+            width: 4,
+            height: 2,
+            stopped: false,
+            result: serde_json::json!({"seed": 9, "noise": true}),
+        },
+        "and a request's options give no tensors"
+    );
+    let mut pending = session.send(image("a fox", 1_000_000));
+    pending.next();
+    pending.stop();
+    let Ok(Response::Image { pixels, stopped, .. }) = pending.wait() else {
+        panic!("a stopped image");
+    };
+    assert!(stopped && pixels.is_empty());
+    let error = session.call(image("short", 1)).expect_err("too few pixels");
+    assert!(error.to_string().contains("5 bytes of pixels for 4 by 2"), "{error}");
+}
+
+/// A side past the model's own `max_side` is refused as asked for, before its script runs, and the session goes on.
+#[test]
+fn an_image_past_the_models_own_size_is_refused_as_the_callers_mistake() {
+    let scratch = Scratch::new("image-side");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "small-image", Mode::Image, IMAGE, 1);
+    model.settings = serde_json::json!({"max_side": 8});
+    let session = engine
+        .open(&model, "call-1", serde_json::json!({"width": 4, "height": 2}))
+        .expect("opens");
+    let image = |options: serde_json::Value| Request::GenerateImage {
+        prompt: "a fox".to_string(),
+        options,
+        images: Vec::new(),
+    };
+    let error = session
+        .call(image(serde_json::json!({"steps": 1, "height": 16})))
+        .expect_err("too high");
+    let said = error.to_string();
+    let why = moqui_ml_proto::image::making_refusal(&said).expect("the caller's mistake");
+    assert!(why.contains("height 16") && why.contains('8'), "{said}");
+    let made = session.call(image(serde_json::json!({"steps": 1, "height": 8})));
+    assert!(matches!(made, Ok(Response::Image { height: 8, .. })), "{made:?}");
+}
+
+/// One loaded image model serves its callers in turn: another waits, also while the model gets its fresh state between
+/// two, and no copy is loaded beside it.
+#[test]
+fn callers_of_an_image_model_wait_for_the_one_loaded() {
+    let scratch = Scratch::new("image-turns");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let script = IMAGE.replace(
+        "load(weights, conf) { return {}; },",
+        "load(weights, conf) { return {}; },\n  reset(model) { const t = Date.now(); while (Date.now() - t < 60) {} },",
+    );
+    assert_ne!(script, IMAGE, "its reset was made slow");
+    let model = spec(&scratch, "turns", Mode::Image, &script, 1);
+    let short = OpenBounds {
+        wait: Some(Duration::from_millis(30)),
+        give_up: None,
+        affinity: None,
+        checked: &[],
+    };
+    let first = engine.open(&model, "a", serde_json::json!({})).expect("a loads it");
+    let busy = engine.open_bounded(&model, "b", serde_json::json!({}), short);
+    assert!(
+        matches!(&busy, Err(e) if matches!(e.kind, ErrorKind::Busy(_))),
+        "{busy:?}"
+    );
+    drop(first);
+    // at once, as the next request of a client that had its answer
+    let second = engine.open(&model, "b", serde_json::json!({})).expect("b has it next");
+    assert_eq!(engine.loaded().len(), 1, "one model, not a copy");
+    drop(second);
+}

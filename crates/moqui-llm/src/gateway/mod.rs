@@ -38,6 +38,10 @@
 //!   endpoint (its `/v1/audio/...`, a form or JSON the gateway builds, never the caller's) or on the built-in engine
 //!   (the `local` protocol: WAV or Ogg Opus in; WAV, PCM or Ogg Opus out, PCM streamed as the model speaks). Their use
 //!   is estimated at a token a kilobyte of audio, plus the prompt or the text.
+//! - Images (plans/Image-Generation.md): `POST /images/generations` takes OpenAI's JSON (a prompt, a size, and a `seed` of
+//!   this server's own) for a caller who also has [`imagine::PERMISSION`], and answers one PNG in base64, from a model on
+//!   the built-in engine or an OpenAI-shaped endpoint ([`imagine::make_with`]).
+//!   `POST /images/edits` is the same of 1 to 4 images, in OpenAI's form ([`prepare_edit`]).
 //! - Auth is `Authorization: Bearer <login key or app password>` (what OpenAI clients send) or HTTP Basic with an app
 //!   password, over TLS, a believed proxy's https or loopback; the user needs `LlmGatewayUse`. An app password (made
 //!   for DAV, SFTP or git) opens the gateway only when an `LlmApiClient` with the `gateway` scope names it, whatever
@@ -69,6 +73,7 @@ use serde_json::{json, Map, Value as Json};
 
 pub use super::a2a::{HttpRequest, Reply};
 use super::conf::{GatewayConf, ProtocolId, ReasoningLevel};
+use super::imagine;
 use super::provider::{self, pump, sse, CancelToken, ErrorClass, ProviderError, ProviderEvent};
 use super::registry::{Registry, Target};
 use super::usage::{self, CallRecord, CallSource, Reserve, Usage};
@@ -77,8 +82,9 @@ use moqui_core::context::{Authz, ErrorKind, ExecutionContext, ExecutionContextFa
 use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
-use moqui_ml_api::audio::{audio_extension, TextFormat};
+use moqui_ml_api::audio::{self, audio_extension, FormText, TextFormat};
 pub use moqui_ml_api::audio::{Audio, SpeechFormat, MAX_FORM_FIELD, MAX_FORM_FIELDS, MAX_FORM_PARTS, UPSTREAM_AUDIO};
+use moqui_ml_api::making::{answer, image_tokens, Making, MAX_IMAGES_BYTES};
 pub use moqui_ml_api::request::Kind;
 use moqui_ml_api::request::{asked_output, Effort, OUTPUT_LIMITS};
 use moqui_ml_api::ApiError;
@@ -187,6 +193,12 @@ pub fn credentials_required() -> Reply {
     .with_header("www-authenticate", "Bearer realm=\"llm\", Basic realm=\"llm\"")
 }
 
+/// The largest body of a route that takes more than the host's own: an edit's images, and 64 KiB for the form around them.
+#[must_use]
+pub fn max_body(path: &str) -> Option<usize> {
+    (path == Kind::ImageEdits.path()).then_some(MAX_IMAGES_BYTES + 64 * 1024)
+}
+
 /// The answer to a request while the gateway is off (404).
 #[must_use]
 pub fn off() -> Reply {
@@ -218,7 +230,7 @@ impl Takes for Kind {
         match self {
             Kind::Chat => matches!(protocol, ProtocolId::ChatCompletions | ProtocolId::Local),
             Kind::Responses => matches!(protocol, ProtocolId::Responses | ProtocolId::Local),
-            Kind::Embeddings | Kind::Transcriptions | Kind::Speech => matches!(
+            Kind::Embeddings | Kind::Transcriptions | Kind::Speech | Kind::Images | Kind::ImageEdits => matches!(
                 protocol,
                 ProtocolId::ChatCompletions | ProtocolId::Responses | ProtocolId::Local
             ),
@@ -230,6 +242,9 @@ impl Takes for Kind {
 const AUDIO_BYTES_PER_TOKEN: u64 = 1000;
 /// Spoken audio is about 60 ms a character, at 24 kHz 16-bit about 2.9 KB: the reserve of a speech call's output.
 const SPEECH_TOKENS_PER_CHAR: u64 = 3;
+
+/// The side of an image a request names no size for, for the reserve of its call.
+const USUAL_SIDE: u32 = 1024;
 
 /// The tokens a transcription's audio is estimated at.
 fn audio_tokens(audio: &Audio) -> u64 {
@@ -253,6 +268,8 @@ pub struct Prepared {
     pub prompt_chars: usize,
     /// A transcription's audio.
     pub audio: Option<Audio>,
+    /// The files of the images to edit.
+    pub images: Vec<Vec<u8>>,
 }
 
 /// The API's reading of a request ([`moqui_ml_api::request`]): its model is the alias it names.
@@ -267,11 +284,17 @@ impl From<moqui_ml_api::request::Request> for Prepared {
             fields: request.fields,
             prompt_chars: request.prompt_chars,
             audio: request.audio,
+            images: request.images,
         }
     }
 }
 
 impl Prepared {
+    /// What an image request asks for.
+    fn making(&self) -> Making<'_> {
+        Making::of(&self.fields, &self.images)
+    }
+
     /// The output limit the request asks for, at most the model's `max-output`; else the model's `max-output`, else 0.
     pub fn max_output(&self, target: &Target) -> u64 {
         let asked = asked_output(&self.fields);
@@ -292,10 +315,17 @@ impl Prepared {
     /// The most the call may use: its prompt and its output limit, with their cost at the model's prices.
     pub fn reserve(&self, target: &Target) -> Reserve {
         let usage = Usage {
-            input: self.prompt_tokens(target) + self.audio.as_ref().map_or(0, audio_tokens),
+            input: self.prompt_tokens(target)
+                + self.audio.as_ref().map_or(0, audio_tokens)
+                + imagine::tokens_of_images(&self.images),
             output: match self.kind {
                 Kind::Embeddings => 0,
                 Kind::Speech => speech_tokens(self.prompt_chars, &self.fields),
+                Kind::Images | Kind::ImageEdits => {
+                    let making = self.making();
+                    let side = |side: Option<u32>| side.unwrap_or(USUAL_SIDE);
+                    image_tokens(side(making.width), side(making.height))
+                }
                 _ => self.max_output(target),
             },
             ..Usage::default()
@@ -340,24 +370,21 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Prepared, Reply> {
         .map_err(Reply::from)
 }
 
-/// Check a transcription request: a `multipart/form-data` body (`content_type` its header) of at most
-/// [`MAX_FORM_PARTS`] parts, its text fields of the allowlist ([`Kind::fields`]) each at most [`MAX_FORM_FIELD`] bytes
-/// and together [`MAX_FORM_FIELDS`], a `model`, and one `file` part of at most `max_audio` bytes. The file's type is
-/// checked against the model once its alias is resolved.
-///
-/// # Errors
-///
-/// The 400 reply naming what is wrong (413 for a file over `max_audio`).
-pub fn prepare_transcription(content_type: Option<&str>, body: &[u8], max_audio: u64) -> Result<Prepared, Reply> {
+/// A form's parts, read in memory (the host read the body whole, within its limit) with the API's own small limits on
+/// `text`.
+fn read_form(
+    kind: Kind,
+    content_type: Option<&str>,
+    body: &[u8],
+    text: FormText,
+) -> Result<moqui_core::web::multipart::Parsed, Reply> {
     use moqui_core::web::multipart::{MultipartError, MultipartReader, Spool};
-    use moqui_ml_api::audio::{self, FilePart};
-    let content_type = audio::check_form_type(content_type)?;
-    // all in memory (the host read the body whole, within its limit), with the form's own small limits on text
+    let content_type = audio::check_form_type(kind, content_type)?;
     let limits = Spool {
         dir: std::path::PathBuf::new(),
         memory_limit: usize::MAX,
-        field_limit: MAX_FORM_FIELD,
-        fields_total: MAX_FORM_FIELDS,
+        field_limit: text.field,
+        fields_total: text.all,
         memory_total: usize::MAX,
         max_total: u64::MAX,
     };
@@ -366,7 +393,7 @@ pub fn prepare_transcription(content_type: Option<&str>, body: &[u8], max_audio:
     if let Some(boundary) = moqui_core::web::multipart::boundary_of(content_type) {
         audio::check_part_count(body, &boundary)?;
     }
-    let parsed = MultipartReader::new(content_type, Some(limits))
+    MultipartReader::new(content_type, Some(limits))
         .and_then(|mut reader| {
             for piece in body.chunks(64 * 1024) {
                 reader.feed(piece)?;
@@ -381,20 +408,54 @@ pub fn prepare_transcription(content_type: Option<&str>, body: &[u8], max_audio:
             ),
             MultipartError::TooManyParts => audio::too_many_parts().into(),
             other => invalid(None, "invalid_multipart", &other.to_string()),
-        })?;
-    let files: Vec<FilePart<'_>> = parsed
+        })
+}
+
+/// The file parts of `parsed` as the API's checks take them.
+fn file_parts(parsed: &moqui_core::web::multipart::Parsed) -> Vec<audio::FilePart<'_>> {
+    parsed
         .files
         .iter()
-        .map(|file| FilePart {
+        .map(|file| audio::FilePart {
             field_name: &file.field_name,
             size: file.size(),
         })
-        .collect();
-    let file = &parsed.files[audio::check_parts(&parsed.fields, &files, max_audio)?];
+        .collect()
+}
+
+/// Check a transcription request: a `multipart/form-data` body (`content_type` its header) of at most
+/// [`MAX_FORM_PARTS`] parts, its text fields of the allowlist ([`Kind::fields`]) each at most [`MAX_FORM_FIELD`] bytes
+/// and together [`MAX_FORM_FIELDS`], a `model`, and one `file` part of at most `max_audio` bytes. The file's type is
+/// checked against the model once its alias is resolved.
+///
+/// # Errors
+///
+/// The 400 reply naming what is wrong (413 for a file over `max_audio`).
+pub fn prepare_transcription(content_type: Option<&str>, body: &[u8], max_audio: u64) -> Result<Prepared, Reply> {
+    let parsed = read_form(Kind::Transcriptions, content_type, body, audio::FORM)?;
+    let file = &parsed.files[audio::check_parts(&parsed.fields, &file_parts(&parsed), max_audio)?];
     let bytes = file
         .read_bytes()
         .map_err(|problem| invalid(Some("file"), "invalid_value", problem.message()))?;
     Ok(audio::read_transcription(&parsed.fields, bytes, &file.content_type)?.into())
+}
+
+/// Check an image edit's request: a form of 1 to 4 images and an image request's fields ([`moqui_ml_api::edits`]).
+///
+/// # Errors
+///
+/// The 400 reply naming what is wrong (413 for an image that is too large).
+pub fn prepare_edit(content_type: Option<&str>, body: &[u8]) -> Result<Prepared, Reply> {
+    use moqui_ml_api::edits;
+    let parsed = read_form(Kind::ImageEdits, content_type, body, edits::FORM)?;
+    edits::check_parts(&parsed.fields, &file_parts(&parsed))?;
+    let images = parsed
+        .files
+        .iter()
+        .map(|file| file.read_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|problem| invalid(Some("image"), "invalid_value", problem.message()))?;
+    Ok(edits::read(&parsed.fields, images)?.into())
 }
 
 /// The body sent upstream: the request's fields with the model's `api-config` and its patch for `level` merged over
@@ -428,7 +489,7 @@ pub fn upstream_body(prepared: &Prepared, target: &Target, level: Option<Reasoni
             body.insert("stream".to_string(), Json::Bool(prepared.stream));
             body.insert("store".to_string(), Json::Bool(false));
         }
-        Kind::Embeddings | Kind::Transcriptions | Kind::Speech => {}
+        Kind::Embeddings | Kind::Transcriptions | Kind::Speech | Kind::Images | Kind::ImageEdits => {}
     }
     Json::Object(body)
 }
@@ -832,6 +893,8 @@ fn route(method: &str, path: &str) -> Result<Route, Reply> {
         "/embeddings" => (Route::Call(Kind::Embeddings), "POST"),
         "/audio/transcriptions" => (Route::Call(Kind::Transcriptions), "POST"),
         "/audio/speech" => (Route::Call(Kind::Speech), "POST"),
+        "/images/generations" => (Route::Call(Kind::Images), "POST"),
+        "/images/edits" => (Route::Call(Kind::ImageEdits), "POST"),
         _ => match path
             .strip_prefix("/models/")
             .filter(|id| !id.is_empty() && !id.contains('/'))
@@ -844,7 +907,7 @@ fn route(method: &str, path: &str) -> Result<Route, Reply> {
                     Some("unknown_url"),
                     None,
                     &format!(
-                        "the gateway has no {path:?}; it serves /models, /chat/completions, /responses, /embeddings, /audio/transcriptions and /audio/speech"
+                        "the gateway has no {path:?}; it serves /models, /chat/completions, /responses, /embeddings, /audio/transcriptions, /audio/speech, /images/generations and /images/edits"
                     ),
                 ))
             }
@@ -970,6 +1033,7 @@ fn call(
             &request.body,
             llm.conf().assist.max_audio_bytes,
         ),
+        Kind::ImageEdits => prepare_edit(request.header("content-type"), &request.body),
         _ => prepare(kind, &request.body),
     }
     .map_err(Answer::Reply)?;
@@ -994,6 +1058,17 @@ fn call(
         )));
     }
     check_audio(&prepared, &target, &alias.name).map_err(Answer::Reply)?;
+    if matches!(kind, Kind::Images | Kind::ImageEdits)
+        && !moqui_core::user::user_has_permission(&caller.user_id, imagine::PERMISSION).unwrap_or(false)
+    {
+        return Err(Answer::Reply(error(
+            403,
+            "invalid_request_error",
+            Some("permission_denied"),
+            None,
+            "this user may not make images",
+        )));
+    }
     if let Some(refused) = pictures::refusal(&prepared, &target, &alias.name) {
         return Err(Answer::Reply(refused));
     }
@@ -1377,6 +1452,7 @@ impl Upstream<'_> {
                 body
             }
             (None, Kind::Speech) => speech_body(self.prepared, self.target),
+            (None, Kind::Images | Kind::ImageEdits) => imagine::logged_body(self.target, &self.prepared.making()),
             // the form's text fields as sent (no api-config: that is a chat model's)
             (None, Kind::Transcriptions) => {
                 let mut fields = self.prepared.fields.clone();
@@ -1395,6 +1471,8 @@ impl Upstream<'_> {
             Kind::Embeddings => super::embed::embeddings_url(&self.target.endpoint),
             Kind::Transcriptions => super::embed::api_url(&self.target.endpoint, "audio/transcriptions"),
             Kind::Speech => super::embed::api_url(&self.target.endpoint, "audio/speech"),
+            // the image's own call has its address
+            Kind::Images | Kind::ImageEdits => String::new(),
             Kind::Chat | Kind::Responses => self.target.endpoint.request_url(),
         };
         let mut record = CallRecord::new(CallSource::Gateway, self.target);
@@ -1419,6 +1497,7 @@ impl Upstream<'_> {
             (Some(ask), _) => self.local_chat(ask, &body, respond, started, &cancel),
             (None, Kind::Transcriptions) => self.transcription(&url, started, &cancel),
             (None, Kind::Speech) => self.speech(&url, &body, respond, started, &cancel),
+            (None, Kind::Images | Kind::ImageEdits) => self.image(started, &cancel),
             (None, _) if self.prepared.stream => self.stream(&url, &body, respond, started, &cancel),
             (None, _) => self.whole(&url, &body, started, &cancel),
         };
@@ -1808,44 +1887,6 @@ fn speech_body(prepared: &Prepared, target: &Target) -> Json {
     Json::Object(body)
 }
 
-/// A multipart form of `fields` and one file, with a boundary that is in neither (so no text of the caller's can end a
-/// part or start one).
-fn multipart_form(fields: &[(&str, String)], file: &[u8], file_name: &str, media_type: &str) -> (String, Vec<u8>) {
-    let mut serial = run_serial();
-    let boundary = loop {
-        let boundary = format!("moqui-gateway-{serial:016x}");
-        let inside = |bytes: &[u8]| {
-            bytes
-                .windows(boundary.len())
-                .any(|window| window == boundary.as_bytes())
-        };
-        if !inside(file) && !fields.iter().any(|(_, value)| inside(value.as_bytes())) {
-            break boundary;
-        }
-        serial = serial.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-    };
-    let mut body = Vec::with_capacity(file.len() + 1024);
-    for (name, value) in fields {
-        body.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
-        );
-    }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\nContent-Type: {media_type}\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(file);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    (format!("multipart/form-data; boundary={boundary}"), body)
-}
-
-/// A number that differs from call to call, for a boundary (the API's own, [`moqui_ml_api::serial`]).
-fn run_serial() -> u64 {
-    moqui_ml_api::serial()
-}
-
 /// What the speech route asks of a model on the built-in engine.
 pub(crate) struct SpeakAsk<'a> {
     pub text: &'a str,
@@ -2022,7 +2063,15 @@ impl Upstream<'_> {
             }
         }
         let file_name = format!("audio.{}", audio_extension(media_type));
-        let (content_type, body) = multipart_form(&fields, &audio.bytes, &file_name, media_type);
+        let (content_type, body) = crate::embed::multipart_form(
+            &fields,
+            &[crate::embed::FormFile {
+                field: "file",
+                name: &file_name,
+                media_type,
+                bytes: &audio.bytes,
+            }],
+        );
         let limits = pump::Limits::new(self.timeout, Some(started + self.timeout));
         let Some((status, headers, stream)) = provider::open_body(
             self.target,
@@ -2063,6 +2112,51 @@ impl Upstream<'_> {
             return Err(ProviderError::new(ErrorClass::Server, "the response has no text"));
         }
         Ok(Some(json))
+    }
+
+    /// An image, whole: on the built-in engine, or from the endpoint's `/v1/images/generations` or `/v1/images/edits`
+    /// ([`imagine::make_with`]).
+    fn image(&self, started: Instant, cancel: &CancelToken) -> Outcome {
+        let mut outcome = Outcome::default();
+        let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel)).noting(&self.opened);
+        let making = self.prepared.making();
+        let mut done = imagine::Steps::default();
+        let mut on_step = |step: u32, steps: u32| {
+            done = imagine::Steps { step, steps };
+            !cancel.is_canceled()
+        };
+        let made = imagine::make_with(self.target, &making, &mut on_step, &call);
+        if done.step > 0 && !matches!(made, Ok(Some(_))) {
+            outcome.usage = imagine::unfinished(&making, done);
+            outcome.estimated = true;
+        }
+        match made {
+            Ok(Some(made)) => {
+                let answer = answer(&made.png, made.width, made.height, made.seed, made.usage.input);
+                outcome.status = Some(200);
+                outcome.first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+                outcome.finish = Some("stop".to_string());
+                outcome.response = Some(
+                    json!({"width": made.width, "height": made.height, "seed": made.seed, "bytes": made.png.len()})
+                        .to_string(),
+                );
+                outcome.usage = made.usage;
+                outcome.estimated = made.estimated;
+                outcome.reply = Some(Reply::json(200, &answer));
+            }
+            Ok(None) => outcome.finish = Some("canceled".to_string()),
+            Err(_) if cancel.is_canceled() => outcome.finish = Some("canceled".to_string()),
+            Err(error) if error.code.as_deref() == Some("invalid") && error.status.is_none() => {
+                let images = !making.images.is_empty() && error.message.contains("image");
+                outcome.reply = Some(invalid(images.then_some("image"), "invalid_value", &error.message));
+                outcome.error = Some(error);
+            }
+            Err(error) => {
+                outcome.status = error.status;
+                self.fail(&mut outcome, error);
+            }
+        }
+        outcome
     }
 
     /// A speech call: on the built-in engine in this process, else the endpoint's `/v1/audio/speech`.
@@ -2184,7 +2278,7 @@ impl Upstream<'_> {
             SpeechFormat::Pcm => {}
             SpeechFormat::Opus => {
                 let pcm48 = moqui_audio::resample::resample(&samples, crate::local::TTS_RATE, 48_000);
-                match moqui_audio::ogg::encode_opus(&pcm48, (run_serial() & 0xffff_ffff) as u32) {
+                match moqui_audio::ogg::encode_opus(&pcm48, (moqui_ml_api::serial() & 0xffff_ffff) as u32) {
                     Ok(bytes) => outcome.audio = Some((format.content_type().to_string(), bytes)),
                     Err(problem) => {
                         self.fail(

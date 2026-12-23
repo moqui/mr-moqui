@@ -33,8 +33,8 @@ use quickjs_oxide::engine::api::core::{
 };
 
 use super::convert::{
-    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_to_json, json_to_js, kind_of, set_files, string,
-    texts_to_js, type_error, Scale,
+    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_image, js_to_json, json_to_js, kind_of,
+    set_files, string, texts_to_js, type_error, Scale,
 };
 use super::reply::{Reply, Sent};
 use super::{
@@ -892,6 +892,13 @@ fn call(
             start.mode
         )));
     }
+    if let Request::GenerateImage {
+        options: own, images, ..
+    } = &request
+    {
+        let asked = merged(options, own.clone());
+        moqui_ml_proto::image::check_making(&start.settings, &asked, images.len()).map_err(ErrorKind::Script)?;
+    }
     let mut cx = session.context.clone();
     let contract = |text: String| ErrorKind::Contract(text);
     let model = session.model.clone();
@@ -925,17 +932,21 @@ fn call(
     // The callback's way to the caller, taken away when the call returns: a callback the script kept is inert.
     let channel = Rc::new(RefCell::new(Some(reply.clone())));
     let mut args = args;
-    if matches!(request, Request::Speak { .. } | Request::Generate { .. }) {
-        let callback = stream_callback(
-            &mut cx,
-            &request,
-            &channel,
-            control,
-            &frames,
-            &stopped,
-            speaking.as_ref(),
-        )
-        .map_err(contract)?;
+    if matches!(
+        request,
+        Request::Speak { .. } | Request::Generate { .. } | Request::GenerateImage { .. }
+    ) {
+        let beside = Beside {
+            // the speech call itself holds it: a script may keep the callback
+            speaking: speaking.as_ref().map(Rc::downgrade),
+            gives_way: start
+                .gpu
+                .clone()
+                .filter(|_| matches!(request, Request::GenerateImage { .. }))
+                .map(|gpu| (Arc::clone(&start.speech), [gpu])),
+        };
+        let callback =
+            stream_callback(&mut cx, &request, &channel, control, &frames, &stopped, beside).map_err(contract)?;
         args.push(callback);
     }
     let result = cx
@@ -1010,6 +1021,19 @@ fn call(
             stopped: stopped.get(),
             result: js_to_json(&mut cx, &result).map_err(shape)?,
         },
+        Request::GenerateImage { .. } => {
+            let (pixels, width, height, result) = js_image(&mut cx, &result).map_err(shape)?;
+            if pixels.is_empty() && !stopped.get() {
+                return Err(shape("no pixels".to_string()));
+            }
+            Response::Image {
+                stopped: pixels.is_empty(),
+                pixels,
+                width,
+                height,
+                result,
+            }
+        }
     })
 }
 
@@ -1075,12 +1099,42 @@ fn arguments(
             }
             vec![model, json_to_js(cx, messages)?, options]
         }
+        Request::GenerateImage {
+            prompt,
+            options: own,
+            images,
+        } => {
+            moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
+            let mut own = merged(options, own.clone());
+            if let Some(own) = own.as_object_mut() {
+                // a script's own, for a test that requires it: no request gives tensors
+                for name in ["noise", "text", "on_tensor", "images"] {
+                    own.remove(name);
+                }
+            }
+            let options = json_to_js(cx, &own)?;
+            if !images.is_empty() {
+                set_files(cx, &options, "images", images)?;
+            }
+            vec![model, string(cx, prompt)?, options]
+        }
         Request::Labels | Request::Voices | Request::Info => vec![model],
         Request::Push { .. } | Request::Finish => Vec::new(),
     })
 }
 
-/// `onFrame(pcm24k, timings)` or `onToken(token)`: each call sends a chunk on the request's channel and answers
+/// The longest an image waits at a step for the speech on its GPU to end: it goes on, more slowly, beside a long one.
+const IMAGE_GIVES_WAY: Duration = Duration::from_secs(5);
+
+/// How a streaming call stands to the speech calls on its GPU.
+struct Beside {
+    /// The speech call it is.
+    speaking: Option<std::rc::Weak<Speaking>>,
+    /// An image's: the GPU whose speech goes before its next step, each a large part of a second.
+    gives_way: Option<(Arc<Speech>, [String; 1])>,
+}
+
+/// `onFrame(pcm24k, timings)`, `onToken(token)` or `onStep(step)`: each call sends a chunk on the request's channel and answers
 /// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned. `onToken()` with no
 /// token sends nothing and answers the same (a script asking whether to go on, as one in a long prompt does).
 fn stream_callback(
@@ -1090,16 +1144,19 @@ fn stream_callback(
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
-    speaking: Option<&Rc<Speaking>>,
+    beside: Beside,
 ) -> Result<Value, String> {
     let speak = matches!(request, Request::Speak { .. });
-    // the speech call itself holds it: a script may keep the callback
-    let speaking = speaking.map(Rc::downgrade);
+    let image = matches!(request, Request::GenerateImage { .. });
     let channel = Rc::clone(channel);
     let count = Rc::clone(count);
     let stopped = Rc::clone(stopped);
     let control = Arc::clone(control);
-    let name = if speak { "onFrame" } else { "onToken" };
+    let name = match (speak, image) {
+        (true, _) => "onFrame",
+        (_, true) => "onStep",
+        _ => "onToken",
+    };
     let callback = cx
         .new_function(
             FunctionOptions::new(name).length(if speak { 2 } else { 1 }),
@@ -1124,8 +1181,12 @@ fn stream_callback(
                     if matches!(token, Value::Undefined) {
                         return Ok(Value::Bool(true));
                     }
-                    let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("onToken: {e}")))?;
-                    Chunk::Token { token }
+                    let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("{name}: {e}")))?;
+                    if image {
+                        Chunk::Step { step: token }
+                    } else {
+                        Chunk::Token { token }
+                    }
                 };
                 count.set(count.get() + 1);
                 // past the chunks the caller has not taken, the script waits here (reply.rs), and a stop, a close or
@@ -1133,7 +1194,7 @@ fn stream_callback(
                 let reply = channel.borrow().clone();
                 let sent = reply.map_or(Sent::Gone, |reply| {
                     let waits = |waits| {
-                        if let Some(speaking) = speaking.as_ref().and_then(std::rc::Weak::upgrade) {
+                        if let Some(speaking) = beside.speaking.as_ref().and_then(std::rc::Weak::upgrade) {
                             speaking.waits(waits);
                         }
                     };
@@ -1143,6 +1204,17 @@ fn stream_callback(
                 if sent == Sent::Gone || control.stopped() {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
+                }
+                if let Some((speech, gpu)) = &beside.gives_way {
+                    let until = Instant::now() + IMAGE_GIVES_WAY;
+                    let ends = || control.stopped() || control.reason().is_some() || Instant::now() >= until;
+                    while speech.running(gpu) && !ends() {
+                        speech.give_way(gpu, Duration::from_millis(50));
+                    }
+                    if control.stopped() {
+                        stopped.set(true);
+                        return Ok(Value::Bool(false));
+                    }
                 }
                 Ok(Value::Bool(true))
             },

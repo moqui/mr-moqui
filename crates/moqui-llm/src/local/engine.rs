@@ -96,8 +96,8 @@ use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sour
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
-    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Opened, Segment,
-    SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, ModelStatus,
+    Opened, Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
 };
 use crate::conf::ModelConf;
 use crate::provider::CancelToken;
@@ -328,6 +328,21 @@ impl LocalEngine for Dispatch {
         call: &Call<'_>,
     ) -> Result<(), LocalError> {
         Self::engine(model)?.speak(model, text, options, on_frame, call)
+    }
+
+    fn edits_at_once(&self, model: &ModelConf) -> usize {
+        Self::engine(model).map_or(0, |engine| engine.edits_at_once(model))
+    }
+
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        Self::engine(model)?.generate_image(model, prompt, options, on_step, call)
     }
 
     fn chat(
@@ -2160,6 +2175,129 @@ impl LocalEngine for BuiltIn {
         self.blind_to_images(model)
     }
 
+    fn edits_at_once(&self, model: &ModelConf) -> usize {
+        let settings = self.spec(model, Mode::Image).map(|spec| spec.settings);
+        let most = settings.ok().and_then(|settings| settings.get("max_images")?.as_u64());
+        most.and_then(|most| usize::try_from(most).ok()).unwrap_or(0)
+    }
+
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        // an older helper cannot read a message that names the mode; one not started yet says so once it is
+        let too_old = || {
+            let why = self.engine.hello().as_ref().and_then(makes_no_images)?;
+            Some(LocalError::NotBuiltIn(format!("model {}: {why}", model.id)))
+        };
+        if let Some(error) = too_old() {
+            return Err(error);
+        }
+        // what the model refuses, said before it is loaded
+        if !options.images.is_empty() {
+            let settings = self.spec(model, Mode::Image)?.settings;
+            moqui_ml_proto::image::check_making(&settings, &Json::Null, options.images.len()).map_err(|error| {
+                LocalError::Invalid(
+                    moqui_ml_proto::image::making_refusal(&error)
+                        .unwrap_or(&error)
+                        .to_string(),
+                )
+            })?;
+        }
+        let mut session = self
+            .session(model, Mode::Image, Json::Null, call)
+            .map_err(|error| too_old().unwrap_or(error))?;
+        let left = call.deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        session.set_timeout(left.map_or(moqui_ml_proto::IMAGE_TIMEOUT, |left| {
+            left.min(moqui_ml_proto::IMAGE_TIMEOUT)
+        }));
+        let mut own = serde_json::Map::new();
+        for (name, value) in [
+            ("width", options.width),
+            ("height", options.height),
+            ("steps", options.steps),
+            ("seed", options.seed),
+        ] {
+            if let Some(value) = value {
+                own.insert(name.to_string(), value.into());
+            }
+        }
+        let request = Request::GenerateImage {
+            prompt: prompt.to_string(),
+            options: Json::Object(own),
+            images: options.images.clone(),
+        };
+        let mut refused = false;
+        let mut bound: Option<LocalError> = None;
+        let result = run(&session, &self.stopping, request, call, &mut |chunk| {
+            let Chunk::Step { step } = chunk else {
+                return true;
+            };
+            if refused || bound.is_some() {
+                return false;
+            }
+            if let Err(error) = call.check() {
+                bound = Some(error);
+                return false;
+            }
+            let number = |name: &str| {
+                step.get(name)
+                    .and_then(Json::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+            };
+            refused = !on_step(number("step").unwrap_or(0), number("steps").unwrap_or(0));
+            !refused
+        });
+        if let Some(error) = bound {
+            return Err(error);
+        }
+        if refused {
+            // the caller stopped it: whatever the script did after that is not an error of the call
+            return Ok(None);
+        }
+        let response = result.map_err(|error| {
+            use moqui_ml_proto::image::{making_refusal, refusal};
+            match making_refusal(error.message()).or_else(|| refusal(error.message())) {
+                Some(why) => LocalError::Invalid(why.to_string()),
+                None => error,
+            }
+        })?;
+        match response {
+            Response::Image { stopped: true, .. } => Ok(None),
+            Response::Image {
+                pixels,
+                width,
+                height,
+                result,
+                ..
+            } if Some(pixels.len() as u64) == (u64::from(width) * u64::from(height)).checked_mul(3) => {
+                let number = |name: &str| result.get(name).and_then(Json::as_u64);
+                let small = |name: &str| number(name).and_then(|n| u32::try_from(n).ok());
+                Ok(Some(MadeImage {
+                    width,
+                    height,
+                    rgb: pixels,
+                    seed: small("seed"),
+                    steps: small("steps"),
+                    tokens: number("tokens").unwrap_or(0),
+                    truncated: result.get("truncated").and_then(Json::as_bool) == Some(true),
+                }))
+            }
+            Response::Image {
+                pixels, width, height, ..
+            } => Err(LocalError::Failed(format!(
+                "model {} gave {} bytes for an image of {width} by {height}",
+                model.id,
+                pixels.len()
+            ))),
+            other => Err(unexpected(model, &other)),
+        }
+    }
+
     fn mode(&self, model: &ModelConf) -> Option<String> {
         self.mode_of(&model.name).map(|mode| mode.name().to_string())
     }
@@ -2416,6 +2554,18 @@ fn takes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
         format!(
             "the ML helper (version {}, revision {}) is of an older build that takes no images: build it again with this \
              server (./moq build)",
+            hello.version,
+            hello.revision.as_deref().unwrap_or("unknown")
+        )
+    })
+}
+
+/// Why the helper that said `hello` makes no images: it is of a build before the `image` mode.
+fn makes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
+    (!moqui_ml_proto::message::makes_images(hello.protocol.1)).then(|| {
+        format!(
+            "the ML helper (version {}, revision {}) is of an older build that makes no images: build it again with \
+             this server (./moq build)",
             hello.version,
             hello.revision.as_deref().unwrap_or("unknown")
         )

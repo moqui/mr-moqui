@@ -108,6 +108,49 @@ pub(super) fn set_files(cx: &mut Context, object: &Value, name: &str, files: &[V
     Ok(())
 }
 
+/// An image from a script, `{width, height, pixels, ...}`: its RGB bytes, its sizes, and the rest of the object as JSON.
+/// `stopped` is that it was ended before there were pixels, which are then none.
+pub(super) fn js_image(cx: &mut Context, value: &Value) -> Result<(Vec<u8>, u32, u32, serde_json::Value), Text> {
+    let object = value.as_object().ok_or("no object")?.clone();
+    let pixels = get(cx, value, "pixels")?;
+    // taken off, so that the rest is not made a list of millions of numbers
+    cx.set_property(&object, &key("pixels")?, Value::Null)
+        .map_err(text_error)?;
+    let mut rest = js_to_json(cx, value)?;
+    let fields = rest.as_object_mut().ok_or("no object")?;
+    fields.remove("pixels");
+    let mut side = |name: &str| {
+        let n = fields.remove(name).and_then(|n| n.as_u64());
+        n.and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| format!("no whole {name}"))
+    };
+    let (width, height) = (side("width")?, side("height")?);
+    let bytes = match &pixels {
+        Value::Undefined | Value::Null => Vec::new(),
+        _ => js_bytes(cx, &pixels)?,
+    };
+    let expected = (u64::from(width) * u64::from(height)).checked_mul(3);
+    if !bytes.is_empty() && Some(bytes.len() as u64) != expected {
+        return Err(format!("{} bytes of pixels for {width} by {height}", bytes.len()));
+    }
+    Ok((bytes, width, height, rest))
+}
+
+/// A `Uint8Array`'s bytes.
+fn js_bytes(js: &mut impl Js, value: &Value) -> Result<Vec<u8>, Text> {
+    let wrong = "pixels that are no Uint8Array";
+    let object = value.as_object().ok_or(wrong)?;
+    let view = js.typed_array_view(object).map_err(text_error)?.ok_or(wrong)?;
+    let whole = matches!(view.kind, TypedArrayKind::Uint8 | TypedArrayKind::Uint8Clamped);
+    let length = view.length.filter(|_| whole).ok_or(wrong)?;
+    let start = view.byte_offset;
+    js.with_array_buffer_bytes(&view.buffer, |bytes| {
+        bytes.get(start..start + length).map(<[u8]>::to_vec)
+    })
+    .map_err(text_error)?
+    .ok_or_else(|| "a typed array past its buffer".to_string())
+}
+
 fn typed_array(js: &mut impl Js, kind: TypedArrayKind, bytes: &[u8]) -> Result<Value, Text> {
     let buffer = js.new_array_buffer(bytes).map_err(text_error)?;
     let array = js.new_typed_array(kind, &buffer, 0, None).map_err(text_error)?;

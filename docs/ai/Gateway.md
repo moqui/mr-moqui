@@ -89,6 +89,8 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false`, or by a chat model on the built-in engine |
 | `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64`. At most 2,048 inputs (OpenAI's own limit) on either; on the built-in engine each input at most 32 Ki characters (or tokens) and 1 Mi in all, an endpoint's model held to its own server's limits (400 `invalid_value`) |
 | `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |
+| `POST /images/generations` | An image from a prompt, OpenAI's JSON ([Images](#images)), by such an endpoint's `/v1/images/generations` or a model on the built-in engine |
+| `POST /images/edits` | A change to images, OpenAI's form ([Images](#images)), by such an endpoint's `/v1/images/edits` or a model on the built-in engine that takes images |
 | `POST /audio/speech` | Text to speech, OpenAI's JSON, audio back ([Audio](#audio)), to the `/v1/audio/speech` of such an endpoint or to a model on the built-in engine |
 
 - **Auth**: `Authorization: Bearer <login key>` or `Bearer <app password>` (what OpenAI clients send), or HTTP Basic
@@ -300,6 +302,42 @@ at a token a kilobyte of audio (as the server's own transcriptions are) plus its
 its text in and, out, a token a kilobyte of its 24 kHz 16-bit samples on the built-in engine (whatever the format
 sent) or about 3 tokens a character of its text (divided by `speed`) on an endpoint, which is also its reserve. The content log keeps
 a transcription's fields and the file's type and size, never the audio.
+
+## Images
+
+**`POST /images/generations`** takes JSON: `model` (an alias), `prompt` (at most 4,000 characters), and optionally `size`
+(`WIDTHxHEIGHT`, each side 256 to 2048 in steps of 16, or `auto`), `seed` (an extension: 0 to 4294967295), `n` (1 only),
+`response_format` (`b64_json` only) and `output_format` (`png` only). Any other field is 400 `unsupported_parameter`.
+Besides `LlmGatewayUse` the user needs the `ImageGenerate` permission (403 `permission_denied`).
+
+The answer is `{"created", "data": [{"b64_json", "seed"}], "size", "output_format", "usage"}`. The PNG says that a model
+made it, with the model's name and the seed, and never the prompt
+([Making images](Built-In-Models.md#making-images)). An endpoint's image is read and written again, so that it says the
+same and carries nothing else of the endpoint's. There is no content filter.
+
+- **On an endpoint** the body is the provider's model name, `prompt`, `n` and `size`. Two keys of the model's `api-config`
+  add to it: `send_response_format` true for a model that answers a URL unless asked for the image (a URL is refused), and
+  `send_seed` true for a server that takes one.
+- **Use** is a token for each 16 by 16 pixels out (4,096 for 1024x1024), or what the endpoint reports, and the prompt in.
+
+```sh
+curl https://erp.example.com/llm/v1/images/generations -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "image", "prompt": "A red fox in fresh snow, morning light", "size": "1024x1024"}' \
+  | jq -r '.data[0].b64_json' | base64 -d > fox.png
+```
+
+**`POST /images/edits`** takes `multipart/form-data`: the same fields as text parts, and one to four files named `image` or
+`image[]`: PNG, JPEG, GIF or WebP, 20 MB each and 23 MB together. The first is changed as `prompt` says, the others show
+what to put in it. A `mask` is refused: say in the prompt what to change. With no `size` the image has the first one's
+shape on the built-in engine. A model that takes no images, or fewer, answers 400 naming `image`. The answer, the
+permission and the use are as above, with each image given counted in the input, at most 4,096 tokens each. The files go to
+the model or the endpoint as they were sent, with whatever they say of the place or the camera.
+
+```sh
+curl https://erp.example.com/llm/v1/images/edits -H "Authorization: Bearer $KEY" \
+  -F model=image -F image=@fox.png --form-string prompt='Make it night, with a lit street lamp' \
+  | jq -r '.data[0].b64_json' | base64 -d > fox-night.png
+```
 
 ## Limits and usage
 

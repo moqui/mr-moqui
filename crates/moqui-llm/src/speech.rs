@@ -124,7 +124,7 @@ pub fn local_model_of(factory: &ExecutionContextFactory, feature: &str) -> Optio
 }
 
 /// The model bound to `feature` (as [`bound_feature`] picks it; `speak` is text to speech's,
-/// [`crate::speak::FEATURE`]). Not configured when the facade is off or nothing is bound (a fallback model is a chat
+/// [`crate::speak::FEATURE`], and `image` that of [`crate::imagine`]). Not configured when the facade is off or nothing is bound (a fallback model is a chat
 /// model, not a speech one, so it is not used). The call worker (moqui-host `rtc/worker`) resolves its two models here.
 ///
 /// # Errors
@@ -141,10 +141,10 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
         return quietly(|| llm.resolve_feature(&facade, SUMMARIZE_FEATURE))
             .map_err(|error| SpeechError::new("notConfigured", error.message()));
     }
-    let asked = if feature.trim() == crate::speak::FEATURE {
-        crate::speak::FEATURE
-    } else {
-        speech_feature(feature)?
+    let asked = match feature.trim() {
+        crate::speak::FEATURE => crate::speak::FEATURE,
+        crate::imagine::FEATURE => crate::imagine::FEATURE,
+        other => speech_feature(other)?,
     };
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     let registry = quietly(|| llm.registry(&facade));

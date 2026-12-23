@@ -252,6 +252,49 @@ fn resize_columns(rgb: &[u8], width: usize, from: usize, to: usize) -> Vec<u8> {
     out
 }
 
+/// The encoded image `bytes` for a model that takes any size: at most `max_area` pixels, each side a multiple of
+/// `multiple` and at least one of it, resampled to cover that size and cut to it at its middle. RGB bytes, width and
+/// height. An image within the area keeps its size but for the cut.
+pub(crate) fn fitted(
+    bytes: &[u8],
+    limits: &ImageLimits,
+    max_area: usize,
+    multiple: usize,
+) -> Result<(Vec<u8>, usize, usize)> {
+    let (pixels, _permit) = decode(bytes, limits)?;
+    let (width, height) = (pixels.width, pixels.height);
+    let (to, cover) = fitted_size((width, height), max_area, multiple);
+    let mut rgb = pixels.rgb;
+    if cover.0 != width {
+        rgb = resize_rows(&rgb, width, cover.0);
+    }
+    if cover.1 != height {
+        rgb = resize_columns(&rgb, cover.0, height, cover.1);
+    }
+    if cover != to {
+        let (left, top) = ((cover.0 - to.0) / 2, (cover.1 - to.1) / 2);
+        let rows = rgb.chunks_exact(cover.0 * 3).skip(top).take(to.1);
+        rgb = rows
+            .flat_map(|row| &row[left * 3..(left + to.0) * 3])
+            .copied()
+            .collect();
+    }
+    Ok((rgb, to.0, to.1))
+}
+
+/// The size [`fitted`] gives an image of `size`, and the size it is resampled to before the cut.
+fn fitted_size(size: (usize, usize), max_area: usize, multiple: usize) -> ((usize, usize), (usize, usize)) {
+    let (width, height) = (size.0.max(1) as f64, size.1.max(1) as f64);
+    let scale = (max_area as f64 / (width * height)).sqrt().min(1.0);
+    let whole = |side: f64| ((side * scale / multiple as f64 + 1e-9) as usize).max(1) * multiple;
+    let to = (whole(width), whole(height));
+    let cover = (to.0 as f64 / width).max(to.1 as f64 / height);
+    // an image that is large enough as it is is only cut
+    let cover = if scale == 1.0 && cover <= 1.0 { 1.0 } else { cover };
+    let covering = |side: f64, least: usize| ((side * cover).round() as usize).max(least);
+    (to, (covering(width, to.0), covering(height, to.1)))
+}
+
 /// Share the decoder's format checks, EXIF handling and memory permit with models
 /// that have a different patch grid and resize filter. Keep the permit through resize.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
