@@ -171,10 +171,11 @@ its parallel reads, sims and previews, the screen session's renders and the page
 writes (each on a context of its own, logged in as the user with authorization on), async and queued service calls (the
 `AgentOrigin` carries it; a stored call whose `agentWithheld` does not read is refused and its job paused), and runs
 started or messages queued from such a run for the same user (`AgentRun.narrowUserId`). MCP, A2A, chat and job runs of
-their own are not narrowed, by design. What drops a session's narrowing (a login as another user, a logout, a device
-sign-in) is not reached from an agent step, and work a service does as another user in a `runAsLogin` scope stays
-narrowed. A tool turned off is left out of a new conversation's list and refused when
-called, including a waiting call the user then approves.
+their own are not narrowed, by design. Work a service does as another user in a `runAsLogin` scope stays narrowed. A
+service that signs in as another user on the step's own context (`finish#PendingLabelRequests`, a map package's build)
+drops the narrowing for that work; the step then signs the run's user in again, narrowed as before, ahead of its next
+call, and a user who cannot sign in by then ends the run (`run::step` `keep_identity`). A tool turned off is left out of a
+new conversation's list and refused when called, including a waiting call the user then approves.
 
 `discover` lists artifact names, paths and the artifact groups that would grant them, to the signed-in user's agent,
 including ones the user may not use (screens behind a `SubscreensItem` user group the user is not in are left out). It
