@@ -710,3 +710,54 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     untrusted.set("trusted", s("N"));
     assert!(artifact::find_cache(&entity, &untrusted, "deps-1").unwrap().is_none());
 }
+
+/// A job's artifact, which people download, is scanned for malware before a row names it; a cache, which goes back only to
+/// jobs, is not.
+#[test]
+fn an_artifact_the_malware_scan_refuses_is_not_kept() {
+    let scanner = moqui_core::resource::malware::stand_in::StandIn::start().unwrap();
+    let fixture = operator_fixture(
+        "ci-safety-scan",
+        &format!(
+            r#"<resource-facade><malware-scan address="{}"/></resource-facade>"#,
+            scanner.address()
+        ),
+    );
+    queued_run(&fixture, Some("acme"));
+    let entity = fixture.entity.clone();
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
+        .unwrap()
+        .unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
+    let upload = |kind: Kind, name: &str, content: &str| {
+        let upload = Upload {
+            kind,
+            name,
+            path: None,
+            cache_key: None,
+            retention_days: None,
+            size: None,
+        };
+        artifact::store(&entity, &run, &job, &upload, &mut content.as_bytes())
+    };
+    let bad = moqui_core::resource::malware::stand_in::eicar();
+    for kind in [Kind::Artifact, Kind::Report] {
+        let refused = upload(kind, "bad", &bad).unwrap_err();
+        assert!(refused.message().contains("the check for malware"), "{refused}");
+    }
+    assert_eq!(
+        super::artifact::stored_bytes(&entity, "repositoryId", "app").unwrap(),
+        0
+    );
+    scanner.stop(true);
+    let refused = upload(Kind::Artifact, "good", "good").unwrap_err();
+    assert!(refused.retry_after().is_some(), "{refused}");
+    scanner.stop(false);
+    upload(Kind::Artifact, "good", "good").unwrap();
+    assert_eq!(
+        super::artifact::stored_bytes(&entity, "repositoryId", "app").unwrap(),
+        4
+    );
+}

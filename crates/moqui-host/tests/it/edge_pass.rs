@@ -652,6 +652,24 @@ fn pass_authority_calls_round_trip_direct_and_on_the_edge_link() {
     // a file over the limit is refused by the authority, as the REST API's multipart limit
     let large = upload(&direct, vec![b'x'; 10 * 1024 * 1024 + 1]).unwrap();
     assert_eq!(large["error"]["status"], 422, "{large}");
+    // with a malware scanner set, a file is scanned before the authority has it
+    let scanner = moqui_core::resource::malware::stand_in::StandIn::start().unwrap();
+    let scan_by = |address: &str| {
+        let factory = local.server.factory();
+        let set = factory.set_conf_value("resource-facade/malware-scan@address", Some(address), false);
+        set.unwrap();
+    };
+    scan_by(&scanner.address());
+    let bad = upload(&direct, moqui_core::resource::malware::stand_in::eicar().into_bytes()).unwrap();
+    assert_eq!(bad["error"]["status"], 422, "{bad}");
+    let told = bad["error"]["message"].as_str().unwrap_or_default();
+    assert!(told.contains("the check for malware found something in it"), "{bad}");
+    let good = upload(&direct, b"ordinary".to_vec()).unwrap();
+    assert_eq!(good["result"]["size"], 8, "{good}");
+    scanner.stop(true);
+    let not_now = upload(&direct, b"ordinary".to_vec()).unwrap();
+    assert_eq!(not_now["error"]["status"], 503, "{not_now}");
+    scan_by("");
     // a wrong secret is refused before the authority runs; the binding answers the REST adapter's 503
     moqui_lib::env::set_property(
         &crate::common::property_name("pass@client-secret"),
