@@ -503,7 +503,7 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   As the edge node's delegate user `_edge_`, `record#AuthFailure` and `note#TrunkStatus` take a report only from the
   edge node's own engine (`edgeAllowed`).
   `receive#DeviceCall` and `refer#Call` sign in as the device's user by name (`internalLoginUser`) before they place or
-  transfer a call.
+  transfer a call, in a request-pool job of the engine, which has an execution context of its own (`request_pool.rs` `run_work`).
 - **Media.** SRTP (AES_CM_128_HMAC_SHA1_80, SDES keys over TLS) unless the trunk's profile is a private-network PBX;
   a packet that fails its tag or replay window is dropped. RTP goes back where the leg's authenticated packets come
   from. Plain RTP is taken only from the SDP's address (for a registered phone, also the address it signals from; from any
@@ -1086,7 +1086,6 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 - SIP: `ua.rs` lines 1-379 and 1340-1424 (the REGISTER to a trunk, `send_request`), and the host's `leg.rs` outside the worker's loop, `ivr.rs`, `edge.rs`, `owners.rs`, `trunk_lock.rs`, `prompt.rs`, `audio.rs`, `voicemail.rs` and `phones.rs` were not read. Whether a leg sends RTP before it is answered was not read. What bounds the pool that runs a leg's `note#PhoneLeg` calls was not read. Whether the host keeps rsipstack's INFO lines (whole messages) out of the log was not read past the comment in `logging.rs` ("rsipstack at WARN").
 - Whether a span or an `ArtifactHit` records service parameters (a `pin` or `ha1` passed to a service) was not settled; a grep of `crates/moqui-core/src/service` found none.
 - SIP: `VoicemailServices.expire#VoicemailTrash` is `authenticate="anonymous-all"`, takes no input and deletes only trash past `voicemail@trash-days`. Which callers name it was not traced.
-- SIP: `receive#DeviceCall` and `refer#Call` call `internalLoginUser` inside a request-pool job of the engine. Whether each job gets a fresh execution context was not traced.
 - SIP: opus-rs was not read: whether any packet reaches one of its unchecked indexes out of range was not settled. The WAV and Ogg readers of uploaded greetings and prompts (`crates/moqui-audio/src/wav.rs`, `ogg.rs`, `decode.rs`; formerly in `crates/moqui-host/src/sip/`) were not read.
 - SIP: `CallHandling.js` `evaluate` builds any user's call plan with no ownership check. No screen or script under `runtime/components/base`, `addon` or `dev`, or in `crates`, names its service by grep; other callers were not traced. The bodies of `CallHandling.js` (plans and routing), `CallQueues.js`, `CallTransfers.js` and `Ivr.js` beyond their guards were not read.
 - Voicemail: a box's `notifyEmail` is any address the box's user types, with no confirmation; with `attachAudio` each message's audio is mailed there. Whether the `EmailMessage` rows made this way are rate-limited or audited was not read.
