@@ -343,11 +343,12 @@ function factorsOffered() {
         })),
     }
 }
-/* A code for the sign-in or the password change whose password this session proved, and good in it alone
-   (UserAuthcFactor.attemptHash). Nothing waiting, a factor that is not offered and a mail that fails answer alike; a
-   limit is told, which only who gave the right password reaches. */
+/* A code for the sign-in or the password change whose password this session proved, or for a form of a signed-in account
+   that asks for its password and a code, and good there alone (UserAuthcFactor.attemptHash). Nothing waiting, a factor that
+   is not offered and a mail that fails answer alike; a limit is told, which only who gave the right password or is signed
+   in reaches. */
 function sendSessionCode(p) {
-    if (ec.user.preAuthenticated('passwordChange')) {
+    if (ec.user.userId || ec.user.preAuthenticated('passwordChange')) {
         const out = ec.service
             .sync()
             .name('org.moqui.impl.UserServices.send#ExternalAuthcCode')
@@ -697,6 +698,15 @@ function execute(op, p) {
                     fail('Unprocessable', passwordIssues(told))
                 }
                 return out
+            }
+            // the addresses and phones a page can have a code sent to beside a form that asks for one
+            if (p.action === 'factors') {
+                const required = ec.service
+                    .sync()
+                    .name('org.moqui.impl.UserServices.get#UserAuthcFactorRequired')
+                    .parameters({ userId: ua.userId })
+                    .call()?.secondFactorRequired
+                return { sendableFactors: required ? factorsOffered().sendableFactors : [] }
             }
             if (p.action === 'endVisit')
                 return ec.service

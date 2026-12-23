@@ -247,7 +247,8 @@ pub(crate) fn match_single_use_code(code: &str, stored: &[String]) -> Result<Opt
 /// there (OWASP ASVS v5.0.0-6.6.2), so one asked for in another's sign-in and read out to them is no use to them. For a
 /// session that proved a password and waits for the code it is that attempt ([`super::pre_authc`]); for a signed-in one,
 /// which confirms who it is or verifies a new factor, the session, by its token; for a request signed in by a login key
-/// (the Desktop and Mobile apps'), which may have no session, the key.
+/// (the Desktop and Mobile apps'), which may have no session, the key; for a call a PASS site makes for its signed-in
+/// visitor, whose session is on the site's own server, the visitor's delegation.
 ///
 /// # Errors
 ///
@@ -258,9 +259,23 @@ pub(crate) fn code_attempt() -> Result<String, Error> {
     let belongs_to = match (super::session::login_key_id(), waiting) {
         (Some(key_id), _) => format!("login key {key_id}"),
         (None, Some(attempt)) => format!("attempt {attempt}"),
-        (None, None) => format!("session {}", super::session::csrf_token()?),
+        (None, None) => match delegation().filter(|_| signed_in) {
+            Some(delegation) => format!("delegation {delegation}"),
+            None => format!("session {}", super::session::csrf_token()?),
+        },
     };
     single_use_hash(&belongs_to)
+}
+
+/// The delegation whose visitor the call under way is for (`DelegatedSession.delegatedSessionId`): the PASS authority keeps
+/// it in the user context once it checked the credential (mr-mantle `script/PassAuthority.js`), never from a parameter.
+fn delegation() -> Option<String> {
+    ExecutionContext::with_current(|ec| {
+        let context = ec.user_context();
+        context.get("passDelegationId").map(moqui_lib::object::to_plain_string)
+    })
+    .flatten()
+    .filter(|id| !id.is_empty())
 }
 
 /// `new SecureRandom().nextInt(bound).toString().padLeft(width, '0')`, with `bound` the largest

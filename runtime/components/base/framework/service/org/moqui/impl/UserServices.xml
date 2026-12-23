@@ -293,7 +293,8 @@ along with this software (see the LICENSE.md file). If not, see
                         last minutes, while it is still the account's password (ec.user.preAuthenticated), never for a
                         signed-in one, so a session left signed in cannot change the password with a code alone (SEC-ADM-03). -->
                     <set field="waiting" from="ec.user.preAuthenticated('passwordChange')"/>
-                    <if condition="waiting?.userId === userId">
+                    <!-- one with no code is asked for the old password again below, not counted as a wrong code -->
+                    <if condition="waiting?.userId === userId &amp;&amp; code">
                         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"
                                 in-map="{userId: userId, code: code, countFailure: true}" out-map="validateCodeOut"/>
                         <if condition="!validateCodeOut.verified">

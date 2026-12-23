@@ -138,7 +138,10 @@ set before still signs in, and is checked when it is next changed.
   knows the password can use up the hour's codes, again each hour, and so keep the owner from a sent code; an
   authenticator or a printed code still signs in.
 - A PASS site sends codes too, from its own pages and for a site on another server (`send#SessionCode`): only after the
-  right password, to an address shown in part, and with the same answer whether or not a sign-in waits.
+  right password, to an address shown in part, and with the same answer whether or not a sign-in waits. A signed-in
+  visitor has one sent the same way for a form that asks for the password and a code (a new password, Git access): it is
+  good in that sign-in at the site alone (the session, or the delegation of a site on another server), and only beside the
+  password.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
   only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator
