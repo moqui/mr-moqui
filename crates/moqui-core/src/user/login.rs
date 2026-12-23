@@ -1074,6 +1074,38 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
     .then_some(user_id))
 }
 
+/// The user of an app password by its id, as [`login_key_user_by_hash`] is of a login key: none once it is revoked, its
+/// device's key has ended or its account may not sign in. Nothing is logged in, written or changed.
+///
+/// # Errors
+/// Returns a storage error when the credential cannot be checked.
+pub fn app_password_user(app_password_id: &str) -> Result<Option<String>, Error> {
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(row) = facade
+        .find(USER_APP_PASSWORD)?
+        .eq("appPasswordId", Value::string(app_password_id))
+        .one()?
+        .filter(|row| field_millis(row, "revokedDate").is_none())
+    else {
+        return Ok(None);
+    };
+    let user_id = text_field(&row, "userId");
+    if user_id.is_empty() || !device_key_live(&facade, &row)? {
+        return Ok(None);
+    }
+    let Some(account) = find_user_id(&facade, &user_id)? else {
+        return Ok(None);
+    };
+    let admitted = signin_core::admit(
+        &account,
+        Credential::AppPassword,
+        now_millis(),
+        policy::disable_minutes(),
+    );
+    Ok(admitted.is_ok().then_some(user_id))
+}
+
 /// The user a request's own credentials name, checked before its body is read, without logging in, writing history
 /// or changing a session: the `api_key` or `login_key` header ([`login_key_user_by_hash`]), else `Authorization:
 /// Basic` with an app password (one made for `scope`, or any when none is given) or, when `account_password`, the

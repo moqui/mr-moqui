@@ -1580,13 +1580,14 @@ locked; a learned one never takes the name of a site or file skill.
 
 ## The event stream
 
-`GET /assist/runs/{runId}/events` is Server-Sent Events for the run's owner (anyone else 404; no user 401; an origin
+`GET /assist/runs/{runId}/events` is Server-Sent Events for the run's owner, who needs `AgentUse` (anyone else 404; no user 401; an origin
 the server does not allow 403; more than 256 streams on a node 503 with `Retry-After`). It replays the stored events
 after `Last-Event-ID` (or `?after=`), then follows the run live. A stored event is `id: <seq>`, `event: <type>`, `data:
 {"seq", "type", "payload"}`; a live one has no `id:` and `seq` null. `retry: 2000` comes first, `: ping` every 15 s. The
 stream ends after `run.done`, or after a `run.state` that pauses the run for its user (INPUT_REQUIRED or AUTH_REQUIRED):
 open it again from the last id after the user acts. A [long wait](#long-waits) (`pauseKind` `AgpsWait`) and a
-question to [the user's page](#the-users-page) (`AgpsPage`) do not end it. `GET /assist/runs/{runId}/events.json?after=` is the catch-up of a client
+question to [the user's page](#the-users-page) (`AgpsPage`) do not end it. About once a minute it asks whether the session or key, the account and
+`AgentUse` still stand, and ends when they do not. `GET /assist/runs/{runId}/events.json?after=` is the catch-up of a client
 that polls: `{"events": [{"seq", "type", "payload"}], "lastEventSeq", "statusId", "state"}` (at most 1000).
 
 The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are built where each is emitted):

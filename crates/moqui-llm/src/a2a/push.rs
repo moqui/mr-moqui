@@ -29,7 +29,8 @@
 //! with at most two posts at once to one host, a short connect timeout and a time budget per round, so a dead
 //! receiver holds up only its own configs. A failure waits 1 min, 5 min, 30 min, then 2 h, up to `max-attempts` in
 //! all; a row that never got through is failed and the next one goes. A task takes at most 10 configs and a caller 50;
-//! a config lasts 7 days, after which the thread removes it with its notifications (and delivered or failed
+//! a config goes with its waiting notifications once the access that asked for it has ended, looked at before each is
+//! made and before each is sent ([`super::access`]); it lasts 7 days, after which the thread removes it with its notifications (and delivered or failed
 //! notifications of that age), once an hour.
 
 use std::collections::{HashMap, VecDeque};
@@ -191,6 +192,34 @@ fn settings(row: &EntityValue) -> (Option<(String, Option<String>)>, Option<Stri
     )
 }
 
+/// Whether the access that asked for a task's config still stands. A remote chat member's wake has a rule of its own
+/// ([`crate::remote_member::wake_still_wanted`]).
+fn still_asked(factory: &ExecutionContextFactory, config: &EntityValue) -> Result<bool, Error> {
+    if text_of(config, "remoteTurnId").is_some() {
+        return Ok(true);
+    }
+    let stored = text_of(config, "authenticationJson")
+        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
+        .unwrap_or(Json::Null);
+    let user_id = text_of(config, "userId").unwrap_or_default();
+    super::access::Access::of_json(&user_id, stored.get("access")).stands(factory)
+}
+
+/// Remove a config with its notifications, its access having ended.
+fn drop_config(facade: &EntityFacade, config_id: &str) -> Result<(), Error> {
+    tracing::info!("the A2A push config {config_id} is removed: the access that asked for it has ended");
+    in_tx(facade, || {
+        for entity in [DELIVERY, CONFIG] {
+            facade
+                .find(entity)?
+                .eq("pushConfigId", Value::string(config_id))
+                .disable_authz()
+                .delete_all()?;
+        }
+        Ok(())
+    })
+}
+
 fn new_id() -> Result<String, Error> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| Error::new(format!("random source failed: {error}")))?;
@@ -264,6 +293,9 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
             if let Some((scheme, credentials)) = &push.authentication {
                 settings["scheme"] = json!(scheme);
                 settings["credentials"] = json!(credentials);
+            }
+            if let Some(credential) = ctx.caller.access().credential_json() {
+                settings["access"] = credential;
             }
             row.set("authenticationJson", Value::string(settings.to_string()));
             row.update(facade)?;
@@ -685,7 +717,7 @@ fn project(factory: &ExecutionContextFactory, facade: &EntityFacade, state: &mut
 const PUSHED: [&str; 3] = ["run.state", "worker.waiting", "worker.ended"];
 
 /// The outbox rows of a config's [`PUSHED`] events after `cursor`. Out: the new cursor, or `None` when the config is
-/// gone.
+/// gone, or goes now with the access that asked for it.
 fn project_config(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
@@ -701,6 +733,10 @@ fn project_config(
     else {
         return Ok(None);
     };
+    if !still_asked(factory, &config)? {
+        drop_config(facade, config_id)?;
+        return Ok(None);
+    }
     let created = config.get("createdDate").and_then(millis_of).unwrap_or(0);
     let events = facade
         .find(RUN_EVENT)?
@@ -1024,6 +1060,11 @@ fn deliver_one(
         .and_then(millis_of)
         .is_some_and(|at| at > now)
     {
+        return Ok(false);
+    }
+    // what cannot be read leaves the notification for its next round
+    if !still_asked(factory, config)? {
+        drop_config(facade, &text_of(config, "pushConfigId").unwrap_or_default())?;
         return Ok(false);
     }
     let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
