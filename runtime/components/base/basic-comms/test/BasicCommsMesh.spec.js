@@ -114,6 +114,26 @@ feature("a radio's TCP host is a loopback or private address unless the conf all
     }
 })
 
+feature("a radio on the network is saved with that network not trusted, and an administrator may always turn trust off", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const saved = call(MESH + ".store#Radio", {name: "Spec radio on the network", connectionKind: "tcp", tcpHost: "192.168.1.50"})
+        const off = call(MESH + ".store#Radio", {meshRadioId: saved.meshRadioId, trustNetwork: "N"})
+        const radio = Array.from(call(MESH + ".find#Radios", {}).radioList || []).find(row => row.meshRadioId == saved.meshRadioId) || {}
+        ec.message.clearAll()
+        sys(() => {
+            ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", saved.meshRadioId).deleteAll()
+            ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", saved.meshRadioId).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", saved.chatBridgeId).deleteAll()
+        })
+        return {saved, off, radio}
+    },
+    then({saved, off, radio}) {
+        saved.errors == "" && off.errors == ""
+        radio.trustNetwork === false && radio.linkTrusted === false
+    }
+})
+
 feature("a radio running Meshtastic is saved with its network's bridge and port, and says it needs moqui-gpl-helper", {
     when() {
         ec.user.internalLoginUser("john.doe")

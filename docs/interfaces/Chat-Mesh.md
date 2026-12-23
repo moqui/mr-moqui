@@ -118,8 +118,9 @@ A direct message to the server's radio is a line:
 for `0 <command>`) reaches CM5's command dispatch as a bridged sender. It is a verified one only where the link to the
 radio is trusted, as the adapter's `sender_verified` says for each bridge: a radio on USB, or on TCP at a loopback
 address (`127.0.0.1`, `::1`, written as such); a TCP radio on another host only when an administrator turns on Trust
-this network for it (`MeshRadio.trustNetwork`, off by default), since anyone on that network can take the radio over
-(CM0) and post as any of its registered users. Otherwise a command is refused, as from SMS. Only a registered
+this network for it (`MeshRadio.trustNetwork`, off by default; turning it on takes the sealed `MESH_ADMIN_TRUST` and a
+sign-in within 5 minutes), since anyone on that network can take the radio over (CM0). Otherwise a command is refused,
+as from SMS. Only a registered
 address's direct message posts as a local user; a channel's sender is never one. A user without
 `CHAT_COMMAND` or `SSH_SHELL` gets the vague refusal. Every command over the mesh waits on `chat/mesh@admin-commands`
 (`off` by default; `registered` for the registered commands), and the command line's commands and `assist` on an
@@ -127,6 +128,12 @@ unlocked admin session of the radio (`admin`; [Chat-Commands, Admin over a mesh]
 Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, its
 hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
 event id it was accepted with, by which the node finds it.
+
+**What the switch does not cover.** It is about commands and positions only. A TCP radio's other lines are taken as
+its registered addresses' with the switch off too, so whoever takes the radio over can post as any of those users,
+follow a room such a user is in and read it from then on (not an encrypted one, nor one whose messages disappear), and
+open a direct room as them. An address is a user's on every radio of its network, not only the one it was linked through.
+Keep such a radio on a network of its own, or attach it by USB.
 
 A person without a registered address reaches only what an external user may: the rooms they were added to.
 

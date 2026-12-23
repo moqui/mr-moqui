@@ -1030,6 +1030,14 @@ function storeRadio(p) {
     if (!row && !name) return refuse("noName", "A radio needs a name")
     const budgetRefused = budgetRefusal(p, row)
     if (budgetRefused) return budgetRefused
+    // whose word makes a line a user's server command, as the trusted mark does
+    const trustRefused =
+        p.trustNetwork === "Y"
+            ? ec.resource
+                  .script("component://framework/service/org/moqui/chat/MeshRadio.js")
+                  .sealedCaller("MESH_ADMIN_TRUST", "Trusting a radio's network needs the Mesh admin trust permission")
+            : null
+    if (trustRefused) return trustRefused
     const stored =
         ec.service
             .sync()
