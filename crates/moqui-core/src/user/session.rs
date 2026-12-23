@@ -823,6 +823,7 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let new_id = random_hex(SESSION_ID_BYTES)?;
     let new_token = random_hex(SESSION_TOKEN_BYTES)?;
+    let brought_user = view.user_id.is_some() && !signed_in_here(&view);
     let own = stage_rotated(&factory, &old_id, &new_id, &new_token, view)?;
     {
         // A flush of the old id that is under way would write the row back after the delete.
@@ -835,6 +836,9 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
     }
     invalidate(&old_id);
     invalidate(&new_id);
+    if own.is_some() && brought_user {
+        clear_login();
+    }
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
         session.csrf_token = Some(new_token);
@@ -3513,8 +3517,9 @@ fn opt_text(row: &DbRow, name: &str) -> Option<String> {
 }
 
 /// Put the session under `new_id` for a sign-in: a copy of the one at `old_id`, or when another sign-in of the same
-/// session moved that first, one of what this request's `view` holds itself: its user, and of the attributes only those
-/// the request wrote, which are returned. A session retired otherwise (a logout, an end elsewhere) is an error.
+/// session moved that first, one of what this request's `view` holds itself: its user when the request signed them in,
+/// and of the attributes only those it wrote, which are returned. A session retired otherwise (a logout, an end
+/// elsewhere) is an error.
 fn stage_rotated(
     factory: &ExecutionContextFactory,
     old_id: &str,
@@ -3527,6 +3532,10 @@ fn stage_rotated(
         Some(old) if !old.retired => (old.clone(), None),
         Some(old) if old.replaced_at.is_some() => {
             view.attributes.retain(|name, _| view.dirty_json.contains(name));
+            if !signed_in_here(&view) {
+                view.user_id = None;
+                view.username = None;
+            }
             (live_from_thread(&view), Some(view.attributes))
         }
         _ => return Err(Error::new("bound session is missing")),
@@ -3539,6 +3548,11 @@ fn stage_rotated(
     born.revision = next_revision();
     table.sessions.insert(new_id.to_string(), born);
     Ok(own)
+}
+
+/// Whether the request of `view` itself signed its user in, or out: not one it has from the session it was bound to.
+fn signed_in_here(view: &ThreadView) -> bool {
+    view.dirty_columns.contains(&Column::UserId)
 }
 
 fn retire_old(factory: &ExecutionContextFactory, old_id: &str) {
