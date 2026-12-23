@@ -324,3 +324,8 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
+| 12 | Quantity | building |
+
+Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
+`quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
+applications is checked and the wrong ones fixed, each with a test. The order services themselves are fixed in batch 3.
