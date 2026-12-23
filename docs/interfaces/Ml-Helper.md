@@ -39,7 +39,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   with its `moqui_conf__` settings). It cannot connect or bind TCP, reach an abstract Unix socket or signal a process
   outside itself (Landlock's scopes), and a seccomp filter refuses every new socket (`socket` and `io_uring_setup`), so
   it cannot reach a pathname Unix socket (a local Postgres's) or send UDP; on a kernel with Landlock's ABI 9 Landlock
-  refuses a pathname Unix socket too. It writes no core dump. What stays in its reach: the system's libraries and the
+  refuses a pathname Unix socket too. It writes no core file; a program the system hands crashes to decides what it
+  keeps ([Media-Helper](Media-Helper.md)). What stays in its reach: the system's libraries and the
   device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
   state and sockets it opened at its hello, before it was held. The directories are its configure's and Landlock cannot
   be widened, so a change of the files locations stops the running helper, and the next is configured with them

@@ -41,13 +41,14 @@ use super::exec::{execute_conn, execute_script, query_conn, query_tx};
 use super::facade::EntityFacade;
 use super::field_rw;
 use super::params::{entity_columns, map_row};
-use super::value::FieldMap;
+use super::value::{json_fields, FieldMap, JsonFields};
 use super::value::{EntityList, EntityValue};
 use crate::driver::{DbConnection, DbRow};
 use crate::transaction::{CacheMode, TransactionManager};
 
 mod batch;
 mod hold;
+mod json_match;
 mod stats;
 mod tx;
 
@@ -122,6 +123,8 @@ struct ReadMeta {
     cache: bool,
     cache_never: bool,
     pk_fields: Vec<String>,
+    /// For the values made of rows held in memory.
+    json: JsonFields,
     /// Each type-one relationship: the related entity and the key pairs (this field, related field), for a list find
     /// whose condition pins one to a row the frame created (plans/archive/TX-Cache.md D3).
     one_keys: Vec<(String, Vec<(String, String)>)>,
@@ -664,12 +667,13 @@ pub fn before_selective_find(
         rows = rows
             .into_iter()
             .map(|row| {
-                let fields = row
-                    .into_fields()
-                    .into_iter()
-                    .filter(|(field, _)| selective.fields.iter().any(|wanted| wanted == &**field))
-                    .collect();
-                EntityValue::from_fields(Arc::clone(&name), fields)
+                let all = row.into_fields();
+                let mut fields = json_match::selected(&all, &selective.fields);
+                fields.extend(
+                    all.into_iter()
+                        .filter(|(field, _)| selective.fields.iter().any(|wanted| wanted == &**field)),
+                );
+                EntityValue::from_fields(Arc::clone(&name), fields).with_json(&meta.json)
             })
             .collect();
     }
@@ -1193,6 +1197,9 @@ fn may_match(condition: Option<&Condition>, values: &FieldMap) -> bool {
 
 /// A three-valued match: `None` when it cannot be told from `values`.
 fn judge(condition: &Condition, values: &FieldMap) -> Option<bool> {
+    if let Some(judged) = json_match::judge(condition, values) {
+        return judged;
+    }
     let field = |field: &FieldRef| -> Option<&Value> {
         if field.entity_alias.is_some() {
             return None;
@@ -2248,7 +2255,7 @@ fn load_plain(
 fn load_by_pk(facade: &EntityFacade, entity_name: &str, values: &FieldMap) -> Result<Option<FieldMap>, Error> {
     let owner = facade.clone();
     let plan = facade.with_group(entity_name, |entity, dialect, _, tx| {
-        let shape = super::sql_cache::read_shape(&owner, entity, dialect);
+        let shape = super::sql_cache::read_shape(&owner, entity, dialect)?;
         let mut params = Vec::new();
         for name in entity.pk_field_names() {
             let value = values
@@ -2308,7 +2315,7 @@ fn plan_select(
             return Err(Error::new(format!("cannot overlay view-entity {}", entity.full_name)));
         }
         // Every column, so the head (`SELECT ... FROM`) and the columns are the entity's read shape, rendered once.
-        let shape = super::sql_cache::read_shape(facade, entity, dialect);
+        let shape = super::sql_cache::read_shape(facade, entity, dialect)?;
         let page = LimitOffset { limit, offset: None };
         let options = moqui_db::sql::SelectOptions {
             lock: lock.map_or(Lock::None, |lock| lock.mode),
@@ -2423,10 +2430,11 @@ fn present_columns<'a>(
         .collect()
 }
 
+/// The values a statement binds for `columns`; a json field's document as its JSON text.
 fn bind_columns(columns: &[&str], values: &FieldMap) -> Vec<Value> {
     columns
         .iter()
-        .map(|column| values.get(*column).cloned().unwrap_or(Value::Null))
+        .map(|column| values.get(*column).map_or(Value::Null, moqui_db::json_field::bind))
         .collect()
 }
 
@@ -2514,6 +2522,7 @@ fn read_meta(facade: &EntityFacade, entity_name: &str) -> Result<Arc<ReadMeta>, 
             cache: entity.cache == "true",
             cache_never: entity.cache == "never",
             pk_fields: entity.pk_field_names().into_iter().map(str::to_string).collect(),
+            json: json_fields(entity),
             one_keys: entity
                 .relationships
                 .iter()
@@ -2928,11 +2937,7 @@ fn sort_rows(rows: &mut [MemRow], order: &[OrderBy]) {
     rows.sort_by(|left, right| {
         for entry in order {
             let read = |row: &MemRow| {
-                let value = row
-                    .fields
-                    .get(entry.field.name.as_str())
-                    .cloned()
-                    .unwrap_or(Value::Null);
+                let value = field_value(&row.fields, &entry.field.name);
                 match (entry.case, value) {
                     (Some(true), Value::String(text)) => Value::String(text.to_uppercase()),
                     (Some(false), Value::String(text)) => Value::String(text.to_lowercase()),
@@ -3059,6 +3064,9 @@ fn row_matches(condition: Option<&Condition>, fields: &FieldMap) -> bool {
 }
 
 fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
+    if let Some(matched) = json_match::matches(condition, fields, false) {
+        return matched;
+    }
     match condition {
         Condition::Equals(field, expected) => same_value(&field_value(fields, &field.name), expected),
         Condition::NotEquals(field, expected) => {
@@ -3137,7 +3145,10 @@ fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
         Condition::IsNotNull(field) => !field_value(fields, &field.name).is_null(),
         Condition::And(list) => list.iter().all(|child| eval_condition(child, fields)),
         Condition::Or(list) => list.iter().any(|child| eval_condition(child, fields)),
-        Condition::Not(inner) => !eval_condition(inner, fields),
+        Condition::Not(inner) => match moqui_db::sql::json_negation(inner) {
+            Some(opposite) => eval_condition(&opposite, fields),
+            None => !json_match::is_unknown(inner, fields) && !eval_condition(inner, fields),
+        },
         Condition::FullText(_, _) => false,
         // As Java's `WhereCondition.mapMatches`: raw SQL cannot be checked here, so the row stays.
         Condition::Where(_) => true,
@@ -3153,6 +3164,9 @@ fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
             }
         }
         Condition::IgnoreCase(inner) => {
+            if let Some(matched) = json_match::matches(inner, fields, true) {
+                return matched;
+            }
             let upper: FieldMap = fields
                 .iter()
                 .map(|(name, value)| match value {
@@ -3191,8 +3205,12 @@ fn upper_values(condition: Condition) -> Condition {
     }
 }
 
+/// A row's value of a field, or of a key of a json field, as a condition compares it.
 fn field_value(fields: &FieldMap, name: &str) -> Value {
-    fields.get(name).cloned().unwrap_or(Value::Null)
+    match fields.get(name) {
+        Some(value) => value.clone(),
+        None => json_match::read(fields, name).unwrap_or(Value::Null),
+    }
 }
 
 /// A row's value as text, `None` when it is null.

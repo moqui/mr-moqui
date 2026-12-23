@@ -257,7 +257,8 @@ tools and the browser is async, as a getter called from an IPC command on the ma
 
 The fill (`browser/fill.rs`, §3.6) is the host's, over the tab's DevTools: the frame tree and origins from
 `Page.getFrameTree`, the fields found and focused in an isolated world (`FIND_SCRIPT`) of each frame of the page's site,
-the values typed by `Input.insertText` after the frame and its document are read again; the picker is the chrome's,
+each value set there by the script that finds its field (`PUT_SCRIPT`) after the frame and its document are read
+again, a code only into that document's code field or the text field in focus in it; the picker is the chrome's,
 the matches the host session's (`host_matches`), a site added by `host_add_uri`, a shared vault's use recorded by
 `host_record_use`. A details or card form's fields are found by their autocomplete tokens and filled from an identity,
 a contact or a card (`token_value`, a `<select>` by its option); a form's sign-in is saved (`save_sign_in`) and a new

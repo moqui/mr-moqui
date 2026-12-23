@@ -3105,6 +3105,11 @@ fn finish_login(
             update_user(facade, &user_id, &fields)?;
         }
         drop_stamps_of_others(&user_id);
+        // a credential of its own signs its user in whole, whoever this context worked for before; an internal login has
+        // none, and a narrowed user stays as narrow as they were here
+        if credential != Credential::Internal {
+            session::forget_narrowed_callers();
+        }
         let before = session::current_user_id().ok().flatten().filter(|id| !id.is_empty());
         session::set_user(&user_id, &username);
         // since when the session is signed in, for the absolute limit: Login as goes on from its user's own sign-in

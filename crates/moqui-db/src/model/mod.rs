@@ -19,6 +19,7 @@
 mod condition;
 mod view;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,7 @@ pub use view::{
     PqAlias, SubSelect, AGGREGATE_FUNCTIONS,
 };
 
+use crate::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
 use view::SourceField;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +143,11 @@ impl FieldDefinition {
     pub fn is_text(&self) -> bool {
         is_text_java_type(&self.java_type)
     }
+
+    /// A `type="json"` field, whose value is a map ([`crate::json_field`]).
+    pub fn is_json(&self) -> bool {
+        self.field_type == JSON_TYPE
+    }
 }
 
 pub(crate) fn is_text_java_type(java_type: &str) -> bool {
@@ -203,6 +210,8 @@ pub enum IndexMethod {
     Btree,
     /// A small summary of each range of pages, for a column whose values follow the order rows are written in.
     Brin,
+    /// Every key and value of a json field, for an equality on any of its keys. Postgres only: no index elsewhere.
+    Gin,
 }
 
 /// One condition of a partial index: a field against nothing or a literal.
@@ -360,6 +369,64 @@ impl EntityDefinition {
         }
     }
 
+    /// The key of a json field `name` names (`customFields.severity`, `customFields.weight:number-decimal`); `None` for
+    /// any other name. A name whose field is a json field but whose key is not one is an error, so it is in no SQL.
+    pub fn json_key(&self, name: &str) -> Result<Option<JsonKey>, Error> {
+        let Some((field, rest)) = JsonKey::split(name) else {
+            return Ok(None);
+        };
+        if !self.is_json_field(field) {
+            return Ok(None);
+        }
+        JsonKey::of(field, rest).map(Some)
+    }
+
+    /// Whether `name` is a json field, or a view's alias of one: a map, which no condition compares as a whole.
+    pub fn is_json_field(&self, name: &str) -> bool {
+        if self.is_view {
+            self.alias(name).is_some_and(FieldAlias::is_json)
+        } else {
+            self.field(name).is_some_and(FieldDefinition::is_json)
+        }
+    }
+
+    /// Whether `name` is one a find can compare, order by and select: a field, an alias of a view, or a key of a json
+    /// one. A name of a json field that is not a key of it is no more one than any unknown name.
+    pub fn can_read(&self, name: &str) -> bool {
+        self.has_field(name) || matches!(self.json_key(name), Ok(Some(_)))
+    }
+
+    /// The Java type a find reads `name` as: [`Self::java_type_of`], or a json key's.
+    pub fn read_type_of(&self, name: &str) -> Result<Option<&str>, Error> {
+        if let Some(java_type) = self.java_type_of(name) {
+            return Ok(Some(java_type));
+        }
+        Ok(self.json_key(name)?.map(|key| key.java_type()))
+    }
+
+    /// The alias of a view `name` reads: the one it names, or for a key of a json alias one that reads the key of the
+    /// field that alias reads.
+    pub(crate) fn alias_read(&self, name: &str) -> Result<Option<Cow<'_, FieldAlias>>, Error> {
+        if let Some(alias) = self.alias(name) {
+            return Ok(Some(Cow::Borrowed(alias)));
+        }
+        let Some(key) = self.json_key(name)? else {
+            return Ok(None);
+        };
+        let Some(alias) = self.alias(key.field()) else {
+            return Ok(None);
+        };
+        let member_field = format!("{}.{}:{}", alias.field_name(), key.key(), key.type_name());
+        Ok(Some(Cow::Owned(FieldAlias {
+            name: key.name(),
+            field: Some(member_field),
+            field_type: Some(key.type_name().to_string()),
+            java_type: key.java_type().to_string(),
+            is_pk: false,
+            ..alias.clone()
+        })))
+    }
+
     /// Java type of a field, or of an alias for a view. Empty when the alias has no type.
     pub fn java_type_of(&self, name: &str) -> Option<&str> {
         if self.is_view {
@@ -369,8 +436,14 @@ impl EntityDefinition {
         }
     }
 
-    fn view_field(&self, name: &str) -> Option<SourceField> {
-        if self.is_view {
+    fn view_field(&self, name: &str) -> Result<Option<SourceField>, Error> {
+        if let Some(key) = self.json_key(name)? {
+            return Ok(self.view_field(key.field())?.map(|source| SourceField {
+                field_type: Some(key.type_name().to_string()),
+                ..source
+            }));
+        }
+        Ok(if self.is_view {
             self.alias(name).map(|alias| SourceField {
                 field_type: alias.field_type.clone(),
                 is_pk: alias.is_pk,
@@ -392,7 +465,7 @@ impl EntityDefinition {
                 ai_opt_out: field.ai_opt_out,
                 enable_localization: field.enable_localization,
             })
-        }
+        })
     }
 
     /// Full relationship name, `short-alias`, or the related entity name when there is no title.
@@ -1009,6 +1082,26 @@ fn parse_entity(
             legacy_names,
         )?
     };
+    let custom_fields = is_true(node, "custom-fields");
+    if custom_fields {
+        if is_view || !dictionary_names.contains(JSON_TYPE) || fields.iter().any(|field| field.name == CUSTOM_FIELDS) {
+            return Err(located(
+                node,
+                format!(
+                    "entity {full_name} has custom-fields, which needs an entity with a table, no field named \
+                     {CUSTOM_FIELDS} and dictionary type {JSON_TYPE}"
+                ),
+            ));
+        }
+        fields.push(FieldDefinition {
+            name: CUSTOM_FIELDS.to_string(),
+            column_name: default_sql_name(CUSTOM_FIELDS, legacy_names),
+            field_type: JSON_TYPE.to_string(),
+            enable_audit_log: Some("true".to_string()),
+            create_only,
+            ..FieldDefinition::default()
+        });
+    }
     if !is_view && !no_update_stamp && !fields.iter().any(|field| field.name == "lastUpdatedStamp") {
         if !dictionary_names.contains("date-time") {
             return Err(located(
@@ -1040,6 +1133,10 @@ fn parse_entity(
         .iter()
         .map(parse_index)
         .collect::<Result<Vec<_>, _>>()?;
+    if custom_fields {
+        indexes.push(custom_fields_index(&table_name));
+    }
+    check_json_indexes(node, &fields, &indexes)?;
     // an index on a field found by value is on its blind index column: its own values are random (§3.2)
     for index in &mut indexes {
         for name in &mut index.fields {
@@ -1146,6 +1243,40 @@ fn parse_entity(
     })
 }
 
+/// The index of the field `custom-fields="true"` adds. Partial, so a row with no custom field costs it nothing, not even
+/// an entry for its null: any equality on a key implies the condition.
+fn custom_fields_index(table_name: &str) -> IndexDefinition {
+    IndexDefinition {
+        name: format!("CF_{table_name}").chars().take(60).collect(),
+        fields: vec![CUSTOM_FIELDS.to_string()],
+        method: IndexMethod::Gin,
+        conditions: vec![IndexCondition {
+            field_name: CUSTOM_FIELDS.to_string(),
+            operator: IndexOperator::IsNotNull,
+            value: String::new(),
+        }],
+        ..IndexDefinition::default()
+    }
+}
+
+/// A gin index is of one json field, and no other index has a json field: a btree over a document answers no find.
+fn check_json_indexes(node: &MNode, fields: &[FieldDefinition], indexes: &[IndexDefinition]) -> Result<(), Error> {
+    let is_json = |name: &String| fields.iter().any(|field| field.name == *name && field.is_json());
+    for index in indexes {
+        let problem = match index.method {
+            IndexMethod::Gin if index.fields.len() != 1 || !index.fields.iter().all(is_json) => {
+                "is gin, which is for one json field"
+            }
+            IndexMethod::Btree | IndexMethod::Brin if index.fields.iter().chain(&index.include).any(is_json) => {
+                "has a json field, which only a gin index of that field alone can have"
+            }
+            _ => continue,
+        };
+        return Err(located(node, format!("index {} {problem}", index.name)));
+    }
+    Ok(())
+}
+
 /// The name of the column that holds the blind index of the field `field` (plans/archive/Sealed-Secrets.md §3.2, Blind index):
 /// `<field>Bidx`.
 #[must_use]
@@ -1249,6 +1380,20 @@ fn parse_fields(
                 return Err(located(
                     &child,
                     format!("field {name} has {attribute}, which is for a field of type vector"),
+                ));
+            }
+        }
+        if field_type == JSON_TYPE {
+            let flags = ["is-pk", "encrypt", "enable-localization", "audit-identity", "not-null"];
+            let refused = flags.iter().find(|name| is_true(&child, name)).or_else(|| {
+                ["default", "index"]
+                    .iter()
+                    .find(|name| optional_attr(&child, name).is_some())
+            });
+            if let Some(attribute) = refused {
+                return Err(located(
+                    &child,
+                    format!("field {name} has {attribute}, which a field of type json cannot have"),
                 ));
             }
         }
@@ -1491,10 +1636,11 @@ pub(crate) fn parse_index(node: &MNode) -> Result<IndexDefinition, Error> {
     let method = match optional_attr(node, "method").as_deref() {
         None | Some("btree") => IndexMethod::Btree,
         Some("brin") => IndexMethod::Brin,
+        Some("gin") => IndexMethod::Gin,
         Some(other) => {
             return Err(located(
                 node,
-                format!("index {name} method must be btree or brin, found {other}"),
+                format!("index {name} method must be btree, brin or gin, found {other}"),
             ))
         }
     };
@@ -1503,10 +1649,10 @@ pub(crate) fn parse_index(node: &MNode) -> Result<IndexDefinition, Error> {
     if nulls_equal && !unique {
         return Err(located(node, format!("index {name} has nulls-equal and is not unique")));
     }
-    if method == IndexMethod::Brin && (unique || !include.is_empty() || !descending.is_empty()) {
+    if method != IndexMethod::Btree && (unique || !include.is_empty() || !descending.is_empty()) {
         return Err(located(
             node,
-            format!("index {name} is brin, which has no unique, descending or include-field"),
+            format!("index {name} is brin or gin, which has no unique, descending or include-field"),
         ));
     }
     Ok(IndexDefinition {

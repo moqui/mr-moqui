@@ -278,6 +278,49 @@ test("an editable select reads its options from a list, a map with selected, or 
     assert.equal(data({ labelValue: "a &amp; b" }).current, "a & b");
 });
 
+test("an editable starts from what is saved, clears only what may be empty, and shows and tells what was saved", async () => {
+    const editable = moqui.qvt.components["m-editable"];
+    const asked = [];
+    const told = [];
+    let answer;
+    const real = moqui.request;
+    moqui.request = async (url, options) => { asked.push([url, options.params]); return { json: answer }; };
+    const heard = (event) => told.push([event.detail.id, event.detail.parameters.value]);
+    document.addEventListener("m-editable-saved", heard);
+    try {
+        const vm = Object.assign({ id: "Due", url: "/save", urlParameters: { field: "due" }, parameterName: "value", widgetType: "date", loadUrl: "/load",
+            loadParameters: { field: "due" }, selectOptions: [], $refs: { editor: { hide() {} } } }, editable.methods);
+        Object.assign(vm, editable.data.call({ labelValue: "Dec 30", options: null, value: undefined }));
+        // the value loaded may be cleared: the save posts what the editor started from
+        answer = { value: "2026-12-30", allowEmpty: true };
+        vm.beforeShow();
+        await Promise.resolve();
+        assert.deepEqual([vm.editValue, vm.mayClear, vm.loading], ["2026-12-30", true, false]);
+        answer = { valueText: "" };
+        vm.save("");
+        await Promise.resolve();
+        assert.deepEqual([vm.shown, vm.current, vm.saving], ["", "", false]);
+        // a plain value is not cleared; an answer without valueText shows what was typed
+        answer = ["2026-12-31"];
+        vm.beforeShow();
+        await Promise.resolve();
+        assert.deepEqual([vm.editValue, vm.mayClear], ["2026-12-31", false]);
+        answer = {};
+        vm.save("a < b");
+        await Promise.resolve();
+        assert.equal(vm.shown, "a &lt; b");
+        // nothing changed, nothing posted
+        vm.start("a < b");
+        vm.save("a < b");
+        assert.deepEqual(asked.filter(([url]) => url === "/save").map(([, sent]) => [sent.field, sent.currentValue, sent.value]),
+            [["due", "2026-12-30", ""], ["due", "2026-12-31", "a < b"]]);
+        assert.deepEqual(told, [["Due", ""], ["Due", "a < b"]]);
+    } finally {
+        moqui.request = real;
+        document.removeEventListener("m-editable-saved", heard);
+    }
+});
+
 test("the helpers of a btn-type and row-col sizes that are expressions", () => {
     const mq = moqui.qvt.helpers;
     assert.deepEqual(mq.btnKind("primary", "m-link"), { color: "primary", class: "m-link" });

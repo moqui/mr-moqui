@@ -20,7 +20,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use moqui_db::sql::{Condition, OrderBy};
+use moqui_db::json_field::compared_whole;
+use moqui_db::sql::{Condition, FieldRef, OrderBy};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
@@ -229,6 +230,16 @@ fn after_key(pk: &[String], last: &[Value]) -> Condition {
     }
 }
 
+/// Each field `condition` compares with a value or a field, a null test left aside.
+fn compared(condition: &Condition, visit: &mut impl FnMut(&FieldRef)) {
+    match condition {
+        Condition::And(parts) | Condition::Or(parts) => parts.iter().for_each(|part| compared(part, visit)),
+        Condition::Not(inner) | Condition::IgnoreCase(inner) => compared(inner, visit),
+        Condition::IsNull(_) | Condition::IsNotNull(_) => {}
+        other => other.visit_fields(visit),
+    }
+}
+
 impl EntityFind {
     /// Rows `update_all`, `delete_all` and `purge` read in one query; at least 1. [`BULK_CHUNK`] when not set.
     #[must_use]
@@ -247,9 +258,56 @@ impl EntityFind {
         Ok(eca || held || facade.sim_active() || load_feed::feed_reads_rows(facade, &self.entity_name))
     }
 
+    /// An error for a find that would take more rows than its caller meant: its conditions name a field the entity does
+    /// not have, give a json field a value as a whole, or were read from an input that has nothing for them. Raised
+    /// before any row is read, as a purge logs what the read of a chunk fails on and goes on.
+    fn refuse_wider(&self) -> Result<(), Error> {
+        let mut unknown = self.left_out.names.clone();
+        let mut json = self.left_out.json.clone();
+        self.facade.with_entity(&self.entity_name, |entity, _, _| {
+            for condition in &self.conditions {
+                condition.visit_fields(&mut |field| {
+                    // a member's own field, and SQL, are not names of the entity
+                    if field.entity_alias.is_none()
+                        && field.expr.is_none()
+                        && !entity.can_read(&field.name)
+                        && !unknown.contains(&field.name)
+                    {
+                        unknown.push(field.name.clone());
+                    }
+                });
+                compared(condition, &mut |field| {
+                    if entity.is_json_field(&field.name) {
+                        json.get_or_insert_with(|| field.name.clone());
+                    }
+                });
+            }
+            Ok(())
+        })?;
+        let why = if !unknown.is_empty() {
+            format!("its conditions name {}, which it does not have", unknown.join(", "))
+        } else if let Some(field) = json {
+            compared_whole(&field).message().to_string()
+        } else if self.left_out.input && self.conditions.is_empty() {
+            "the context or input its conditions are read from has none of its fields, and it would take every row"
+                .to_string()
+        } else {
+            return Ok(());
+        };
+        Err(Error::new(format!(
+            "a bulk update or delete of {} is refused: {why}",
+            self.entity_name
+        )))
+    }
+
     /// The pager of this find's rows. With `select`, the rows read only the primary key and these fields. A `delete`
     /// orders the rows of an entity that refers to itself so that none is deleted before a row that refers to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a find that would take more rows than its caller meant ([`Self::refuse_wider`]).
     fn key_pager(mut self, select: Option<Vec<String>>, delete: bool) -> Result<KeyPager, Error> {
+        self.refuse_wider()?;
         let (pk, self_refs, guarded) = self.facade.with_entity(&self.entity_name, |entity, _, _| {
             if entity.is_view {
                 return Ok((Vec::new(), Vec::new(), false));

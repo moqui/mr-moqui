@@ -377,7 +377,7 @@ fn a_rich_text_jpeg_is_stored_upright_without_its_exif() {
     // every read turns it upright: convert#Image, write#Image and the thumbnails as well as rich text
     assert_turned_upright(&jpeg);
     assert_eq!(
-        decode_limited(&jpeg).map(|image| (image.width(), image.height())),
+        decode(&jpeg).map(|(image, _)| (image.width(), image.height())).ok(),
         Some((20, 40))
     );
 
@@ -704,4 +704,19 @@ fn a_users_rich_text_images_are_capped_by_bytes() {
     );
     upload_png(&small).unwrap();
     assert_eq!(stored_counts(&facade), (2, 2));
+}
+
+/// A file is known for an image by its first bytes, every format that is read and nothing else.
+#[test]
+fn an_image_is_told_by_its_first_bytes() {
+    let (image, _) = decode(&png_with_alpha()).unwrap();
+    for name in ["a.jpg", "a.png", "a.gif", "a.tiff", "a.webp", "a.bmp"] {
+        let (_, bytes) = encode_image(&image, name, &name[2..], "png", false).unwrap();
+        assert!(is_image(&bytes[..bytes.len().min(64)]), "{name}");
+    }
+    #[cfg(feature = "heic")]
+    assert!(is_image(&include_bytes!("testdata/heic/transforms-odd.heic")[..64]));
+    for other in [b"plain text".as_slice(), b"%PDF-1.7", b""] {
+        assert!(!is_image(other));
+    }
 }

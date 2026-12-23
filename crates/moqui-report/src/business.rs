@@ -901,18 +901,19 @@ pub fn index_business_dataset(
     ))
 }
 
-/// A field's name in the document: its alias, or the last part of its path.
+/// A field's name in the document: its alias, or by its path.
 fn field_alias(row: &moqui_core::entity::EntityValue) -> String {
     let path = row.get("fieldPath").and_then(Value::as_str).unwrap_or("");
     row.get("fieldNameAlias")
         .and_then(Value::as_str)
         .filter(|alias| !alias.is_empty())
-        .map_or_else(|| path.rsplit(':').next().unwrap_or(path).to_owned(), str::to_owned)
+        .map_or_else(|| moqui_core::entity::document::default_field_name(path), str::to_owned)
 }
 fn plain_name(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
-/// A field path a steward may add: relationship and field names only, never an expression, and no secret field.
+/// A field path a steward may add: relationship and field names only, never an expression, a secret field, or a key of a
+/// json field, whose readers are decided by the service that defines it.
 fn plain_path(path: &str) -> bool {
     let parts: Vec<&str> = path.split(':').collect();
     parts.len() <= 6

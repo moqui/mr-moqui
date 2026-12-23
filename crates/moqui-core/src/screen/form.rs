@@ -25,6 +25,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+use moqui_db::json_field::{CUSTOM_FIELDS, JSON_TYPE};
 use moqui_db::model::{EntityDefinition, EntityModel};
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
@@ -1032,7 +1033,8 @@ pub(super) struct EntityShape {
     /// The view's `pq-expression` aliases with `default-display="true"`, which the auto fields show after the others.
     pub pq_display: Vec<String>,
     /// The fields the auto fields leave out: the encrypted ones and the password fields (by name, on any entity), which a
-    /// screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92).
+    /// screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92),
+    /// and the json ones.
     pub hidden: Vec<String>,
     /// The data tools leave these out of auto fields. Existing application forms keep them.
     deprecated: Vec<String>,
@@ -1158,6 +1160,13 @@ fn entity_shape_of(entity: &EntityDefinition) -> EntityShape {
                 || entity.fields.iter().any(|field| field.encrypt && &field.name == *name)
                 || entity.aliases.iter().any(|alias| alias.encrypt && &alias.name == *name)
         })
+        // a json field has no widget
+        .chain(
+            fields
+                .iter()
+                .filter(|(_, field_type, _)| field_type == JSON_TYPE)
+                .map(|(name, _, _)| name),
+        )
         .cloned()
         .collect();
     EntityShape {
@@ -1528,6 +1537,21 @@ fn set_sub_field_validate_attrs(def: &ScreenDef, form: &MNode, attribute: &str, 
     }
 }
 
+/// Whether the parameter is a json field: of the entity its `entity-name` names, else of the service's noun.
+fn is_json_field(noun: Option<&EntityShape>, parameter: &crate::service::define::ParamDef) -> bool {
+    let own = parameter
+        .entity_name
+        .as_deref()
+        .and_then(|name| entity_shape(name).ok());
+    let name = parameter.field_name.as_ref().unwrap_or(&parameter.name);
+    own.as_deref().or(noun).is_some_and(|shape| {
+        shape
+            .fields
+            .iter()
+            .any(|(field, field_type, _)| field == name && field_type == JSON_TYPE)
+    })
+}
+
 /// `addServiceFields`: a field for each parameter of the service, with `validate-service` on its default field.
 fn add_service_fields(
     service: &crate::service::call::FormService,
@@ -1547,6 +1571,10 @@ fn add_service_fields(
     }
     for parameter in parameters {
         if excludes.contains(&parameter.name) || parameter.name == "lastUpdatedStamp" || parameter.name.is_empty() {
+            continue;
+        }
+        // a json field has no widget
+        if parameter.name == CUSTOM_FIELDS || is_json_field(noun.as_deref(), parameter) {
             continue;
         }
         let field = MNode::new("field");
