@@ -1375,9 +1375,7 @@ impl EntityFacade {
             match known {
                 Some(row) => Some(row),
                 None => {
-                    // The key converted to the fields' types, as the write binds it: a date-time given as epoch
-                    // milliseconds (`fromDate: 0`) is a timestamp to the database, not a number.
-                    let keys = self.normalize_values(entity_name, self.pk_map(entity_name, &values)?, true)?;
+                    let keys = self.pk_map(entity_name, &values)?;
                     let _raw = super::field_rw::RawReadGuard::enter();
                     self.refresh_by_pk(entity_name, &keys)?.map(|row| row.into_fields())
                 }
@@ -2279,10 +2277,15 @@ impl EntityFacade {
     }
 
     fn refresh_by_pk(&self, entity_name: &str, keys: &FieldMap) -> Result<Option<EntityValue>, Error> {
+        // The key converted to the fields' types, as a write binds it: a date-time given as epoch milliseconds
+        // (`fromDate: 0`) is a timestamp to the database, not a number, and an id given as a number is text. MySQL 8
+        // compares as numbers in each later run of a statement a number was bound to for a text column, where every id
+        // that is not one is 0.
+        let keys = self.normalize_values(entity_name, keys.clone(), true)?;
         // Refresh bypasses the shared entity cache but still sees transaction-held rows.
         let mut find = self.find(entity_name)?.use_cache(false);
         for (field, value) in keys {
-            find = find.eq(field, value.clone());
+            find = find.eq(&field, value);
         }
         find.one_internal("refresh")
     }
