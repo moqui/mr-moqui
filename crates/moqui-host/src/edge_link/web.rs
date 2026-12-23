@@ -136,8 +136,10 @@ pub(crate) enum Target {
     Forward { node: String, sticky: Option<String> },
     /// The node's link is down.
     Offline,
-    /// A passthrough host over plain HTTP: to its https URL.
+    /// A page of a passthrough host asked for over plain HTTP: to its https URL.
     Https(String),
+    /// Anything else of a passthrough host over plain HTTP: refused.
+    HttpsOnly,
     /// A passthrough host's request that came over this listener's TLS.
     Misdirected,
 }
@@ -233,7 +235,11 @@ impl WebFront {
             Mode::Passthrough => {
                 let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
                 let name = super::hosts::normalize(&host).unwrap_or(host);
-                Target::Https(format!("https://{name}{path}"))
+                if opens_a_page(request) {
+                    Target::Https(format!("https://{name}{path}"))
+                } else {
+                    Target::HttpsOnly
+                }
             }
             Mode::Terminate if self.server.takes_work(&route.node) => {
                 let cookie = route
@@ -273,6 +279,7 @@ impl WebFront {
                 Box::pin(async move { offline(&page) })
             }
             Target::Https(location) => Box::pin(async move { redirect(&location) }),
+            Target::HttpsOnly => Box::pin(async { plain(403, "This address is served over https only") }),
             Target::Misdirected => {
                 Box::pin(async { plain(421, "this host's TLS goes to its own server; ask again with its name") })
             }
@@ -291,6 +298,23 @@ fn offline(page: &str) -> Response {
     headers.insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// Whether a request that came over plain HTTP is a browser's to open a page: a GET or HEAD that takes html, with no key of
+/// a program. Only that is sent on to https (ASVS 4.1.2, as the screens' `redirect_to_https`): a program with the wrong
+/// scheme would go on sending its data in the clear and never be told. The other server's pages are not known here, so the
+/// request tells. An ACME check of the name (HTTP-01) follows too.
+fn opens_a_page<B>(request: &http::Request<B>) -> bool {
+    let headers = request.headers();
+    let takes_html = || {
+        let accept = headers.get(http::header::ACCEPT).and_then(|value| value.to_str().ok());
+        accept.is_some_and(|accept| accept.to_ascii_lowercase().contains("text/html"))
+    };
+    matches!(*request.method(), http::Method::GET | http::Method::HEAD)
+        && (takes_html() || request.uri().path().starts_with("/.well-known/acme-challenge/"))
+        && ["authorization", "api_key", "login_key"]
+            .iter()
+            .all(|name| !headers.contains_key(*name))
 }
 
 fn redirect(location: &str) -> Response {
