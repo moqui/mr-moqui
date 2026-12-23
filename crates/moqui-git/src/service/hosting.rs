@@ -19,6 +19,8 @@
 //! they are read only here. Guide: `docs/interfaces/Git-Hosting.md`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use gix::ObjectId;
 use moqui_lib::error::Error as LibError;
@@ -744,6 +746,58 @@ fn mergeability_entries(checked: &Mergeability) -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// How long a visitor's comparison waits for one of the others to end.
+const VISITOR_WAIT: Duration = Duration::from_secs(2);
+
+/// The comparisons running for visitors who are not signed in (`get#GitCompare` with `forVisitor`), at most
+/// `git-server` `anonymous-max-concurrent` at once, apart from the clones and downloads that setting counts: a
+/// comparison may walk a long history, and signed-in users keep the server's threads for theirs.
+struct VisitorComparisons {
+    running: Mutex<usize>,
+    ended: Condvar,
+    max: usize,
+}
+
+/// One running comparison of [`VisitorComparisons`], until it is dropped.
+struct VisitorSlot(Arc<VisitorComparisons>);
+
+impl VisitorComparisons {
+    fn new(max: usize) -> Self {
+        Self {
+            running: Mutex::new(0),
+            ended: Condvar::new(),
+            max,
+        }
+    }
+
+    /// The current factory's.
+    fn current() -> Option<Arc<Self>> {
+        let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
+        Some(factory.extension(|factory| Self::new(crate::server::anonymous_share(factory))))
+    }
+
+    /// A slot, waited for up to `wait`; `None` when none is free by then.
+    fn take(self: &Arc<Self>, wait: Duration) -> Option<VisitorSlot> {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut running, _) = self
+            .ended
+            .wait_timeout_while(running, wait, |running| *running >= self.max)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *running >= self.max {
+            return None;
+        }
+        *running += 1;
+        Some(VisitorSlot(Arc::clone(self)))
+    }
+}
+
+impl Drop for VisitorSlot {
+    fn drop(&mut self) {
+        *self.0.running.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.ended.notify_one();
+    }
+}
+
 /// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and behind,
 /// the files changed from the merge base with their stats (not with `withFiles` false), and with `withDiffs` each
 /// file's diff as the `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head
@@ -775,6 +829,16 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             return none();
         }
     }
+    let _slot = if flag(parameters, "forVisitor") {
+        let slot = VisitorComparisons::current().and_then(|comparisons| comparisons.take(VISITOR_WAIT));
+        if slot.is_none() {
+            add_error("GitBusy: other comparisons are being made for visitors now; try again in a moment, or sign in");
+            return none();
+        }
+        slot
+    } else {
+        None
+    };
     match provider.compare(
         &id,
         &base,
@@ -2391,6 +2455,22 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.
+    #[test]
+    fn a_visitors_comparison_takes_a_slot_that_another_gives_back() {
+        let comparisons = Arc::new(VisitorComparisons::new(2));
+        let first = comparisons.take(Duration::ZERO).expect("a free slot");
+        let _second = comparisons.take(Duration::ZERO).expect("a free slot");
+        assert!(comparisons.take(Duration::ZERO).is_none());
+        let waiting = {
+            let comparisons = Arc::clone(&comparisons);
+            std::thread::spawn(move || comparisons.take(Duration::from_secs(10)).is_some())
+        };
+        drop(first);
+        assert!(waiting.join().unwrap());
+        assert!(comparisons.take(Duration::ZERO).is_some());
     }
 
     /// Two statuses of one context made in the same millisecond: the later by its sequenced id is the latest, though
