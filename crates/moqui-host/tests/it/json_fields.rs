@@ -174,6 +174,20 @@ fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDri
         ];
         entries.into_iter().collect::<std::collections::BTreeMap<_, _>>()
     };
+    let bulk = |severity: &str| {
+        let entries = [
+            ("testId", "*"),
+            ("testMedium", "bulk"),
+            ("customFields.severity", severity),
+        ];
+        let entries = entries.map(|(name, value)| (name.to_string(), text(value)));
+        facade
+            .rest("delete", checks::CUSTOM, &entries.into_iter().collect())
+            .unwrap();
+        let find = facade.find(checks::CUSTOM).unwrap();
+        find.eq("testMedium", text("bulk")).count().unwrap()
+    };
+    assert_eq!((bulk("none"), bulk("high")), (1, 0));
     let rest = |verb: &str, fields: &str| facade.rest(verb, checks::CUSTOM, &parameters(fields));
     rest("update", r#"{"severity": "low", "note": null}"#).unwrap();
     assert!(rest("update", r#"{"a.b": "low"}"#).is_err());
@@ -246,7 +260,7 @@ const BULK: &str = r#"(() => {
         ec.service.sync().name(`delete#${ENTITY}`).parameters({testId: "*", ...parameters}).call();
         const errors = ec.message.errorsString;
         ec.message.clearErrors();
-        throw new Error(errors);
+        if (errors) throw new Error(errors);
     };
     const factory = ec.entity.conditionFactory;
 
@@ -299,6 +313,11 @@ const BULK: &str = r#"(() => {
     if (low().updateAll({customFields: {severity: "less"}}) !== 1) throw new Error("updateAll by a key");
     if (find().condition({testMedium: "bulk", "customFields.severity": "less"}).deleteAll() !== 1) throw new Error("deleteAll by a key");
     if (rows().length !== 2) throw new Error(`${rows().length} rows left`);
+    // and so does an entity-auto delete with a wildcard, which refuses a name that is no key
+    rows()[1].set("customFields", {severity: "gone"}).update();
+    refused("delete# by no key", () => wildcard({testMedium: "bulk", "customFields.no-key": "gone"}), "no-key");
+    wildcard({testMedium: "bulk", "customFields.severity": "gone"});
+    if (rows().length !== 1) throw new Error(`${rows().length} rows left by delete#`);
 })()"#;
 
 const SCRIPT: &str = r#"(() => {

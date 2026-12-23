@@ -589,8 +589,8 @@ and the rest. **A bulk change refuses it**: `deleteAll`, `updateAll` and `purge`
 error that names the entity and the names before a row is read, as a mistyped name would take every row. The context and a
 search form's input hold names of their own, so theirs say nothing; a bulk change by one of those is refused when none of
 the entity's fields is in it and the find has no other condition. `find(entity).deleteAll()`, with no condition asked for,
-takes every row. An entity-auto `delete#` with `*` in its key goes by the fields given, and is refused when names the
-entity does not have are all that is given beside the key.
+takes every row. An entity-auto `delete#` with `*` in its key goes by the fields and the keys of a json field
+(`customFields.severity`) given, and is refused when names the entity does not have are all that is given beside the key.
 
 | Member | |
 |---|---|
