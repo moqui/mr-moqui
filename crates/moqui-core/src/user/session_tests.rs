@@ -1350,6 +1350,236 @@ fn a_session_a_key_began_lasts_as_long_as_the_key() {
     assert_eq!(user_by(&by_person).as_deref(), Some("ada"));
 }
 
+const HOUR: i64 = 3_600_000;
+
+/// Make the sign-in of the live session `id` `ago` milliseconds old, here and in its row.
+fn age(factory: &ExecutionContextFactory, id: &str, ago: i64) {
+    {
+        let mut table = lock_sessions(factory);
+        let live = table.sessions.get_mut(id).expect("live");
+        let at = Json::String((now_millis() - ago).to_string());
+        live.attributes.insert(SIGNED_IN.to_string(), at);
+        live.dirty_json.insert(SIGNED_IN.to_string());
+        live.revision = next_revision();
+    }
+    flush_id(factory, id).unwrap();
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-7.3.2 (docs/security/proofs/V7-Session-Management.md) for a browser's
+/// session, in-process: with `session-config@absolute-hours` a session ends that long after its sign-in however much it is
+/// used, with the answer an idle one gets: a new session of nobody, the row gone. It counts from the sign-in, so a new id,
+/// a re-authentication, the login form once more and Login as leave it where it is; it ends the copy a server holds live,
+/// the one that is only a row (another server's), and the socket that stands on it; and the next sign-in starts again. The
+/// sign-in's time is moved into the past to stand for the wait.
+#[test]
+fn a_session_ends_at_the_absolute_limit_from_its_sign_in() {
+    let (_lock, ctx, facade, _key) = setup_with(r#"timeout="60" absolute-hours="8""#);
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "bob", "Secret1!");
+    let (id, cookie) = signed_in_ada(&factory, &facade);
+    // a minute before the limit: in use, and nothing done in it moves the sign-in
+    age(&factory, &id, 8 * HOUR - 60_000);
+    let (id, cookie) = {
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id(), id);
+        let at = signed_in_at().unwrap();
+        crate::user::factor::reauthenticate("Secret1!", "").unwrap();
+        assert_eq!(signed_in_at(), Some(at), "a re-authentication");
+        login::login_user("ada", "Secret1!").unwrap();
+        assert_eq!(signed_in_at(), Some(at), "the login form once more");
+        let own = identity();
+        login::internal_login_user("bob").unwrap();
+        assert_eq!(signed_in_at(), Some(at), "Login as");
+        restore_identity(&own);
+        assert_eq!(signed_in_at(), Some(at));
+        (guard.session_id(), guard.session_cookie_header().unwrap())
+    };
+    let user_with = |cookie: &str| {
+        let guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        (guard.session_id(), current_username().unwrap())
+    };
+    assert_eq!(user_with(&cookie), (id.clone(), Some("ada".to_string())));
+    assert_eq!(session_user_id(&factory, &id).unwrap().as_deref(), Some("ada"));
+
+    // past it, held live here: a socket has no user, and a request gets a session of nobody
+    age(&factory, &id, 8 * HOUR + 1_000);
+    assert_eq!(session_user_id(&factory, &id).unwrap(), None);
+    let (other, user) = user_with(&cookie);
+    assert_ne!(other, id);
+    assert_eq!(user, None);
+    assert!(load_session_optional(&facade, &id).is_none());
+
+    // past it, only a row here: another server's
+    let sign_in = || {
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        assert!(signed_in_at().is_some_and(|at| now_millis() - at < 60_000), "from now");
+        flush_dirty(&factory).unwrap();
+        (guard.session_id(), guard.session_cookie_header().unwrap())
+    };
+    let (id, cookie) = sign_in();
+    age(&factory, &id, 8 * HOUR + 1_000);
+    clear_sessions(&factory);
+    assert_eq!(session_user_id(&factory, &id).unwrap(), None);
+    assert_eq!(user_with(&cookie).1, None);
+    assert!(load_session_optional(&facade, &id).is_none());
+
+    // the sweep ends it with nobody asking; one of nobody has no sign-in to count from
+    let (id, _) = sign_in();
+    age(&factory, &id, 8 * HOUR + 1_000);
+    let nobody = bind(&factory, None, None, false).unwrap().session_id();
+    expire_idle(&factory).unwrap();
+    assert!(load_session_optional(&facade, &id).is_none());
+    {
+        let table = lock_sessions(&factory);
+        assert!(!table.sessions.contains_key(&id));
+        assert!(table.sessions.contains_key(&nobody));
+    }
+}
+
+/// The control of `a_session_ends_at_the_absolute_limit_from_its_sign_in`: with no limit, the default, a session thirty days
+/// from its sign-in goes on.
+#[test]
+fn with_no_absolute_limit_a_session_in_use_goes_on() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (id, cookie) = signed_in_ada(&factory, &facade);
+    age(&factory, &id, 30 * 24 * HOUR);
+    expire_idle(&factory).unwrap();
+    let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert_eq!(guard.session_id(), id);
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+}
+
+/// ASVS 7.3.2 for the installed apps, whose sign-in is a device's key that renews itself: with
+/// `session-config@absolute-hours` the key, each renewal of it and a session it began end with the sign-in they came from.
+/// A key made for one service alone is a credential of its own and keeps its own end.
+#[test]
+fn a_device_key_and_its_renewals_end_at_the_absolute_limit_of_their_sign_in() {
+    let (_lock, ctx, facade, _key) = setup_with(r#"timeout="60" absolute-hours="8""#);
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (id, cookie) = signed_in_ada(&factory, &facade);
+    age(&factory, &id, 7 * HOUR);
+    let key_row = |key: &str| {
+        facade
+            .find("moqui.security.UserLoginKey")
+            .unwrap()
+            .eq("loginKey", Value::string(hash_login_key(key).unwrap()))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the key")
+    };
+    let millis = |row: &EntityValue, name: &str| row.get(name).and_then(login::value_millis).unwrap();
+    let (key, service, signed_in) = {
+        let _guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        (
+            login::get_device_key("Phone").unwrap(),
+            login::get_scoped_key("git", "Laptop").unwrap(),
+            signed_in_at().unwrap(),
+        )
+    };
+    let limit = signed_in + 8 * HOUR;
+    assert_eq!(millis(&key_row(&key), "signInDate"), signed_in);
+    assert_eq!(millis(&key_row(&key), "thruDate"), limit, "an hour is left");
+    assert!(key_row(&service).get("signInDate").is_none_or(Value::is_null));
+    assert!(millis(&key_row(&service), "thruDate") > limit);
+
+    // a request of the app by its key: a session as old as the sign-in; its renewal is no sign-in
+    let by_key = |key: &str| {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, None, None, false).unwrap();
+        let taken = login::login_user_key(key).is_ok();
+        (taken, signed_in_at(), guard.session_cookie_header().unwrap())
+    };
+    let (taken, at, began) = by_key(&key);
+    assert!(taken);
+    assert_eq!(at, Some(signed_in));
+    let renewed = {
+        let _guard = bind(&factory, Some(cookie_value(&began)), None, false).unwrap();
+        assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+        let (renewed, thru) = login::renew_device_key(&key).unwrap().expect("renewed");
+        assert_eq!(thru, limit, "the app is told the end it has");
+        renewed
+    };
+    assert_eq!(millis(&key_row(&renewed), "signInDate"), signed_in);
+    assert_eq!(millis(&key_row(&renewed), "thruDate"), limit);
+    let (taken, _, began) = by_key(&renewed);
+    assert!(taken);
+
+    // the sign-in passes the limit, by the setting as it is now, whatever end the row was given
+    let mut row = key_row(&renewed);
+    row.set("signInDate", stamp(now_millis() - 8 * HOUR - 1_000));
+    row.set("thruDate", stamp(now_millis() + 90 * 24 * HOUR));
+    row.update(&facade).unwrap();
+    assert!(!by_key(&renewed).0);
+    let hashed = hash_login_key(&renewed).unwrap();
+    assert_eq!(login::login_key_user_by_hash(&hashed).unwrap(), None);
+    {
+        let _guard = bind(&factory, Some(cookie_value(&began)), None, false).unwrap();
+        assert_eq!(
+            current_username().unwrap(),
+            None,
+            "the session the key began ends with it"
+        );
+    }
+    let _guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert_eq!(login::renew_device_key(&renewed).unwrap(), None);
+}
+
+/// ASVS 7.1.2, the per-account limit: with `session-config@max-per-user` a person's sign-in over it ends that account's
+/// sessions used longest ago, live or only a row, and no other account's; a program's sessions (a key, a password with each
+/// request) are neither counted nor ended. With none, the default, every session stays.
+#[test]
+fn a_sign_in_over_the_per_account_limit_ends_the_sessions_used_longest_ago() {
+    for limited in [true, false] {
+        let (_lock, ctx, facade, _key) = setup_with(if limited {
+            r#"timeout="60" max-per-user="2""#
+        } else {
+            r#"timeout="60""#
+        });
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        create_user(&facade, "ada", "Secret1!");
+        create_user(&facade, "bob", "Secret1!");
+        create_login_key(&facade, "program", "ada", None);
+        let sign_in = |user: &str, minutes_ago: i64| {
+            let guard = bind(&factory, None, None, false).unwrap();
+            match user {
+                "program" => login::login_user_key(user).unwrap(),
+                user => login::login_user(user, "Secret1!").unwrap(),
+            }
+            let id = guard.session_id();
+            drop(guard);
+            flush_dirty(&factory).unwrap();
+            let mut table = lock_sessions(&factory);
+            table.sessions.get_mut(&id).unwrap().last_access = now_millis() - minutes_ago * 60_000;
+            id
+        };
+        let program = sign_in("program", 40);
+        let bobs = sign_in("bob", 35);
+        let oldest = sign_in("ada", 30);
+        let newer = sign_in("ada", 10);
+        let open = |id: &str| session_user_id(&factory, id).unwrap().is_some();
+        assert!(open(&oldest) && open(&newer), "two are within the limit");
+        let newest = sign_in("ada", 0);
+        assert_eq!(open(&oldest), !limited);
+        assert_eq!(load_session_optional(&facade, &oldest).is_none(), limited);
+        assert!(open(&newer) && open(&newest) && open(&program) && open(&bobs));
+        // the login form once more in a session is not another one
+        let last = {
+            let cookie = format_session_cookie(&newest, false).unwrap();
+            let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+            login::login_user("ada", "Secret1!").unwrap();
+            guard.session_id()
+        };
+        assert!(open(&last) && open(&newer) && open(&program) && open(&bobs));
+    }
+}
+
 /// A presenter's sign-in key (plans/archive/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in
 /// takes it once and marks the session, and the attribute setters app code reaches leave the mark alone.
 #[test]
@@ -2006,10 +2236,28 @@ fn setup() -> (
     EntityFacade,
     KeyGuard,
 ) {
+    setup_with("")
+}
+
+/// [`setup`] with the attributes `session_config` on the webroot webapp's `session-config`.
+fn setup_with(
+    session_config: &str,
+) -> (
+    MutexGuard<'static, ()>,
+    crate::context::ExecutionContext,
+    EntityFacade,
+    KeyGuard,
+) {
     let lock = cookie_tests_lock();
     reset_session();
     let key = KeyGuard::install();
-    let ctx = ExecutionContextFactory::test_context();
+    let ctx = ExecutionContextFactory::test_context_with_conf(&if session_config.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<moqui-conf><webapp-list><webapp name="webroot"><session-config {session_config}/></webapp></webapp-list></moqui-conf>"#
+        )
+    });
     let facade = crate::testing::open();
     ctx.factory().set_entity(facade.clone());
     (lock, ctx, facade, key)

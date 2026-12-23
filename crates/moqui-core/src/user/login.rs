@@ -79,6 +79,10 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
     session::set_session_attribute(HEADER_LOGIN, None);
     session::set_session_attribute(KEY_LOGIN, None);
+    // none while the session waits for a second factor, whose finish asks it (internal_login)
+    if let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) {
+        session::end_over_max_per_user(&user_id);
+    }
     Ok(())
 }
 
@@ -1101,12 +1105,17 @@ fn internal_login(
             if queued || session::session_made_for_request() || session::identity_held() {
                 return Ok(());
             }
+            let proved = matches!(credential, Credential::FactorFinish | Credential::Sso);
             if before != user_id {
-                return session::rotate_on_password_login();
+                session::rotate_on_password_login()?;
+            } else if proved {
+                // its own user proved again who they are: a second factor's code, or an identity provider
+                session::renew_id()?;
             }
-            // its own user proved again who they are: a second factor's code, or an identity provider
-            if matches!(credential, Credential::FactorFinish | Credential::Sso) {
-                return session::renew_id();
+            if proved {
+                if let Some(user_id) = &user_id {
+                    session::end_over_max_per_user(user_id);
+                }
             }
             Ok(())
         });
@@ -1195,9 +1204,7 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
         return Ok(None);
     };
     let now = now_millis();
-    if field_millis(&row, "thruDate").is_some_and(|thru| key_ended(thru, now))
-        || KeyScope::of(&row) != KeyScope::Account
-    {
+    if key_end(&row).is_some_and(|end| key_ended(end, now)) || KeyScope::of(&row) != KeyScope::Account {
         return Ok(None);
     }
     let user_id = text_field(&row, "userId");
@@ -1406,8 +1413,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         KeyScope::Service(scope) if scope != PRESENTER_KEY_SCOPE && scopes.contains(&scope.as_str()) => Some(scope),
         KeyScope::Service(_) | KeyScope::Missing => return Err(refused_credential(Credential::Key, "")),
     };
-    if let Some(thru) = field_millis(&row, "thruDate") {
-        if key_ended(thru, now_millis()) {
+    if let Some(end) = key_end(&row) {
+        if key_ended(end, now_millis()) {
             save_history(&user_id, false);
             return Err(refused_credential(Credential::Key, ""));
         }
@@ -1432,6 +1439,10 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         session::note_scoped_login();
     } else if began && service.is_none() {
         session::set_session_attribute(KEY_LOGIN, Some(&hashed));
+        // the session is as old as the sign-in that made the key
+        if let Some(at) = key_signed_in(&row) {
+            session::set_signed_in_at(at);
+        }
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
@@ -1665,8 +1676,7 @@ fn device_key_live(facade: &EntityFacade, row: &EntityValue) -> Result<bool, Err
     else {
         return Ok(false);
     };
-    Ok(text_field(&key, "userId") == text_field(row, "userId")
-        && field_millis(&key, "thruDate").is_none_or(|thru| thru > now_millis()))
+    Ok(text_field(&key, "userId") == text_field(row, "userId") && key_end(&key).is_none_or(|end| end > now_millis()))
 }
 
 /// Revoke the app passwords made for the device key `hashed` (its stored hash), as the key is revoked or signs out, so
@@ -2112,7 +2122,7 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     // A find by the primary key alone: the owner and the device are checked here. A key made for one service alone
     // (an MCP access token, a gateway key) is not a device's: it is renewed by its own service, or not at all
     let device = text_field(&old, "deviceName");
-    let old_thru = field_millis(&old, "thruDate");
+    let old_thru = key_end(&old);
     if text_field(&old, "userId") != user_id
         || device.is_empty()
         || KeyScope::of(&old) != KeyScope::Account
@@ -2121,7 +2131,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
-    let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()))?;
+    // the device goes on from the sign-in that made its first key: a renewal is no sign-in
+    let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()), key_signed_in(&old))?;
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
     let renewed_hash = password::hash_login_key(&renewed)?;
     old.set("thruDate", stamp_value(old_thru.map_or(grace, |thru| thru.min(grace))));
@@ -2138,7 +2149,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     move_map_package_downloads(&facade, &hashed, &renewed_hash);
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
-    Ok(Some((renewed, thru)))
+    let limit = key_signed_in(&old).and_then(absolute_end);
+    Ok(Some((renewed, limit.map_or(thru, |limit| limit.min(thru)))))
 }
 
 /// The active location shares sent from the device key `hashed` (its stored hash), revoked, stop
@@ -2256,6 +2268,8 @@ pub fn issue_device_key(user_id: &str, device: &str) -> Result<String, Error> {
         user_id,
         policy::login_key_device_expire_hours(),
         Some(device.as_str()).filter(|name| !name.is_empty()),
+        // the browser's user signed in, or proved who they are, for this app a moment ago
+        Some(now_millis()),
     )
 }
 
@@ -2266,11 +2280,49 @@ fn make_login_key(hours: f64, device: Option<&str>) -> Result<String, Error> {
             "No active user, cannot get login key",
         ));
     };
-    make_login_key_for(&user_id, hours, device)
+    make_login_key_for(&user_id, hours, device, session::signed_in_at())
 }
 
-fn make_login_key_for(user_id: &str, hours: f64, device: Option<&str>) -> Result<String, Error> {
-    make_key(user_id, hours, device, None, None)
+/// `signed_in`: when the user signed in, in the session or by the key this one is made in or from.
+fn make_login_key_for(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    signed_in: Option<i64>,
+) -> Result<String, Error> {
+    make_key_signed_in(
+        user_id,
+        hours,
+        device,
+        None,
+        None,
+        Some(signed_in.unwrap_or_else(now_millis)),
+    )
+}
+
+/// When the sign-in an account's key stands for was, epoch millis (`signInDate`): of the session that made it, or of the
+/// key it renews. None for a key made for one service alone, a credential of its own with its own end.
+fn key_signed_in(row: &EntityValue) -> Option<i64> {
+    (KeyScope::of(row) == KeyScope::Account)
+        .then(|| field_millis(row, "signInDate").or_else(|| field_millis(row, "fromDate")))
+        .flatten()
+}
+
+/// When a sign-in at `signed_in` ends by the absolute limit (`session-config` `absolute-hours`); none with no limit.
+fn absolute_end(signed_in: i64) -> Option<i64> {
+    let limit = ExecutionContext::with_current(|ec| session::absolute_millis(ec.factory())).flatten()?;
+    Some(signed_in.saturating_add(limit))
+}
+
+/// When a login key ends: its `thruDate`, or before it at the absolute limit of the sign-in it stands for, as the
+/// setting is now.
+fn key_end(row: &EntityValue) -> Option<i64> {
+    let thru = field_millis(row, "thruDate");
+    let limit = key_signed_in(row).and_then(absolute_end);
+    match (thru, limit) {
+        (Some(thru), Some(limit)) => Some(thru.min(limit)),
+        (thru, limit) => thru.or(limit),
+    }
 }
 
 fn make_key(
@@ -2280,17 +2332,33 @@ fn make_key(
     scope: Option<&str>,
     description: Option<&str>,
 ) -> Result<String, Error> {
+    make_key_signed_in(user_id, hours, device, scope, description, None)
+}
+
+fn make_key_signed_in(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    scope: Option<&str>,
+    description: Option<&str>,
+    signed_in: Option<i64>,
+) -> Result<String, Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
     let from = now_millis();
     #[allow(clippy::cast_possible_truncation)] // An expiry past i64 milliseconds is not a real key.
     let thru = from.saturating_add((hours * HOUR_MILLIS).round() as i64);
+    // what lists the key, or takes its row for its end, sees the absolute limit too
+    let thru = signed_in.and_then(absolute_end).map_or(thru, |limit| limit.min(thru));
     let _authz = without_authz();
     let facade = entity_facade()?;
     let mut row = facade.make_value(USER_LOGIN_KEY)?;
     row.set("loginKey", Value::string(hashed));
     row.set("userId", Value::string(user_id));
     row.set("fromDate", stamp_value(from));
+    if let Some(at) = signed_in {
+        row.set("signInDate", stamp_value(at));
+    }
     row.set("thruDate", stamp_value(thru));
     if let Some(device) = device {
         row.set("deviceName", Value::string(device));
@@ -3028,7 +3096,13 @@ fn finish_login(
             update_user(facade, &user_id, &fields)?;
         }
         drop_stamps_of_others(&user_id);
+        let before = session::current_user_id().ok().flatten().filter(|id| !id.is_empty());
         session::set_user(&user_id, &username);
+        // since when the session is signed in, for the absolute limit: Login as goes on from its user's own sign-in
+        session::note_signed_in(
+            before.as_deref() == Some(user_id.as_str()),
+            before.is_some() && credential == Credential::Internal,
+        );
         // a sign-in that proved the password holds the user's full authority again: the floor a narrow credential's
         // earlier sign-in on this context set goes (Sealed-Secrets §3.6)
         if credential.clears_lock() {

@@ -669,6 +669,7 @@ pub fn verify_session_cookie(value: &str) -> Result<Option<String>, Error> {
 /// away. An eventual flush has not written a new login yet, so the live copy comes first. A copy
 /// another node changed is current only for the columns written here.
 pub fn live_session_user_id(factory: &ExecutionContextFactory, session_id: &str) -> Option<Option<String>> {
+    let absolute = absolute_millis(factory);
     let table = lock_sessions(factory);
     let live = table.sessions.get(session_id)?;
     if live.retired {
@@ -676,6 +677,10 @@ pub fn live_session_user_id(factory: &ExecutionContextFactory, session_id: &str)
     }
     if live.invalidated && !live.dirty_columns.contains(&Column::UserId) {
         return None;
+    }
+    // a socket or stream that stands on it ends with it
+    if is_spent(&live.columns, &live.attributes, now_millis(), absolute) {
+        return Some(None);
     }
     Some(live.columns.user_id.clone().filter(|user_id| !user_id.is_empty()))
 }
@@ -1028,6 +1033,9 @@ pub fn session_user_id(factory: &ExecutionContextFactory, id: &str) -> Result<Op
     let Some(row) = read_row(&facade, id)? else {
         return Ok(None);
     };
+    if row_spent(&row, now_millis(), absolute_millis(factory))? {
+        return Ok(None);
+    }
     let base = base_from_row(&row)?;
     Ok(base.columns.user_id)
 }
@@ -2252,6 +2260,8 @@ pub fn clear_login() {
             hold.user_id = None;
             hold.username = None;
             hold.anonymous = false;
+        } else if session.attributes.remove(SIGNED_IN).is_some() && session.bound_id.is_some() {
+            session.dirty_json.insert(SIGNED_IN.to_string());
         }
         session.user_id = None;
         session.username = None;
@@ -2413,6 +2423,7 @@ pub struct Identity {
     /// The key that began the session's login (`login.rs`), which a local login by another key leaves as it was.
     key_login: Option<Json>,
     /// The recent sign-in stamps (`login.rs`), so a local login does not take or drop the session user's.
+    signed_in: Option<Json>,
     last_auth: Option<Json>,
     last_strong_auth: Option<Json>,
     reauth_password: Option<Json>,
@@ -2439,6 +2450,7 @@ pub fn identity() -> Identity {
         pre_authc_username: session.attributes.get(super::pre_authc::PRE_AUTHC_USERNAME).cloned(),
         factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
         key_login: session.attributes.get(super::login::KEY_LOGIN).cloned(),
+        signed_in: session.attributes.get(SIGNED_IN).cloned(),
         last_auth: session.attributes.get(super::login::LAST_AUTH).cloned(),
         last_strong_auth: session.attributes.get(super::login::LAST_STRONG_AUTH).cloned(),
         reauth_password: session.attributes.get(super::login::REAUTH_PASSWORD).cloned(),
@@ -2475,6 +2487,7 @@ pub fn restore_identity(identity: &Identity) {
             (super::pre_authc::PRE_AUTHC_USERNAME, &identity.pre_authc_username),
             (super::pre_authc::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
             (super::login::KEY_LOGIN, &identity.key_login),
+            (SIGNED_IN, &identity.signed_in),
             (super::login::LAST_AUTH, &identity.last_auth),
             (super::login::LAST_STRONG_AUTH, &identity.last_strong_auth),
             (super::login::REAUTH_PASSWORD, &identity.reauth_password),
@@ -2567,6 +2580,7 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
 
 fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) -> Result<bool, Error> {
     let timeout = session_timeout_millis(factory);
+    let absolute = absolute_millis(factory);
     let now = now_millis();
     let mut expired = false;
     let mut stale = false;
@@ -2574,7 +2588,10 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         let mut table = lock_sessions(factory);
         match table.sessions.get(id) {
             Some(live) if live.retired => true,
-            Some(live) if is_idle(live.last_access, now, timeout) => {
+            Some(live)
+                if is_idle(live.last_access, now, timeout)
+                    || is_spent(&live.columns, &live.attributes, now, absolute) =>
+            {
                 expired = true;
                 table.sessions.remove(id);
                 false
@@ -2613,7 +2630,7 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         return Ok(false);
     };
     let stamp = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
-    if stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) {
+    if stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) || row_spent(&row, now, absolute)? {
         delete_session_row(&facade, id)?;
         return Ok(false);
     }
@@ -2632,6 +2649,168 @@ fn session_timeout_millis(factory: &ExecutionContextFactory) -> Option<i64> {
 
 fn is_idle(last_access: i64, now: i64, timeout: Option<i64>) -> bool {
     timeout.is_some_and(|timeout| now.saturating_sub(last_access) > timeout)
+}
+
+/// When the session's user signed in, epoch millis: set by a sign-in ([`note_signed_in`]) and by nothing else, so a new
+/// session id, a re-authentication and a renewed device key leave it. A PASS site sets it for the visitor of a delegation,
+/// who is no user of its own (mr-pass `service/pass/Account.js`).
+const SIGNED_IN: &str = "moquiSignedInAt";
+
+/// The `webroot` webapp's `session-config` `absolute-hours` (a fraction is allowed): how long after its sign-in a session
+/// ends however much it is used. None, the default, when it is empty, 0 or no number.
+pub(crate) fn absolute_millis(factory: &ExecutionContextFactory) -> Option<i64> {
+    let hours = factory
+        .webapp_child_setting("webroot", "session-config", "absolute-hours")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|hours| hours.is_finite() && *hours > 0.0)?;
+    #[allow(clippy::cast_possible_truncation)] // Hours past i64 milliseconds are no limit in use.
+    let millis = (hours * 3_600_000.0).round() as i64;
+    Some(millis)
+}
+
+/// Whether a session with a sign-in is past the absolute limit `absolute`. One that has a user and does not say since when
+/// is: no sign-in leaves it so.
+fn is_spent(columns: &Columns, attributes: &BTreeMap<String, Json>, now: i64, absolute: Option<i64>) -> bool {
+    let Some(absolute) = absolute else {
+        return false;
+    };
+    match attribute_text(attributes.get(SIGNED_IN)).and_then(|at| at.parse::<i64>().ok()) {
+        Some(at) => now.saturating_sub(at) > absolute,
+        None => columns.user_id.as_deref().is_some_and(|user_id| !user_id.is_empty()),
+    }
+}
+
+/// [`is_spent`] of a session's row.
+fn row_spent(row: &DbRow, now: i64, absolute: Option<i64>) -> Result<bool, Error> {
+    if absolute.is_none() {
+        return Ok(false);
+    }
+    let base = base_from_row(row)?;
+    Ok(is_spent(&base.columns, &base.attributes, now, absolute))
+}
+
+/// Note when the session's user signed in, for the absolute limit ([`absolute_millis`]): `at` for a login key, which knows
+/// ([`super::login`]), else now. A user the session holds already (`same_user`: a re-authentication, the login form once
+/// more) and one the signed-in user becomes with no credential (`borrowed`: Login as) keep the time that is there. Not
+/// under a scoped key's request, whose login is not the session's.
+pub(crate) fn note_signed_in(same_user: bool, borrowed: bool) {
+    if identity_held() || ((same_user || borrowed) && signed_in_at().is_some()) {
+        return;
+    }
+    set_signed_in_at(now_millis());
+}
+
+pub(crate) fn set_signed_in_at(at: i64) {
+    set_session_attribute(SIGNED_IN, Some(&at.to_string()));
+}
+
+/// When this session's user signed in, epoch millis ([`SIGNED_IN`]).
+pub(crate) fn signed_in_at() -> Option<i64> {
+    session_attribute(SIGNED_IN).and_then(|at| at.parse().ok())
+}
+
+/// The `webroot` webapp's `session-config` `max-per-user`: the most web sessions one account may have. None, the default,
+/// when it is empty or 0.
+fn max_per_user(factory: &ExecutionContextFactory) -> Option<usize> {
+    factory
+        .webapp_child_setting("webroot", "session-config", "max-per-user")
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|max| *max > 0)
+}
+
+/// Whether a session's user came by a key, an app password or a request header ([`super::login::KEY_LOGIN`],
+/// [`super::login::HEADER_LOGIN`]): a program's or an installed app's, whose requests may make one each. The list of the
+/// account's devices is where those are ended.
+fn by_program(attributes: &BTreeMap<String, Json>) -> bool {
+    [super::login::KEY_LOGIN, super::login::HEADER_LOGIN]
+        .iter()
+        .any(|mark| attributes.contains_key(*mark))
+}
+
+/// Keep `user_id`, who just signed in here, within [`max_per_user`]: their other sessions used longest ago end, as the
+/// user would end them in the list of their sessions, until this one makes the limit. Sessions another server holds and
+/// has not written yet are not seen; the next sign-in finds them. A failure is logged and the sign-in stands.
+pub(crate) fn end_over_max_per_user(user_id: &str) {
+    let Some(factory) = bound_factory() else {
+        return;
+    };
+    let Some(max) = max_per_user(&factory) else {
+        return;
+    };
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    let _authz = without_authz();
+    if let Err(err) = end_oldest_over(&factory, &facade, user_id, max) {
+        tracing::error!(user_id = %user_id, error = %err, "the sessions of an account over session-config max-per-user were not ended");
+    }
+}
+
+fn end_oldest_over(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    user_id: &str,
+    max: usize,
+) -> Result<(), Error> {
+    // this session, and an id one of them had until its new id is used ([`renew_id`]), are no other session
+    let mut same = BTreeSet::new();
+    let moved_from = |attributes: &BTreeMap<String, Json>| attribute_text(attributes.get(MOVED_FROM));
+    with_session(|session| {
+        same.extend(session.bound_id.clone());
+        same.extend(moved_from(&session.attributes));
+    });
+    let mut others: BTreeMap<String, i64> = BTreeMap::new();
+    for row in facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("userId", Value::string(user_id))
+        .list()
+        .map_err(Error::from)?
+        .iter()
+    {
+        let attributes = row
+            .get("attributes")
+            .and_then(Value::as_str)
+            .and_then(|text| parse_attributes(text).ok())
+            .unwrap_or_default();
+        if by_program(&attributes) {
+            continue;
+        }
+        same.extend(moved_from(&attributes));
+        if let Some(id) = row.get("sessionId").and_then(Value::as_str) {
+            let used = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
+            others.insert(id.to_string(), used.unwrap_or(0));
+        }
+    }
+    for (id, live) in &lock_sessions(factory).sessions {
+        if live.retired || by_program(&live.attributes) {
+            others.remove(id);
+        } else if live.columns.user_id.as_deref() == Some(user_id) {
+            others.insert(id.clone(), live.last_access);
+            same.extend(moved_from(&live.attributes));
+        }
+    }
+    others.retain(|id, _| !same.contains(id));
+    // this session is one of them
+    let excess = (others.len() + 1).saturating_sub(max);
+    let mut oldest: Vec<(i64, String)> = others.into_iter().map(|(id, used)| (used, id)).collect();
+    oldest.sort_unstable();
+    let mut ended = Vec::new();
+    for (_, id) in oldest.into_iter().take(excess) {
+        let _claim = FlushClaim::wait(factory, &id);
+        delete_session_row(facade, &id)?;
+        retire_old(factory, &id);
+        ended.push(id);
+    }
+    if !ended.is_empty() {
+        tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
+        publish_session_end(facade, &ended.iter().collect::<Vec<_>>(), None);
+    }
+    Ok(())
 }
 
 /// Record a request on a bound session. `lastUpdatedStamp` is rewritten at most every quarter timeout.
@@ -2708,35 +2887,49 @@ fn evict_over_cap(factory: &ExecutionContextFactory, keep: &str) {
     }
 }
 
-/// Drop idle sessions from memory and, at most once a minute, delete idle `HttpSession` rows.
+/// Drop idle sessions and those past the absolute limit from memory and, at most once a minute, delete idle `HttpSession`
+/// rows. The row of a session past the absolute limit goes with the copy a server holds, else when it is presented
+/// ([`adopt_presented`]) or idle.
 fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
-    let Some(timeout) = session_timeout_millis(factory) else {
-        return Ok(());
-    };
-    let now = now_millis();
-    let listening = factory.webapp_scripts().has_listeners();
-    let purge = {
-        let mut table = lock_sessions(factory);
-        let mut expired = Vec::new();
-        table.sessions.retain(|id, live| {
-            let idle = is_idle(live.last_access, now, Some(timeout));
-            if idle && listening {
-                expired.push(id.clone());
-            }
-            !idle
-        });
-        table.expired.extend(expired);
-        if now.saturating_sub(table.last_purge) > 60_000 {
-            table.last_purge = now;
-            true
-        } else {
-            false
-        }
-    };
-    if !purge {
+    let timeout = session_timeout_millis(factory);
+    let absolute = absolute_millis(factory);
+    if timeout.is_none() && absolute.is_none() {
         return Ok(());
     }
+    let now = now_millis();
+    let listening = factory.webapp_scripts().has_listeners();
+    let (purge, spent) = {
+        let mut table = lock_sessions(factory);
+        let mut expired = Vec::new();
+        let mut spent = Vec::new();
+        table.sessions.retain(|id, live| {
+            let past = !live.retired && is_spent(&live.columns, &live.attributes, now, absolute);
+            let ends = past || is_idle(live.last_access, now, timeout);
+            if past {
+                spent.push(id.clone());
+            }
+            if ends && listening {
+                expired.push(id.clone());
+            }
+            !ends
+        });
+        table.expired.extend(expired);
+        let purge = now.saturating_sub(table.last_purge) > 60_000;
+        if purge {
+            table.last_purge = now;
+        }
+        (purge, spent)
+    };
     let Some(facade) = factory.entity() else {
+        return Ok(());
+    };
+    for id in &spent {
+        let _claim = FlushClaim::wait(factory, id);
+        if let Err(err) = delete_session_row(&facade, id) {
+            tracing::error!("the row of a session past the absolute limit was not deleted: {err}");
+        }
+    }
+    let Some(timeout) = timeout.filter(|_| purge) else {
         return Ok(());
     };
     let cutoff = super::login::stamp_value(now.saturating_sub(timeout));

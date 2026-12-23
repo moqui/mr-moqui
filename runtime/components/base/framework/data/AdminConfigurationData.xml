@@ -173,6 +173,14 @@ along with this software (see the LICENSE.md file). If not, see
             description="A web session with no request for this long expires; 0 never" valueTypeEnumId="IsvText"
             confAttribute="webapp/session-config/@timeout" sequenceNum="2210"
             operatorNote="Set timeout on session-config of the webroot webapp in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.absoluteHours" title="Hours until a session ends in use" settingGroup="Sign-in policy"
+            description="A web session, and an app's sign-in, ends this long after the sign-in however much it is used; empty never" valueTypeEnumId="IsvText"
+            confAttribute="webapp/session-config/@absolute-hours" sequenceNum="2212"
+            operatorNote="Set absolute-hours on session-config of the webroot webapp in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.maxPerUser" title="Browser sessions one account may have" settingGroup="Sign-in policy"
+            description="A sign-in over it ends the account's sessions used longest ago; empty is no limit" valueTypeEnumId="IsvText"
+            confAttribute="webapp/session-config/@max-per-user" sequenceNum="2214"
+            operatorNote="Set max-per-user on session-config of the webroot webapp in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.rememberHours" title="Hours a browser stays signed in" settingGroup="Sign-in policy"
             description="How long the sign-in a browser keeps between sessions lasts" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login-key/@expire-hours" sequenceNum="2220"

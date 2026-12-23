@@ -184,7 +184,7 @@ listed under both.
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication gives the session a new id (7.2.4). |
+| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. An absolute session limit is a setting, none by default (7.3.2). A re-authentication gives the session a new id (7.2.4). |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
@@ -199,7 +199,7 @@ listed under both.
 |  | [v5.0.0-6.8.2](V6-Authentication.md) | Framework | `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`), `a_mail_id_token_is_taken_only_with_a_signature_of_the_providers_key` (`moqui-mail`) |  |
 |  | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.2.4](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
@@ -335,7 +335,7 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 | [2.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2req) Authenticator and Verifier Requirements (AAL2) | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) | Multi-factor is a data step (`requireAuthcFactor`), off by default, and keys, app passwords and SSO ask no second factor. 2.2.2 also asks AAL2 to offer a phishing-resistant option; no WebAuthn or passkey sign-in was found in `crates/` or the maps, and ASVS puts phishing resistance at level 3 (V6.7). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 | [2.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2reauth) Reauthentication (AAL2) | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) | The 60-minute idle timeout fits AAL2. There is no overall timeout, which every level asks for (2.1.3, 2.2.3, 2.3.3). |
-|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 | [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The default `change-weeks` 104 is a rotation that 3.1.1.2 forbids; set it to 0. A blocklist screens new passwords (`user/screen.rs`). argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
@@ -393,9 +393,9 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_has_the_host_prefixed_cookie_only` (`device_tests.rs`) |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| [5.2](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionreauthn) Reauthentication | [v5.0.0-7.1.1](V7-Session-Management.md) | Gap | none | The limits are not documented with a rationale (7.1.1), and there is no overall timeout (7.3.2). |
+| [5.2](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionreauthn) Reauthentication | [v5.0.0-7.1.1](V7-Session-Management.md) | Framework | document | The limits and their reasons: [Session limits](../../Run-Deploy.md#session-limits); the overall timeout is a setting, none by default (7.3.2). |
 |  | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 
 V6 and V7 rows with no counterpart in SP 800-63B-4: 6.1.3, 6.3.2, 7.1.2, 7.1.3, 7.5.2 and 7.6.2. The rows 6.8.1 to
 6.8.4 and 7.6.1 are federation, which ASVS takes from SP 800-63C; they are not graded here.

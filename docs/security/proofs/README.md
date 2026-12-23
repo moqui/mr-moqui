@@ -61,7 +61,7 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V4 API and Web Service](V4-API-and-Web-Service.md) | 16 | 8 | 2 | 1 | 3 | 2 |
 | [V5 File Handling](V5-File-Handling.md) | 13 | 5 | 0 | 2 | 6 | 0 |
 | [V6 Authentication](V6-Authentication.md) | 47 | 31 | 4 | 1 | 8 | 3 |
-| [V7 Session Management](V7-Session-Management.md) | 19 | 9 | 0 | 3 | 7 | 0 |
+| [V7 Session Management](V7-Session-Management.md) | 19 | 11 | 1 | 3 | 4 | 0 |
 | [V8 Authorization](V8-Authorization.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V9 Self-contained Tokens](V9-Self-contained-Tokens.md) | 7 | 6 | 0 | 0 | 1 | 0 |
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 26 | 0 | 0 | 5 | 5 |
@@ -72,7 +72,7 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 7 | 2 | 4 | 8 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 12 | 3 | 0 | 2 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 7 | 0 | 0 | 5 | 0 |
-| **All** | 345 | 172 | 24 | 31 | 103 | 15 |
+| **All** | 345 | 174 | 25 | 31 | 100 | 15 |
 
 ## Running the proofs
 

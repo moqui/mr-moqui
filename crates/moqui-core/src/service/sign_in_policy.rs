@@ -43,7 +43,7 @@ const WEBAPP: &str = "webroot";
 
 /// The attributes answered: the `user-facade` child (or `session-config` of the web session), the attribute, and the
 /// value the code falls back to when the conf has none (`user/policy.rs`, `user/session.rs`).
-const ATTRIBUTES: [(&str, &str, &str); 19] = [
+const ATTRIBUTES: [(&str, &str, &str); 21] = [
     ("password", "min-length", "8"),
     ("password", "min-digits", "0"),
     ("password", "min-others", "0"),
@@ -63,6 +63,8 @@ const ATTRIBUTES: [(&str, &str, &str); 19] = [
     ("login", "phone-codes", "true"),
     ("login", "history-store", "true"),
     ("session-config", "timeout", ""),
+    ("session-config", "absolute-hours", ""),
+    ("session-config", "max-per-user", ""),
 ];
 
 pub(in crate::service) fn register(

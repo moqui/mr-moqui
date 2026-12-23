@@ -506,6 +506,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"><description>Set on an access token (create#UserAccessToken); on a device's key that a renewal replaced, `renewed:` and the new key's hash (user::RENEWED_MARK)</description></field>
         <field name="deviceName" type="text-medium"><description>Set on a device's key (the REST login's deviceName): the
             desktop or mobile client that keeps it, shown in the user's device list (get#UserDeviceKeys)</description></field>
+        <field name="signInDate" type="date-time"><description>An account's key only (scope account): when its user signed
+            in, in the session that made it; a renewal keeps it. The key ends with that sign-in's absolute limit
+            (session-config absolute-hours), when there is one</description></field>
         <field name="strongAuthDate" type="date-time"><description>A device's key only: when the strong sign-in that made
             it (a second factor, SSO), or the last strong re-authentication in a request it signed in, was. A device's key
             counts toward a strong sign-in (strong_recent_auth, the vault's wrapped key) only with it; one made after a

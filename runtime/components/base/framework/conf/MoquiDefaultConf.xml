@@ -820,13 +820,17 @@
                 <url-pattern>/dashboard/*</url-pattern>
             </servlet>
 
-            <!-- timeout: minutes without a request before a web session expires, 0 never. max: the most web sessions kept in
+            <!-- timeout: minutes without a request before a web session expires, 0 never. absolute-hours: hours after its
+                sign-in at which a session ends however much it is used, and with it the login keys made in it (an installed
+                app's, renewed or not); a fraction is allowed, empty or 0 sets none. max-per-user: the most web sessions one
+                account may have, a sign-in over it ending those used longest ago; empty or 0 sets none. What each is for:
+                docs/Run-Deploy.md, Session limits. max: the most web sessions kept in
                 memory; over it the sessions used longest ago are written and dropped, and reload from HttpSession when
                 they come back; 0 keeps every session. flush: eventual, or guarantee to write a changed session before
                 the response. cookie-key: the HMAC key of the session cookie, 32 random bytes in base64, generated at the
                 first start into runtime/.env (moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key) and
                 the same on every member of a cluster. -->
-            <session-config timeout="60" flush="eventual" max="10000" cookie-key="CHANGEME"/>
+            <session-config timeout="60" absolute-hours="" max-per-user="" flush="eventual" max="10000" cookie-key="CHANGEME"/>
 
             <!-- Notification Message Endpoint: the html and qvt clients of a signed in user connect to it; enabled="false"
                 turns it off. timeout: milliseconds with nothing from the client before the socket closes. -->

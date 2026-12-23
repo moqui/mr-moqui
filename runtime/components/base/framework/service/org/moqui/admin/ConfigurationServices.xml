@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The sign-in policy the server runs with (impl-admin P10, F110): a fixed list of nonsecret conf attributes
             no property holds, each by its key (user-facade/password/@min-length and the other password minimums, history
             and change rules; user-facade/login-key/@expire-hours and device-expire-hours; user-facade/login/@max-failures,
-            disable-minutes and history-store; webapp/session-config/@timeout) with the conf's value, else the one the code
+            disable-minutes and history-store; webapp/session-config/@timeout, absolute-hours and max-per-user) with the conf's value, else the one the code
             falls back to. get#EffectiveSettings shows them through the settings that name one as confAttribute. Needs
             ADMIN_SETTINGS_VIEW or ADMIN_ACCESS_VIEW.</description>
         <out-parameters><parameter name="valueMap" type="Map"/></out-parameters>
