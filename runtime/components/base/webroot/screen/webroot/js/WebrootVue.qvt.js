@@ -12124,6 +12124,8 @@
                 desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
+                // the sign-out under way (signOutNow)
+                signingOut: null,
                 notificationClient: null, sessionTokenBc: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
                 // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
                 leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
@@ -12813,39 +12815,51 @@
                 try { await root.moquiDesktop.printing.configure(); }
                 catch (err) { this.$q.notify({ type: "negative", message: err?.message || String(err) }); }
             },
-            // Logout ends this browser's Web Push subscription first, so the next user of the device gets none of this
-            // user's pushes; bounded by moqui.push.beforeLogout. It runs each of moqui.beforeLogoutHooks too (what a screen
-            // forgets of the user in this browser: Maps › Browse's live location shares this tab sends), a failing one passed
-            // over. Then it asks the server to sign out, and only once the server answered closes the page's crypto store
-            // (WebrootCrypto.js), removes the drafts and unsent messages this browser keeps (moqui.forgetUnsent; asked before
-            // when there are some) and goes where the answer says. With no answer the user is told, and the drafts and messages stay. The chat
-            // keys stay, encrypted, for the user's next sign-in; a browser made a shared device drops them there (/Device).
+            // Logout asks the server to sign out, and only once it answered ends what this browser has of the user: its Web Push
+            // subscription (moqui.push.endHere), what a screen forgets of the user (moqui.beforeLogoutHooks: Maps › Browse's live
+            // location shares this tab sends), the page's crypto store (WebrootCrypto.js) and the drafts and unsent messages
+            // (moqui.forgetUnsent; asked before when there are some). Then it goes where the answer says. With no answer the user
+            // is told, and all of it goes on as it was. The chat keys stay, encrypted, for the user's next sign-in; a browser made
+            // a shared device drops them there (/Device).
             logoutClick(event) {
                 if (event.defaultPrevented) return;
                 event.preventDefault();
-                const unsent = moqui.unsentCount();
+                const unsent = this.signingOut ? 0 : moqui.unsentCount();
                 if (!unsent) return this.signOutNow();
                 return moqui.confirmAction(locText("This browser keeps drafts or messages you have not sent, and signing out removes them: {count}. Sign out?")
                     .replace("{count}", String(unsent)), event.currentTarget).then((confirmed) => (confirmed ? this.signOutNow() : undefined));
             },
+            // One sign-out at a time: a second click waits for the first one's answer. Asked again, the server would say that nobody
+            // is signed in, and the page would go to / in place of the identity provider's address.
             async signOutNow() {
+                if (!this.signingOut) this.signingOut = this.signOut();
+                const next = await this.signingOut;
+                if (next) this.leaveTo(next);
+                else this.signingOut = null;
+            },
+            // resolves to the address to go to, or null when the server did not confirm the sign-out
+            async signOut() {
                 const href = this.shell.logoutUrl;
-                // each bounded at 2 seconds, as moqui.push.beforeLogout is: a hook that hangs never keeps the user signed in
+                // each bounded at 2 seconds: one that hangs never keeps the page here
                 const bounded = (work) => Promise.race([Promise.resolve().then(work).catch((err) => { console.warn("A step of the sign-out failed", err); }),
                     new Promise((resolve) => setTimeout(resolve, 2000))]);
-                const notSignedOut = () => this.$q.notify({ timeout: 12000, type: "negative",
-                    message: locText("The server did not confirm the sign-out, so you may still be signed in. Your drafts and unsent messages are kept. Try again when you are connected.") });
-                if (root.navigator.onLine === false && !moqui.drafts.host()) return notSignedOut();
-                await Promise.all([moqui.push ? moqui.push.beforeLogout() : null].concat(Array.from(moqui.beforeLogoutHooks || []).map((hook) => bounded(hook))));
-                const close = () => (moqui.crypto ? moqui.crypto.close() : null);
+                const end = (...more) => Promise.all([() => moqui.push && moqui.push.endHere(), () => moqui.crypto && moqui.crypto.close()]
+                    .concat(Array.from(moqui.beforeLogoutHooks || []), more).map(bounded));
                 // the desktop client's host acts on the address itself, and keeps its own drafts and outbox
-                if (moqui.drafts.host() || moqui.hostOutbox()) { await bounded(close); return this.leaveTo(href); }
-                let next = null;
-                try { next = (await moqui.request(href, { signal: root.AbortSignal.timeout(20000) })).json; }
-                // 401: the session had ended by itself
-                catch (err) { if (!err || err.status !== 401) return notSignedOut(); }
-                await Promise.all([bounded(close), bounded(() => moqui.forgetUnsent())]);
-                this.leaveTo((next && (next.redirectUrl || next.screenUrl)) || "/");
+                if (moqui.drafts.host() || moqui.hostOutbox()) { await end(); return href; }
+                const stop = new root.AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+                let answer = null;
+                try { answer = (await moqui.request(href, { signal: stop.signal })).json; }
+                catch (err) {
+                    // 401: the session had ended by itself
+                    if (!err || err.status !== 401) {
+                        this.$q.notify({ timeout: 12000, type: "negative",
+                            message: locText("The server did not confirm the sign-out, so you may still be signed in. Your drafts and unsent messages are kept. Try again when you are connected.") });
+                        return null;
+                    }
+                } finally { clearTimeout(timer); }
+                await end(() => moqui.forgetUnsent());
+                return (answer && (answer.redirectUrl || answer.screenUrl)) || "/";
             },
             leaveTo(url) { root.location.href = url; },
             appearanceAllowed(key) { return moqui.appearanceAllowed(key); },

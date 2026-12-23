@@ -1624,16 +1624,20 @@ the client shows it as a native notification instead and does not start Web Push
 - On each page load the client checks it against the server (`moqui.push.start`). A subscription the server does not
   hold for the signed-in user, and that this user did not turn on in this browser, is ended in the browser.
 - Storing an endpoint another user had moves it to the new user.
-- The logout link ends the subscription first (bounded at 1.5 seconds).
+- The logout link asks the server to sign out, for JSON, after asking the user when the browser keeps drafts or unsent chat
+  messages (`moqui.unsentCount`). With no answer, or an error, it says so and nothing ends. A second click waits for the
+  first one's answer.
 - The server's logout deletes the subscriptions the visit stored.
-- The logout link also runs `moqui.beforeLogoutHooks` (a `Set` of functions, each called once and its promise waited on,
-  a failing one passed over): what a screen forgets of the user in this browser, such as Maps › Browse's list of the live
-  location shares the tab sends. Among them the shell's own clears every shell indicator (below).
-- Then it asks the server to sign out, for JSON, and only once the server answered removes the drafts and unsent chat
-  messages this browser keeps (`moqui.forgetUnsent`), after asking first when there are some (`moqui.unsentCount`), and
-  goes to the answer's address. With no answer, or an error, it says so and keeps them; the push subscription and what the
-  hooks forgot are gone by then. After a session that ended without it they wait for the same user; a sign-in as another
-  user removes them (`moqui.claimUnsent`). The chat keys stay.
+- Once the server answered, the page ends the browser's push subscription (`moqui.push.endHere`), runs
+  `moqui.beforeLogoutHooks`, closes the chat's crypto store and removes the drafts and unsent messages
+  (`moqui.forgetUnsent`), each bounded at 2 seconds, and goes to the answer's address. The chat keys stay.
+- `moqui.beforeLogoutHooks` is a `Set` of functions, each called once and its promise waited on, a failing one passed over:
+  what a screen forgets of the user in this browser, such as Maps › Browse's list of the live location shares the tab
+  sends. The session has ended by then, so a hook asks the server nothing. Among them the shell's own clears every shell
+  indicator (below).
+- After a session that ended without a sign-out the drafts and unsent messages wait for the same user; a sign-in as another
+  user removes them (`moqui.claimUnsent`). After either, a page of the user before that is still open keeps nothing
+  (`moqui.keepsUnsent`; `moqui.drafts.put` answers false), and a draft opens only for the user who wrote it.
 
 **Shell indicators** (`moqui.shellIndicators`, `WebrootVue.qvt.js`): status chips in the app bar, after its title and
 before Search, on every screen and at every density. The shell keeps them, so they stay across in-app navigation while
