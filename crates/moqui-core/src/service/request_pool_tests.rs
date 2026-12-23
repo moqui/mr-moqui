@@ -21,7 +21,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
-use super::{caps, check_serve_caps, RequestPool};
+use super::{caps, check_serve_caps, outside, RequestPool};
 use crate::context::{Error, ExecutionContextFactory};
 use crate::driver::{DbCancel, DbConnection, DbDriver, DbRow};
 use crate::entity::{EntityFacade, EntityGroup};
@@ -371,6 +371,114 @@ fn a_script_on_a_request_worker_is_limited_to_the_request_timeout() {
             "{left:?}"
         );
     }
+}
+
+/// A job that waits outside lends its place: the next job runs meanwhile, though the pool has one place. It goes on only
+/// once a place is free again, so two never run at once, and the thread that stood in is gone after.
+#[test]
+fn a_job_outside_lends_its_place_and_waits_for_one_to_come_back() {
+    let pool = RequestPool::idle();
+    pool.start(1, 8).unwrap();
+    let factory = test_factory();
+    let flag = || Arc::new((Mutex::new(false), Condvar::new()));
+    let (answered, held, second_runs) = (flag(), flag(), flag());
+    let _release = [NotifyOnDrop(Arc::clone(&answered)), NotifyOnDrop(Arc::clone(&held))];
+    let running = Arc::new(AtomicUsize::new(0));
+    let most = Arc::new(AtomicUsize::new(0));
+    let enter = {
+        let (running, most) = (Arc::clone(&running), Arc::clone(&most));
+        move || {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+        }
+    };
+    let first = {
+        let (enter, running, answered) = (enter.clone(), Arc::clone(&running), Arc::clone(&answered));
+        pool.try_submit(Arc::clone(&factory), move || {
+            enter();
+            running.fetch_sub(1, Ordering::SeqCst);
+            // a wait in a wait lends no second place
+            let waited = outside(|| outside(|| wait_flag(&answered)));
+            enter();
+            running.fetch_sub(1, Ordering::SeqCst);
+            Ok::<_, Error>(waited.flatten().is_some())
+        })
+        .unwrap()
+    };
+    let second = {
+        let (enter, running) = (enter.clone(), Arc::clone(&running));
+        let (held, second_runs) = (Arc::clone(&held), Arc::clone(&second_runs));
+        pool.try_submit(Arc::clone(&factory), move || {
+            enter();
+            set_flag(&second_runs);
+            wait_flag(&held);
+            running.fetch_sub(1, Ordering::SeqCst);
+            Ok::<_, Error>(())
+        })
+        .unwrap()
+    };
+    assert!(
+        wait_flag_timeout(&second_runs, Duration::from_secs(5)),
+        "the second job waited for the one outside"
+    );
+    // the first is back, with no place: the second has it
+    set_flag(&answered);
+    assert!(first.recv_timeout(Duration::from_millis(200)).is_err());
+    set_flag(&held);
+    second.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert!(first.recv_timeout(Duration::from_secs(5)).unwrap().unwrap());
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+    // the pool is as it was, and works
+    let again = pool.try_submit(Arc::clone(&factory), || Ok::<_, Error>(3)).unwrap();
+    assert_eq!(again.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(), 3);
+    let threads = || {
+        let slot = moqui_lib::sync::lock(&pool.inner);
+        let state = moqui_lib::sync::lock(&slot.as_ref().unwrap().state);
+        (state.threads, state.running, state.away, state.returning)
+    };
+    let until = Instant::now() + Duration::from_secs(5);
+    while threads() != (1, 0, 0, 0) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(threads(), (1, 0, 0, 0));
+}
+
+/// As many jobs as the pool has places may be outside; one more is told no and holds its worker no longer. A stop ends
+/// with a job outside too.
+#[test]
+fn no_more_jobs_are_outside_than_the_pool_has_places() {
+    let pool = RequestPool::idle();
+    pool.start(2, 8).unwrap();
+    let factory = test_factory();
+    let answered = Arc::new((Mutex::new(false), Condvar::new()));
+    let _release = NotifyOnDrop(Arc::clone(&answered));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for _ in 0..2 {
+        let (answered, tx) = (Arc::clone(&answered), tx.clone());
+        pool.try_submit_then(
+            Arc::clone(&factory),
+            move || {
+                outside(|| {
+                    let _ = tx.send(());
+                    wait_flag(&answered);
+                });
+                Ok::<_, Error>(())
+            },
+            |_| {},
+        )
+        .unwrap();
+    }
+    for _ in 0..2 {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    let third = pool
+        .try_submit(Arc::clone(&factory), || Ok::<_, Error>(outside(|| ()).is_some()))
+        .unwrap();
+    assert!(!third.recv_timeout(Duration::from_secs(5)).unwrap().unwrap());
+    set_flag(&answered);
+    drop(pool);
+    // on a thread that is no worker it only runs
+    assert_eq!(outside(|| 5), Some(5));
 }
 
 fn test_factory() -> Arc<ExecutionContextFactory> {
