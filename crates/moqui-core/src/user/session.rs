@@ -1426,6 +1426,9 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let new_id = random_hex(SESSION_ID_BYTES)?;
     let new_token = random_hex(SESSION_TOKEN_BYTES)?;
+    // the browser has this id, unless the session was made for this request
+    let sent = !session_made_for_request();
+    let mut attributes = BTreeMap::new();
     let visitor_id = {
         let mut table = lock_sessions(&factory);
         let Some(old) = table.sessions.get(&old_id).filter(|old| !old.retired) else {
@@ -1439,9 +1442,18 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         };
         born.username = None;
         born.anonymous = false;
+        // nothing of the old session but the ids it had: a request that began in it and ends after the next sign-in must
+        // not take that one's cookie
         born.attributes = BTreeMap::new();
+        if let Some(ids) = old.attributes.get(RENEWED) {
+            born.attributes.insert(RENEWED.to_string(), ids.clone());
+        }
+        if sent {
+            add_renewed_id(&mut born.attributes, &old_id);
+        }
+        attributes.clone_from(&born.attributes);
         born.dirty_columns = all_columns();
-        born.dirty_json = BTreeSet::new();
+        born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
         born.invalidated = false;
         born.retired = false;
@@ -1460,7 +1472,15 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         retire_old(&factory, &old_id);
     }
     // another server may hold the old session live, and would go on serving its attributes
-    publish_session_end(&facade, &[&old_id], None);
+    let ending = Ending {
+        at: now_millis(),
+        again: false,
+        follows: false,
+    };
+    if sent {
+        lock_sessions(&factory).note_renewed(&old_id, &new_id, ending);
+    }
+    publish_session_end(&facade, &[&old_id], sent.then_some((&new_id, ending)));
     invalidate(&old_id);
     invalidate(&new_id);
     with_session(|session| {
@@ -1473,7 +1493,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         session.visitor_id = visitor_id;
         session.locale = None;
         session.time_zone = None;
-        session.attributes = BTreeMap::new();
+        session.attributes = attributes;
         session.flash.clear();
         session.flash_errors.clear();
         session.saved.clear();

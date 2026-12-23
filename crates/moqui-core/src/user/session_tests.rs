@@ -1176,6 +1176,39 @@ fn a_request_with_an_old_id_is_sent_round_once() {
     assert!(!sent_round("GET /one-more?"));
 }
 
+/// A request that began in a session and ends after its sign-out and the next sign-in does not take that one's cookie, nor
+/// is it sent round: the id it came with is among those the next session had, for a server that has only its row too.
+#[test]
+fn a_request_from_before_a_sign_out_does_not_take_the_next_sign_ins_cookie() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let (_, old_cookie) = signed_in_ada(&factory, &facade);
+    let before = now_millis();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let step = |cookie: &str, work: &dyn Fn()| {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, Some(cookie_value(cookie)), None, false).unwrap();
+        work();
+        guard.session_cookie_header().unwrap()
+    };
+    let signed_out = step(&old_cookie, &|| renew_after_logout().unwrap());
+    let again = step(&signed_out, &|| login::login_user("ada", "Secret1!").unwrap());
+    for from_its_row in [false, true] {
+        if from_its_row {
+            flush_dirty(&factory).unwrap();
+            let mut table = lock_sessions(&factory);
+            table.sessions.clear();
+            table.renewed.clear();
+        }
+        assert_eq!(user_of(&factory, &again, None), Some(Some("ada".to_string())));
+        let _request = RequestSessionScope::begin();
+        let _guard = given(&factory, &old_cookie, before).expect("not sent round");
+        assert_eq!(current_username().unwrap(), None);
+        assert!(!sends_session(None) && session_ends_with_request(), "{from_its_row}");
+    }
+}
+
 /// The same for the id a browser had before its sign-in, whose answer it did not get: once the account signed out
 /// everywhere, from that browser or another, nothing is sent round.
 #[test]
