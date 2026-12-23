@@ -3184,6 +3184,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="rtp-host" type="xs:string"/>
             <xs:attribute name="public-address" type="xs:string"/>
             <xs:attribute name="domain" type="xs:string"/>
+            <xs:attribute name="md5-digest" type="boolean" default="true"><xs:annotation><xs:documentation>Whether phones and trunks that know only the MD5 digest are taken, after SHA-256, which is offered first. False where every phone and trunk knows SHA-256: MD5 is then neither offered, taken nor answered, and no phone of the legacy profile is made.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stun-server" type="xs:string"><xs:annotation><xs:documentation>A STUN server (host or host:port, 3478 by default) for a Jingle call's server-reflexive candidate behind a NAT; none when empty.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>

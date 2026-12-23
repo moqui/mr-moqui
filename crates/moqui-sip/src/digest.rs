@@ -110,6 +110,14 @@ impl Credentials {
         }
     }
 
+    /// Leaves MD5 out of the algorithms these credentials may answer: SHA-256 alone when nothing else is left.
+    pub fn refuse_md5(&mut self) {
+        self.algorithms.retain(|algorithm| *algorithm != Algorithm::Md5);
+        if self.algorithms.is_empty() {
+            self.algorithms.push(Algorithm::Sha256);
+        }
+    }
+
     fn allows(&self, algorithm: Algorithm) -> bool {
         if self.algorithms.is_empty() {
             matches!(algorithm, Algorithm::Md5 | Algorithm::Sha256)
@@ -172,7 +180,7 @@ impl std::fmt::Display for Refusal {
             Refusal::WrongRealm(realm) => write!(f, "the challenge is for realm {realm}, not the trunk's"),
             Refusal::Algorithm(name) => write!(
                 f,
-                "the challenge asks for {name}, which the trunk's profile does not allow"
+                "the challenge asks for {name}, which the trunk's profile (or, for MD5, sip-server@md5-digest) does not allow"
             ),
             Refusal::NoChallenge => write!(f, "no digest challenge"),
         }

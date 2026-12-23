@@ -307,6 +307,8 @@
         a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default);
         sip-server@stun-server a STUN server (host or host:port, 3478 by default) that gives a Jingle call's media a
         server-reflexive candidate behind a NAT (plans/JMP-Chat2.md JC2), none when empty.
+        sip-server@md5-digest: whether a phone or trunk that knows only the MD5 digest signs in, after SHA-256, which is offered
+        first; on, since many desk phones and trunks know nothing else. False where all of yours know SHA-256.
         Trunk credentials are VoiceTrunk.authJson, encrypted; the fraud limits are VoicePolicy (System/Voice). The flood caps
         (0 turns one off): sip-server/limits@request-rate new requests a second from one source, sip-server/limits@request-burst of them at once;
         sip-server/limits@max-transactions, past which new requests are dropped; sip-server/limits@max-connections, TCP and TLS connections at once,
@@ -323,7 +325,7 @@
         expiry is held between sip-server/registrar@min-expires and sip-server/registrar@max-expires seconds (sip-server/registrar@default-expires
         when the phone asks none), and to sip-server/registrar@nat-expires for a phone behind a NAT without Outbound (RFC 5626). -->
     <sip-server enabled="false" port="5060" host="127.0.0.1" tls-port="" tls-host="" tls-ca-file="" rtp-ports="20000-20999" rtp-host=""
-            public-address="" domain="" stun-server="">
+            public-address="" domain="" md5-digest="true" stun-server="">
         <limits request-rate="20" request-burst="100" max-transactions="2000" max-connections="500"
                 max-connections-per-source="100" max-connections-per-unknown-source="10" max-unknown-connections="250"
                 unauthenticated-seconds="30" edge-blocks-per-hour="200" edge-alerts-per-hour="10"/>
@@ -1815,7 +1817,7 @@
         never sent in clear text. Empty: STARTTLS when offered, any certificate, else clear text. mx-override (testing and
         staging only): domain=host:port pairs, * for any, in place of the MX. dns-offline (testing only): true makes no
         DNS query.
-        dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env
+        dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-3072) into runtime/.env
         (moqui_conf__mail_delivery__dkim__key) the first time a server needs it; an edge node signs what it delivers with
         it, and a send by SMTP is signed only when it is set or goes to this node's own listener. key-next: a key being
         rolled in under a selector of its own (org.moqui.mail.EmailServices.roll#DkimKey: next, then switch once DNS

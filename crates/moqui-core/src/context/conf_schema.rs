@@ -565,6 +565,7 @@ pub static CATALOG: &[Unit] = &[
             ("rtp-host", LISTENERS),
             ("public-address", LISTENERS),
             ("domain", LISTENERS),
+            ("md5-digest", LISTENERS),
             ("stun-server", Class::Live),
         ])
         .children(&[

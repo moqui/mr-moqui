@@ -373,8 +373,8 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 
 - **Who is answered.** An INVITE from a trunk's host (each address of its SRV targets, for a trunk set up by name
   with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call; any other
-  INVITE or REGISTER is challenged with SIP Digest (SHA-256 and MD5, nonces that expire after 5 minutes and carry
-  random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
+  INVITE or REGISTER is challenged with SIP Digest (SHA-256, then MD5 unless `sip-server@md5-digest` is
+  false; nonces that expire after 5 minutes and carry random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
   (profile "PBX on a private network") answer it: a provider trunk's are the provider account's password, so a digest
   with them is refused and counted as a failure, and a provider's calls come only from its addresses. A listed address
   range is at most a /8 (IPv4) or a /32 (IPv6); the services refuse a wider one and the engine ignores it. An OPTIONS from a trunk's address is answered 200 and
