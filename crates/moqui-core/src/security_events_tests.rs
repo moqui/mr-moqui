@@ -53,6 +53,80 @@ fn more_keys_than_it_holds_share_one() {
     assert_eq!(limiter.overdue(over), (Vec::new(), false), "told once");
 }
 
+/// ASVS 16.3.1: each try of a shared link's password (`FileServices.open#PublicShare`, a sign-in of its own with no user)
+/// is one line, right, wrong or not checked past the tries a link has, naming the share and never the password or the
+/// link's token. An opening that gives no password tries nothing and writes none.
+#[test]
+fn each_try_of_a_shared_links_password_is_one_line_of_the_log() {
+    let framework = crate::context::framework_dir();
+    let context = crate::context::ExecutionContextFactory::test_context_in(
+        "<moqui-conf/>",
+        crate::service::ServicePools::idle(),
+        framework.clone(),
+    );
+    let facade = crate::testing::open();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let services = framework.join("service/org/moqui");
+    let failures = crate::service::lint(&[
+        services.join("resource/FileServices.xml"),
+        services.join("public/AccountServices.xml"),
+        services.join("admin/IdentityServices.xml"),
+    ])
+    .unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    const TOKEN: &str = "proof-share-token-0001";
+    let _authz = context.disable_authz();
+    crate::script::run_script(&format!(
+        r#"(function () {{ const share = ec.entity.makeValue('moqui.resource.ResourceShare');
+        share.setFields({{resourceShareId: 'PROOF_SHARE', driveId: 'PROOF_DRIVE', path: 'a.txt', isDirectory: 'N', isLink: 'Y',
+            permissionEnumId: 'RspView', linkTokenHash: ec.user.singleUseCodeHash('{TOKEN}'),
+            passwordHash: ec.user.hashPassword('right-pass-1')}}, true, null, null);
+        share.create(); }})()"#
+    ))
+    .unwrap();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let open = |password: &str| {
+        let parameters = std::collections::BTreeMap::from([
+            ("token".to_string(), moqui_lib::object::Value::string(TOKEN)),
+            ("password".to_string(), moqui_lib::object::Value::string(password)),
+        ]);
+        let out = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+            crate::service::sync("org.moqui.resource.FileServices.open#PublicShare", &parameters)
+        })
+        .unwrap();
+        context.message().clear_errors();
+        let tried: Vec<String> = std::mem::take(&mut *lines.lock().unwrap());
+        assert!(
+            !tried
+                .iter()
+                .any(|line| line.contains(TOKEN) || (!password.is_empty() && line.contains(password))),
+            "{tried:?}"
+        );
+        let tried: Vec<String> = tried
+            .iter()
+            .filter(|line| line.contains("Shared link"))
+            .map(|line| line.trim_start_matches("message=").trim_end().to_string())
+            .collect();
+        (out.get("passwordOk").cloned(), tried)
+    };
+    let ok = Some(moqui_lib::object::Value::Bool(true));
+    let (opened, tried) = open("");
+    assert!(opened != ok && tried.is_empty(), "{tried:?}");
+    let (opened, tried) = open("wrong-pass-1");
+    assert!(opened != ok);
+    assert_eq!(tried, ["Shared link PROOF_SHARE: password wrong"]);
+    let (opened, tried) = open("right-pass-1");
+    assert_eq!(opened, ok);
+    assert_eq!(tried, ["Shared link PROOF_SHARE: password right"]);
+    for _ in 0..8 {
+        assert_eq!(open("wrong-pass-2").1.len(), 1);
+    }
+    let (opened, tried) = open("right-pass-1");
+    assert!(opened != ok);
+    assert_eq!(tried, ["Shared link PROOF_SHARE: password not checked, too many tries"]);
+}
+
 /// ASVS 16.3.1: a flood of refused sign-ins from one client is a bounded number of lines and one with the count of the
 /// others, also when it stops and no attempt comes after it. A sign-in in the middle of it has its line.
 #[test]
