@@ -24,7 +24,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
 
-use crate::browse::{short_name, RefInfo};
+use crate::browse::{short_name, CommitDiffs, RefInfo};
 use crate::diff::{FileChange, FileDiff};
 use crate::values::{commit_value, map, opt_text, tag_value, timestamp};
 use crate::{GitProvider, GIT_ARTIFACT_TYPE};
@@ -666,7 +666,7 @@ fn get_log(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Resu
 }
 
 /// `get#GitCommit`: a commit and the files it changed against its first parent, with line counts. Out: `commit`,
-/// `fileList`, `insertions`, `deletions`; no `commit` when the revision names no commit.
+/// `fileList`, `filesTruncated`, `insertions`, `deletions`; no `commit` when the revision names no commit.
 fn get_commit(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -677,21 +677,23 @@ fn get_commit(
     let _hidden = hidden_guard(parameters);
     let revision = text(parameters, "commitId").unwrap_or_default();
     let with_stats = text(parameters, "stats").is_none_or(|stats| stats != "false" && stats != "N");
-    let outcome = provider.commit_changes(&id, &revision).and_then(|found| {
-        let Some((commit, changes)) = found else {
-            return Ok(None);
-        };
-        let diffs = if with_stats {
-            provider
-                .commit_diffs(&id, &commit.id.to_string(), None)?
-                .unwrap_or_default()
-        } else {
-            changes.into_iter().map(|change| (change, empty_diff())).collect()
-        };
-        Ok(Some((commit, diffs)))
-    });
+    let outcome = if with_stats {
+        provider.commit_diffs(&id, &revision, None)
+    } else {
+        provider.commit_changes(&id, &revision).map(|found| {
+            found.map(|(commit, changes)| CommitDiffs {
+                commit,
+                files: changes.files.into_iter().map(|change| (change, empty_diff())).collect(),
+                cut: changes.cut,
+            })
+        })
+    };
     match outcome {
-        Ok(Some((commit, diffs))) => {
+        Ok(Some(CommitDiffs {
+            commit,
+            files: diffs,
+            cut,
+        })) => {
             let (mut insertions, mut deletions) = (0, 0);
             for (_, diff) in &diffs {
                 if let Some(diff) = &diff.diff {
@@ -710,6 +712,7 @@ fn get_commit(
                             .collect(),
                     ),
                 ),
+                ("filesTruncated", Value::Bool(cut)),
                 ("insertions", count(insertions)),
                 ("deletions", count(deletions)),
             ]))
@@ -733,7 +736,7 @@ fn empty_diff() -> FileDiff {
 /// `get#GitCommitDiff`: the line diff of each file a commit changed (or of the one at `path`): the file's change with
 /// `unifiedDiff` and `html` (the escaped `moqui-diff` table) when it is text under the size limit; with `diffLineLimit`
 /// its `hunks` instead, of only the lines of that window from `diffLineOffset`, as get#GitCompare's
-/// ([`hosting::diff_window`]). Out: `fileDiffList`.
+/// ([`hosting::diff_window`]). Out: `fileDiffList`, `filesTruncated`.
 fn get_commit_diff(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -748,31 +751,35 @@ fn get_commit_diff(
     let line_offset = number(parameters, "diffLineOffset", 0);
     let line_limit = number(parameters, "diffLineLimit", 0);
     match provider.commit_diffs(&id, &revision, path.as_deref()) {
-        Ok(Some(diffs)) => Ok(out([(
-            "fileDiffList",
-            Value::List(
-                diffs
-                    .iter()
-                    .enumerate()
-                    .map(|(position, (change, diff))| {
-                        let mut value = change_value(change, Some(diff));
-                        // past the first files a file is counted, not shown (its hunks have no lines)
-                        let full = path.is_some() || position < most;
-                        if let (Value::Map(entries), Some(text)) = (&mut value, &diff.diff) {
-                            if full && line_limit > 0 {
-                                hosting::diff_window(entries, text, line_offset, line_limit);
-                            } else if full {
-                                entries.insert("unifiedDiff".to_string(), Value::string(text.unified()));
-                                entries.insert("html".to_string(), Value::string(text.render_html()));
-                            } else {
-                                entries.insert("diffOmitted".to_string(), Value::Bool(true));
+        Ok(Some(found)) => Ok(out([
+            ("filesTruncated", Value::Bool(found.cut)),
+            (
+                "fileDiffList",
+                Value::List(
+                    found
+                        .files
+                        .iter()
+                        .enumerate()
+                        .map(|(position, (change, diff))| {
+                            let mut value = change_value(change, Some(diff));
+                            // past the first files a file is counted, not shown (its hunks have no lines)
+                            let full = path.is_some() || position < most;
+                            if let (Value::Map(entries), Some(text)) = (&mut value, &diff.diff) {
+                                if full && line_limit > 0 {
+                                    hosting::diff_window(entries, text, line_offset, line_limit);
+                                } else if full {
+                                    entries.insert("unifiedDiff".to_string(), Value::string(text.unified()));
+                                    entries.insert("html".to_string(), Value::string(text.render_html()));
+                                } else {
+                                    entries.insert("diffOmitted".to_string(), Value::Bool(true));
+                                }
                             }
-                        }
-                        value
-                    })
-                    .collect(),
+                            value
+                        })
+                        .collect(),
+                ),
             ),
-        )])),
+        ])),
         Ok(None) => Ok(BTreeMap::new()),
         Err(err) => {
             add_caught(err.message(), &err);

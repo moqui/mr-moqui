@@ -32,7 +32,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::rust_service;
 
-use crate::hosting::{MergeOutcome, MergeSource, RefRules, RefWrite};
+use crate::hosting::{Compare, MergeOutcome, MergeSource, RefRules, RefWrite};
 use crate::merge::{Mergeability, Method};
 use crate::rules::{self, BranchRule};
 use crate::server::path::GIT_PATH_REDIRECT;
@@ -561,7 +561,8 @@ fn get_tree(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     };
     let _hidden = hidden_guard(parameters);
     let revision = text(parameters, "revision").unwrap_or_default();
-    match provider.tree(&id, &revision, &path_segments(parameters, "path")) {
+    let with_last = text(parameters, "withLastCommit").is_none() || flag(parameters, "withLastCommit");
+    match provider.tree(&id, &revision, &path_segments(parameters, "path"), with_last) {
         Ok(Some(listing)) => Ok(out([
             ("commitId", Value::string(listing.commit.to_string())),
             ("branch", opt(listing.branch)),
@@ -743,10 +744,10 @@ fn mergeability_entries(checked: &Mergeability) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and
-/// behind, the files changed from the merge base with their stats, and with `withDiffs` each file's diff as the
-/// `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head into base. Out:
-/// nothing when either names no commit.
+/// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and behind,
+/// the files changed from the merge base with their stats (not with `withFiles` false), and with `withDiffs` each
+/// file's diff as the `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head
+/// into base. Out: nothing when either names no commit.
 fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some((provider, id)) = viewable(parameters) else {
         return none();
@@ -757,6 +758,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         return none();
     };
     let with_diffs = flag(parameters, "withDiffs");
+    let with_files = with_diffs || text(parameters, "withFiles").is_none() || flag(parameters, "withFiles");
     let _hidden = hidden_guard(parameters);
     // the head in another repository of the fork network, which the user may view too
     let head_repository = text(parameters, "headRepositoryId").filter(|other| *other != id);
@@ -778,9 +780,12 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         &base,
         &head,
         head_repository.as_deref(),
-        with_diffs,
-        text(parameters, "path").filter(|path| !path.is_empty()).as_deref(),
-        flag(parameters, "checkMergeable"),
+        Compare {
+            files: with_files,
+            diffs: with_diffs,
+            only: text(parameters, "path").filter(|path| !path.is_empty()).as_deref(),
+            mergeable: flag(parameters, "checkMergeable"),
+        },
     ) {
         Ok(Some(compared)) => {
             let (mut insertions, mut deletions) = (0, 0);
@@ -844,6 +849,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 ),
                 ("commitsTruncated", Value::Bool(compared.ahead > compared.commits.len())),
                 ("fileList", Value::List(files)),
+                ("filesTruncated", Value::Bool(compared.files_cut)),
                 ("insertions", count(insertions)),
                 ("deletions", count(deletions)),
             ];
@@ -1591,7 +1597,7 @@ fn queue_webhook_push(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let mut commits = Vec::new();
         let mut total = 0;
         if let Some(new) = new.as_deref().filter(|_| event == "push") {
-            let range = provider.compare(&id, old.as_deref().unwrap_or(""), new, None, false, None, false);
+            let range = provider.compare(&id, old.as_deref().unwrap_or(""), new, None, Compare::default());
             if let (Some(_), Ok(Some(compared))) = (&old, &range) {
                 total = compared.ahead;
                 commits = compared.commits.iter().rev().take(20).rev().cloned().collect();

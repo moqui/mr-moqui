@@ -22,6 +22,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::time::Instant;
 
 use gix::objs::Kind;
 use gix::ObjectId;
@@ -80,6 +81,8 @@ pub(crate) struct Walk<'a> {
     /// Commits read by a scan, and how many were read one at a time before it.
     preloaded: Option<HashMap<ObjectId, CommitInfo>>,
     single_reads: usize,
+    /// When to give up.
+    until: Option<Instant>,
 }
 
 impl<'a> Walk<'a> {
@@ -93,6 +96,7 @@ impl<'a> Walk<'a> {
             visible_queued: 0,
             preloaded: None,
             single_reads: 0,
+            until: None,
         }
     }
 
@@ -220,6 +224,11 @@ impl<'a> Walk<'a> {
 
     /// The next commit in date order with whether it is hidden; its parents are queued.
     fn pop(&mut self) -> Result<Option<(ObjectId, bool)>, Error> {
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            return Err(Error::new(
+                "the two histories are too long to compare in the time a comparison may take",
+            ));
+        }
         let Some(queued) = self.queue.pop() else {
             return Ok(None);
         };
@@ -296,7 +305,22 @@ pub(crate) fn new_commits(
     tips: &[ObjectId],
     hidden: &[ObjectId],
 ) -> Result<Vec<CommitInfo>, Error> {
+    limited_walk(Walk::new(store), tips, hidden)
+}
+
+/// [`new_commits`], or an error when they are not found by `until`.
+pub(crate) fn new_commits_until(
+    store: &dyn GitStore,
+    tips: &[ObjectId],
+    hidden: &[ObjectId],
+    until: Instant,
+) -> Result<Vec<CommitInfo>, Error> {
     let mut walk = Walk::new(store);
+    walk.until = Some(until);
+    limited_walk(walk, tips, hidden)
+}
+
+fn limited_walk(mut walk: Walk<'_>, tips: &[ObjectId], hidden: &[ObjectId]) -> Result<Vec<CommitInfo>, Error> {
     for tip in hidden {
         walk.push(*tip, true)?;
     }

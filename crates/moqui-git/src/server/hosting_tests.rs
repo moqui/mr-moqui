@@ -606,6 +606,22 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
     assert_eq!(text_of(compared.get("behindBy").unwrap()), "1");
     assert_eq!(get(&compared, "mergeBaseId"), second);
     assert_eq!(compared.get("mergeable"), Some(&Value::Bool(true)));
+    assert_eq!(compared.get("filesTruncated"), Some(&Value::Bool(false)));
+    // the commits alone, for a list of branches
+    let counted = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitCompare",
+        &[
+            ("repositoryId", s("code")),
+            ("base", s("main")),
+            ("head", s("feature")),
+            ("withFiles", Value::Bool(false)),
+        ],
+    );
+    assert_eq!(text_of(counted.get("aheadBy").unwrap()), "1");
+    assert_eq!(text_of(counted.get("behindBy").unwrap()), "1");
+    assert!(list(&counted, "fileList").is_empty());
     let files = list(&compared, "fileList");
     assert_eq!(files.len(), 1);
     assert_eq!(text_of(entry(&files[0], "path")), "a.txt");

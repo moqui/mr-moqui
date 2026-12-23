@@ -418,7 +418,7 @@ Mantle-free: Mantle links merge requests to work items and comments to lines.
 | `find#GitRepositories` | the repositories the user may view, paged, by id list, text and kind; archived ones only with `includeArchived` or `archivedOnly`; each with its open merge requests |
 | `find#GitUpdates` | a repository's push log, newest first: every push (refused ones too), mirror fetch, import and write, its refs and the state of its gitECA rules |
 | `get#GitUpdateEventContexts` | the contexts the gitECA rules of an event had, or would have had, from a change of the push log, built as the events build them (one for pre-receive and post-receive, one a ref, a tag created or a new commit; at most 50 contexts and 200 commits): for trying a rule's condition against a recorded push (the Dev AIDE's ECA view); only the commits the caller reads by id are listed, from tips the caller reads, and a ref the change did not make (a refused push's) lists none, what is left out marking the list short (`newCommitsTruncated`, `truncated`) |
-| `get#GitTree` | a directory at a revision, directories first, each entry with its size (a file in LFS: its content's) and last commit, from the path index of the branch the revision names (or of the commit) |
+| `get#GitTree` | a directory at a revision, directories first, each entry with its size (a file in LFS: its content's) and last commit, from the path index of the branch the revision names (or of the commit); without last commits while the index of a long history is [still being built](#limits-of-comparisons-and-the-path-index), and never with `withLastCommit` false, for a caller that only looks for an entry |
 | `get#GitRefs`, `get#GitLog`, `get#GitCommit`, `get#GitCommitDiff`, `get#GitBlob` | as before ([Revision-Management](../data/Revision-Management.md)); `get#GitBlob` reads a file of at most `git-server` `blob-max-bytes` (16 MiB, an LFS file's content counted) and answers a larger one's `size` and `tooLarge` only (a `git://` location streams it, as a screen's raw download does); a commit's diff diffs its first `commit-max-diff-files` (300) files and lists the rest with `tooLarge`; a `get#GitLog` page with a `path` compares at most `log-max-commits` (10,000) commits at it and ends there, with `hasMore` when it found any |
 | `get#GitBlame` | for each line of a file at a revision, the commit that last changed it ([below](#blame-and-archive)) |
 | `get#GitArchive` | a tree at a revision as a zip or tar.gz file to serve ([below](#blame-and-archive)) |
@@ -593,7 +593,34 @@ the merge base to head with their line counts, and with `withDiffs` each file's 
 file's hunks hold only that many lines from `diffLineOffset` (counted without the hunks' headers; past the end, the last
 such window), a hunk cut at its start has `skippedLines`, and the file has `diffLineCount` and `diffLineOffset`: a page
 of a large file asks for its part, and the rest of the file's lines are never made into values (`get#GitCommitDiff`
-takes the same two, and gives such a file its hunks in place of `unifiedDiff` and `html`).
+takes the same two, and gives such a file its hunks in place of `unifiedDiff` and `html`). With `withFiles` false it
+answers the commits, ahead and behind alone, which costs neither the trees nor the files' lines: what a list of branches
+needs.
+
+#### Limits of comparisons and the path index
+
+A tree can name one directory in many places, so what a comparison reads is not bounded by what was pushed. Every
+comparison of two trees goes through one walk (`crates/moqui-git/src/diff.rs` `TreeWalk`), which reads only the
+directories that differ and stops at its limits:
+
+| What | Limits | Past them |
+|---|---|---|
+| `get#GitCommit`, `get#GitCommitDiff`, `get#GitCompare` | 200,000 files, 200,000 trees read, 32 MB of paths, 64 directories deep, 30 seconds | the files found, with `filesTruncated` true |
+| the lines of a commit's or comparison's files | 300 files diffed, 3,000 counted, 10 seconds | the other files are listed without them |
+| the commits of a comparison | 30 seconds | refused: a comparison that knows only some of them would be wrong |
+| a merge or trial merge, a component's deploy | 500,000 files, 1,000,000 trees, 64 MB of paths, 64 directories deep, on each side | refused |
+
+For scale: the whole Linux kernel is about 90,000 files in 6,000 directories, and LLVM about 170,000 files.
+
+The path index (`index.rs`) holds the commits of a branch's first-parent line with the files each changed: the last
+commit of each entry of a directory, a file's history and a `git://` location's modified date come from it. The default
+branch has one, made on first use and extended with the new commits of a push; another branch or a commit has only its
+own commits, up to where it joins the default branch's line. Those who ask for one index share one build, at most two are
+built at once on a node (100 milliseconds of work wait for no turn), and a caller waits a limited time: 5 seconds for a
+directory's list, 20 for a date or last change by location, which are answered without it past that; 120 for a file's
+history or a log, refused past that. A build keeps what it read and the next call goes on from there, so the index of a
+very large repository is ready after a few views. One holds at most 200,000 commits and about 200 MB, and is built for at
+most 5 minutes in all; older history is not in it. The indexes kept are at most 256, of about 256 MB in all.
 
 `merge#GitRefs(source, target, method, message)` merges a revision into a branch as the current user, by gix-merge
 (gix's `merge` feature: git's `merge-ort` rules, renames followed, both sides' changes to one file merged by lines):

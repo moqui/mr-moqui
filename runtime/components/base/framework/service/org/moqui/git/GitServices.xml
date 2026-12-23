@@ -254,6 +254,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileList" type="List"><description>Maps: path, changeType (added, modified, deleted),
                 oldObjectId, newObjectId, and with stats binary, tooLarge, insertions, deletions (counts for the first
                 3000 files, as get#GitCommitDiff)</description></parameter>
+            <parameter name="filesTruncated" type="Boolean"><description>The commit changed more files than are listed:
+                past 200,000, or in directories more than 64 deep</description></parameter>
             <parameter name="insertions" type="Integer"/>
             <parameter name="deletions" type="Integer"/>
         </out-parameters>
@@ -277,6 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileDiffList" type="List"><description>Maps as get#GitCommit fileList, with unifiedDiff
                 and html (an escaped moqui-diff table, for a render-mode text type="html,qvt") for a text
                 file</description></parameter>
+            <parameter name="filesTruncated" type="Boolean"><description>As get#GitCommit's</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="GitBlob" type="rust" location="moqui_git::service::get_blob">
@@ -610,12 +613,15 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="GitTree" type="rust" location="moqui_git::service::hosting::get_tree">
         <description>The directory at a path in a revision: directories first, then files, each with its last commit
-            on the revision's first-parent line (from the path index of the branch, or of the commit). Nothing out when
-            the revision or the path names nothing; isFile when the path is a file (read it with get#GitBlob).</description>
+            on the revision's first-parent line (from the path index of the branch, or of the commit). While the index of a
+            long history is still being built, past the 5 seconds a call waits for it, the entries have no lastCommit;
+            each call goes on building it. Nothing out when the revision or the path names nothing; isFile when the path is a file (read it with get#GitBlob).</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="revision"><description>A branch, tag or commit; the default branch when empty</description></parameter>
             <parameter name="path"><description>The directory; the root when empty</description></parameter>
+            <parameter name="withLastCommit" type="Boolean" default="true"><description>false: the entries without
+                lastCommit, which needs no path index: to find an entry or list the names</description></parameter>
             <parameter name="includeHidden" type="Boolean" default="false"><description>Read the commits of hidden
                 merge requests too (set#MergeRequestHidden); with authorization disabled only</description></parameter>
         </in-parameters>
@@ -625,7 +631,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="isFile" type="Boolean"/>
             <parameter name="entryList" type="List"><description>Maps: name, path, type (dir, file, executable, link,
                 submodule), objectId, size (a file kept in LFS: its content's), lfs, lfsOid, lastCommit (commitId,
-                shortId, summary, authorName, authorEmail, authorDate, committerDate, moquiUserId)</description></parameter>
+                shortId, summary, authorName, authorEmail, authorDate, committerDate, moquiUserId), none when it is not
+                known</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="GitBlame" type="rust" location="moqui_git::service::repository::get_blame">
@@ -720,11 +727,15 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What head has that base lacks, as GitHub's compare: the merge base, the commits in head and not in
             base (oldest first, at most 250), ahead and behind, the files changed from the merge base to head with their
             line counts, and with withDiffs each file's diff (at most 300 files) as the moqui-diff html and as hunks of
-            numbered lines for review. With checkMergeable a trial merge of head into base.</description>
+            numbered lines for review. Files are diffed and counted for at most 10 seconds; those left have diffed false.
+            With checkMergeable a trial merge of head into base.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="base"><description>The target; the default branch when empty</description></parameter>
             <parameter name="head" required="true"><description>The source</description></parameter>
+            <parameter name="withFiles" type="Boolean" default="true"><description>false, without withDiffs: the commits,
+                ahead and behind only, and no fileList, which costs a comparison of the trees and of the files'
+                lines</description></parameter>
             <parameter name="withDiffs" type="Boolean" default="false"/>
             <parameter name="checkMergeable" type="Boolean" default="false"/>
             <parameter name="path"><description>With withDiffs only this file's diff, even past the first 300 files;
@@ -761,6 +772,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileList" type="List"><description>Maps: path, changeType, oldObjectId, newObjectId,
                 binary, tooLarge, insertions, deletions (for the first 3000 files), diffed, diffOmitted, and with withDiffs html and hunks (oldStart,
                 oldLines, newStart, newLines, lines: tag, oldNo, newNo, text)</description></parameter>
+            <parameter name="filesTruncated" type="Boolean"><description>More files changed than are listed: past 200,000,
+                in directories more than 64 deep, or not found within 30 seconds</description></parameter>
             <parameter name="insertions" type="Integer"/>
             <parameter name="deletions" type="Integer"/>
             <parameter name="mergeable" type="Boolean"/>

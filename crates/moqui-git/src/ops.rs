@@ -180,6 +180,9 @@ fn write_tree(store: &dyn GitStore, tree: &Tree) -> Result<ObjectId, Error> {
     store.write(Kind::Tree, &buf)
 }
 
+/// The most names in a path that is written.
+const MAX_PATH_DEPTH: usize = 255;
+
 /// Apply one edit below the tree `id` (`None`: no tree yet). The new tree's id, or `None` when it is left empty, as
 /// git does not keep empty directories.
 fn edit_tree(
@@ -233,6 +236,12 @@ fn edit_tree(
 pub(crate) fn apply_edits(store: &dyn GitStore, root: Option<&ObjectId>, edits: &[Edit]) -> Result<ObjectId, Error> {
     let mut current = root.copied();
     for edit in edits {
+        let (Edit::Put(path, ..) | Edit::Remove(path)) = edit;
+        if path.len() > MAX_PATH_DEPTH {
+            return Err(Error::new(format!(
+                "a git path has more than {MAX_PATH_DEPTH} directories"
+            )));
+        }
         current = match edit {
             Edit::Put(path, kind, id) => edit_tree(store, current.as_ref(), path, Some((*kind, *id)))?,
             Edit::Remove(path) => edit_tree(store, current.as_ref(), path, None)?,

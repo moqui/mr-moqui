@@ -227,7 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
                         if (targetThere) {
                             const open = importedStatus === 'GmrOpen' || importedStatus === 'GmrDraft'
                             const checked = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare')
-                                    .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, checkMergeable: open, includeHidden: true})
+                                    .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, withFiles: false, checkMergeable: open, includeHidden: true})
                                     .disableAuthz().call()
                             if (ec.message.hasError()) return
                             if (checked && checked.headCommitId) {
@@ -258,7 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const startHidden = !!hidden || !!(synced && synced.startHidden)
                 if (startHidden && !mr.hiddenDate) { mr.hiddenDate = now; mr.update(); noteHidden() }
                 let compare = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare')
-                        .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, checkMergeable: true, includeHidden: startHidden})
+                        .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, withFiles: false, checkMergeable: true, includeHidden: startHidden})
                 if (startHidden || proposal) compare = compare.disableAuthz()
                 const checked = compare.call()
                 if (ec.message.hasError()) return
@@ -874,6 +874,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="behindBy" type="Integer"/>
             <parameter name="commitList" type="List"/>
             <parameter name="fileList" type="List"/>
+            <parameter name="filesTruncated" type="Boolean"/>
             <parameter name="insertions" type="Integer"/>
             <parameter name="deletions" type="Integer"/>
         </out-parameters>
@@ -900,7 +901,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const compared = call.call() || {}
                 baseCommitId = compared.baseCommitId; headCommitId = compared.headCommitId; mergeBaseId = compared.mergeBaseId
                 aheadBy = compared.aheadBy; behindBy = compared.behindBy; commitList = compared.commitList
-                fileList = compared.fileList; insertions = compared.insertions; deletions = compared.deletions
+                fileList = compared.fileList; filesTruncated = compared.filesTruncated; insertions = compared.insertions; deletions = compared.deletions
             ]]></script>
         </actions>
     </service>

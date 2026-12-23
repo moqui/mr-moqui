@@ -144,7 +144,7 @@ function repository({repositoryId, revision, path}) {
     if (!repo || repo.repositoryKind === "remote" ||
         ownsRepository("moqui.resource.ResourceDrive", "rootLocation", repositoryId) ||
         ownsRepository("moqui.resource.wiki.WikiSpace", "rootPageLocation", repositoryId)) return unavailable
-    const tree = call(git + "get#GitTree", {repositoryId, revision, path})
+    const tree = call(git + "get#GitTree", {repositoryId, revision, path, withLastCommit: false})
     if (!tree.isFile || !tree.commitId) return unavailable
     const blob = call(git + "get#GitBlob", {repositoryId, revision: tree.commitId, path})
     if (blob.tooLarge || blob.size > MAX) return limit

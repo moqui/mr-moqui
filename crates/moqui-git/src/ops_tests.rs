@@ -64,9 +64,13 @@ fn trees_commits_and_history_over_a_store() {
     let notes = resolve(&store, &head.tree, &path("notes")).unwrap().unwrap();
     assert!(notes.0.is_tree());
     assert_eq!(list(&store, &notes.1).unwrap().len(), 2);
-    let versions: Vec<moqui_core::context::ResourceVersion> = super::super::index::BranchIndex::build(&store, &head.id)
+    let index = super::super::index::SharedIndex::default();
+    let builds = super::super::index::Builds::new(1);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    assert!(index.bring(&store, &head.id, None, &builds, until).unwrap());
+    let versions: Vec<moqui_core::context::ResourceVersion> = index
+        .read(&head.id, |index, at| index.versions(at, "notes/a.md"))
         .unwrap()
-        .versions("notes/a.md")
         .into_iter()
         .map(|(version, _)| version)
         .collect();

@@ -19,16 +19,17 @@
 //! `AT_GIT_REPOSITORY` authorization; nothing here does.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use gix::objs::{Kind, WriteTo};
 use gix::ObjectId;
 
 use super::browse::short_name;
-use super::diff::{self, FileChange, FileDiff};
+use super::diff::{self, FileChange, FileDiff, WalkLimits};
 use super::events::{self, RefUpdate, UpdateOrigin};
 use super::merge::{self, Mergeability, Merged, Method, Overlay};
 use super::ops::{self, Author, CommitDetails};
-use super::revwalk::{self, new_commits};
+use super::revwalk;
 use super::rules::{self, RefChangeKind};
 use super::store::{GitStore, RefEdit, RefOutcome};
 use super::{GitProvider, Repo, RepositoryKind};
@@ -38,6 +39,11 @@ use moqui_core::context::{Error, ErrorKind};
 pub(crate) const MAX_COMPARE_COMMITS: usize = 250;
 pub(crate) const MAX_COMPARE_FILES: usize = 300;
 pub(crate) const MAX_COMPARE_COUNTED_FILES: usize = 3000;
+/// How long a comparison looks for the commits and files that differ: two histories longer than can be walked in it (a
+/// million commits apart) are not compared, and past it the list of files is cut short.
+pub(crate) const MAX_COMPARE_TIME: Duration = Duration::from_secs(30);
+/// How long it then diffs the files' lines; the files left are listed without them.
+pub(crate) const MAX_DIFF_TIME: Duration = Duration::from_secs(10);
 
 /// One entry of a directory at a revision.
 #[derive(Clone, Debug)]
@@ -80,7 +86,20 @@ pub(crate) struct Comparison {
     /// Each changed file, with its diff for the first [`MAX_COMPARE_FILES`] and for the one asked for, and its line
     /// counts alone (each hunk's lines dropped) for the others up to [`MAX_COMPARE_COUNTED_FILES`].
     pub files: Vec<(FileChange, Option<FileDiff>)>,
+    /// More files changed than are listed: past [`WalkLimits::COMPARE`] or [`MAX_COMPARE_TIME`].
+    pub files_cut: bool,
     pub mergeability: Option<Mergeability>,
+}
+
+/// What of a comparison is asked for beside the commits: the changed files with their line counts (`files`), each one's
+/// line diff too (`diffs`), the one file (`only`) diffed wherever it is in the list, and a trial merge of head into base
+/// (`mergeable`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Compare<'a> {
+    pub files: bool,
+    pub diffs: bool,
+    pub only: Option<&'a str>,
+    pub mergeable: bool,
 }
 
 /// A ref to write: point `name` at `new` (`None` deletes it) when it points at `expected` now.
@@ -169,13 +188,16 @@ impl GitProvider {
             .map(|_| revision.to_string()))
     }
 
-    /// The entries of the directory at `path` in `revision`, each with its last commit: from the path index of the
-    /// branch the revision names, or of the commit itself. `None` when the revision or the path names nothing.
+    /// The entries of the directory at `path` in `revision`, each with its last commit when `with_last`: from the path
+    /// index of the branch the revision names, or of the commit itself (without them while that index is still being
+    /// built, for a history too long to read in the moment a page waits). `None` when the revision or the path names
+    /// nothing.
     pub(crate) fn tree(
         &self,
         repository_id: &str,
         revision: &str,
         path: &[String],
+        with_last: bool,
     ) -> Result<Option<TreeListing>, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
@@ -209,14 +231,12 @@ impl GitProvider {
             .iter()
             .map(|entry| joined(&String::from_utf8_lossy(&entry.filename)))
             .collect();
-        // the last commit of each entry, from a path index of the branch, or of this commit
-        let index_name = branch.clone().unwrap_or_else(|| format!("@{commit_id}"));
-        let lasts: Vec<Option<ObjectId>> = self.indexed_at(&repo, &index_name, &commit, |index| {
-            names
-                .iter()
-                .map(|name| index.last_change(name).map(|found| found.info.id))
-                .collect()
-        })?;
+        // the last commit of each entry, from a path index of the branch, or of this commit; none when it is not ready
+        let lasts = if with_last {
+            self.last_changes(&repo, branch.as_deref(), &commit_id, &names, super::INDEX_WAIT_LIST)?
+        } else {
+            vec![None; names.len()]
+        };
         let mut details: HashMap<ObjectId, CommitDetails> = HashMap::new();
         let mut entries = Vec::with_capacity(tree.entries.len());
         for ((entry, path), last) in tree.entries.iter().zip(names).zip(lasts) {
@@ -231,7 +251,8 @@ impl GitProvider {
                 }
             }
             let last = match last {
-                Some(id) => {
+                Some(last) => {
+                    let id = last.info.id;
                     if let std::collections::hash_map::Entry::Vacant(slot) = details.entry(id) {
                         slot.insert(ops::commit_details(store, &id)?);
                     }
@@ -259,21 +280,18 @@ impl GitProvider {
         }))
     }
 
-    /// Compare `head` against `base` (both revisions). With `diffs` each file's line diff (else only its change);
-    /// with `mergeable` a trial merge of head into base. `None` when either names no commit. `head` is a revision
-    /// of `head_repository` when one is given (another repository of the fork network, which the caller may view):
-    /// the two are then read as one store.
-    #[allow(clippy::too_many_arguments)]
+    /// Compare `head` against `base` (both revisions), as much as `what` asks for. `None` when either names no commit.
+    /// `head` is a revision of `head_repository` when one is given (another repository of the fork network, which the
+    /// caller may view): the two are then read as one store.
     pub(crate) fn compare(
         &self,
         repository_id: &str,
         base: &str,
         head: &str,
         head_repository: Option<&str>,
-        diffs: bool,
-        only: Option<&str>,
-        mergeable: bool,
+        what: Compare<'_>,
     ) -> Result<Option<Comparison>, Error> {
+        let only = what.only;
         let repo = self.repo(repository_id)?;
         let other = match head_repository.filter(|other| *other != repository_id) {
             Some(other) => Some(self.repo(other)?),
@@ -296,24 +314,46 @@ impl GitProvider {
         ) else {
             return Ok(None);
         };
-        let merge_base = merge::merge_base(store, &base_id, &head_id)?;
-        let ahead_commits = new_commits(store, &[head_id], &[base_id])?;
-        let behind = new_commits(store, &[base_id], &[head_id])?.len();
+        // one walk each way, which the merge base is found from too
+        let until = Instant::now() + MAX_COMPARE_TIME;
+        let ahead_commits = revwalk::new_commits_until(store, &[head_id], &[base_id], until)?;
+        let behind = revwalk::new_commits_until(store, &[base_id], &[head_id], until)?.len();
         let ahead = ahead_commits.len();
+        let merge_base = if ahead == 0 {
+            Some(head_id)
+        } else if behind == 0 {
+            Some(base_id)
+        } else {
+            merge::merge_base_below(store, &ahead_commits)?
+        };
         let mut commits = Vec::new();
         for commit in ahead_commits.iter().rev().take(MAX_COMPARE_COMMITS) {
             commits.push(ops::commit_details(store, &commit.id)?);
         }
-        let from_tree = match &merge_base {
-            Some(id) => Some(ops::read_commit(store, id)?.tree),
-            None => None,
+        let changes = if what.files {
+            let from_tree = match &merge_base {
+                Some(id) => Some(ops::read_commit(store, id)?.tree),
+                None => None,
+            };
+            let to_tree = ops::read_commit(store, &head_id)?.tree;
+            diff::tree_changes(
+                store,
+                from_tree.as_ref(),
+                Some(&to_tree),
+                &WalkLimits::COMPARE.until(until),
+            )?
+        } else {
+            diff::Changes::default()
         };
-        let to_tree = ops::read_commit(store, &head_id)?.tree;
-        let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree))?;
-        let mut files = Vec::with_capacity(changes.len());
-        for (position, change) in changes.into_iter().enumerate() {
+        let files_cut = changes.cut;
+        let mut files = Vec::with_capacity(changes.files.len());
+        // the lines are diffed for a while; the files after that are listed without counts, but for the one asked for
+        let until = Instant::now() + MAX_DIFF_TIME;
+        for (position, change) in changes.files.into_iter().enumerate() {
             let asked = only.is_some_and(|path| path == change.path);
-            let file = if position < MAX_COMPARE_FILES || asked {
+            let file = if !asked && Instant::now() >= until {
+                None
+            } else if position < MAX_COMPARE_FILES || asked {
                 Some(diff::file_diff(store, &change)?)
             } else if position < MAX_COMPARE_COUNTED_FILES {
                 // counted, not shown: the lines go once the stats are made
@@ -329,7 +369,7 @@ impl GitProvider {
             };
             files.push((change, file));
         }
-        if !diffs {
+        if !what.diffs {
             // the stats stay; the diff text goes
             for (_, file) in &mut files {
                 if let Some(file) = file {
@@ -341,7 +381,7 @@ impl GitProvider {
                 }
             }
         }
-        let mergeability = if mergeable {
+        let mergeability = if what.mergeable {
             Some(merge::check(store, &head_id, &base_id)?)
         } else {
             None
@@ -354,6 +394,7 @@ impl GitProvider {
             behind,
             commits,
             files,
+            files_cut,
             mergeability,
         }))
     }

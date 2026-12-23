@@ -151,7 +151,7 @@ impl GitProvider {
     ///
     /// # Errors
     ///
-    /// When the repository or a commit is not found.
+    /// When the repository or a commit is not found, or more files differ than [`super::diff::WalkLimits::WHOLE`].
     pub fn changed_paths(&self, repository_id: &str, from: &str, to: &str) -> Result<Vec<String>, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
@@ -160,8 +160,14 @@ impl GitProvider {
             Ok(ops::read_commit(store, &commit)?.tree)
         };
         let (old, new) = (tree_of(from)?, tree_of(to)?);
-        let changes = super::diff::tree_changes(store, Some(&old), Some(&new))?;
-        Ok(changes.into_iter().map(|change| change.path).collect())
+        let changes = super::diff::tree_changes(store, Some(&old), Some(&new), &super::diff::WalkLimits::WHOLE)?;
+        // what is done with the paths is right only for all of them
+        if changes.cut {
+            return Err(Error::new(format!(
+                "too many files changed from {from} to {to} to list them"
+            )));
+        }
+        Ok(changes.files.into_iter().map(|change| change.path).collect())
     }
 }
 

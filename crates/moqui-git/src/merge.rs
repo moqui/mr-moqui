@@ -26,6 +26,7 @@ use gix::bstr::{BStr, ByteSlice};
 use gix::objs::{Kind, WriteTo};
 use gix::ObjectId;
 
+use super::diff::{self, WalkLimits};
 use super::ops::{self, Author, CommitDetails};
 use super::revwalk::{self, new_commits};
 use super::store::{object_id, GitStore, RefEdit, RefOutcome};
@@ -220,6 +221,14 @@ pub(crate) fn merge_trees(
             &empty
         }
     };
+    // the merge reads and holds every change of both sides
+    for side in [ours, theirs] {
+        if diff::tree_changes(store, Some(base), Some(side), &WalkLimits::WHOLE)?.cut {
+            return Err(Error::new(
+                "too many files changed, or in too deep directories, to merge",
+            ));
+        }
+    }
     let objects = Objects { store };
     let mut diff_cache = gix::diff::blob::Platform::new(
         gix::diff::blob::platform::Options {
@@ -318,34 +327,41 @@ pub(crate) fn merge_base(store: &dyn GitStore, one: &ObjectId, other: &ObjectId)
     }
     // the commits only `other` reaches; their parents outside that set are the common ancestors at its edge
     let only: Vec<ops::CommitInfo> = new_commits(store, &[*other], &[*one])?;
+    merge_base_below(store, &only)
+}
+
+/// The best common ancestor of two commits where neither reaches the other, from the commits `only` one of them reaches:
+/// their parents that are not among them are the common ancestors at the edge, and the best is the newest of those that
+/// no other one reaches.
+pub(crate) fn merge_base_below(store: &dyn GitStore, only: &[ops::CommitInfo]) -> Result<Option<ObjectId>, Error> {
     let inside: HashSet<ObjectId> = only.iter().map(|commit| commit.id).collect();
-    let mut edge: Vec<ObjectId> = Vec::new();
-    for commit in &only {
-        for parent in &commit.parents {
-            if !inside.contains(parent) && !edge.contains(parent) {
-                edge.push(*parent);
-            }
-        }
+    let edge: HashSet<ObjectId> = only
+        .iter()
+        .flat_map(|commit| commit.parents.iter().copied())
+        .filter(|parent| !inside.contains(parent))
+        .collect();
+    let mut candidates = Vec::with_capacity(edge.len());
+    for id in edge {
+        candidates.push(ops::read_commit(store, &id)?);
     }
-    let mut best: Vec<ObjectId> = Vec::new();
-    for candidate in &edge {
-        let mut reached = false;
-        for other_candidate in &edge {
-            if other_candidate != candidate && revwalk::is_ancestor(store, candidate, other_candidate)? {
-                reached = true;
-                break;
-            }
-        }
-        if !reached {
-            best.push(*candidate);
-        }
+    if candidates.len() > 1 {
+        // one walk for all of them: those another one reaches are reached from the parents of some
+        let tips: Vec<ObjectId> = candidates.iter().map(|commit| commit.id).collect();
+        let parents: Vec<ObjectId> = candidates
+            .iter()
+            .flat_map(|commit| commit.parents.iter().copied())
+            .collect();
+        let best: HashSet<ObjectId> = new_commits(store, &tips, &parents)?
+            .into_iter()
+            .map(|commit| commit.id)
+            .collect();
+        candidates.retain(|commit| best.contains(&commit.id));
     }
-    let mut dated = Vec::with_capacity(best.len());
-    for id in best {
-        dated.push((ops::read_commit(store, &id)?.seconds, id));
-    }
-    dated.sort();
-    Ok(dated.last().map(|(_, id)| *id))
+    Ok(candidates
+        .into_iter()
+        .map(|commit| (commit.seconds, commit.id))
+        .max()
+        .map(|(_, id)| id))
 }
 
 /// How a source stands against a target before a merge.

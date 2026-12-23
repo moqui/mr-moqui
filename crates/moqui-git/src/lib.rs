@@ -288,13 +288,14 @@ pub(crate) fn number_setting<T: std::str::FromStr>(name: &str, default: T) -> T 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use gix::objs::tree::EntryKind;
 use gix::objs::Kind;
 use gix::ObjectId;
 use moqui_lib::object::{basic_convert, Value};
 
-use self::index::BranchIndex;
+use self::index::{BranchIndex, SharedIndex};
 use self::ops::{Author, Edit};
 use self::store::GitStore;
 use moqui_core::context::{
@@ -344,9 +345,17 @@ pub const GIT_CLASS: &str = moqui_core::native::GIT_RESOURCE_CLASS;
 
 const DEFAULT_BRANCH: &str = "main";
 
-/// Path indexes kept in memory: at most this many branches, and about this many bytes.
-const INDEX_BRANCHES: usize = 32;
+/// Path indexes kept in memory: at most this many branches and commits, and about this many bytes, with room for one
+/// index at its limit ([`index::MAX_INDEX_BYTES`] and a quarter).
+const INDEX_BRANCHES: usize = 256;
 const INDEX_BYTES: usize = 256 * 1024 * 1024;
+/// Path indexes built at once.
+const INDEX_BUILDS: usize = 2;
+/// How long a caller waits for a path index that is not ready: a page's file list; a date or a last change asked for by
+/// location; a file's history or a log.
+const INDEX_WAIT_LIST: Duration = Duration::from_secs(5);
+const INDEX_WAIT_CHANGE: Duration = Duration::from_secs(20);
+const INDEX_WAIT_HISTORY: Duration = Duration::from_secs(120);
 
 /// How a repository is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -444,7 +453,8 @@ struct Inner {
     /// The commits each repository's refs reach, for reads by id (`reach`).
     reach: reach::ReachCache,
     /// The path index of each branch ("repositoryId\nbranch"), brought to the branch's head when it is used.
-    indexes: Mutex<BoundedMap<String, Arc<Mutex<BranchIndex>>>>,
+    indexes: Mutex<BoundedMap<String, Arc<SharedIndex>>>,
+    index_builds: index::Builds,
     /// Whether this node is a cluster member, and when that was read ([`GitProvider::clustered`]).
     clustered: Mutex<Option<(std::time::Instant, bool)>>,
     /// Set once this node was seen to be a cluster member: it stays one for refusing new on-disk repositories, even
@@ -536,6 +546,7 @@ impl GitProvider {
                 attributes: attributes::rules_cache(),
                 reach: Mutex::new(reach::ReachSets::default()),
                 indexes: Mutex::new(BoundedMap::with_bytes(INDEX_BRANCHES, INDEX_BYTES)),
+                index_builds: index::Builds::new(INDEX_BUILDS),
                 clustered: Mutex::new(None),
                 was_clustered: std::sync::atomic::AtomicBool::new(false),
                 factory: std::sync::OnceLock::new(),
@@ -1111,47 +1122,125 @@ impl GitProvider {
             return Ok(Vec::new());
         };
         let joined = path.join("/");
-        self.indexed(repo, &head, |index| index.versions(&joined))
+        self.indexed(repo, &head, |index, at| index.versions(at, &joined))
     }
 
-    /// Run `query` on the path index of the repository's branch, brought to `head` first (built on first use, extended
-    /// when the branch moved forward, rebuilt when it was replaced).
+    /// The path index kept under `name`: a branch, or `@<commitId>` for a commit on none. One for all who ask at once.
+    fn index_of(&self, repo: &Repo, name: &str) -> (String, Arc<SharedIndex>) {
+        let key = format!("{}\n{name}", repo.definition.id);
+        let mut indexes = moqui_lib::sync::lock(&self.inner.indexes);
+        let index = indexes.get(&key).unwrap_or_else(|| {
+            let index = Arc::new(SharedIndex::default());
+            indexes.insert(key.clone(), Arc::clone(&index));
+            index
+        });
+        (key, index)
+    }
+
+    /// Bring an index to `head` within `wait`, and tell the cache its size; false when there was not time.
+    fn bring_index(
+        &self,
+        repo: &Repo,
+        (key, index): &(String, Arc<SharedIndex>),
+        head: &ObjectId,
+        base: Option<&SharedIndex>,
+        until: Instant,
+    ) -> Result<bool, Error> {
+        let before = index.bytes();
+        let ready = index.bring(repo.store.as_ref(), head, base, &self.inner.index_builds, until);
+        let bytes = index.bytes();
+        if bytes != before {
+            // more than the whole cache may hold is one with an unfinished build beside it
+            moqui_lib::sync::lock(&self.inner.indexes).insert_sized(
+                key.clone(),
+                Arc::clone(index),
+                bytes.min(INDEX_BYTES),
+            );
+        }
+        ready
+    }
+
+    /// Run `query` on the path index of the repository's branch and the position of `head` in it: the index is built on
+    /// first use, extended when the branch moved forward, rebuilt when it was replaced. An error when it is not ready
+    /// after [`INDEX_WAIT_HISTORY`]: a history is whole or not given.
     fn indexed<T>(
         &self,
         repo: &Repo,
         head: &ops::CommitInfo,
-        query: impl FnOnce(&BranchIndex) -> T,
+        query: impl FnOnce(&BranchIndex, usize) -> T,
     ) -> Result<T, Error> {
-        self.indexed_at(repo, &repo.definition.branch, head, query)
+        let index = self.index_of(repo, &repo.definition.branch);
+        self.bring_index(repo, &index, &head.id, None, Instant::now() + INDEX_WAIT_HISTORY)?;
+        index.1.read(&head.id, query).ok_or_else(|| {
+            Error::new(format!(
+                "the history of git repository {} is long and is still being read; ask again in a while",
+                repo.definition.id
+            ))
+        })
     }
 
-    /// [`Self::indexed`] for any branch (`name`), or for a commit not on a branch (`name` `@<commitId>`).
-    fn indexed_at<T>(
+    /// The last commit that changed each of `paths` on the first-parent line of `head`, which is on the branch `branch`
+    /// (`None`: a commit named by its id), from the path index. All are `None` when the index is not ready within `wait`:
+    /// what it is asked for (a date, the columns of a file list) is left out then, and the next call goes on with it.
+    fn last_changes(
         &self,
         repo: &Repo,
-        name: &str,
-        head: &ops::CommitInfo,
-        query: impl FnOnce(&BranchIndex) -> T,
-    ) -> Result<T, Error> {
-        let key = format!("{}\n{name}", repo.definition.id);
-        let cached = moqui_lib::sync::lock(&self.inner.indexes).get(&key);
-        let (index, fresh) = match cached {
-            Some(index) => (index, false),
-            None => (
-                Arc::new(Mutex::new(BranchIndex::build(repo.store.as_ref(), &head.id)?)),
-                true,
-            ),
+        branch: Option<&str>,
+        head: &ObjectId,
+        paths: &[String],
+        wait: Duration,
+    ) -> Result<Vec<Option<Arc<index::IndexedCommit>>>, Error> {
+        let until = Instant::now() + wait;
+        let none = || vec![None; paths.len()];
+        let main = self.index_of(repo, &repo.definition.branch);
+        if branch == Some(repo.definition.branch.as_str()) {
+            self.bring_index(repo, &main, head, None, until)?;
+            return Ok(main
+                .1
+                .read(head, |index, at| index.last_changes(at, paths))
+                .unwrap_or_else(none));
+        }
+        // a commit on the default branch's line is in its index, and another one joins that line somewhere
+        if let Some(main_head) = Self::head(repo)? {
+            if !self.bring_index(repo, &main, &main_head.id, None, until)? {
+                return Ok(none());
+            }
+        }
+        if let Some(found) = main.1.read(head, |index, at| index.last_changes(at, paths)) {
+            return Ok(found);
+        }
+        let own = self.index_of(repo, &branch.map_or_else(|| format!("@{head}"), str::to_string));
+        self.bring_index(repo, &own, head, Some(&main.1), until)?;
+        let Some((mut found, joins)) = own
+            .1
+            .read(head, |index, at| (index.last_changes(at, paths), index.joins))
+        else {
+            return Ok(none());
         };
-        let mut guard = moqui_lib::sync::lock(&index);
-        let moved = guard.head != head.id;
-        if moved {
-            guard.advance(repo.store.as_ref(), &head.id)?;
+        let older: Vec<usize> = (0..paths.len()).filter(|slot| found[*slot].is_none()).collect();
+        if let Some(joins) = joins.filter(|_| !older.is_empty()) {
+            let asked: Vec<String> = older.iter().map(|slot| paths[*slot].clone()).collect();
+            if let Some(lasts) = main.1.read(&joins, |index, at| index.last_changes(at, &asked)) {
+                for (slot, last) in older.into_iter().zip(lasts) {
+                    found[slot] = last;
+                }
+            }
         }
-        if fresh || moved {
-            let bytes = guard.bytes;
-            moqui_lib::sync::lock(&self.inner.indexes).insert_sized(key, Arc::clone(&index), bytes);
-        }
-        Ok(query(&guard))
+        Ok(found)
+    }
+
+    /// [`Self::last_changes`] of one path on the repository's branch.
+    fn last_change_of(
+        &self,
+        repo: &Repo,
+        head: &ops::CommitInfo,
+        path: String,
+    ) -> Result<Option<Arc<index::IndexedCommit>>, Error> {
+        let branch = Some(repo.definition.branch.as_str());
+        Ok(self
+            .last_changes(repo, branch, &head.id, &[path], INDEX_WAIT_CHANGE)?
+            .pop()
+            .flatten())
     }
 
     /// Apply a change set as one commit on the branch: each change against the tree the changes before it made, a
@@ -1838,11 +1927,8 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         // the file's last change; the newest is when the refs last moved here, as a push of commits dated in the past,
         // or two saves within a second, still change what caches over git:// locations go by
         let joined = path.join("/");
-        let changed = self.indexed(&repo, &head, |index| {
-            index
-                .last_change(&joined)
-                .map(|commit| (commit.info.id, commit.info.seconds))
-        })?;
+        let changed = self.last_change_of(&repo, &head, joined)?;
+        let changed = changed.map(|commit| (commit.info.id, commit.info.seconds));
         let head_millis = head.seconds.saturating_mul(1000);
         let last_modified = Some(match changed {
             Some((id, seconds)) if id != head.id => seconds.saturating_mul(1000),
@@ -2140,9 +2226,9 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             return Ok(None);
         };
         let joined = path.join("/");
-        let change = self.indexed(&repo, &head, |index| {
-            index.last_change(&joined).map(|commit| commit.version(None))
-        })?;
+        let change = self
+            .last_change_of(&repo, &head, joined)?
+            .map(|commit| commit.version(None));
         let size = if mode.is_tree() {
             None
         } else {
@@ -2167,19 +2253,18 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         };
         let entries = ops::list(repo.store.as_ref(), &tree)?;
         let prefix = path.join("/");
-        let changes = self.indexed(&repo, &head, |index| {
-            entries
-                .iter()
-                .map(|entry| {
-                    let child = if prefix.is_empty() {
-                        entry.name.clone()
-                    } else {
-                        format!("{prefix}/{}", entry.name)
-                    };
-                    index.last_change(&child).map(|commit| commit.version(None))
-                })
-                .collect::<Vec<_>>()
-        })?;
+        let children: Vec<String> = entries
+            .iter()
+            .map(|entry| {
+                if prefix.is_empty() {
+                    entry.name.clone()
+                } else {
+                    format!("{prefix}/{}", entry.name)
+                }
+            })
+            .collect();
+        let branch = Some(repo.definition.branch.as_str());
+        let changes = self.last_changes(&repo, branch, &head.id, &children, INDEX_WAIT_CHANGE)?;
         let mut found = Vec::with_capacity(entries.len());
         for (entry, change) in entries.into_iter().zip(changes) {
             let size = if entry.is_file {
@@ -2187,6 +2272,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             } else {
                 None
             };
+            let change = change.map(|commit| commit.version(None));
             found.push((entry.name, change_info(entry.is_file, size, change)));
         }
         Ok(found)
@@ -2199,7 +2285,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         };
         let joined = path.join("/");
         Ok(self
-            .indexed(&repo, &head, |index| index.log(&joined, limit))?
+            .indexed(&repo, &head, |index, at| index.log(at, &joined, limit))?
             .into_iter()
             .map(|(version, paths)| ChangeLogEntry { version, paths })
             .collect())

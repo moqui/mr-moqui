@@ -28,6 +28,7 @@ use std::collections::HashSet;
 
 use gix::ObjectId;
 
+use super::diff::WalkLimits;
 use super::store::{RefEdit, RefOutcome};
 use super::{fs, rows_guard, text, GitProvider, RepositoryKind, GIT_REPOSITORY};
 use moqui_core::context::Error;
@@ -308,9 +309,9 @@ impl GitProvider {
             None => None,
         };
         let to_tree = super::ops::read_commit(store, &head)?.tree;
-        let changes = super::diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree))?;
+        let changes = super::diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree), &WalkLimits::COMPARE)?;
         let mut linked = 0;
-        for change in changes.iter().take(5000) {
+        for change in changes.files.iter().take(5000) {
             let Some((mode, blob)) = change.new else { continue };
             if mode.is_tree() || store.object_size(&blob)?.is_none_or(|size| size > MAX_POINTER) {
                 continue;
