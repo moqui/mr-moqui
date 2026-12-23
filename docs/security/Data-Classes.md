@@ -1,6 +1,6 @@
 # Data classes
 
-The framework's data by how much protection it needs, and what each class gets. An application puts its own fields in
+The framework's data by how much protection it needs, what each class gets, and [the goals](#goals) for each. An application puts its own fields in
 these classes in its own document. A class is a description, not a setting: nothing in the code reads it, and what
 protects a value is what the table says.
 
@@ -23,6 +23,27 @@ protects a value is what the table says.
 
 A value that is only encoded (Base64 in a header, a signed cookie's text) is in the class of what it holds: encoding
 and signing hide nothing.
+
+## Goals
+
+What each class should get, for the framework and the applications built on it. MR Moqui is a volunteer-driven open source
+project: these are what the contributors aim for and hold a change against, not commitments. The last column is where the
+code does less today; an application's own document names its fields.
+
+| Class | Protection | Goal | Where the code does less |
+| --- | --- | --- | --- |
+| **Secret** | Encryption, integrity | Stored only encrypted with authentication (AES-256-GCM), or as a hash; TLS on the network | - |
+| | Access, privacy | Read by the server's code; not shown again, but for a card or account number to its owner and to who has the permission for such numbers | - |
+| | Logging, retention | Never in a log; each read recorded; removed when it is replaced or no longer needed | An old version of a keyring key is not destroyed |
+| **Restricted** | Encryption | Identification numbers and door codes encrypted by the server; the rest at least by an encrypted disk, which the deployer sets up | Fields an application's document names as not encrypted |
+| | Access, privacy | The person, those it is shared with, and a named permission; an identification number by its last four characters; to an AI model outside the server only when the user is told | Only some fields are kept from AI models |
+| | Integrity, logging | A change is in the audit log; the content is never in a log line | Not every field has an audit log, and a log line is masked by a parameter's name only |
+| | Retention | A period for each kind that the deployer can set | Only where [Logs](Logs.md) or an application's document names a job |
+| **Confidential** | Encryption, integrity | TLS, and the disk's encryption, by the deployer; money and prices with an audit log | Not every such field has an audit log |
+| | Access, privacy, logging | Artifact authorization and the organization filter; only ids in log lines | User ids and client addresses are in log lines |
+| | Retention | Until someone deletes it, or a period the deployer sets | Most tables have no such setting |
+| **Internal** | All | Administrators only; a change of authorization recorded; TLS | - |
+| **Public** | All | Anyone may read; only the owner or a moderator changes it | - |
 
 ## What the deployer decides
 
