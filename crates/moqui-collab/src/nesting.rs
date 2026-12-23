@@ -20,8 +20,10 @@
 //! - names a root other than the codec's own (a wiki page's fragment, a board's three maps, a text's one text);
 //! - adds a nested type of a kind the codec does not use (a page has XML elements and texts; a board and a text none),
 //!   or a sub-document;
-//! - names a client twice, or skips clocks past the document's state for a client (an item yrs would put after a
-//!   hole);
+//! - names a client twice, or, for a page, skips clocks past the document's state for a client (an item yrs would put
+//!   after a hole);
+//! - has a block or a deleted range that ends past [`MAX_CLOCK`]: yrs adds and compares clocks as 32-bit numbers
+//!   without a check of its own;
 //! - adds an item whose place cannot be told from the update and the document (its parent, or the items it is put
 //!   between), or a type that would be more than [`MAX_TYPE_DEPTH`] levels below its root.
 //!
@@ -46,6 +48,10 @@ use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, ID};
 /// How many levels a shared type may be below its root: far more than an editor nests (a page's quotes and lists are
 /// written at most [`crate::markdown::MAX_DEPTH`] deep), and far fewer than a worker's stack takes in yrs's delete.
 pub const MAX_TYPE_DEPTH: u32 = 256;
+
+/// The highest clock a range of an update may end at: far more than an editor's session writes, and low enough that no
+/// sum or signed difference of two clocks leaves 32 bits in yrs.
+pub(crate) const MAX_CLOCK: u32 = 1 << 30;
 
 /// The depth kept for an item yrs garbage-collected, or will (one whose parent is gone): it holds nothing.
 const GONE: u32 = u32::MAX;
@@ -182,7 +188,8 @@ impl Nesting {
     pub(crate) fn check(&mut self, doc: &Doc, shape: Shape, update: &[u8]) -> Result<Checked, (u16, String)> {
         let items = scan(update, shape)?;
         if shape.nested == Nested::None {
-            // no nested type is taken at all ([`scan`]), so nothing nests
+            // no nested type is taken at all ([`scan`]), so nothing nests, and an item after a hole (an update sent
+            // before the one ahead of it was refused) needs no depth: yrs keeps the hole until it is filled
             return Ok(Checked::default());
         }
         let state = doc.transact().state_vector();
@@ -436,9 +443,17 @@ enum Kind {
     Type(bool),
 }
 
+/// The clock after `len` clocks from `clock`, which is what yrs counts on to: an error past [`MAX_CLOCK`].
+fn clock_after(clock: u32, len: u32) -> Result<u32, (u16, String)> {
+    clock
+        .checked_add(len)
+        .filter(|end| *end <= MAX_CLOCK)
+        .ok_or_else(|| (422, format!("the update has a clock past {MAX_CLOCK}")))
+}
+
 /// Each block of an encoded v1 update, as yrs's `Update::decode` reads it, with the root it names (when it names one)
 /// and its kind: an item, or a garbage-collected range (gone); a skip block only moves the clock. A client named twice
-/// refuses it. The delete set after the blocks is not read.
+/// refuses it, and so does a block, or a range of the delete set after the blocks, that ends past [`MAX_CLOCK`].
 fn read_items(
     update: &[u8],
     mut each: impl FnMut(Item, Option<&str>, Kind) -> Result<(), (u16, String)>,
@@ -459,10 +474,11 @@ fn read_items(
             match info {
                 BLOCK_SKIP_REF_NUMBER => {
                     let len: u32 = decoder.read_var().map_err(malformed)?;
-                    clock = clock.saturating_add(len);
+                    clock = clock_after(clock, len)?;
                 }
                 BLOCK_GC_REF_NUMBER => {
                     let len = decoder.read_len().map_err(malformed)?;
+                    let end = clock_after(clock, len)?;
                     if len > 0 {
                         let item = Item {
                             id: ID::new(client, clock),
@@ -472,7 +488,7 @@ fn read_items(
                         };
                         each(item, None, Kind::Plain)?;
                     }
-                    clock = clock.saturating_add(len);
+                    clock = end;
                 }
                 info => {
                     let origin = if info & HAS_ORIGIN != 0 {
@@ -522,10 +538,22 @@ fn read_items(
                         place,
                         is_type: matches!(kind, Kind::Type(_) | Kind::Doc),
                     };
-                    clock = clock.saturating_add(len);
+                    clock = clock_after(clock, len)?;
                     each(item, root.as_deref(), kind)?;
                 }
             }
+        }
+    }
+    // the delete set, as yrs's `IdSet::decode` reads it: each client's ranges
+    let clients: u32 = decoder.read_var().map_err(malformed)?;
+    for _ in 0..clients {
+        decoder.reset_ds_cur_val();
+        let _client: u64 = decoder.read_var().map_err(malformed)?;
+        let ranges: u32 = decoder.read_var().map_err(malformed)?;
+        for _ in 0..ranges {
+            let clock = decoder.read_ds_clock().map_err(malformed)?;
+            let len = decoder.read_ds_len().map_err(malformed)?;
+            clock_after(clock, len)?;
         }
     }
     Ok(())
