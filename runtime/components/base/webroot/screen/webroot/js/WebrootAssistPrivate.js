@@ -32,6 +32,8 @@
         privateAsks: "Each call to another system asks you first.",
         privateSent: "What was already sent to a model elsewhere stays there.",
         privateAudit: "An administrator may open it only for a reason they state, and you are told who and why.",
+        privateMayAudit: "A conversation that is not private may be read by a self audit, which reports on the system and names nobody.",
+        privateLastAudit: "The last one was on {date}.",
         privateBackNote: "Taken back, what was said here still goes to local models only, unless it already went elsewhere.",
         privateTakenBack: "This conversation is no longer private", privateLine: "Private, deleted {date}", privateLineKept: "Private", privateOut: "goes to {model}"
     });
@@ -110,9 +112,11 @@
         facts(state, begun) {
             const labels = assist.labels;
             const goesTo = state.goesTo;
+            const audited = ((S().bootstrap && S().bootstrap.features) || {}).lastAudit;
+            const mayAudit = labels.privateMayAudit + (audited ? " " + fill(labels.privateLastAudit, { date: new Date(audited).toLocaleDateString() }) : "");
             return [labels.privateAnalysis, state.days > 0 ? fill(labels.privateDeletes, { days: state.days }) : labels.privateStays,
                 goesTo ? fill(labels.privateGoesTo, goesTo) : labels.privateLocal, labels.privateAsks]
-                .concat(begun && !state.on ? [labels.privateSent] : [], [labels.privateAudit], begun && state.on ? [labels.privateBackNote] : []);
+                .concat(begun && !state.on ? [labels.privateSent] : [], [labels.privateAudit], begun && state.on ? [labels.privateBackNote] : [], state.on ? [] : [mayAudit]);
         },
         line(state) {
             const labels = assist.labels;

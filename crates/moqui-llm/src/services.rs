@@ -50,6 +50,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
     rust_service!(map, check_conversation_closed)?;
+    rust_service!(map, get_build_revision)?;
     rust_service!(map, get_prompt_preview)?;
     rust_service!(map, start_agent_run)?;
     rust_service!(map, cancel_agent_run)?;
@@ -1161,6 +1162,14 @@ fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> 
         ("closed", Value::Bool(closed)),
         ("isPrivate", Value::Bool(private)),
     ]))
+}
+
+/// `get#BuildRevision`: the commit of this build, for the report of a self audit.
+fn get_build_revision(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    Ok(out([(
+        "gitRevision",
+        Value::string(moqui_core::build_info::git_revision()),
+    )]))
 }
 
 /// `get#LlmCallContent`: the request and response of a call for its own user, or for a user with AgentAudit, whose

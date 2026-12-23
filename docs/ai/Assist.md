@@ -543,6 +543,8 @@ reads the same marks where the facts or an earlier call have some.
 
 ## Private conversations
 
+An administrator can have a model review the system from its conversations ([Self audit](Self-Audit.md)); a private one is never read by it.
+
 The user keeps a conversation out of analysis, at any time and as often as they like: before its first message or later, with the
 lock in the drawer's header or F10 › Private in the terminal ([`POST private`](#post-private); `crates/moqui-llm/src/private.rs`).
 The user alone does this; an agent cannot. A worker's conversation goes by its manager's, and other conversations (chat rooms, API clients, coding

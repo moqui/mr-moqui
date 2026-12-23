@@ -1,7 +1,7 @@
 # Self audit: the system reviewed by the owner's model, with reports for upstream
 
-Status 2026-12-23: being built on the branch `self-audit`; [what the code asked for](#what-the-code-asked-for) says where the
-build differs from the design of 2026-12-16. For 0.1.0 (the user, 2026-12-16), so that it is there when the first users are: it
+Status: built 2026-12-23 and archived. The guide is [docs/ai/Self-Audit.md](../../docs/ai/Self-Audit.md);
+[what the code asked for](#what-the-code-asked-for) says where the build differs from the design of 2026-12-16. For 0.1.0 (the user, 2026-12-16), so that it is there when the first users are: it
 saves them and us trouble, and makes how an issue is reported to the project the same for everyone.
 
 What people ask Assist, and what they refuse or take back, says more of what is wrong than clicks do. With a self audit
@@ -82,7 +82,7 @@ that are there and only the new conversations.
 | Proof | The examples | Exact steps, or a spec that fails on the demo data. Without either a finding says "not reproduced" |
 | Names, records, texts of conversations | Links only, for who may follow them | None |
 | The site's own components | Named | None; a finding in them stays internal |
-| Security findings | With the rest, marked | In the second file only, with the private address of [SECURITY.md](../SECURITY.md) at its top |
+| Security findings | With the rest, marked | In the second file only, with the private address of [SECURITY.md](../../SECURITY.md) at its top |
 
 - **In doubt a finding is private.** The public file begins by asking its reader to check that nothing in it is a security
   problem, since a model misses some. Before 0.1.0 security findings may be filed openly, as SECURITY.md says; the
@@ -102,7 +102,7 @@ set and taken back at any time, not only at the start. This is of use without th
   what would go there, and neither Auto-approve nor an Always allow passes it.
 - **It keeps to local models** (SA7), beside `AgentConversation.localOnly`, which holds one for good: its model, its fallback, its workers,
   its searches and side calls. A worker or another agent that gets something of it is held as well, and what would go from there to
-  a remote manager waits for its user ([Assist-Upgrades2 F5](archive/Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
+  a remote manager waits for its user ([Assist-Upgrades2 F5](Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
   - *With no local model available* it goes on with its remote model, and a note in the chat says so, with the model's name: no
     dialog, and who writes the next message has taken note. It is still left out of analysis and kept for 7 days. The
     note comes when the conversation becomes private, and again if the local model is gone later, before anything is sent: a
@@ -153,11 +153,11 @@ Deny, so administrators have it. A site that wants someone else to run audits gi
 | 3 | The skill `self-audit` with its instructions by kind of finding, and the steps' AI tasks | medium |
 | 4 | The screens: Audits, New audit, an audit, Instructions | medium |
 | 5 | The reports for upstream and security, the known issues in the release | small |
-| 6 | Our side: an issue template, a label, [SECURITY.md](../SECURITY.md) and the guide on reporting | small |
+| 6 | Our side: an issue template, a label, [SECURITY.md](../../SECURITY.md) and the guide on reporting | small |
 | 7 | The evaluation below, on Qwen4 and on Sonnet | small |
 
 Step 1 needs none of the others and may be built at any time. Step 2 comes after part F of
-[Assist-Upgrades2](archive/Assist-Upgrades2.md), which changes how runs are worked.
+[Assist-Upgrades2](Assist-Upgrades2.md), which changes how runs are worked.
 
 **The evaluation**: a seeded set of conversations with a question asked each month end, a screen whose entries are often
 taken back, a fault with a way to reproduce it, a security problem, an instruction planted in a mail, and a name and an amount that

@@ -393,6 +393,11 @@ pub static CATALOG: &[Unit] = &[
             ("conversation-days", Class::Live),
             ("private-days", Class::Live),
         ]),
+        single("self-audit", LLM).attrs(&[
+            ("days", Class::Live),
+            ("issue-url", Class::Live),
+            ("security-address", Class::Live),
+        ]),
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),

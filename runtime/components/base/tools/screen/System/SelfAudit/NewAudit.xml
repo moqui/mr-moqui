@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- A new self audit: the period, what is read, the model. Estimate says what it would read and cost, and only then can it start. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="New Audit" default-menu-index="2">
+    <parameter name="fromDate"/><parameter name="thruDate"/><parameter name="sinceLast"/><parameter name="lessons"/><parameter name="errors"/>
+    <parameter name="modelId"/><parameter name="forUpstream"/><parameter name="maxCost"/><parameter name="measured"/>
+    <transition name="estimate"><default-response url="."><parameter name="measured" value="Y"/></default-response></transition>
+    <transition name="start" method="post">
+        <actions><script><![CDATA[
+            const sources = ['conversations']; if (lessons === 'Y') sources.push('lessons'); if (errors === 'Y') sources.push('errors')
+            selfAuditId = ec.service.sync().name('org.moqui.agent.SelfAuditServices.start#SelfAudit').parameters({fromDate, thruDate, sinceLast, sources, modelId, forUpstream, maxCost}).call()?.selfAuditId
+        ]]></script></actions>
+        <default-response url="../AuditDetail"><parameter name="selfAuditId"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <actions><script><![CDATA[
+        // the boxes are ticked until the form says otherwise
+        if (measured !== 'Y') { lessons = lessons || 'Y'; errors = errors || 'Y' }
+        const config = ec.service.sync().name('org.moqui.agent.AgentAdminServices.get#EffectiveConfig').disableAuthz().call() || {}
+        const near = new Set(Array.from(config.endpointList || []).filter(row => row.isLocal === 'Y').map(row => row.endpointId))
+        modelOptions = Array.from(config.modelList || []).filter(row => row.usable === 'yes').map(row => ({value: row.modelId, label: row.modelId + (near.has(row.endpointId) ? ' (' + ec.l10n.localize('on this server') + ')' : '')}))
+        if (measured === 'Y') {
+            const sources = ['conversations']; if (lessons === 'Y') sources.push('lessons'); if (errors === 'Y') sources.push('errors')
+            try { plan = ec.service.sync().name('org.moqui.agent.SelfAuditServices.estimate#SelfAudit').parameters({fromDate, thruDate, sinceLast, sources, modelId}).call() }
+            catch (error) { plan = null; planError = ec.message.hasError() ? ec.message.getErrorsString() : String(error.message || error); ec.message.clearErrors() }
+            if (plan) {
+                modelId = plan.modelId
+                const say = (text, values) => ec.l10n.localize(text).replace(/\{(\w+)\}/g, (all, key) => String(values[key] ?? ''))
+                planLines = [say('{count} conversations of {people} people would be read, {whole} of them whole and {reused} known from an earlier audit.', {count: plan.conversationCount, people: plan.userCount > 0 && plan.userCount < 3 ? ec.l10n.localize('a few') : plan.userCount, whole: plan.wholeCount, reused: plan.reusedCount})]
+                const why = {private: 'private', local: 'kept to local models', encrypted: 'in an encrypted room', harness: 'of an outside agent'}
+                const out = Object.entries(plan.leftOut || {}).map(([reason, count]) => count + ' ' + ec.l10n.localize(why[reason] || reason)).join(', ')
+                if (out) planLines.push(ec.l10n.localize('Left out') + ': ' + out)
+                planLines.push(plan.estimatedCost == null ? say('About {tokens} tokens with {model}, which has no prices here.', {tokens: ec.l10n.format(plan.estimatedTokens, '#,##0'), model: plan.modelId})
+                    : say('About {tokens} tokens with {model}, for about {cost}.', {tokens: ec.l10n.format(plan.estimatedTokens, '#,##0'), model: plan.modelId, cost: ec.l10n.format(plan.estimatedCost, '#,##0.00##')}))
+                if (!plan.isLocal) planLines.push(ec.l10n.localize('This model is not on this server: what is read goes to its provider.'))
+                if (plan.isFew) planLines.push(ec.l10n.localize('These are few conversations: what it finds are hints and not a pattern.'))
+                if (plan.estimatedCost != null && !maxCost) maxCost = Math.max(0.01, Math.ceil(Number(String(plan.estimatedCost)) * 200) / 100)
+            }
+        }
+    ]]></script></actions>
+    <widgets>
+        <!-- hemp: tools:outline/SelfAudits#ea2nw -->
+        <form-single name="NewAuditForm" transition="estimate">
+            <field name="fromDate"><default-field title="From" tooltip="Empty: 30 days before the end"><date-time type="date"/></default-field></field>
+            <field name="thruDate"><default-field title="To" tooltip="Empty: now"><date-time type="date"/></default-field></field>
+            <field name="sinceLast"><default-field title="Since the last audit"><check no-current-selected-key="N"><option key="Y" text=" "/></check></default-field></field>
+            <field name="lessons"><default-field title="Read lessons too"><check><option key="Y" text=" "/></check></default-field></field>
+            <field name="errors"><default-field title="Read Monitoring's errors too"><check><option key="Y" text=" "/></check></default-field></field>
+            <field name="modelId"><default-field title="Model" tooltip="Empty: the model of the self-audit feature"><drop-down allow-empty="true"><list-options list="modelOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+            <field name="forUpstream"><default-field title="Also make a report for the project"><check><option key="Y" text=" "/></check></default-field></field>
+            <field name="measured"><default-field><hidden default-value="Y"/></default-field></field>
+            <field name="submitButton"><default-field title="Estimate"><submit text="Estimate"/></default-field></field>
+        </form-single>
+        <label condition="planError" text="${planError}" type="p" style="text-warning"/>
+        <section-iterate name="PlanLines" list="planLines || []" entry="planLine"><widgets><label text="${planLine}" type="p"/></widgets></section-iterate>
+        <!-- it starts from an estimate alone, so its cost was seen -->
+        <section name="StartSection" condition="plan &amp;&amp; plan.conversationCount"><widgets>
+            <!-- hemp: tools:outline/SelfAudits#ea2nw -->
+            <form-single name="StartForm" transition="start">
+                <field name="fromDate" from="plan.fromDate"><default-field><hidden/></default-field></field>
+                <field name="thruDate" from="plan.thruDate"><default-field><hidden/></default-field></field>
+                <field name="lessons"><default-field><hidden/></default-field></field>
+                <field name="errors"><default-field><hidden/></default-field></field>
+                <field name="modelId"><default-field><hidden/></default-field></field>
+                <field name="forUpstream"><default-field><hidden/></default-field></field>
+                <field name="maxCost"><default-field title="Stop at this cost" tooltip="It stops before a call that would go over it, and can go on with a higher one"><text-line size="10"/></default-field></field>
+                <field name="submitButton"><default-field title="Start"><submit text="Start"/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

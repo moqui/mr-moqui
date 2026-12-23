@@ -58,6 +58,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminListenerServicesADMIN" artifactGroupId="AdminListenerServices" userGroupId="ADMIN"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_VIEW"/>
 
+    <!-- self audits (System › Self Audit): visitors share this group's login, and an audit reads what the others asked Assist
+        (component://tools/data/SelfAuditSecurityData.xml) -->
+    <moqui.security.ArtifactAuthz artifactAuthzId="SELF_AUDIT_ADMIN" artifactGroupId="SELF_AUDIT" userGroupId="ADMIN"
+            authzTypeEnumId="AUTHZT_DENY" authzActionEnumId="AUTHZA_ALL"/>
+
     <!-- ADMIN permissions ended: the search store and OpenSearch Dashboards proxies
         (component://framework/data/MoquiSetupData.xml), another user's password without the old one, SFTP and git over
         SSH should SSH be turned back on, telemetry ingest, report files written on the server, and recovery actions and

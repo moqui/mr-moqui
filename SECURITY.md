@@ -24,6 +24,10 @@ repository until it is fixed.
 
 To report security issues that should not be disclosed publicly before they are fixed, please use the private **[moqui-board@googlegroups.com](mailto:moqui-board@googlegroups.com)** mailing list. Anyone can send messages to it. Only members of the group can read them.
 
+The report "Security" of a self audit ([Self-Audit.md](docs/ai/Self-Audit.md)) goes the same way: a person sends it to that list. Its other report is for a public issue, and is read once more for security problems before it is filed.
+
+A report helps most when it says how to make the problem happen: exact steps on the demo data, or a spec that fails. One that was not reproduced is welcome when it says so.
+
 ## Issues and Pull Requests
 
 For more information on submitting issues and pull requests please see the [Issue and Pull Request Guide](https://moqui.org/m/docs/moqui/Issue+and+Pull+Request+Guide) on moqui.org. Code contributions also need a signature in [AUTHORS.md](AUTHORS.md); its Contributing section says what happens to a pull request from an account that has not signed.

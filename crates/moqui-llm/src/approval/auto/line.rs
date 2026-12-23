@@ -500,6 +500,10 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
         "release-archives",
         "it makes a release's downloads, the Android app signed with the release key",
     ),
+    (
+        "release-known-issues",
+        "it writes what a project's public issues say into a file of the release",
+    ),
     ("trust-dev-cert", "it changes which certificates this machine trusts"),
     (
         "import-rehearsal",

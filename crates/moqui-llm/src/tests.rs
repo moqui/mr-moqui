@@ -1241,6 +1241,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::abandon_agent_handoff",
         "moqui_llm::services::cancel_agent_run",
         "moqui_llm::services::check_conversation_closed",
+        "moqui_llm::services::get_build_revision",
         "moqui_llm::services::check_quota",
         "moqui_llm::services::clean_agent_data",
         "moqui_llm::services::clean_call_content",

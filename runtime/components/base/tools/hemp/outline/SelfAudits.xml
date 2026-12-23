@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Self audits" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The system reviewed by a model from what people asked the assistant, with a report for the administrator and
+        one for the project (docs/ai/Self-Audit.md).</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/Audits.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/NewAudit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/AuditDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/FindingDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/Instructions.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/Progress.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/CopyReport.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/SelfAudit/InstructionsDiff.xml"/>
+    <section id="sv1au" title="Audits">
+        <element id="ea1hs" kind="table" label="Audits">
+            <shows>each audit with its period, state, findings and cost</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/Audits.xml#AuditList"/>
+        </element>
+    </section>
+    <section id="sv2nw" title="New audit">
+        <element id="ea2nw" kind="form" label="New audit">
+            <shows>how many conversations would be read and about what it would cost</shows>
+            <interaction>a period, what is read and a model chosen, then the audit started</interaction>
+            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/NewAudit.xml#NewAuditForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/NewAudit.xml#StartForm"/>
+        </element>
+    </section>
+    <section id="sv3dt" title="Audit">
+        <element id="ea3fd" kind="table" label="Findings">
+            <shows>what is wrong, by weight, with how many people it met; how far a running audit is</shows>
+            <interaction>a finding chosen; the audit stopped or gone on with</interaction>
+            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#FindingList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#ResumeForm"/>
+        </element>
+        <element id="ea4rp" kind="form" label="Reports">
+            <shows>the text for the project, and the one of security problems with where to send it</shows>
+            <interaction>a text edited, copied or downloaded</interaction>
+            <link type="designs" ref="story/FollowAgents#aw3up"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#UpstreamForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/AuditDetail.xml#SecurityForm"/>
+        </element>
+    </section>
+    <section id="sv4fd" title="Finding">
+        <element id="ea5ex" kind="table" label="Examples">
+            <shows>what is wrong, what to do, and the conversations it comes from</shows>
+            <interaction>a conversation opened by who may read it; the finding marked as known, wrong or done</interaction>
+            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/FindingDetail.xml#ExampleList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/FindingDetail.xml#StateForm"/>
+        </element>
+        <element id="ea6pj" kind="form" label="For the project">
+            <shows>why it stays internal, or its words for the project</shows>
+            <interaction>the words changed, how to reproduce it added, or the finding kept out</interaction>
+            <link type="designs" ref="story/FollowAgents#aw3up"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/FindingDetail.xml#ProjectForm"/>
+        </element>
+    </section>
+    <section id="sv5in" title="Instructions">
+        <element id="ea7in" kind="form" label="Instructions">
+            <shows>the text an audit works by, and how it differs from the shipped one</shows>
+            <interaction>the text changed, or the shipped one taken back</interaction>
+            <link type="designs" ref="story/FollowAgents#aq7sa"/>
+            <link type="implements" artifact="form:component://tools/screen/System/SelfAudit/Instructions.xml#InstructionsForm"/>
+        </element>
+    </section>
+</screen-outline>

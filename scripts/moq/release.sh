@@ -71,6 +71,13 @@ task_release_audit() {
     return $status
 }
 
+# The project's open issues in the file that a self audit reads (docs/ai/Self-Audit.md), before the tag; it asks GitHub
+# through the gh command.
+task_release_known_issues() {
+    [ $# -le 1 ] || die "release-known-issues takes a repository (owner/name)"
+    release_tool known-issues --root "$ROOT" "$@"
+}
+
 # release_skipped <step>: whether --skip named it.
 release_skipped() {
     case ",$RELEASE_SKIP," in
@@ -456,6 +463,16 @@ The exit is 1 when a check failed or could not run; the report is written either
 cargo-deny (cargo install --locked cargo-deny); the advisories and npm audit reach the network.
   ./moq release-audit
   ./moq release-audit --version 2.1.0-acme.3
+EOF
+}
+
+help_release_known_issues() {
+    cat <<EOF
+Writes the numbers and titles of the project's open issues to
+runtime/components/base/framework/docs/Upstream.json, before a release is tagged: a finding of a self
+audit (docs/ai/Self-Audit.md) that is like one becomes an addition to it. It asks GitHub through the
+gh command, which must be signed in; the repository is moqui/mr-moqui unless one is named.
+  ./moq release-known-issues
 EOF
 }
 

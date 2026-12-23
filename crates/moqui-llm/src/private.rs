@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Private conversations (plans/Self-Audit.md, "Private conversations"): the one place that says whether a conversation is
+//! Private conversations (plans/archive/Self-Audit.md, "Private conversations"): the one place that says whether a conversation is
 //! private and where its words may go. Its user makes it so and takes it back at any time
 //! (`AgentConversation.isPrivate`, the drawer's and the terminal's `private` call). A worker's conversation carries no mark
 //! of its own: it is private while its manager's is.

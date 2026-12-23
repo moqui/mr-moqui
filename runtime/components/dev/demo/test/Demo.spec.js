@@ -40,6 +40,8 @@ const viewOnlyAuthz = [
     "GitRepositoriesADMIN", "REPORT_GIT_SYNC_ADMIN", "REPORT_CONTACT_ADMIN", "TOOLS_DATABASE_LOAD_ADMIN", "AIDE_PROJECTS_ADMIN",
     "MAPS_ADMIN_ADMIN", "AdminListenerServicesADMIN",
 ]
+// turned into a Deny for ADMIN: what a visitor would read of the others
+const deniedAuthz = ["SELF_AUDIT_ADMIN"]
 // ended for ADMIN (data/DemoSecurityData.xml)
 const endedPermissions = [
     "SearchRemote", "DashboardRemote", "ADMIN_PASSWORD", "SSH_SFTP", "SSH_GIT", "MONITOR_INGEST", "REPORT_SAVE_LOCATION",
@@ -159,12 +161,18 @@ feature("the security rows are the demo's", {
     expect() {
         const authz = ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", viewOnlyAuthz)
             .disableAuthz().list()
+        const denied = ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", deniedAuthz)
+            .disableAuthz().list()
         const permissions = ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "ADMIN")
             .condition("userPermissionId", "in", endedPermissions).disableAuthz().list()
         const advanced = ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "ADMIN_ADV")
             .condition("userId", JOHN).disableAuthz().list()
         authz.length == viewOnlyAuthz.length
         authz.every((row) => row.authzActionEnumId == "AUTHZA_VIEW")
+        denied.length == deniedAuthz.length
+        denied.every((row) => row.authzTypeEnumId == "AUTHZT_DENY" && row.authzActionEnumId == "AUTHZA_ALL")
+        !ec.artifactExecution.isPermittedOwn("component://tools/screen/System/SelfAudit.xml", "AT_XML_SCREEN", "view")
+        !ec.artifactExecution.isPermittedOwn("org.moqui.agent.SelfAuditServices.start#SelfAudit", "AT_SERVICE", "all")
         permissions.length == endedPermissions.length
         permissions.every((row) => row.thruDate != null)
         advanced.length == 1
@@ -178,7 +186,7 @@ feature("the base seed's ADMIN grants are each ended or allowed", {
         // the files were read
         authz.includes("TOOLS_APP_ADMIN")
         permissions.includes("ADMIN_PASSWORD")
-        authz.filter((id) => !viewOnlyAuthz.includes(id) && !allowedAuthz.includes(id)).join(", ") == ""
+        authz.filter((id) => !viewOnlyAuthz.includes(id) && !deniedAuthz.includes(id) && !allowedAuthz.includes(id)).join(", ") == ""
         permissions.filter((id) => !endedPermissions.includes(id) && !allowedPermissions.includes(id)).join(", ") == ""
     },
 })

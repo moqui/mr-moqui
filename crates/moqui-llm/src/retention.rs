@@ -62,6 +62,8 @@ const REMOTE_TASK: &str = "moqui.agent.AgentRemoteTask";
 const ARTIFACT: &str = "moqui.agent.AgentArtifact";
 const ARTIFACT_PART: &str = "moqui.agent.AgentArtifactPart";
 const DATASET_ITEM: &str = "moqui.agent.AgentDatasetItem";
+const AUDIT_FACET: &str = "moqui.agent.AgentSelfAuditFacet";
+const AUDIT_ITEM: &str = "moqui.agent.AgentSelfAuditItem";
 /// The entities of evaluation history whose runs are kept.
 const CITING: [&str; 2] = ["moqui.agent.AgentExperimentResult", "moqui.agent.AgentScore"];
 /// The entities that hang off a run by `runId` alone, deleted with it in this order.
@@ -305,6 +307,7 @@ fn delete_conversation(
             Condition::equals("childConversationId", Value::string(conversation_id)),
         ]))
         .delete_all()?;
+    forget_audits(facade, conversation_id)?;
     facade
         .find(CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))
@@ -312,7 +315,18 @@ fn delete_conversation(
     Ok(())
 }
 
-/// Clear what analysis and the content log have of a conversation that became private: what an
+/// Delete what the self audits have of a conversation: what they made of it, and that they read it.
+fn forget_audits(facade: &EntityFacade, conversation_id: &str) -> Result<(), Error> {
+    for entity in [AUDIT_FACET, AUDIT_ITEM] {
+        facade
+            .find(entity)?
+            .eq("conversationId", Value::string(conversation_id))
+            .delete_all()?;
+    }
+    Ok(())
+}
+
+/// Clear what analysis and the content log have of a conversation that became private: what a self audit made of it, what an
 /// evaluation took of its runs (but its own user's thumbs, which go with it), and the bodies of its logged calls. One that cannot be cleared is an
 /// error, and the conversation is not made private by halves.
 ///
@@ -320,6 +334,7 @@ fn delete_conversation(
 ///
 /// Returns an error when the rows cannot be read or written.
 pub(crate) fn forget(facade: &EntityFacade, conversation_id: &str, user_id: &str) -> Result<(), Error> {
+    forget_audits(facade, conversation_id)?;
     let own = runs_of(facade, conversation_id)?;
     let workers = workers_of(facade, &own)?;
     let mut runs = own;

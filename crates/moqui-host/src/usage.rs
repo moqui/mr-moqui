@@ -659,6 +659,13 @@ The model that judges in Auto-approve (docs/Build-Test.md, The judge of Auto-app
                                   says it of the model that judges. A site's own results go in
                                   runtime/conf/auto-approve-results.json.
 
+The model of a self audit (docs/Build-Test.md, The model of a self audit):
+  moqui test framework --agents --self-audit --llm-profile claude-sonnet --runs 3
+
+  --self-audit                    With --agents: run whole self audits with the model of --llm-profile on
+                                  the seeded conversations of test/agent/self-audit, and check what they
+                                  find and what their reports hold. A run that does not pass exits 1.
+
 Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills
 

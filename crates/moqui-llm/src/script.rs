@@ -16,12 +16,16 @@
 //!
 //! ```text
 //! ec.llm.complete({prompt, system, messages, model, feature, tier, schema, schemaName, reasoning, maxOutput,
-//!         timeoutSeconds, allowInTransaction})
+//!         timeoutSeconds, allowInTransaction, localOnly, logContent})
 //!     -> {text, json, modelId, finish, inputTokens, cachedInputTokens, outputTokens, cost, callIds}
 //! ec.llm.stream(options, onText)    options as complete; onText(textSoFar) runs each time more text comes
 //!     -> as complete; onText returning false stops the call: then the text so far, finish "canceled" and no json
 //! ec.llm.embed(texts, {model, feature, allowInTransaction}) -> {vectors, dimension, modelId, modelName}
+//! ec.llm.estimate({model, feature, tier, localOnly, text, inputTokens, maxOutput})
+//!     -> {modelId, modelName, isLocal, contextWindow, inputTokens, cost}
+//! ec.llm.untrusted(from, text) -> string                   text of others as the model gets it
 //! ec.llm.isEnabled() -> boolean
+//! ec.llm.inAgentRun() -> boolean                           whether an agent's run made this call
 //! ec.llm.summarize(text, {maxWords, allowInTransaction}) -> string
 //! ec.llm.classify(text, labels, {allowInTransaction}) -> label
 //! ec.llm.extract(text, fields, {file, pages, allowInTransaction}) -> {name: value}    fields: {name: description}
@@ -57,7 +61,10 @@ static LLM: HostClass = HostClass {
         host_method!("ec.llm", "complete", [Value], None, complete),
         host_method!("ec.llm", "stream", [Value, Callback], None, leaf, stream),
         host_method!("ec.llm", "embed", [Value, OptValue], None, embed),
+        host_method!("ec.llm", "estimate", [Value], None, estimate),
+        host_method!("ec.llm", "untrusted", [Text, Text], None, untrusted),
         host_method!("ec.llm", "isEnabled", [], is_enabled),
+        host_method!("ec.llm", "inAgentRun", [], in_agent_run),
         host_method!("ec.llm", "summarize", [Text, OptValue], None, summarize),
         host_method!("ec.llm", "classify", [Text, Value, OptValue], None, classify),
         host_method!("ec.llm", "extract", [NullableText, Value, OptValue], None, extract),
@@ -223,6 +230,77 @@ fn allows_transaction(options: Option<&Value>) -> bool {
     }
 }
 
+/// An option that is a boolean, or Y, N or its text.
+fn flag_option(map: &moqui_lib::object::ValueMap, key: &str) -> Option<bool> {
+    match text_option(map, key).as_deref() {
+        Some("true" | "Y") => Some(true),
+        Some("false" | "N") => Some(false),
+        _ => None,
+    }
+}
+
+/// `ec.llm.estimate`: the model a call with these options would go to, and about what it would take there; `cost` is
+/// null for a model with no prices.
+fn estimate(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let Value::Map(map) = call.value_or_null(0) else {
+        return Err(HostError::message("ec.llm.estimate takes an options map"));
+    };
+    let ask = complete_request(call, "estimate")?;
+    let (factory, facade) = (factory()?, entity()?);
+    let target = crate::facade(&factory)
+        .resolve(
+            &facade,
+            &crate::registry::Want {
+                model: ask.model.as_deref(),
+                feature: ask.feature.as_deref(),
+                tier: ask.tier,
+                reasoning: ask.reasoning,
+                local_only: ask.local_only,
+            },
+        )
+        .map_err(HostError::Lib)?;
+    let given = text_option(&map, "inputTokens").and_then(|text| text.parse::<u64>().ok());
+    let of_text = text_option(&map, "text").map_or(0, |text| {
+        crate::tokens::Estimator::for_model(&target.model).tokens(&text)
+    });
+    let input = given.unwrap_or(0).saturating_add(of_text);
+    let usage = crate::Usage {
+        input,
+        output: u64::from(ask.max_output.unwrap_or(0)),
+        ..crate::Usage::default()
+    };
+    let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
+    let mut out = indexmap::IndexMap::default();
+    out.insert("modelId".to_string(), Value::String(target.model.id.clone()));
+    out.insert("modelName".to_string(), Value::String(target.model.name.clone()));
+    out.insert("isLocal".to_string(), Value::Bool(target.endpoint.local));
+    out.insert(
+        "contextWindow".to_string(),
+        target
+            .model
+            .context_window
+            .map_or(Value::Null, |window| count(u64::from(window))),
+    );
+    out.insert("inputTokens".to_string(), count(input));
+    out.insert(
+        "cost".to_string(),
+        crate::usage::cost(&target.model.prices, &usage).map_or(Value::Null, Value::Decimal),
+    );
+    Ok(Ret::Value(Value::Map(out)))
+}
+
+/// `ec.llm.inAgentRun`: whether an agent made this call (a tool of its run, or an MCP client), and no person or job.
+fn in_agent_run(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let origin = moqui_core::context::ExecutionContext::with_current(|ec| ec.agent_origin()).flatten();
+    Ok(Ret::Value(Value::Bool(origin.is_some())))
+}
+
+/// `ec.llm.untrusted`: [`crate::prompt::untrusted`].
+fn untrusted(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (from, text) = (call.text(0).unwrap_or_default(), call.text(1).unwrap_or_default());
+    Ok(Ret::Value(Value::String(crate::prompt::untrusted(from, text))))
+}
+
 fn text_option(map: &moqui_lib::object::ValueMap, key: &str) -> Option<String> {
     map.get(key)
         .filter(|value| !value.is_null())
@@ -303,6 +381,8 @@ fn complete_request(call: &Call<'_>, name: &str) -> Result<CompleteRequest, Host
                 HostError::message(format!("reasoning {level} is not none, low, medium, high or max"))
             })?);
         }
+        ask.local_only = flag_option(&map, "localOnly").unwrap_or(false);
+        ask.log_content = flag_option(&map, "logContent").unwrap_or(true);
         ask.max_output = text_option(&map, "maxOutput").and_then(|text| text.parse().ok());
         ask.allow_in_transaction = matches!(text_option(&map, "allowInTransaction").as_deref(), Some("true" | "Y"));
         ask.timeout = text_option(&map, "timeoutSeconds")

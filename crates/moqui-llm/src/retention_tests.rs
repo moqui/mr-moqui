@@ -22,6 +22,7 @@ use moqui_lib::object::Value;
 use crate::retention::{clean, Cleaned, Retention};
 
 const DAY: i64 = 86_400_000;
+const FACET: &str = "moqui.agent.AgentSelfAuditFacet";
 
 fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()
@@ -310,6 +311,14 @@ fn private(facade: &EntityFacade, id: &str, age: i64) {
 fn a_private_conversation_goes_after_its_days_with_its_workers_and_what_cites_it() {
     let facade = moqui_core::testing::open();
     conversation(&facade, "RT_PRIV", 10, "AgrCompleted");
+    // what a self audit made of a conversation goes when it becomes private, and with it when it is deleted
+    let facet = |id: &str| row(&facade, FACET, &[("conversationId", s(id)), ("wanted", s("a report"))]);
+    let has_facet = |id: &str| exists(&facade, FACET, "conversationId", id);
+    conversation(&facade, "RT_AUDITED", 1, "AgrCompleted");
+    facet("RT_AUDITED");
+    crate::retention::forget(&facade, "RT_AUDITED", "RT_USER").unwrap();
+    assert!(!has_facet("RT_AUDITED"));
+    facet("RT_PRIV");
     private(&facade, "RT_PRIV", 9);
     conversation(&facade, "RT_WORKER", 10, "AgrCompleted");
     let mut worker = facade
@@ -337,7 +346,7 @@ fn a_private_conversation_goes_after_its_days_with_its_workers_and_what_cites_it
     let cleaned = run_clean(&facade, DEFAULTS);
     assert_eq!((cleaned.conversations, cleaned.runs, cleaned.failed), (2, 2, 0));
     let there = |id: &str| exists(&facade, "moqui.agent.AgentConversation", "conversationId", id);
-    assert!(!there("RT_PRIV") && !there("RT_WORKER"));
+    assert!(!there("RT_PRIV") && !there("RT_WORKER") && !has_facet("RT_PRIV"));
     assert!(there("RT_PRIV_TODAY") && there("RT_PRIV_OPEN") && there("RT_PLAIN"));
     assert!(!exists(&facade, "moqui.agent.AgentScore", "agentRunId", "RT_PRIV_R"));
     assert!(exists(&facade, "moqui.agent.AgentScore", "agentRunId", "RT_PLAIN_R"));

@@ -107,6 +107,29 @@ pub(crate) fn surface_agents(
         .collect())
 }
 
+/// When the last completed self audit began (docs/ai/Self-Audit.md); `None` for none, and when it cannot be read.
+fn last_audit(facade: &EntityFacade) -> Option<i64> {
+    let read = quietly(|| {
+        facade
+            .find("moqui.agent.AgentSelfAudit")?
+            .eq("statusId", Value::string("SaCompleted"))
+            .select_field("startedDate")
+            .order_by("startedDate", true)
+            .limit(1)
+            .list()
+    });
+    match read {
+        Ok(rows) => rows
+            .values()
+            .first()
+            .and_then(|row| row.get("startedDate").and_then(crate::millis_of)),
+        Err(error) => {
+            tracing::error!("the last self audit could not be read: {error}");
+            None
+        }
+    }
+}
+
 /// `GET bootstrap`.
 pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let llm = crate::facade(&caller.factory);
@@ -232,6 +255,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "languages": languages(Some(&moqui_core::l10n::locale())),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
+            // when conversations were last read by a self audit, which its users are told of; null for never
+            "lastAudit": last_audit(&caller.facade),
             "admin": caller.has_permission("AgentAdmin"),
             "audit": caller.has_permission("AgentAudit"),
         },
