@@ -8,9 +8,8 @@
 >
 > The reading of the anonymous surface (pass P1, the release gate) was done on December 22 and 23, in four waves: fifteen
 > readers by component, nine by an attacker's route, and two for the 95 entries that a first or second reading had only
-> sampled. Each of the 590 entries was read whole or traced in both readings. The High and Medium findings are fixed, and the
-> Low but one, which waits for the owner; 22 Info are open. The final pin and the check of every entry come just before the
-> release.
+> sampled. Each of the 590 entries was read whole or traced in both readings. The High, Medium
+> and Low findings are fixed; 22 Info are open. The final pin and the check of every entry come just before the release.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -632,10 +631,9 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-23, besides the units and passes [Coverage](#coverage) shows as
 left:
 
-- **The open findings of the anonymous surface**: SEC-WEB-224 (Low) and 22 Info. What the readers found wrong in the maps is
+- **The open findings of the anonymous surface**: 22 Info. What the readers found wrong in the maps is
   corrected, and the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
-- **For the owner to decide, from the fixes of 2026-12-23:** whether `/status` answers a request a local proxy passed on
-  (SEC-WEB-224); whether the managers of a repository still see its past runs when pipelines are off (they do not now);
+- **For the owner to decide, from the fixes of 2026-12-23:** whether the managers of a repository still see its past runs when pipelines are off (they do not now);
   whether a commit's `.diff` past its limit is refused in place of cut short; whether 120 delivery steps and a voicemail box
   of 500 messages are the right defaults; a screen to block an XMPP server, and whether a node's block reaches its edge node;
   whether username look-ups of a vault key stay open to every signed-in user; an end date for a confirmed move of a managed
@@ -676,7 +674,7 @@ left:
 ## Counts
 
 As of 2026-12-23; filled at the close with a second table of both reviews together. The 16 from the scripted runs and
-SEC-COM-225 are fixed; of the rest the Medium, all but one of the Low and 3 Info are fixed, and 1 Low and 22 Info are open. The hardening
+SEC-COM-225 are fixed; of the rest the Medium, the Low and 3 Info are fixed, and 22 Info are open. The hardening
 listed under the table of findings has no numbers and is not counted.
 
 | Area | Critical | High | Medium | Low | Info | All |
@@ -828,7 +826,7 @@ are the owner's to pick from. Fixes are made from reading, with no test that rep
 | SEC-SUP-203 | `scripts/moq/release.sh`, [Downloads](../docs/Downloads.md) | A download has a checksum from the page it came from and no signature, so who can change one can change both | Medium | fixed: `--sign`, `--check` and how to verify. **Holds once** the owner's public key is in `docs/release-signers` |
 | SEC-TLS-201 | `moqui-core/src/telemetry/received.rs`, `ingest.rs` | The stores of received metrics are capped by a count of series for all senders, not by size, and record before the queue accepts, so one ingest key can grow memory and shut others' new series out | Medium | confirmed in code, fixed 2026-12-22: bounded in bytes too, shared by the senders, and only what the queue took is counted (F10-1) |
 | SEC-TLS-202 | `moqui-host/src/http/serve.rs` `h2_answer` | A gRPC telemetry call on the HTTPS listener has no time limit while it holds a shared permit | Low | reported, fixed 2026-12-23: a call waits as long as on the gRPC listener's own port (F10-5) |
-| SEC-TLS-203 | `moqui-host/src/http.rs` `status_allowed` | Behind a proxy on the same machine, `/health` and `/metrics` answer everyone until `client-ip-header` is set | Low | reported, fixed 2026-12-23: a request a local proxy passed on without a believed header is answered 404. `/status` is SEC-WEB-224 (F10-6) |
+| SEC-TLS-203 | `moqui-host/src/http.rs` `status_allowed` | Behind a proxy on the same machine, `/health` and `/metrics` answer everyone until `client-ip-header` is set | Low | reported, fixed 2026-12-23: a request a local proxy passed on without a believed header is answered 404, on `/status` too (SEC-WEB-224) (F10-6) |
 | SEC-TLS-204 | `moqui-report/src/annotations.rs` | An ingest key can write a release or a marker in another sender's name | Info | reported, open (F10-8) |
 | SEC-WEB-201 | `moqui-host/src/guard.rs` | A production server reached directly has no limit for each client, on sign-ins or requests, and nothing says so: three proofs failed on `MoquiDemoConf.xml` | Medium | fixed: a warning at start, an item under Needs attention, on in `MoquiDemoConf.xml` (decision 18) |
 | SEC-WEB-202 | `moqui-core/src/web/address.rs` | With `client-ip-header` set and no `trusted-proxies`, any caller names itself loopback, which no limit counts | Low | fixed: a peer elsewhere cannot name a loopback address |
@@ -849,7 +847,7 @@ are the owner's to pick from. Fixes are made from reading, with no test that rep
 | SEC-WEB-220 | `moqui-core/src/service/user_keys.rs`, `user/session.rs` | A cookie session begun with an unscoped login key goes on after the key is revoked or ends | Low | reported, fixed 2026-12-23: it ends with the key, at the session's next request; a socket already open goes on until then (S2-5) |
 | SEC-WEB-221 | mr-boss `Admin/Users/UserDetail.xml` | Login as writes a log line but no audit row | Info | reported, open (S2-6) |
 | SEC-WEB-223 | `moqui-core/src/screen/render.rs` `save_parameters` | A request another site started can change the signed-in user's saved screen parameters | Low | confirmed, fixed 2026-12-23: such a request saves nothing (R2-2) |
-| SEC-WEB-224 | webroot `webroot.xml` `status` | Behind a proxy on the same machine, `/status` answers everyone until `client-ip-header` is set, as `/health` did (SEC-TLS-203) | Low | confirmed, open: two specs say that a forwarding header does not hide it, so the owner decides |
+| SEC-WEB-224 | webroot `webroot.xml` `status` | Behind a proxy on the same machine, `/status` answers everyone until `client-ip-header` is set, as `/health` did (SEC-TLS-203) | Low | fixed 2026-12-23: `/status` answers by the rule of `/health` and `/metrics`, one function for the three (`moqui-core/src/web/status.rs`), and others get 404 |
 | SEC-AI-103, -105, -107, -109 | The presenter ([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)) | Outside a content session's fence; a removed director; a page's title unwrapped; handshakes held open | | fixed, December 2026 |
 | SEC-AI-104 | The browser worker's link | `ws://` carries the token in the clear | | kept by decision until after 0.1.0; a readiness check warns |
 | SEC-AI-106, -108 | The content tab's popups; the call tab's session | WebRTC outside the proxy; the call tab's session not held to its page | | -108 fixed in part; the rest deferred with the external web (AP5) |

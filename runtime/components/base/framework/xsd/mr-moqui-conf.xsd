@@ -890,7 +890,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="tls12" type="boolean" default="true"><xs:annotation><xs:documentation>TLS 1.2 beside TLS 1.3 on the HTTPS listener (and on TURN's and XMPP's TLS): true, or false for TLS 1.3 only, where every handshake can take the hybrid post-quantum key exchange (X25519MLKEM768), which TLS 1.2 does not have.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="qvt-static-only" type="boolean" default="false"><xs:annotation><xs:documentation>true sends the qvt pages with the Vue build that has no template compiler, for a deployment whose pages are all server-static and whose CSP has no unsafe-eval.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="status-ips" type="xs:string"><xs:annotation><xs:documentation>
-                Comma separated addresses that may read /health and /metrics, besides loopback. No Java counterpart.
+                Comma separated addresses, or patterns such as 10.0.0.*, that may read /health, /metrics and /status, besides
+                loopback. Java's webapp_status_ips, for /status only.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="transfer-workers" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>
                 A file response over 256 KiB streams, read a window at a time as the client takes it; at most this many

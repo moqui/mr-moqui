@@ -22,7 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
-use super::{header_map, serve, status_allowed, status_request_allowed, Grace, ListenLimits, TlsConnection, WebApp};
+use super::{header_map, serve, Grace, ListenLimits, TlsConnection, WebApp};
 use crate::guard::Guard;
 use crate::tls;
 
@@ -825,102 +825,6 @@ fn empty_webapp_http_port_is_8080() {
     assert_eq!(effective_http_port("  ").unwrap(), 8080);
     assert_eq!(effective_http_port("9090").unwrap(), 9090);
     assert!(effective_http_port("nope").is_err());
-}
-
-#[test]
-fn status_routes_allow_loopback_only() {
-    use moqui_core::web::RequestVia::{Direct, Edge};
-    assert!(status_allowed("", "127.0.0.1", Direct));
-    assert!(status_allowed("", "::1", Direct));
-    assert!(status_allowed("", "0:0:0:0:0:0:0:1", Direct));
-    // an IPv4 peer seen through a dual-stack socket is its IPv4 address
-    let mapped: std::net::IpAddr = "::ffff:127.0.0.1".parse().unwrap();
-    assert!(status_allowed("", &mapped.to_canonical().to_string(), Direct));
-    assert!(!status_allowed("127.0.0.1", "203.0.113.5", Direct));
-    // all of 127.0.0.0/8 is loopback (a client spec's own address on a test server)
-    assert!(status_allowed("", "127.1.0.7", Direct));
-    assert!(!status_allowed("", "128.0.0.1", Direct));
-    assert!(status_allowed("10.0.0.9, 203.0.113.5", "203.0.113.5", Direct));
-    // the loopback client an edge node names is not this machine (SEC-CLU-01); a listed address still is allowed
-    assert!(!status_allowed("", "127.0.0.1", Edge));
-    assert!(!status_allowed("", "::1", Edge));
-    assert!(status_allowed("203.0.113.5", "203.0.113.5", Edge));
-}
-
-/// A proxy on this machine forwards every client from loopback: the client its header names must be listed in
-/// `status-ips`, a loopback one too (SEC-WEB-11).
-#[test]
-fn status_routes_check_the_client_a_proxy_names() {
-    use moqui_core::web::RequestVia::Direct;
-    let ip = |text: &str| text.parse::<std::net::IpAddr>().unwrap();
-    let local = ip("127.0.0.1");
-    // a probe on this machine, with no proxy in between
-    assert!(status_request_allowed("", local, local, Direct, false));
-    // the local proxy forwarding a client from the internet, or one that names loopback
-    assert!(!status_request_allowed("", local, ip("198.51.100.7"), Direct, false));
-    assert!(!status_request_allowed("", local, ip("::1"), Direct, false));
-    assert!(!status_request_allowed("", local, ip("127.0.0.2"), Direct, false));
-    // the monitor named in status-ips, through the proxy
-    assert!(status_request_allowed("10.0.0.9", local, ip("10.0.0.9"), Direct, false));
-    assert!(status_request_allowed(
-        "10.0.0.9",
-        local,
-        ip("::ffff:10.0.0.9"),
-        Direct,
-        false
-    ));
-    // a listed proxy forwarding a client that is not listed
-    assert!(!status_request_allowed(
-        "10.0.0.2",
-        ip("10.0.0.2"),
-        ip("198.51.100.7"),
-        Direct,
-        false
-    ));
-    // passed on by a proxy on this machine with no believed header for its client: not a probe of this machine's
-    assert!(!status_request_allowed("127.0.0.1", local, local, Direct, true));
-    // a proxy elsewhere that status-ips lists
-    assert!(status_request_allowed(
-        "10.0.0.2",
-        ip("10.0.0.2"),
-        ip("10.0.0.2"),
-        Direct,
-        true
-    ));
-}
-
-/// A forwarding header says a proxy passed the request on; a believed `client-ip-header` says for whom.
-#[test]
-fn a_forwarded_request_names_its_client_by_the_believed_header_only() {
-    use moqui_core::web::address::ClientAddressing;
-    let local = "127.0.0.1".parse().unwrap();
-    let headers = |names: &[&'static str]| {
-        names
-            .iter()
-            .map(|name| {
-                (
-                    (*name).parse().unwrap(),
-                    axum::http::HeaderValue::from_static("192.0.2.7"),
-                )
-            })
-            .collect::<axum::http::HeaderMap>()
-    };
-    let (unset, real_ip) = (
-        ClientAddressing::new("", Vec::new()),
-        ClientAddressing::new("X-Real-IP", Vec::new()),
-    );
-    assert!(!super::forwarded_unnamed(&headers(&["host"]), local, &unset));
-    assert!(super::forwarded_unnamed(&headers(&["x-forwarded-for"]), local, &unset));
-    assert!(super::forwarded_unnamed(
-        &headers(&["x-forwarded-for"]),
-        local,
-        &real_ip
-    ));
-    assert!(!super::forwarded_unnamed(
-        &headers(&["x-forwarded-for", "x-real-ip"]),
-        local,
-        &real_ip
-    ));
 }
 
 #[tokio::test]

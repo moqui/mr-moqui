@@ -1185,6 +1185,9 @@ interface MoquiWebFacade {
      * own: false on a site of its own that refuses them (or leaves `framework-routes` unset), where a link to an app
      * goes to the webapp's own host (`getWebappRootUrl(true)`). True with no request. */
     readonly servesFrameworkScreens: boolean;
+    /** Whether the status routes (`/status`, `/health`, `/metrics`) answer this request: one made on this machine with
+     * no proxy in between, or by an address in the webroot's `status-ips`. False with no request. */
+    readonly mayReadStatus: boolean;
     /** Rotate the browser session after authentication, preserving its server-side state. */
     rotateSession(): void;
     /** Start the browser session over, as a logout does: a new session id and token, no user, and none of the session's

@@ -198,7 +198,7 @@ An `OPTIONS` preflight is 204 with an empty body, before the servlet chain (`cra
 
 On every node that takes links (`instance@node-role` `front`, `front_edge`, `edge` or `all-in-one`) a header with an empty trusted-proxy list is ignored, with an error at startup: the edge node faces the internet and passes the client address to its local nodes ([Edge node](../Run-Deploy.md#a-local-server-with-an-edge-node)).
 
-`/health` and `/metrics` check the TCP peer and, when a believed header names another client, that client too: it must be an entry of `status-ips`, and a loopback address a header or an edge node names is not this machine (`http::status_request_allowed`). A request from loopback that a proxy passed on (it has a forwarding header) with no believed header to name its client is refused. `/status` uses `ec.user.getClientIp()`, which can differ.
+`/health`, `/metrics` and `/status` check the TCP peer and, when a believed header names another client, that client too: it must be an entry of `status-ips`, and a loopback address a header or an edge node names is not this machine (`moqui-core/src/web/status.rs` `allowed`). A request from loopback that a proxy passed on (it has a forwarding header) with no believed header to name its client is refused.
 Both take any address in 127.0.0.0/8 as loopback.
 
 A server of `moqui test --serve` (and only that: the command sets it in code before its server starts; no property or
