@@ -487,8 +487,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An event of §3.13 (VaultEventType), written in the transaction of the change it records: a vault made
             or deleted, a wrapped key fetched, a member added or removed, a key rotation, a delivery sent or filed, and the
             later phases' leases, machine access, recoveries and reveals. userId acted; subjectUserId is whom it was about
-            (the member, the recipient). detail is words, never a key or a value. Kept as long as the audit log; a deleted
-            vault's events stay.</description>
+            (the member, the recipient). detail is words, never a key or a value. A deleted vault's events stay. Kept
+            until purge#AccessRecords is turned on, and then its vaultDays.</description>
         <field name="vaultEventId" type="id" is-pk="true"/>
         <field name="eventTypeEnumId" type="id"/>
         <field name="vaultId" type="id"/>
