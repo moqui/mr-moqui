@@ -588,6 +588,8 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
         }
     };
     for (user, sees, changes) in VIEWERS {
+        let account = [("userId", user), ("username", user)];
+        create(&facade, "moqui.security.UserAccount", &account);
         crate::user::session::set_user(user, user);
         shows(user, sees);
         assert_eq!(made(&format!("BY_{user}"), "shut").is_ok(), changes, "{user}");
@@ -598,8 +600,39 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
         permissions: ["CUSTOM_FIELD_ADMIN".to_string()].into(),
         ..Default::default()
     };
-    let _narrowed = crate::user::withhold::scoped_withheld(Some(Arc::new(withheld)));
+    let narrowed = crate::user::withhold::scoped_withheld(Some(Arc::new(withheld)));
     shows("a narrowed administrator", false);
+    drop(narrowed);
+
+    // nor by a credential made for one purpose, which holds the permission and sees what the user's groups do, as does the
+    // work of its request; a device's key is a whole one
+    for (user, scope, sees) in [
+        ("admin", None, true),
+        ("admin", Some("tasks"), false),
+        ("member", Some("tasks"), true),
+        ("admin", None, true),
+    ] {
+        sign_in_by_key(user, scope);
+        assert_eq!(
+            crate::user::has_permission("CUSTOM_FIELD_ADMIN").unwrap(),
+            user == "admin"
+        );
+        shows(&format!("{user} by a key of {scope:?}"), sees);
+        crate::user::session::set_user(user, user);
+        shows(&format!("{user} signed in again after a key of {scope:?}"), sees);
+    }
+}
+
+/// Sign `user` in by a new key of theirs: one for `scope` alone, or a device's.
+fn sign_in_by_key(user: &str, scope: Option<&str>) {
+    crate::user::session::forget_narrowed_callers();
+    crate::user::session::clear_login();
+    crate::user::session::set_user(user, user);
+    let key = match scope {
+        Some(scope) => crate::user::get_scoped_key(scope, "a client"),
+        None => crate::user::get_device_key("a laptop"),
+    };
+    crate::user::login_user_key_for(&key.unwrap(), scope.unwrap_or_default()).unwrap();
 }
 
 #[test]

@@ -181,6 +181,15 @@ pub fn floor_scope() -> Option<String> {
     with_session(|session| session.authz.floor_scope.clone())
 }
 
+/// Whether the user acts by a narrow credential here: their own sign-in of this request
+/// ([`super::session::narrow_credential`]), or one whose scope this context keeps ([`floor_scope`]: the work of that
+/// request, and an internal login of its user). For what a user has only by a credential that is whole, though no sealed
+/// permission guards it: a general administrator's view of every limited custom field.
+#[must_use]
+pub fn acts_by_narrow_credential() -> bool {
+    super::session::narrow_credential() || floor_scope().is_some()
+}
+
 /// Drop this context's credential floor: a sign-in that proved the password (and its factor) holds the user's full
 /// authority again (plans/archive/Sealed-Secrets.md §3.6). The permissions only the floor withheld are given back; what the
 /// user turned off for agents stays withheld.

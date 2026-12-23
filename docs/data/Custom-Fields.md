@@ -276,10 +276,12 @@ A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, a
 left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
 is one. A definition whose key is none (a data file may have one) is left out with an error in the log, and so is its field.
 
-An API key and an agent act for a user, and see and change what that user does. The permission is asked as the call has it:
-a key or a run from which `CUSTOM_FIELD_ADMIN` is withheld sees a limited field only by the user's groups. Rust code that
-calls a service with parameters another chose, as an agent's tool does, says so with `CallOptions::on_behalf`: an
-entity-auto write then takes only the custom fields the user may change, as one that a request makes itself.
+An API key and an agent act for a user, and see and change what that user does. What `CUSTOM_FIELD_ADMIN` shows is the
+exception. A run from which it is withheld sees a limited field only by the user's groups, and so does a credential made for
+one purpose, with the work its request starts: an app password, an access token, a key for one service, an MCP client's
+token. A sign-in, a device's key and an SSH key see what the administrator does. Rust code that calls a service with
+parameters another chose, as an agent's tool does, says so with `CallOptions::on_behalf`: an entity-auto write then takes
+only the custom fields the user may change, as one that a request makes itself.
 
 #### The ways out
 
@@ -309,6 +311,7 @@ leaves out for everyone it leaves out for them too. **A new way for records to l
 | An agent's `data` on an entity | Leaves it out; refuses a filter and an order on it, or on `customFields` | `moqui-llm/src/tools/core_tests.rs::data_reads_basic_entities_directly_and_refuses_the_rest` |
 | A service an agent calls, its approval card and what is kept of it | The result has no `customFields` map in any record, for everyone; the card and its snapshot not this field; a write of it is refused before it is asked for, and when it runs | `moqui-llm/src/tools/lazy_tests.rs::a_tool_keeps_the_custom_fields_the_user_does_not_see` |
 | The preview of an agent's change, the steps of its plan | Say that it changes and neither value | `moqui-llm/src/approval/preview.rs::a_previewed_custom_field_limited_to_others_is_shown_without_its_values` |
+| Any of these by an app password, an access token or a key for one service | Shows a general administrator what a user outside the field's groups sees, and a member what they see | `moqui-core/src/service/rest_tests.rs::entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most`, `moqui-core/src/screen/tests/custom_fields.rs::a_list_has_the_custom_fields_as_columns_find_options_and_choices` |
 | Update with AI | Takes no custom field, for everyone | `moqui-llm/src/members_tests.rs::an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write` |
 <!-- end of the ways out -->
 

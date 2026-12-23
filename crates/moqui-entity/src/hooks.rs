@@ -85,6 +85,8 @@ pub struct EntityHooks {
     pub in_group: fn(&str) -> Result<bool, Error>,
     /// The user holds the permission.
     pub has_permission: fn(&str) -> Result<bool, Error>,
+    /// The user acts by a credential made for one purpose (an app password, an access token, a key for one service).
+    pub narrow_credential: fn() -> bool,
     /// The user's locale (`ec.user.locale`).
     pub locale: fn() -> String,
     /// The user's time zone, else the server's.
@@ -183,6 +185,7 @@ impl EntityHooks {
         agent_id: || None,
         in_group: |_| Ok(false),
         has_permission: |_| Ok(false),
+        narrow_credential: || false,
         locale: || "en_US".to_string(),
         time_zone: moqui_lib::object::text_time_zone,
         entity_eca_disabled: || false,

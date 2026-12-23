@@ -145,6 +145,30 @@ impl Site {
             .collect();
         self.send(username, get)
     }
+
+    /// The page as csv in a context that `username` signed in to by a new key of theirs: one for `scope` alone, or, with
+    /// none, a device's.
+    fn csv_by_key(&self, username: &str, scope: &str, query: &[(&str, &str)]) -> String {
+        let context = self.world.factory.new_context();
+        let _entered = context.enter();
+        crate::user::session::set_user(username, username);
+        let key = if scope.is_empty() {
+            crate::user::get_device_key("a laptop")
+        } else {
+            crate::user::get_scoped_key(scope, "a client")
+        };
+        crate::user::login_user_key_for(&key.unwrap(), scope).unwrap();
+        let parameters = query.iter().map(|(name, value)| ((*name).to_string(), text(value)));
+        let output = crate::screen::make_render(&self.world.factory)
+            .root_screen(self.root.clone())
+            .screen_path("/")
+            .render_mode("csv")
+            .parameters(parameters.collect())
+            .render()
+            .unwrap();
+        assert_eq!(output.status, 200, "{}", output.body_text());
+        output.body_text()
+    }
 }
 
 impl Drop for Site {
@@ -413,6 +437,12 @@ fn a_list_has_the_custom_fields_as_columns_find_options_and_choices() {
             Some(format!("\u{FEFF}Record,Weight,Severity,{shut}Tags,Paid,Medium").as_str())
         );
         assert_eq!(page.contains("value-for-few"), has, "{name}: {page}");
+    }
+    // nor are they that administrator's by a narrow credential, as an MCP client's when an agent reads the page
+    for (scope, has) in [("tasks", false), ("", true), ("tasks", false)] {
+        let page = site.csv_by_key("cam", scope, &list);
+        assert_eq!(page.contains("Shut,"), has, "by a key of {scope:?}: {page}");
+        assert_eq!(page.contains("value-for-few"), has, "by a key of {scope:?}: {page}");
     }
     // the list is kept for its fields, and a new definition is there at once
     let late = [

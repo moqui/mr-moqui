@@ -39,8 +39,8 @@ const AUDIT_ENTITY_NAME: &str = "changedEntityName";
 const AUDIT_FIELD_NAME: &str = "changedFieldName";
 const AUDIT_VALUES: [&str; 2] = ["oldValueText", "newValueText"];
 
-/// The permission to define any custom field, and to see the values of every one: of a field limited to groups the user is
-/// not in, and of a key no definition names.
+/// The permission to define any custom field, and, but by a narrow credential, to see the values of every one: of a field
+/// limited to groups the user is not in, and of a key no definition names.
 pub const ADMIN_PERMISSION: &str = "CUSTOM_FIELD_ADMIN";
 
 /// A view of views deeper than this is not followed: its aliases of a json field are left out.
@@ -246,7 +246,7 @@ enum Grant {
 struct Viewer<'a> {
     signed_in: bool,
     in_group: &'a dyn Fn(&str) -> bool,
-    /// Whether they hold [`ADMIN_PERMISSION`] in this call, so not when a run or a credential withholds it.
+    /// Whether they see the values of every field ([`administers`]).
     administers: &'a dyn Fn() -> bool,
 }
 
@@ -557,9 +557,11 @@ impl CustomFieldAccess {
     }
 }
 
-/// Whether the current user administers the custom fields: holds [`ADMIN_PERMISSION`] in this call.
+/// Whether the current user sees the values of every custom field: holds [`ADMIN_PERMISSION`] in this call, so not when a
+/// run withholds it, and acts by no narrow credential, which sees what the user's groups do.
 fn administers() -> bool {
     (hooks::get().user_id)().is_some_and(|id| !id.is_empty())
+        && !(hooks::get().narrow_credential)()
         && (hooks::get().has_permission)(ADMIN_PERMISSION).unwrap_or_else(|err| {
             tracing::error!("the permission {ADMIN_PERMISSION} was not read, so it is taken as not held: {err}");
             false
