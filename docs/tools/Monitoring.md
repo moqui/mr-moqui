@@ -246,9 +246,14 @@ header, and the plain `name value` lines otherwise. The text comes from a cumula
 instruments, plus the pool, statement, guard and telemetry loss totals, and a `target_info` series with the resource.
 After them come the metrics received over OTLP and from scrape targets: sums and histograms added up since start
 (a monotonic sum is a `_total` counter), gauges at their last value, each labelled by its attributes and
-`service_name`, `service_instance_id` and `source`. At most 5,000 received series are kept; a series past that, or a
+`service_name`, `service_instance_id` and `source`. At most 5,000 received series are kept, of about 32 MB in all (33 KB
+one). When they are full, a new series takes the place of one the same sender has not sent for an hour, or, from a sender
+(an ingest key, a scrape target) with fewer than another, of the one updated longest ago of the sender with the most: so
+each sender can have its share, and one alone can use them all. A series there is no room for, or a
 family named like one of this server's own (so scraping this server's own `/metrics` adds nothing), is left out and
-counted in `moqui_telemetry_received_series_dropped_total`. A received exponential histogram is merged at scale 0 and
+counted in `moqui_telemetry_received_series_dropped_total`. Points the queue refuses are not added, as their sender sends
+them again. The last point of each cumulative series, from which the next one's delta is made, is kept under the same
+rule: at most 20,000, of about 128 MB in all (134 KB one); one not sent for an hour is dropped. A received exponential histogram is merged at scale 0 and
 written as a classic histogram, since the text format has no native ones: an `le` at the top of each populated bucket,
 a power of two (`2^(i+1)` for positive bucket `i`, `-2^i` for negative bucket `i`, the zero threshold, `0`, for the
 zeros), so the set only grows while the producer's scale is 0 or finer; past 160 populated buckets the series is

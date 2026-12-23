@@ -62,6 +62,11 @@ fn statistic(value: &Json) -> Result<Option<f64>, Error> {
 }
 
 impl Histogram {
+    /// About how many bytes it takes in memory.
+    pub(super) fn bytes(&self) -> usize {
+        size_of::<Self>() + 24 * (self.positive.len() + self.negative.len())
+    }
+
     pub(super) fn parse(point: &Json) -> Result<Self, Error> {
         let scale = if point["scale"].is_null() {
             0

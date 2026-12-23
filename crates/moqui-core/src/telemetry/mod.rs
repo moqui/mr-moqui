@@ -70,6 +70,7 @@ pub fn rollup(
 mod prometheus;
 #[cfg(feature = "telemetry")]
 mod sdk;
+mod shares;
 mod tail;
 mod volume;
 
@@ -1098,9 +1099,6 @@ impl Telemetry {
         if !self.accepting() {
             return Err(Error::new("telemetry is disabled"));
         }
-        if index == "otel_metrics" {
-            lock(&self.shared.received).record(&documents);
-        }
         self.shared.try_enqueue(index, documents, false)
     }
 
@@ -1498,8 +1496,16 @@ impl Shared {
             self.counters.dropped.fetch_add(count as u64, Ordering::Relaxed);
             return Err(Error::new("telemetry queue byte limit reached"));
         }
+        // the running totals of received metrics count what the queue took: a sender sends a refused batch again
+        let received = match &command {
+            Command::Documents("otel_metrics", documents, _, false, _) => Some(received::Points::of(documents)),
+            _ => None,
+        };
         match self.sender.try_send(command) {
             Ok(()) => {
+                if let Some(points) = received {
+                    lock(&self.received).add(points);
+                }
                 self.counters.queued.fetch_add(count as u64, Ordering::Relaxed);
                 Ok(())
             }

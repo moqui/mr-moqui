@@ -8,6 +8,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::Value as Json;
 
+use super::shares::Shares;
 use crate::entity::document::Document;
 
 #[derive(Clone, Copy, Debug)]
@@ -39,14 +40,19 @@ pub struct Decoder {
 /// Added to the `service.name` of a received record that claims this server's own name.
 pub const RECEIVED_SUFFIX: &str = " (received)";
 
+/// The last point of each cumulative series, which the next one is measured from: at most this many, and about this many
+/// bytes, shared fairly by the senders ([`Shares`]).
+const MAX_CUMULATIVE: usize = 20_000;
+const MAX_CUMULATIVE_BYTES: usize = 128 * 1024 * 1024;
+
 struct CumulativeCache {
-    points: HashMap<String, Previous>,
+    points: Shares<Previous>,
     swept: Instant,
 }
 impl Default for CumulativeCache {
     fn default() -> Self {
         Self {
-            points: HashMap::new(),
+            points: Shares::new(MAX_CUMULATIVE, MAX_CUMULATIVE_BYTES),
             swept: Instant::now(),
         }
     }
@@ -60,7 +66,35 @@ struct Previous {
     integer_sum: Option<i64>,
     buckets: Vec<u64>,
     exponential: Option<super::exponential::Histogram>,
-    received: Instant,
+}
+
+impl CumulativeCache {
+    /// Whether `next` can be kept under `key` for the sender `source`; the points of series that ended go once a minute.
+    fn admit(&mut self, key: &str, source: &str, next: &Previous) -> bool {
+        if self.swept.elapsed() > Duration::from_secs(60) {
+            self.points.drop_idle();
+            self.swept = Instant::now();
+        }
+        self.points.admit(key, source, next.bytes())
+    }
+
+    fn keep(&mut self, key: &str, source: &str, next: Previous) {
+        self.points.insert(key, source, next.bytes(), next);
+    }
+}
+
+impl Previous {
+    /// About how many bytes it takes in memory, with its key.
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + 128
+            + self.start.len()
+            + 8 * self.buckets.len()
+            + self
+                .exponential
+                .as_ref()
+                .map_or(0, super::exponential::Histogram::bytes)
+    }
 }
 
 impl Decoder {
@@ -195,17 +229,6 @@ impl Decoder {
                 );
                 if cumulative {
                     let mut state = super::lock(&self.cumulative);
-                    if state.swept.elapsed() > Duration::from_secs(60) {
-                        state
-                            .points
-                            .retain(|_, point| point.received.elapsed() < Duration::from_secs(3600));
-                        state.swept = Instant::now();
-                    }
-                    if state.points.len() >= 20_000 && !state.points.contains_key(&fingerprint) {
-                        decoded.rejected += 1;
-                        decoded.message = "cumulative series limit reached".into();
-                        continue;
-                    }
                     let next = Previous {
                         start: interval_start.to_string(),
                         time,
@@ -214,8 +237,12 @@ impl Decoder {
                         integer_sum: None,
                         buckets: Vec::new(),
                         exponential: Some(histogram.clone()),
-                        received: Instant::now(),
                     };
+                    if !state.admit(&fingerprint, source, &next) {
+                        decoded.rejected += 1;
+                        decoded.message = "cumulative series limit reached".into();
+                        continue;
+                    }
                     if state
                         .points
                         .get(&fingerprint)
@@ -225,7 +252,7 @@ impl Decoder {
                         continue;
                     }
                     if interval_start == time {
-                        state.points.insert(fingerprint.clone(), next);
+                        state.keep(&fingerprint, source, next);
                         decoded.rejected += 1;
                         decoded.baselines += 1;
                         decoded.message = "zero-duration cumulative point established an unknown-start baseline".into();
@@ -235,7 +262,7 @@ impl Decoder {
                         if previous.start != next.start
                             && (interval_start <= 0 || time.saturating_sub(interval_start) > 60_000_000_000)
                         {
-                            state.points.insert(fingerprint.clone(), next);
+                            state.keep(&fingerprint, source, next);
                             decoded.rejected += 1;
                             decoded.baselines += 1;
                             decoded.message =
@@ -253,7 +280,7 @@ impl Decoder {
                                     interval_start = previous.time;
                                 }
                                 Ok(None) => {
-                                    state.points.insert(fingerprint.clone(), next);
+                                    state.keep(&fingerprint, source, next);
                                     decoded.rejected += 1;
                                     decoded.baselines += 1;
                                     decoded.message = "cumulative population decreased without a new start; reset baseline established".into();
@@ -267,14 +294,14 @@ impl Decoder {
                             }
                         }
                     } else if interval_start <= 0 || time.saturating_sub(interval_start) > 60_000_000_000 {
-                        state.points.insert(fingerprint.clone(), next);
+                        state.keep(&fingerprint, source, next);
                         decoded.rejected += 1;
                         decoded.baselines += 1;
                         decoded.message =
                             "initial cumulative point established a baseline; interval data is unavailable".into();
                         continue;
                     }
-                    state.points.insert(fingerprint.clone(), next);
+                    state.keep(&fingerprint, source, next);
                 }
                 let mut document = Document::default();
                 document.insert("name".into(), Value::string(&name));
@@ -396,20 +423,6 @@ impl Decoder {
             if cumulative {
                 interval_extrema = true;
                 let mut state = super::lock(&self.cumulative);
-                if state.swept.elapsed() > Duration::from_secs(60) {
-                    state
-                        .points
-                        .retain(|_, point| point.received.elapsed() < Duration::from_secs(3600));
-                    state.swept = Instant::now();
-                }
-                let cache = &mut state.points;
-                if cache.len() >= 20_000 && !cache.contains_key(&fingerprint) {
-                    decoded.rejected += 1;
-                    if decoded.message.is_empty() {
-                        decoded.message = "cumulative series limit reached".into();
-                    }
-                    continue;
-                }
                 let previous = Previous {
                     start: start.clone(),
                     time,
@@ -418,23 +431,33 @@ impl Decoder {
                     integer_sum,
                     buckets: buckets.clone(),
                     exponential: None,
-                    received: Instant::now(),
                 };
-                if cache.get(&fingerprint).is_some_and(|previous| time <= previous.time) {
+                if !state.admit(&fingerprint, source, &previous) {
+                    decoded.rejected += 1;
+                    if decoded.message.is_empty() {
+                        decoded.message = "cumulative series limit reached".into();
+                    }
+                    continue;
+                }
+                if state
+                    .points
+                    .get(&fingerprint)
+                    .is_some_and(|previous| time <= previous.time)
+                {
                     decoded.rejected += 1;
                     continue;
                 }
                 if interval_start == time {
-                    cache.insert(fingerprint.clone(), previous);
+                    state.keep(&fingerprint, source, previous);
                     decoded.rejected += 1;
                     decoded.baselines += 1;
                     decoded.message = "zero-duration cumulative point established an unknown-start baseline".into();
                     continue;
                 }
-                if !cache.contains_key(&fingerprint)
+                if state.points.get(&fingerprint).is_none()
                     && (interval_start <= 0 || time.saturating_sub(interval_start) > 60_000_000_000)
                 {
-                    cache.insert(fingerprint, previous);
+                    state.keep(&fingerprint, source, previous);
                     decoded.rejected += 1;
                     decoded.baselines += 1;
                     if decoded.message.is_empty() {
@@ -443,7 +466,7 @@ impl Decoder {
                     }
                     continue;
                 }
-                if let Some(old) = cache.get(&fingerprint) {
+                if let Some(old) = state.points.get(&fingerprint) {
                     if time <= old.time {
                         decoded.rejected += 1;
                         continue;
@@ -456,7 +479,7 @@ impl Decoder {
                             .or(old.integer_sum)
                             .is_some_and(|value| value.unsigned_abs() > 9_007_199_254_740_991)
                     {
-                        cache.insert(fingerprint.clone(), previous);
+                        state.keep(&fingerprint, source, previous);
                         decoded.rejected += 1;
                         decoded.baselines += 1;
                         decoded.message = "cumulative numeric representation changed outside the exact double range; baseline established".into();
@@ -475,7 +498,7 @@ impl Decoder {
                             || interval_start <= 0
                             || time.saturating_sub(interval_start) > 60_000_000_000)
                     {
-                        cache.insert(fingerprint.clone(), previous);
+                        state.keep(&fingerprint, source, previous);
                         decoded.rejected += 1;
                         decoded.baselines += 1;
                         decoded.message =
@@ -501,12 +524,12 @@ impl Decoder {
                             }
                         } else {
                             decoded.rejected += 1;
-                            cache.insert(fingerprint, previous);
+                            state.keep(&fingerprint, source, previous);
                             continue;
                         }
                     }
                 }
-                cache.insert(fingerprint.clone(), previous);
+                state.keep(&fingerprint, source, previous);
             }
             let mut document = Document::default();
             document.insert("name".into(), Value::string(&name));

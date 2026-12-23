@@ -629,6 +629,27 @@ mod enabled {
         assert_eq!(telemetry.shared.queued_bytes.load(Ordering::Relaxed), 0);
     }
 
+    /// The totals of received metrics on `/metrics` hold what the queue took: a refused batch is sent again.
+    #[test]
+    fn received_totals_count_the_points_the_queue_took() {
+        let (telemetry, _) = telemetry(1.0);
+        let point: Document = [
+            ("series_fingerprint", Value::string("jobs")),
+            ("name", Value::string("jobs")),
+            ("aggregation", Value::string("sum")),
+            ("sum", Value::F64(2.0)),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect();
+        telemetry.try_ingest("otel_metrics", vec![point.clone()]).unwrap();
+        assert!(telemetry
+            .try_ingest("otel_metrics", vec![point; MAX_QUEUE + 1])
+            .is_err());
+        let received = lock(&telemetry.shared.received);
+        assert_eq!(received.series().map(|series| series.value).collect::<Vec<_>>(), [2.0]);
+    }
+
     #[test]
     fn shutdown_exports_final_sdk_batches_without_an_explicit_flush() {
         let (telemetry, memory) = telemetry(1.0);
