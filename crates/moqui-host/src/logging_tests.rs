@@ -335,10 +335,7 @@ fn the_console_shortens_only_the_moqui_crate_prefix() {
 #[test]
 fn a_second_line_indents_on_the_console_and_is_escaped_in_the_file() {
     let message = "first\nsecond";
-    let stored = plain_line(
-        &text(Level::ERROR, "moqui_core::context::factory", message, &[]),
-        None,
-    );
+    let stored = plain_line(&text(Level::ERROR, "moqui_core::context::factory", message, &[]), None);
     assert!(stored.ends_with("first\\nsecond"), "{stored:?}");
     assert!(!stored.contains('\n') && !stored.contains('|'));
 
@@ -376,20 +373,30 @@ fn a_logged_value_forges_no_entry_and_no_terminal_sequence() {
     assert_eq!(stored.lines().count(), 1, "{stored:?}");
     // the console breaks the message alone, each later line behind its bar
     assert_eq!(console.lines().count(), 2, "{console:?}");
-    assert!(console.lines().nth(1).unwrap().trim_start().starts_with("| 2026-"), "{console:?}");
+    assert!(
+        console.lines().nth(1).unwrap().trim_start().starts_with("| 2026-"),
+        "{console:?}"
+    );
 }
 
 /// ASVS 16.2.1: the user the work runs as is on the file line, ahead of what a request can write there.
 #[test]
 fn the_file_line_names_the_user_ahead_of_the_message() {
     let event = text(Level::INFO, "moqui_core::web", "[user ADMIN] hello", &[]);
-    assert!(plain_line(&event, Some("EX_JOHN_DOE")).ends_with(" moqui_core::web - [user EX_JOHN_DOE] [user ADMIN] hello"));
+    assert!(
+        plain_line(&event, Some("EX_JOHN_DOE")).ends_with(" moqui_core::web - [user EX_JOHN_DOE] [user ADMIN] hello")
+    );
     assert!(plain_line(&event, Some("")).ends_with(" moqui_core::web - [user ADMIN] hello"));
 }
+
+/// Held by each test that panics: one of them holds the log for as long as a panicking thread waits for its line, which
+/// the others' panics would then wait for as well.
+static PANICS: Mutex<()> = Mutex::new(());
 
 /// ASVS 16.5.4: a panic nothing else reports is an ERROR line of the log, with its place and no credential.
 #[test]
 fn a_panic_is_an_error_line_with_its_place_and_no_credential() {
+    let _turn = lock(&PANICS);
     install();
     let lines = tap(1024);
     let marked = format!("panic-line-{}", std::process::id());
@@ -404,6 +411,94 @@ fn a_panic_is_an_error_line_with_its_place_and_no_credential() {
     assert!(line.contains("logging_tests.rs:"), "{line}");
     assert!(!line.contains("hunter2") && !line.contains('\n'), "{line}");
     let _ = take_app_log(&marked);
+}
+
+/// The line of `marked`'s panic that `lines` gets within `wait`.
+fn panic_line(lines: &std::sync::mpsc::Receiver<String>, marked: &str, wait: Duration) -> Option<String> {
+    let until = std::time::Instant::now() + wait;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(marked) => return Some(line),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    None
+}
+
+/// ASVS 16.5.4: a panic while its thread uses the session is caught as any other and logged, with no user, since the
+/// session says none then. A hook that asked for it would panic in its turn, which ends the process.
+#[test]
+fn a_panic_that_holds_the_session_is_logged_and_the_server_goes_on() {
+    let _turn = lock(&PANICS);
+    install();
+    let lines = tap(4096);
+    let marked = format!("panic-session-{}", std::process::id());
+    let message = marked.clone();
+    let caught = std::thread::Builder::new()
+        .name("panic-in-session".to_string())
+        .spawn(move || {
+            let context = ExecutionContextFactory::test_context();
+            let _guard = context.enter();
+            moqui_core::user::set_current_log_actor("user-panic", "visitor-panic");
+            let held = std::panic::catch_unwind(|| {
+                moqui_core::user::with_session_in_use(|| std::panic::panic_any(message.clone()));
+            });
+            assert!(held.is_err());
+            // the same thread goes on, and its next panic has its user
+            std::panic::panic_any(format!("{message}-free"));
+        })
+        .unwrap()
+        .join();
+    assert!(caught.is_err());
+    let line = panic_line(&lines, &marked, Duration::from_secs(5)).expect("the first panic's line");
+    assert!(
+        line.contains("[panic-in-session]") && !line.contains("[user "),
+        "{line}"
+    );
+    let line = panic_line(&lines, &format!("{marked}-free"), Duration::from_secs(5)).expect("the second panic's line");
+    assert!(line.contains("[user user-panic]"), "{line}");
+    let _ = take_app_log(&marked);
+    let _ = take_app_log(&marked);
+}
+
+/// A panic of a thread that holds the log's own lock does not wait for itself: it is caught, and its line is written once
+/// the lock is free. So is one while the thread's locals are being destroyed.
+#[test]
+fn a_panic_that_holds_the_log_or_comes_as_its_thread_ends_is_logged_too() {
+    struct AtTheEnd(std::cell::RefCell<Option<String>>);
+    impl Drop for AtTheEnd {
+        fn drop(&mut self) {
+            if let Some(message) = self.0.borrow_mut().take() {
+                assert!(std::panic::catch_unwind(|| std::panic::panic_any(message)).is_err());
+            }
+        }
+    }
+    thread_local!(static AT_THE_END: AtTheEnd = const { AtTheEnd(std::cell::RefCell::new(None)) });
+
+    let _turn = lock(&PANICS);
+    install();
+    let lines = tap(4096);
+    let marked = format!("panic-held-{}", std::process::id());
+    let (held, ending) = (format!("{marked}-log"), format!("{marked}-end"));
+    std::thread::spawn({
+        let (held, ending) = (held.clone(), ending.clone());
+        move || {
+            AT_THE_END.with(|last| *last.0.borrow_mut() = Some(ending));
+            let caught = std::panic::catch_unwind(|| {
+                let _files = lock(&FILES);
+                let _taps = lock(&TAPS);
+                std::panic::panic_any(held);
+            });
+            assert!(caught.is_err());
+        }
+    })
+    .join()
+    .expect("each panic was caught");
+    for part in [&held, &ending] {
+        panic_line(&lines, part, Duration::from_secs(10)).unwrap_or_else(|| panic!("no line of {part}"));
+        let _ = take_app_log(part);
+    }
 }
 
 #[test]

@@ -91,13 +91,13 @@ pub use preference::{
 };
 pub(crate) use session::Memory;
 pub use session::{
-    bind, csrf_token, current_log_actor, current_user_id, current_username, end_marked_sessions, end_request,
-    end_user_sessions, end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie,
-    http_log_identity, invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark,
-    presenter_mark_of, saved_parameters, screen_history, session_attribute_values, session_attributes,
-    session_cookie_name, set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone,
-    verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, HttpLogIdentity, SessionCookies, SessionGuard,
-    SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
+    bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
+    end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
+    invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark, presenter_mark_of,
+    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name,
+    set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone, try_current_log_actor,
+    verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, with_session_in_use, HttpLogIdentity,
+    SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
 };
 pub use session::{derived_cookie_key, purpose_keys};
 pub use session::{login_key_id, login_key_kind};

@@ -2045,6 +2045,19 @@ impl ExecutionContext {
         Some(body(&current))
     }
 
+    /// `read` of the current context's session, `None` with no context or while either is borrowed. It never panics and
+    /// takes no handle, so the log and the panic hook may call it wherever they run.
+    pub(crate) fn try_current_session<R>(read: impl FnOnce(&crate::user::Memory) -> R) -> Option<R> {
+        ENTERED
+            .try_with(|slot| {
+                let slot = slot.try_borrow().ok()?;
+                let session = slot.last()?.state.session.try_borrow().ok()?;
+                Some(read(&session))
+            })
+            .ok()
+            .flatten()
+    }
+
     /// Another handle to this context's state, for the thread-local slot.
     pub(crate) fn handle(&self) -> ExecutionContext {
         ExecutionContext {
