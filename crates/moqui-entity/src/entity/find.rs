@@ -1318,6 +1318,7 @@ impl EntityFind {
         self.facade.with_entity(&self.entity_name, |entity, _, _| {
             let mut values = Vec::with_capacity(rows.len());
             let name: Arc<str> = Arc::from(entity.full_name.as_str());
+            let json = super::value::json_fields(entity);
             for row in rows {
                 let mapped = map_row(&plan.columns, row);
                 // a `v2` value stays as stored until its field is read (plans/archive/Sealed-Secrets.md §3.5)
@@ -1330,7 +1331,7 @@ impl EntityFind {
                     blind_mismatch(entity);
                     continue;
                 }
-                values.push(sealed_value(&facade, &name, stored, sealed, &plan.hidden));
+                values.push(sealed_value(&facade, &name, &json, stored, sealed, &plan.hidden));
             }
             Ok(values)
         })
@@ -1523,12 +1524,15 @@ fn blind_mismatch(entity: &moqui_db::model::EntityDefinition) {
 fn sealed_value(
     facade: &EntityFacade,
     name: &Arc<str>,
+    json: &super::value::JsonFields,
     stored: super::value::FieldMap,
     mut sealed: Vec<field_rw::SealedRead>,
     hidden: &[String],
 ) -> EntityValue {
     sealed.retain(|read| !hidden.iter().any(|column| *column == *read.name));
-    EntityValue::from_fields(Arc::clone(name), drop_hidden(stored, hidden)).with_sealed(facade, sealed)
+    EntityValue::from_fields(Arc::clone(name), drop_hidden(stored, hidden))
+        .with_json(json)
+        .with_sealed(facade, sealed)
 }
 
 /// `values` without the columns a find read only to decrypt ([`ReadPlan::hidden`]).
@@ -1569,6 +1573,8 @@ pub struct EntityListIterator {
     memory: Option<Vec<EntityValue>>,
     /// The localized fields each row returned reads.
     l10n: Option<Arc<field_rw::L10nTargets>>,
+    /// For each row read from the stream.
+    json: super::value::JsonFields,
     scrollable: bool,
     /// A scrollable stream's rows read so far, by index.
     seen: Vec<EntityValue>,
@@ -1591,6 +1597,7 @@ impl EntityListIterator {
         scrollable: bool,
     ) -> Self {
         let l10n = find_l10n(&facade, &entity_name);
+        let json = facade.with_entity(&entity_name, |entity, _, _| Ok(super::value::json_fields(entity)));
         Self {
             facade,
             entity_name,
@@ -1601,6 +1608,7 @@ impl EntityListIterator {
             open: true,
             memory: None,
             l10n,
+            json: json.unwrap_or_default(),
             scrollable,
             seen: Vec::new(),
             window: std::collections::VecDeque::new(),
@@ -1628,6 +1636,7 @@ impl EntityListIterator {
             open: false,
             memory: Some(list.into_values()),
             l10n,
+            json: None,
             scrollable: true,
             seen: Vec::new(),
             window: std::collections::VecDeque::new(),
@@ -1911,7 +1920,14 @@ impl EntityListIterator {
             };
             self.consumed += 1;
             let name: Arc<str> = Arc::from(self.entity_name.as_str());
-            return Ok(Some(sealed_value(&self.facade, &name, stored, sealed, &self.hidden)));
+            return Ok(Some(sealed_value(
+                &self.facade,
+                &name,
+                &self.json,
+                stored,
+                sealed,
+                &self.hidden,
+            )));
         }
     }
 

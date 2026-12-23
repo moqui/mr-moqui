@@ -41,7 +41,7 @@ use super::exec::{execute_conn, execute_script, query_conn, query_tx};
 use super::facade::EntityFacade;
 use super::field_rw;
 use super::params::{entity_columns, map_row};
-use super::value::FieldMap;
+use super::value::{json_fields, FieldMap, JsonFields};
 use super::value::{EntityList, EntityValue};
 use crate::driver::{DbConnection, DbRow};
 use crate::transaction::{CacheMode, TransactionManager};
@@ -123,6 +123,8 @@ struct ReadMeta {
     cache: bool,
     cache_never: bool,
     pk_fields: Vec<String>,
+    /// For the values made of rows held in memory.
+    json: JsonFields,
     /// Each type-one relationship: the related entity and the key pairs (this field, related field), for a list find
     /// whose condition pins one to a row the frame created (plans/archive/TX-Cache.md D3).
     one_keys: Vec<(String, Vec<(String, String)>)>,
@@ -671,7 +673,7 @@ pub fn before_selective_find(
                     all.into_iter()
                         .filter(|(field, _)| selective.fields.iter().any(|wanted| wanted == &**field)),
                 );
-                EntityValue::from_fields(Arc::clone(&name), fields)
+                EntityValue::from_fields(Arc::clone(&name), fields).with_json(&meta.json)
             })
             .collect();
     }
@@ -2520,6 +2522,7 @@ fn read_meta(facade: &EntityFacade, entity_name: &str) -> Result<Arc<ReadMeta>, 
             cache: entity.cache == "true",
             cache_never: entity.cache == "never",
             pk_fields: entity.pk_field_names().into_iter().map(str::to_string).collect(),
+            json: json_fields(entity),
             one_keys: entity
                 .relationships
                 .iter()

@@ -252,7 +252,7 @@ pub(super) fn projected_rows(
     let name: Arc<str> = Arc::from(meta.full_name.as_str());
     Some(EntityList::new(
         rows.iter()
-            .map(|row| EntityValue::from_shared(Arc::clone(&name), Arc::clone(row)))
+            .map(|row| EntityValue::from_shared(Arc::clone(&name), Arc::clone(row)).with_json(&meta.json))
             .collect(),
     ))
 }
@@ -454,7 +454,7 @@ pub(super) fn overlay_rows(
 fn values_of(meta: &ReadMeta, rows: Vec<MemRow>) -> Vec<EntityValue> {
     let name: Arc<str> = Arc::from(meta.full_name.as_str());
     rows.into_iter()
-        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields))
+        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields).with_json(&meta.json))
         .collect()
 }
 
@@ -771,7 +771,7 @@ fn sim_overlay_rows(
     let name: Arc<str> = Arc::from(meta.full_name.as_str());
     let values = rows
         .into_iter()
-        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields))
+        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields).with_json(&meta.json))
         .collect();
     Ok(Some(values))
 }

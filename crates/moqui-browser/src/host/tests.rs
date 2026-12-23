@@ -190,6 +190,7 @@ fn json_fields_on_sqlite() {
     checks::check_key_indexes(facade);
     checks::check_index_in_transaction(facade);
     checks::check_writes(facade);
+    checks::check_set_values(facade);
     checks::check_removals(facade);
     checks::check_typed_writes(facade);
     checks::check_cached_lists(facade);

@@ -55,6 +55,7 @@ fn check_all(facade: &EntityFacade, driver: &Arc<dyn DbDriver>, ready: &str) {
             .unwrap()
     });
     checks::check_writes(facade);
+    checks::check_set_values(facade);
     checks::check_removals(facade);
     checks::check_typed_writes(facade);
     checks::check_cached_lists(facade);

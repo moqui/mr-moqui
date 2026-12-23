@@ -134,11 +134,12 @@ does not find such a value on every database.
   `value.update()`, `updateAll`, `store` and `createOrUpdate`, entity-auto services and a data load.
 - There is no way to replace the whole map. The field set to null or to an empty map changes nothing, and the value goes on
   holding what it held.
+- A value whose primary key was changed since it was read writes all the keys it holds to the row it now names.
 - After `set` and after the update, the value holds the merged map: of a value that was read with the field, the record's.
   One that was made, or read without the field, does not know the record's other keys and holds only those given; a null
-  given for a key it does not hold still removes it. Until the write, a removed key is in the map as null (`fields()` in
-  Rust shows it). A change made inside the map (`order.customFields.severity = "low"`) is not a change of the value: set
-  the field.
+  given for a key it does not hold still removes it. Until the write, a removed key is in the map as null; a value in Rust
+  keeps it there after its update too, until it is read again (`refresh`) or the field is set. A change made inside the
+  map (`order.customFields.severity = "low"`) is not a change of the value: set the field.
 
 An `optimistic-lock` entity checks its `lastUpdatedStamp` as for any update. An update that gives the field reads the
 stored row first, for the audit log and to leave out what does not change. One that does not give it reads nothing more.

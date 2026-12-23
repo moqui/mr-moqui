@@ -29,6 +29,7 @@ use moqui_db::model::EntityDefinition;
 use moqui_lib::error::Error;
 
 use super::facade::EntityFacade;
+use super::value::{json_fields, JsonFields};
 
 /// A find of every field of a plain entity, in one dialect.
 pub(crate) struct ReadShape {
@@ -37,7 +38,9 @@ pub(crate) struct ReadShape {
     /// Field name and Java type, the columns a row is read with.
     pub(crate) columns: Arc<[(Arc<str>, String)]>,
     /// The same names, sorted, for a value made of the entity to share ([`super::EntityValue::set`]).
-    pub(crate) names: Arc<[Arc<str>]>,
+    pub(crate) names: Arc<Vec<Arc<str>>>,
+    /// The json fields among them, for a value to know.
+    pub(crate) json: JsonFields,
     /// `SELECT <every column> FROM <table>`, for [`moqui_db::sql::select_with_head`].
     pub(crate) head: String,
     /// The select by the single primary key, rendered by the first such find.
@@ -86,7 +89,8 @@ pub(crate) fn read_shape(
         dialect: dialect.name.clone(),
         full_name: Arc::from(entity.full_name.as_str()),
         columns,
-        names: names.into(),
+        names: Arc::new(names),
+        json: json_fields(entity),
         head: moqui_db::sql::select_head(entity, dialect, &[])?,
         select_pk: OnceLock::new(),
     });

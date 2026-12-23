@@ -984,6 +984,54 @@ pub fn check_index_races(facade: &EntityFacade, ready: &dyn Fn(&str) -> i64) {
     }
 }
 
+/// What a value holds as its fields are set, and what it then writes.
+pub fn check_set_values(facade: &EntityFacade) {
+    let create = |id: &str, fields: &[(&str, Value)]| {
+        value_of(facade, CUSTOM, id, Some(map(fields))).create(facade).unwrap();
+    };
+    create("SV1", &[("a", text("1")), ("b", text("2"))]);
+    create("SV2", &[("a", text("9")), ("c", text("3"))]);
+    // a value that names another row than it was read as gives that row all it holds, not what was set alone
+    let mut moved = read(facade, CUSTOM, "SV1");
+    moved.set("testId", text("SV2"));
+    moved.set("customFields", map(&[("b", text("5"))]));
+    moved.update(facade).unwrap();
+    let all = map(&[("a", text("1")), ("b", text("5")), ("c", text("3"))]);
+    assert_eq!(document(facade, CUSTOM, "SV2"), all);
+    assert_eq!(
+        document(facade, CUSTOM, "SV1"),
+        map(&[("a", text("1")), ("b", text("2"))])
+    );
+
+    // a map set after a document's text is merged with it
+    let mut made = value_of(facade, CUSTOM, "SV3", None);
+    made.set("customFields", text(r#"{"a": "1", "b": "2"}"#));
+    made.set("customFields", map(&[("b", Value::Null), ("c", text("3"))]));
+    made.create(facade).unwrap();
+    assert_eq!(
+        document(facade, CUSTOM, "SV3"),
+        map(&[("a", text("1")), ("c", text("3"))])
+    );
+
+    // a field that is no json field holds a map as it is given, on a value made and on one read
+    let given = map(&[("flag", Value::Bool(true)), ("note", text(""))]);
+    let stored = || facade.find(CUSTOM).unwrap().eq("testId", text("SV3"));
+    let streamed = stored().iterator().unwrap().next_value().unwrap().unwrap();
+    for mut value in [
+        value_of(facade, CUSTOM, "SV3", None),
+        stored().one().unwrap().unwrap(),
+        streamed,
+    ] {
+        value.set("testMedium", given.clone());
+        assert_eq!(value.get("testMedium"), Some(&given));
+        value.set("customFields", map(&[("d:number-decimal", text("1.50"))]));
+        let Some(Value::Map(held)) = value.get("customFields") else {
+            panic!("no document: {value:?}");
+        };
+        assert_eq!(held.get("d"), Some(&text("1.5")), "{held:?}");
+    }
+}
+
 /// An index is not changed with a transaction open, joined or suspended: the change would wait for the caller's own.
 pub fn check_index_in_transaction(facade: &EntityFacade) {
     let key = "customFields.within";

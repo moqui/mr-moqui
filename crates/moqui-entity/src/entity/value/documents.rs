@@ -19,11 +19,24 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_db::json_field;
-use moqui_db::model::EntityDefinition;
+use moqui_db::model::{EntityDefinition, FieldDefinition};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use super::{same_field_value, FieldMap};
+
+/// The json fields of an entity, for a value of it to know which of its fields a map changes the keys of; `None` when it
+/// has none. One pointer wide, as every value has one.
+pub(crate) type JsonFields = Option<Arc<Vec<Arc<str>>>>;
+
+/// The [`JsonFields`] of `entity`; none for a view, whose values are not written.
+pub(crate) fn json_fields(entity: &EntityDefinition) -> JsonFields {
+    if entity.is_view || !entity.fields.iter().any(FieldDefinition::is_json) {
+        return None;
+    }
+    let names = entity.fields.iter().filter(|field| field.is_json());
+    Some(Arc::new(names.map(|field| Arc::from(field.name.as_str())).collect()))
+}
 
 /// What each field set since a value was read held then ([`super::EntityValue::read_before`]).
 type Before = BTreeMap<Arc<str>, Option<Value>>;
@@ -90,11 +103,19 @@ pub(super) fn given_patch(held: Option<&Value>, document: &Value) -> Value {
     )
 }
 
-/// What a value holds after its field `name`, which holds `held`, is set to `value`: of a json field, the only one that
-/// holds a map, `held` with the keys given, each value in its stored form, and `held` as it is when none is given. A map
-/// that is no document stays as given, for the write to refuse.
+/// What a value holds after its json field `name`, which holds `held`, is set to `value`: `held` with the keys given,
+/// each value in its stored form, and `held` as it is when none is given. A document given as JSON text is one, and is
+/// kept as the text until another is set on it. A map that is no document stays as given, for the write to refuse.
 pub(super) fn set_document(name: &str, held: Option<&Value>, value: Value) -> Value {
-    let held = held.filter(|held| matches!(held, Value::Map(_)));
+    let read;
+    let held = match held {
+        Some(Value::Map(_)) => held,
+        Some(text @ Value::String(_)) if gives_keys(text) => {
+            read = json_field::document(name, text).ok();
+            read.as_ref()
+        }
+        _ => None,
+    };
     if held.is_none() && !matches!(value, Value::Map(_)) {
         return value;
     }
@@ -105,8 +126,8 @@ pub(super) fn set_document(name: &str, held: Option<&Value>, value: Value) -> Va
 }
 
 /// The merge patch of each json field an update gives (see `write_update`): of one set since the value
-/// was read, what [`given_patch`] says; else every key given. A field with no key to change goes from
-/// `plain`, so the update leaves it as the row has it.
+/// was read, what [`given_patch`] says; else, and when the value names another row since, every key given. A field with
+/// no key to change goes from `plain`, so the update leaves it as the row has it.
 pub(super) fn json_patches(entity: &EntityDefinition, before: Option<&Before>, plain: &mut FieldMap) -> FieldMap {
     let mut patches = FieldMap::new();
     for field in entity.fields.iter().filter(|field| field.is_json()) {
@@ -114,12 +135,11 @@ pub(super) fn json_patches(entity: &EntityDefinition, before: Option<&Before>, p
         let Some(document) = plain.get(name) else {
             continue;
         };
-        let patch = match before {
+        let patch = match before.filter(|before| !key_was_set(entity, before)) {
             Some(before) => match before.get(name) {
                 Some(held) => given_patch(held.as_ref(), document),
                 // held as it was read
-                None if !key_was_set(entity, before) => continue,
-                None => document.clone(),
+                None => continue,
             },
             None => document.clone(),
         };

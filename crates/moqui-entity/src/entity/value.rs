@@ -39,10 +39,10 @@ mod documents;
 mod grant_period;
 mod row_lock;
 use create_values::convert_fields;
-pub(crate) use documents::put_update;
 use documents::{
     given_patch, gives_json, gives_keys, has_null_key, json_patches, rule_documents, set_document, written_patches,
 };
+pub(crate) use documents::{json_fields, put_update, JsonFields};
 
 /// The fields of a record by name. A name is shared, not copied: the rows of one read share each column's name, and a
 /// copy of a map shares its names, as Java's entity values share interned field names.
@@ -147,6 +147,8 @@ pub struct EntityValue {
     fields: Arc<FieldMap>,
     /// The entity's field names, sorted, on a value made to be written: [`Self::set`] of one of them shares the name.
     names: Option<EntityNames>,
+    /// The entity's json fields: [`Self::set`] of one changes its keys, where another field takes the value given.
+    json: JsonFields,
     /// The entity's localized fields, computed once and shared. Absent when the entity has none.
     l10n: Option<Arc<field_rw::L10nTargets>>,
     /// Created on the first localized read. A `set` replaces it so a clone keeps the old memo.
@@ -221,9 +223,9 @@ impl std::fmt::Debug for Opened {
     }
 }
 
-/// The field names of an entity, sorted, shared by the values made of it.
+/// The field names of an entity, sorted, shared by the values made of it: one pointer wide, as every value has one.
 #[derive(Clone)]
-struct EntityNames(Arc<[Arc<str>]>);
+struct EntityNames(Arc<Vec<Arc<str>>>);
 
 impl std::fmt::Debug for EntityNames {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -437,20 +439,22 @@ enum UnreadUpsert {
 
 impl EntityValue {
     pub fn make(facade: &EntityFacade, entity_name: &str) -> Result<Self, Error> {
-        let (entity_name, names) = facade.with_entity(entity_name, |entity, dialect, _| {
+        let (entity_name, names, json) = facade.with_entity(entity_name, |entity, dialect, _| {
             if entity.is_view {
-                return Ok((Arc::from(entity.full_name.as_str()), None));
+                return Ok((Arc::from(entity.full_name.as_str()), None, None));
             }
             let shape = super::sql_cache::read_shape(facade, entity, dialect)?;
             Ok((
                 Arc::clone(&shape.full_name),
                 Some(EntityNames(Arc::clone(&shape.names))),
+                shape.json.clone(),
             ))
         })?;
         Ok(Self {
             entity_name,
             fields: Arc::new(BTreeMap::new()),
             names,
+            json,
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::default(),
@@ -472,12 +476,25 @@ impl EntityValue {
             entity_name,
             fields: Arc::new(fields),
             names: None,
+            json: None,
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::read(),
             sealed: None,
             opened: Opened::default(),
         }
+    }
+
+    /// The value knowing the json fields of its entity ([`json_fields`]).
+    pub(crate) fn with_json(mut self, json: &JsonFields) -> Self {
+        self.json.clone_from(json);
+        self
+    }
+
+    fn is_json(&self, field: &str) -> bool {
+        self.json
+            .as_deref()
+            .is_some_and(|names| names.iter().any(|name| **name == *field))
     }
 
     /// The value with each field in `sealed` held as stored, opened by `facade` when it is read
@@ -501,6 +518,7 @@ impl EntityValue {
             entity_name,
             fields,
             names: None,
+            json: None,
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::read(),
@@ -708,10 +726,11 @@ impl EntityValue {
             let read = self.read.get();
             read.from_db && !read.before.contains_key(&*field)
         };
+        let json = self.is_json(&field);
         if first {
             // what it held, opened: the update compares it with what it is set to
             let mut held = self.get(&field).cloned();
-            if held.as_ref().is_some_and(has_null_key) {
+            if json && held.as_ref().is_some_and(has_null_key) {
                 // a key an earlier write removed
                 held = held.map(|held| json_field::merge(None, &held));
                 Arc::make_mut(&mut self.fields).insert(field.clone(), held.clone().unwrap_or(Value::Null));
@@ -726,7 +745,11 @@ impl EntityValue {
         }
         self.opened = Opened::default();
         let fields = Arc::make_mut(&mut self.fields);
-        let value = set_document(&field, fields.get(&*field), value);
+        let value = if json {
+            set_document(&field, fields.get(&*field), value)
+        } else {
+            value
+        };
         fields.insert(field, value);
     }
 
@@ -852,11 +875,13 @@ impl EntityValue {
             .collect();
         let stamp = written.read.get().stamp.as_deref().cloned();
         // a removed key of a json field stays null until its write
-        if self.fields.values().any(has_null_key) {
-            for (name, value) in Arc::make_mut(&mut self.fields) {
-                if has_null_key(value) && !changed.iter().any(|(changed, _)| changed == name) {
-                    *value = json_field::merge(None, value);
-                }
+        for name in self.json.clone().iter().flat_map(|names| names.iter()) {
+            if changed.iter().any(|(changed, _)| changed == name) {
+                continue;
+            }
+            if let Some(document) = self.fields.get(name).filter(|document| has_null_key(document)) {
+                let document = json_field::merge(None, document);
+                Arc::make_mut(&mut self.fields).insert(Arc::clone(name), document);
             }
         }
         let read = self.read.get_mut();
