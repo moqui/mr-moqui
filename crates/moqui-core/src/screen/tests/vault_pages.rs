@@ -96,7 +96,10 @@ fn a_vault_screen_and_its_qapps_page_get_the_vault_policy_and_an_extra_path_name
     assert_eq!(frame.as_deref(), Some("sameorigin"));
     let (status, body, csp, _) = policy("/apps/Commons/Vault");
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("the vault") && csp.contains("worker-src"), "{csp}");
+    assert!(body.contains("the vault") && csp.contains("default-src"), "{csp}");
+    // the site's own script-src allows inline script, a vault page does not
+    let script = csp.split(';').map(str::trim).find(|part| part.starts_with("script-src "));
+    assert!(script.is_some_and(|part| !part.contains("'unsafe-inline'")), "{csp}");
 
     // a page named Vault under a screen that takes an extra path is not a vault screen, nor is another screen
     for path in [
@@ -107,7 +110,7 @@ fn a_vault_screen_and_its_qapps_page_get_the_vault_policy_and_an_extra_path_name
         let (status, body, csp, _) = policy(path);
         assert_eq!(status, 200, "{path}: {body}");
         assert!(
-            !csp.contains("worker-src") && csp.contains("frame-ancestors"),
+            !csp.contains("default-src") && csp.contains("frame-ancestors"),
             "{path}: {csp}"
         );
         assert!(!body.contains("vault document: true"), "{path}: {body}");
@@ -115,6 +118,6 @@ fn a_vault_screen_and_its_qapps_page_get_the_vault_policy_and_an_extra_path_name
     // a path that finds the vault screen another way still gets its policy
     let (status, body, csp, _) = policy("/apps//Vault");
     if status == 200 && body.contains("the vault") {
-        assert!(csp.contains("worker-src"), "{csp}");
+        assert!(csp.contains("default-src"), "{csp}");
     }
 }

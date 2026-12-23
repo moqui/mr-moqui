@@ -122,6 +122,61 @@ feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but fo
     },
 })
 
+// The policy of the shipped conf, in a browser. It opens the sign-in page and the signed-in shell's tools, which must break
+// none of it, then puts a script and a base element of another site in the page, which the browser must refuse and report.
+// The script's address answers nothing: the policy refuses it before any request.
+// Does not prove: that the policy stops an inline script. html pages have inline scripts and the client compiles its
+// templates, so 'unsafe-inline' and 'unsafe-eval' stay; text put in pages is what stops those (3.2.2).
+feature("v5.0.0-3.4.3: the pages break none of the policy that refuses other sites' scripts, plugins and base addresses", {
+    when() {
+        const { username, password } = account()
+        const page = browser.newPage({ user: username, password })
+        // a person without a photo: the avatar shows initials
+        page.allowProblems(/userPhoto\?userId=/)
+        const listen = () => page.evaluate(() => {
+            window.cspSeen = window.cspSeen ?? []
+            document.addEventListener("securitypolicyviolation", (event) => window.cspSeen.push(`${event.effectiveDirective} ${event.blockedURI}`))
+            return true
+        })
+        const opened = ["/apps/tools/StatusFlows", "/qapps/tools/StatusFlows"].map((path) => {
+            const res = page.goto(path)
+            listen()
+            return { path, status: res.status, policy: res.headers["content-security-policy"] ?? "" }
+        })
+        // a violation of the load itself, before the listener, is a console error
+        const own = page.evaluate(() => window.cspSeen.slice())
+            .concat(page.problems().map(String).filter((problem) => /Content Security Policy/i.test(problem)))
+        page.allowProblems(/evil\.invalid|Content Security Policy/i)
+        const planted = page.evaluate(async () => {
+            const tried = await new Promise((resolve) => {
+                const script = document.createElement("script")
+                script.onload = () => resolve("ran")
+                script.onerror = () => resolve("refused")
+                script.src = "https://evil.invalid/x.js"
+                document.head.appendChild(script)
+            })
+            const base = document.createElement("base")
+            base.href = "https://evil.invalid/"
+            document.head.prepend(base)
+            const resolved = new URL(document.createElement("a").baseURI).host == location.host
+            base.remove()
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            return { tried, resolved, seen: window.cspSeen.slice() }
+        })
+        return { opened, own, planted }
+    },
+    then({ opened, own, planted }) {
+        const directives = (policy) => Object.fromEntries(policy.split(";").map((part) => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values.join(" ")]))
+        opened.every(({ status }) => status == 200)
+        opened.every(({ policy }) => directives(policy)["object-src"] == "'none'" && directives(policy)["base-uri"] == "'none'")
+        opened.every(({ policy }) => directives(policy)["script-src"] == "'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'")
+        own == []
+        planted.tried == "refused" && planted.resolved
+        planted.seen.some((line) => line.startsWith("script-src") && line.includes("evil.invalid"))
+        planted.seen.some((line) => line.startsWith("base-uri"))
+    },
+})
+
 // test_a02_headers.py: test_cors_unknown_origin_is_401, test_cors_preflight_unknown_origin_is_401
 // Does not prove: the origins a deployment lists itself; /Login stands for the screen chain.
 feature("v5.0.0-3.4.2: a foreign origin is 401 with no Access-Control-Allow-Origin (#method)", {

@@ -851,7 +851,12 @@ impl Drop for SampleFlush<'_> {
 /// a proposed screen shows does not leave with no click (plans/archive/Security-Review-Low.md SEC-AI-102). Scripts and styles
 /// of the page's own origin and inline ones run as on any page.
 pub(crate) const PREVIEW_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; form-action 'self';";
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; \
+     frame-ancestors 'self'; form-action 'self';";
+
+/// The policy of a page stamped for the screen builder's canvas: the shipped one, framed by the app.
+const STAMPED_POLICY: &str = "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+     script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:";
 
 pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<(), Error> {
     let _profile = crate::telemetry::profile::request(job.path);
@@ -873,10 +878,7 @@ pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> 
             .is_some_and(|user| crate::devtools::dev_aide_user(factory, &user));
     let run = || {
         if stamped {
-            web::set_header(
-                "Content-Security-Policy",
-                Some("frame-ancestors 'self'; form-action 'self';"),
-            );
+            web::set_header("Content-Security-Policy", Some(STAMPED_POLICY));
             super::stamp::with(|| run_job_now(factory, job))
         } else {
             run_job_now(factory, job)

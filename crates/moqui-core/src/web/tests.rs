@@ -1068,7 +1068,7 @@ fn an_answer_outside_the_screens_gets_the_security_headers_it_lacks() {
     let (plain, policy) = missing(false, "erp.example.com", "/health", 200, &[("content-type", "text/plain")]);
     assert_eq!(value(&plain, "X-Content-Type-Options").as_deref(), Some("nosniff"));
     let shipped = value(&plain, "Content-Security-Policy").unwrap();
-    for directive in ["frame-ancestors 'none'"] {
+    for directive in ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'", "script-src 'self' "] {
         assert!(shipped.contains(directive), "{directive} in {shipped}");
     }
     assert_eq!(

@@ -95,7 +95,8 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
     (
         "screen-render",
         "Content-Security-Policy",
-        "frame-ancestors 'none'; form-action 'self';",
+        "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+         script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:",
         false,
     ),
     ("screen-render", "X-Frame-Options", "sameorigin", true),

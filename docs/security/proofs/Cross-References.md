@@ -104,7 +104,7 @@ listed under both.
 |  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
-| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP has no source allowlist (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). TRACE and the referrer policy need a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
+| A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP allows inline script, which html pages and the client's templates need (3.4.3). Only the session cookie has a prefix, and only over https (3.3.1, 3.3.3). TRACE and the referrer policy need a setting. Every pool of the embedded database is its superuser (13.2.2, SEC-TLS-86). |
 |  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | part: `V16Logging` (its 16.5.1 feature) |  |
 |  | [v5.0.0-13.4.3](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-13.4.4](V13-Configuration.md) | Configuration | `V13Configuration` (deployment) |  |
@@ -118,7 +118,7 @@ listed under both.
 |  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Gap | none |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` (deployment) |  |
-|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.4.5](V3-Web-Frontend-Security.md) | Configuration | `V3WebFrontend` (deployment) |  |
 |  | [v5.0.0-3.4.6](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
@@ -312,7 +312,7 @@ map, and the tests named there are regression tests of the control, not filed un
 |  | [v5.0.0-1.3.1](V1-Encoding-and-Sanitization.md) | Framework | `the_rich_text_editor_output_survives_the_safe_cleaning` (`service/validate.rs`) |  |
 |  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-3.2.2](V3-Web-Frontend-Security.md) | Application | none (to write) |  |
-|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |
+|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | LLM06:2025 Excessive Agency | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none | A service is a tool only through an `AgentToolExposure` row (`AgentAdmin`), and the user's permission is checked before it runs; a tool runs as the run's user. READ tools run under the read fence; every other class waits for an approval decided only from a browser render or the terminal (a policy approves by itself only for a background agent); DESTRUCTIVE needs `allowDestructive`. Fixed: SEC-AI-01, SEC-AI-02. Open: SEC-AI-13, SEC-AI-87, SEC-AI-90, SEC-AI-95. Regression tests: `an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write`, `a_waiting_call_goes_on_only_to_the_origin_it_was_approved_for`. |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
@@ -414,7 +414,7 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.3.4](V1-Encoding-and-Sanitization.md) | Framework | `a_users_file_asked_inline_is_shown_only_when_passive_and_then_sandboxed` (`web/tests.rs`) |  |  |
 |  | [v5.0.0-1.3.5](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
-|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Gap | none |  |  |
+|  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 | 2. [CWE-89](https://cwe.mitre.org/data/definitions/89.html) Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) | 1.2.4 | Raw SQL only through `makeConditionWhere` and the SQL tools (SEC-TLS-88, SEC-TLS-100). |
 | 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition (3.5.3, SEC-CLI-82); a cross-site GET of `/sso/login` can start a sign-in (7.6.2). |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
