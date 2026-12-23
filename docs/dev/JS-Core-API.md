@@ -402,7 +402,7 @@ timestamp. Omitting it retains the use indefinitely. Retention on reads and rele
 | `isValidGs1CheckDigit(text)` | Whether the last digit is the GS1 check digit of the rest |
 | `xslFoTransform(document, xslt, out, contentType)` | The PDF bytes of an `html-print` document (old name `xsl-fo`), a `Uint8Array`. `xslt` must be null and `out` is ignored. Throws when this server has no PDF engine, but not in a service that a data file of type `demo` calls: there an error is logged and a page that says it was not printed comes back |
 | `markdownHtml(text, base)` | CommonMark as HTML, not sanitized; relative link and image destinations resolved against `base` when given. A markdown `javascript:`, `vbscript:` or link `data:` destination is written as `#` |
-| `makeThumbnail(source, target, maxSize)` | Writes a PNG thumbnail of an image, no side over `maxSize` (256): `{width, height, contentType}`; null when the bytes are not an image |
+| `makeThumbnail(source, target, maxSize)` | Writes a PNG thumbnail of an image, no side over `maxSize` (256): `{width, height, contentType}`; null when the file is not an image, or is past the image services' limits (64 megapixels, 183 MiB) |
 | `makeStickerThumbnail(source, target, maxSide, thumbSize)` | A chat sticker's picture checked before it is decoded: its format from its bytes (PNG, GIF or WebP only), its sides from its header (none over `maxSide`, 512), then decoded within 16 MiB and its still PNG thumbnail (`thumbSize`, 128) written: `{format, contentType, width, height, thumbWidth, thumbHeight}`, or `{reasonCode: badType or tooLarge, format, width, height}` |
 | `makePdfPreview(source, target, maxSize)` | Writes page 1 of a PDF as a PNG (1024): `{width, height, pages, contentType}`; null when the engine is missing, the PDF exceeds the document reader byte limit or it cannot open |
 | `imageAvailable` | Whether this build can read images |
@@ -1283,7 +1283,7 @@ is `documentType` (one id, a comma separated list or a list) or `indexName`.
 |---|---|
 | `search(options)` | `{indexName, documentType, query, queryString, filter, sort, offset, limit, highlight, rank, consistency, freshTimeout}` gives `{hits: [{documentId, id, score, body, highlights}], total, totalRelation}`. `retrieval: "hybrid"` or `"semantic"` with `text`, `k`, `weights`, `fuzzyBelow` and `qualityBoost` fuses branches |
 | `aggregate(options)` | `{documentType, filter, aggs, consistency, freshTimeout}` gives a result by aggregation name |
-| `parseQuery(text)` | A query tree from a query string |
+| `parseQuery(text)` | A query tree from a query string. Its words (`{text: {terms, fields, match}}`, as `near` and `fuzzy`) look in `fields`: `"all"`, a list of names, or `{not: [names]}`, every field but those and their child lists, which then neither match nor score (what the user may not see) |
 | `elasticQuery(mapOrJson)` | A query tree from an Elasticsearch query |
 | `indexDocuments(documents)` | Indexes a list of documents; the count |
 | `getDocument(documentType, id)` | A document, or null |

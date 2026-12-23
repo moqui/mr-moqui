@@ -638,8 +638,8 @@ candle-core = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f7
 candle-nn = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
-# yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at
+# yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-item-place (docs/Build-Test.md Forks): an update's values nest at
 # most 128 levels, which decoded by a recursion once a level with no limit (plans/archive/Security-Review-Medium.md SEC-TLS-95),
 # and a length read from an update reserves at most 1024 entries up front (SEC-TLS-117); with upstream's #780 cherry-picked,
-# so an update applied out of order no longer stays pending for good
-yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00bb164a0d366fd5a6" }
+# so an update applied out of order no longer stays pending for good, and a block placed as the update's reader places it
+yrs = { git = "https://github.com/moqui/y-crdt", rev = "6d6d0765918caa1dc02b3da60e79a48747f35488" }

@@ -579,7 +579,8 @@
       <q-select dense outlined emit-value map-options style="width: 12rem" v-model="review.decision"
           :options="[{ label: 'Comment', value: 'comment' }, { label: 'Approve', value: 'approve' }, { label: 'Request changes', value: 'request_changes' }]"></q-select>
       <q-input dense outlined class="col" v-model="review.body" label="Review"></q-input>
-      <q-btn dense unelevated no-caps color="primary" label="Send review" @click="submitReview" id="DevSubmitReview"></q-btn></div>
+      <!-- an approval is of the commit shown, so it waits until the page has it -->
+      <q-btn dense unelevated no-caps color="primary" label="Send review" :disable="review.decision === 'approve' && !review.head" @click="submitReview" id="DevSubmitReview"></q-btn></div>
     <div class="text-caption m-muted">Merging is on the server's page.</div>
   </div>
 </div>`

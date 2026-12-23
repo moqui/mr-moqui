@@ -296,7 +296,9 @@ fn dav_routes_and_coediting_over_the_socket() {
         .transact_mut()
         .apply_update(Update::decode_v1(&b64().decode(got["update"].as_str().unwrap()).unwrap()).unwrap())
         .unwrap();
-    assert!(moqui_collab::markdown::render(&bob_doc).contains("Typed together."));
+    assert!(moqui_collab::markdown::render(&bob_doc)
+        .unwrap()
+        .contains("Typed together."));
     // presence goes to the other
     send(
         &mut alice,
@@ -360,7 +362,9 @@ fn dav_routes_and_coediting_over_the_socket() {
         .transact_mut()
         .apply_update(Update::decode_v1(&b64().decode(recovered["update"].as_str().unwrap()).unwrap()).unwrap())
         .unwrap();
-    assert!(moqui_collab::markdown::render(&bob_doc).contains("From the other server."));
+    assert!(moqui_collab::markdown::render(&bob_doc)
+        .unwrap()
+        .contains("From the other server."));
     assert!(frame(&mut alice, "update", Duration::from_secs(5)).is_some());
     {
         let context = factory.new_context();

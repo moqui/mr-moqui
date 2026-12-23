@@ -1441,9 +1441,13 @@ try {
                 const header = child(field, "header-field");
                 return header ? attr(header, "show-order-by") : "";
             };
-            const sortField = column.find((field) => showOrderBy(field) === "true" || showOrderBy(field) === "case-insensitive");
-            const orderBy = sortField ? (showOrderBy(sortField) === "case-insensitive" ? "^" : "") + attr(sortField, "name") : "";
-            const orderCode = orderBy ? `,orderBy:${jsString(orderBy)}` : "";
+            const sortFields = column.filter((field) => showOrderBy(field) === "true" || showOrderBy(field) === "case-insensitive");
+            // a field its hide condition hides is not offered to order by: the next of the column's is, or none
+            const orderExpr = sortFields.reduceRight((rest, field) => {
+                const orderBy = jsString((showOrderBy(field) === "case-insensitive" ? "^" : "") + attr(field, "name"));
+                return attr(field, "hide") ? `((${attr(field, "hide")}) ? ${rest} : ${orderBy})` : orderBy;
+            }, "undefined");
+            const orderCode = sortFields.length ? `,orderBy:${orderExpr}` : "";
             // The client sizes columns from print-width as the text mode does, against the canvas it has.
             const sized = column.find((field) => attr(field, "print-width"));
             const widthCode = sized ? `,printWidth:${jsString(attr(sized, "print-width"))},printWidthType:${jsString(attr(sized, "print-width-type") || "characters")}` : "";

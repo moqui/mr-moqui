@@ -342,3 +342,15 @@ fn the_shells_commands_carry_the_nonce_of_its_current_load() {
     assert!(unchecked.is_empty(), "shell commands sent with no nonce: {unchecked:?}");
     assert!(bridge.matches("shellAsk(\"client_").count() >= 12);
 }
+
+/// The runtime marks a window's own document under the name the client's scheme reads, and takes off a copy a page
+/// sent.
+#[test]
+fn the_runtime_marks_a_windows_own_document_under_the_name_the_scheme_reads() {
+    let runtime = include_str!("../../patches/tauri-runtime-cef/src/cef_impl/request_handler.rs");
+    let name = moqui_client_tauri::scheme::MAIN_FRAME_HEADER;
+    assert!(runtime.contains(&format!("const MAIN_FRAME_HEADER: &str = \"{name}\";")));
+    let taken_off = runtime.find("headers.remove(MAIN_FRAME_HEADER);");
+    let set = runtime.find("headers.insert(MAIN_FRAME_HEADER, HeaderValue::from_static(\"1\"));");
+    assert!(taken_off.is_some() && taken_off < set);
+}

@@ -179,17 +179,18 @@ impl Codec {
         }
     }
 
-    fn render(self, doc: &Doc) -> String {
+    /// The record's text of the document; an error when it would be too long ([`markdown::render`]).
+    fn render(self, doc: &Doc) -> Result<String, String> {
         match self {
             Self::Markdown => markdown::render(doc),
-            Self::Board => board::render(doc),
+            Self::Board => Ok(board::render(doc)),
         }
     }
 
-    fn search_text(self, doc: &Doc) -> String {
+    fn search_text(self, doc: &Doc) -> Result<String, String> {
         match self {
             Self::Markdown => markdown::render(doc),
-            Self::Board => board::search_text(doc),
+            Self::Board => Ok(board::search_text(doc)),
         }
     }
 
@@ -732,7 +733,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         let written = write_row(
             key,
             (target.codec, &doc, &mut nesting),
-            if stored { Stored::Replace } else { Stored::Insert },
+            (if stored { Stored::Replace } else { Stored::Insert }, None),
             Some(&text_hash),
             version.as_deref(),
             (&unsaved, &meeting_names),
@@ -792,11 +793,11 @@ struct Written {
     state_bytes: usize,
 }
 
-/// Write the document's state and snapshot.
+/// Write the document's state and snapshot. `known` is the stamp of the row this server last read or wrote.
 fn write_row(
     key: &str,
     (codec, doc, nesting): (Codec, &Doc, &mut nesting::Nesting),
-    stored: Stored,
+    (stored, known): (Stored, Option<i64>),
     base_hash: Option<&str>,
     base_version: Option<&str>,
     (unsaved, meeting_names): (&BTreeSet<String>, &BTreeSet<String>),
@@ -804,6 +805,16 @@ fn write_row(
 ) -> Result<Written, Error> {
     let facade = entity()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let snapshot_of = |doc: &Doc| match codec.search_text(doc) {
+        Ok(text) => Value::string(text),
+        // the state is kept, so nothing written is lost, and a save says the same to who asks for it
+        Err(why) => {
+            tracing::warn!("co-edited {key}: stored without its text: {why}");
+            Value::Null
+        }
+    };
+    // written out before the page's row is held, so nobody waits on the row for it
+    let mut snapshot = snapshot_of(doc);
     let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
     tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
         let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
@@ -839,6 +850,9 @@ fn write_row(
             merged = merge_checked(key, codec, (doc, &mut *nesting), &bytes_of(row, "stateData"))
                 .ok()
                 .flatten();
+            if known.is_none() || stamp_of(row) != known {
+                snapshot = snapshot_of(doc);
+            }
         }
         // the stamp the write gets: when this transaction began, as the entity facade sets it
         let stamp = facade
@@ -847,7 +861,6 @@ fn write_row(
             .filter(|millis| *millis > 0);
         let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
         let state_bytes = state.len();
-        let snapshot = codec.search_text(doc);
         // a compacted row has no state but is there (compact_row)
         let creating = existing.is_none();
         let mut row = match existing {
@@ -860,7 +873,7 @@ fn write_row(
             }
         };
         row.set("stateData", Value::Bytes(state));
-        row.set("snapshotText", Value::string(snapshot));
+        row.set("snapshotText", std::mem::replace(&mut snapshot, Value::Null));
         if stored == Stored::Save {
             row.set("lastSaveDate", now_value());
         }
@@ -1225,10 +1238,9 @@ pub fn snapshot(key: &str) -> Option<String> {
     if text::is_key(key) {
         return text::snapshot(key);
     }
-    room_of(key).map(|room| {
-        let room = lock(&room);
-        room.target.codec.search_text(&room.doc)
-    })
+    let room = room_of(key)?;
+    let room = lock(&room);
+    room.target.codec.search_text(&room.doc).ok()
 }
 
 /// The keys of the documents open on this server.
@@ -1238,9 +1250,14 @@ pub fn open_documents() -> Vec<String> {
     keys
 }
 
+/// How long one [`tick`] goes on writing rooms; those left are first in the next.
+const WRITE_SPAN: Duration = Duration::from_secs(5);
+
 /// Write the rooms' state a moment after their edits, save a version of a document on database files that has been
 /// left a while, and save and close the rooms no one is in. Each room stands alone: a failure is logged and the others
-/// go on. Runs on a request worker in a fresh context every second or two.
+/// go on. The members' access is asked for every room before any is written, and the writing stops after
+/// [`WRITE_SPAN`], so what a large document takes delays no other room's access or, for long, its write. Runs on a
+/// request worker in a fresh context every second or two.
 pub fn tick() {
     let mut revoked = Vec::new();
     text::tick(&mut revoked);
@@ -1253,12 +1270,26 @@ pub fn tick() {
         return;
     }
     refresh(&keys);
-    for (key, room) in keys {
-        if !room_of(&key).is_some_and(|current| Arc::ptr_eq(&current, &room)) {
+    let open = |key: &str, room: &Arc<Mutex<Room>>| room_of(key).is_some_and(|current| Arc::ptr_eq(&current, room));
+    for (key, room) in &keys {
+        if open(key, room) {
+            recheck_access(key, room);
+        }
+    }
+    // the room the last tick stopped before, whose turn it is
+    static NEXT: Mutex<Option<String>> = Mutex::new(None);
+    let next = lock(&NEXT).take();
+    let first = next.map_or(0, |next| keys.iter().position(|(key, _)| *key == next).unwrap_or(0));
+    let started = Instant::now();
+    for (key, room) in keys[first..].iter().chain(&keys[..first]) {
+        if started.elapsed() > WRITE_SPAN {
+            *lock(&NEXT) = Some(key.clone());
+            break;
+        }
+        if !open(key, room) {
             continue;
         }
-        recheck_access(&key, &room);
-        if let Err(err) = tick_room(&key, &room) {
+        if let Err(err) = tick_room(key, room) {
             tracing::error!("co-edited {key}: {}", err.message());
         }
     }
@@ -1526,7 +1557,7 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
     let written = write_row(
         key,
         (room.target.codec, &room.doc, &mut room.nesting),
-        Stored::Merge,
+        (Stored::Merge, room.stamp),
         None,
         None,
         (&unsaved, &room.meeting_names),
@@ -1544,7 +1575,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
     let _save = lock(&saving);
     // what other servers stored goes into the version too, though an update of theirs was lost on its way here
     let row = stored(key)?;
-    let (target, page_text, editors, meeting_names, saved_at) = {
+    let (target, rendered, editors, meeting_names, saved_at) = {
         let mut room = lock(room);
         if let Some(row) = &row {
             merge_stored(key, &mut room, row);
@@ -1557,6 +1588,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
             room.changed_at,
         )
     };
+    let page_text = rendered.map_err(|why| Error::new(format!("{key} is not saved as a version: {why}")))?;
     let note = note
         .map(str::to_string)
         .filter(|note| !note.trim().is_empty())
@@ -1646,7 +1678,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         let written = write_row(
             key,
             (room.target.codec, &room.doc, &mut room.nesting),
-            Stored::Save,
+            (Stored::Save, room.stamp),
             Some(&text_hash(&page_text)),
             version_name.as_deref(),
             (&unsaved, &names),

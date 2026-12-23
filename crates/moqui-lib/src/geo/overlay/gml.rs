@@ -378,7 +378,7 @@ impl Reader {
             )
         })?;
         if is_geometry(&root) {
-            self.number += 1;
+            self.next_feature()?;
             return self.gml_geometry(&root, "", "");
         }
         let mut features = Vec::new();
@@ -394,7 +394,7 @@ impl Reader {
             ));
         }
         for feature in features {
-            self.number += 1;
+            self.next_feature()?;
             let mut properties = Map::new();
             let mut others = 0;
             for property in feature.children() {

@@ -883,6 +883,12 @@ fn mirrors_and_fetches_are_the_administrators() {
     );
     assert_eq!(field(&mirror(&fixture, &mirror_id), "createdByUserId"), WRITER);
     assert_eq!(field(&mirror(&fixture, &mirror_id), "credentialUserId"), ADMIN);
+    // it goes on while their account is locked for a while after failed sign-ins: the push is tried
+    crate::server::tests::lock_for_a_while(&fixture, ADMIN);
+    run(&fixture, &mirror_id);
+    let row = mirror(&fixture, &mirror_id);
+    assert_ne!(field(&row, "disabled"), "Y", "{}", field(&row, "lastError"));
+    assert_eq!(field(&row, "attemptCount"), "1");
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -905,6 +911,7 @@ fn mirrors_and_fetches_are_the_administrators() {
             field(&row, "lastResult"),
             field(&row, "attemptCount")
         ),
-        ("Y".to_string(), "paused".to_string(), "0".to_string())
+        ("Y".to_string(), "paused".to_string(), "1".to_string()),
+        "a pause is no further attempt"
     );
 }

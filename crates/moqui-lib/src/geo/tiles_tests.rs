@@ -12,9 +12,35 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::*;
+
+/// A GeoJSON Feature as feature `id`; `None` for a geometry of another kind.
+fn from_geojson(feature: &Value, id: u64) -> Option<TileFeature> {
+    fn position(value: &Value) -> Option<[f64; 2]> {
+        Some([value.get(0)?.as_f64()?, value.get(1)?.as_f64()?])
+    }
+    fn positions(value: &Value) -> Option<Vec<[f64; 2]>> {
+        value.as_array()?.iter().map(position).collect()
+    }
+    let coordinates = feature["geometry"].get("coordinates")?;
+    let geometry = match feature["geometry"]["type"].as_str()? {
+        "Point" => Geometry::Point(position(coordinates)?),
+        "MultiPoint" => Geometry::MultiPoint(positions(coordinates)?),
+        "LineString" => Geometry::LineString(positions(coordinates)?),
+        "Polygon" => Geometry::Polygon(coordinates.as_array()?.iter().map(positions).collect::<Option<_>>()?),
+        _ => return None,
+    };
+    let text = |name: &str| feature["properties"][name].as_str().unwrap_or_default().to_string();
+    let feature = Feature {
+        id: format!("f{id}"),
+        geometry,
+        label: text("label"),
+        description: text("description"),
+    };
+    TileFeature::of_overlay(feature, id)
+}
 
 fn features() -> Vec<TileFeature> {
     let square = json!({"type": "Feature", "properties": {"label": "Square", "description": "A park"},
@@ -23,14 +49,11 @@ fn features() -> Vec<TileFeature> {
         "geometry": {"type": "LineString", "coordinates": [[-50.0, -10.0], [-40.0, -12.0], [-30.0, -10.0]]}});
     let points = json!({"type": "Feature", "properties": {"label": "Stops"},
         "geometry": {"type": "MultiPoint", "coordinates": [[100.0, 0.0], [100.000_001, 0.0]]}});
-    let other =
-        json!({"type": "Feature", "properties": {}, "geometry": {"type": "GeometryCollection", "geometries": []}});
     let mut out: Vec<TileFeature> = [square, line, points]
         .iter()
         .enumerate()
-        .map(|(index, feature)| TileFeature::from_geojson(feature, index as u64 + 1).unwrap())
+        .map(|(index, feature)| from_geojson(feature, index as u64 + 1).unwrap())
         .collect();
-    assert!(TileFeature::from_geojson(&other, 9).is_none());
     out.truncate(3);
     out
 }
@@ -115,7 +138,7 @@ fn stops_at_the_limits_or_when_told() {
 #[test]
 fn ends_once_a_zoom_keeps_everything() {
     // one point is kept whole at every zoom: the tiles end at the detail zoom
-    let point = TileFeature::from_geojson(
+    let point = from_geojson(
         &json!({"type": "Feature", "properties": {"label": "Here"}, "geometry": {"type": "Point", "coordinates": [2.35, 48.85]}}),
         1,
     )
@@ -139,7 +162,7 @@ fn a_pathological_file_stops_within_its_budget_quickly() {
     let features: Vec<TileFeature> = (0..20_000u32)
         .map(|index| {
             let offset = f64::from(index % 100) / 1000.0;
-            TileFeature::from_geojson(&polygon(-179.0 + offset, -80.0, 179.0 - offset, 80.0), u64::from(index)).unwrap()
+            from_geojson(&polygon(-179.0 + offset, -80.0, 179.0 - offset, 80.0), u64::from(index)).unwrap()
         })
         .collect();
     let budget = TilerLimits {
@@ -170,7 +193,7 @@ fn a_pathological_file_stops_within_its_budget_quickly() {
 
 #[test]
 fn a_zoom_being_made_can_be_stopped() {
-    let features: Vec<TileFeature> = vec![TileFeature::from_geojson(&polygon(-170.0, -80.0, 170.0, 80.0), 1).unwrap()];
+    let features: Vec<TileFeature> = vec![from_geojson(&polygon(-170.0, -80.0, 170.0, 80.0), 1).unwrap()];
     // zoom 4 has 256 tiles: told of its progress every 64, and stopped there
     let mut told = Vec::new();
     let stopped = build_tiles(&features, &limits(6), &|tile| tile.to_vec(), &mut |at: Progress| {
@@ -183,15 +206,38 @@ fn a_zoom_being_made_can_be_stopped() {
 }
 
 #[test]
+fn a_run_can_be_stopped_while_its_shapes_are_simplified() {
+    // a track of 150,000 points: told of before the zoom's tiles are known, and stopped there
+    let track: Vec<[f64; 2]> = (0..150_000)
+        .map(|index| [f64::from(index) * 0.001 - 75.0, (f64::from(index) * 0.01).sin()])
+        .collect();
+    let track = Feature {
+        id: "f1".to_string(),
+        geometry: Geometry::LineString(track),
+        label: "Track".to_string(),
+        description: String::new(),
+    };
+    let features = [TileFeature::of_overlay(track, 1).unwrap()];
+    let mut told = Vec::new();
+    let stopped = build_tiles(&features, &limits(6), &|tile| tile.to_vec(), &mut |at: Progress| {
+        told.push((at.zoom, at.tiles));
+        at.zoom < 1
+    })
+    .unwrap();
+    assert!(stopped.is_none());
+    assert_eq!(told, [(0, 0), (0, 1), (1, 0)]);
+}
+
+#[test]
 fn points_lines_and_the_poles_and_antimeridian_count_their_own_tiles() {
     // two points at opposite ends of the world and a line across the antimeridian: their tiles, not their boxes
-    let points = TileFeature::from_geojson(
+    let points = from_geojson(
         &json!({"type": "Feature", "properties": {"label": "Ends"},
             "geometry": {"type": "MultiPoint", "coordinates": [[-179.9, 89.9], [179.9, -89.9]]}}),
         1,
     )
     .unwrap();
-    let line = TileFeature::from_geojson(
+    let line = from_geojson(
         &json!({"type": "Feature", "properties": {"label": "Dateline"},
             "geometry": {"type": "LineString", "coordinates": [[179.0, 10.0], [179.9, 10.0], [-179.9, 11.0], [-179.0, 11.0]]}}),
         2,
