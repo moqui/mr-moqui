@@ -46,6 +46,23 @@ fn for_render(state: &RenderState, def: &ScreenDef, form: Arc<FormInstance>) -> 
     form::with_custom_fields(def, form, Some(&path_under_apps(&active_screen_path(state))))
 }
 
+/// `sri.hasCustomFields(entityName, record, screenPath, mayChange)`: whether the user sees a custom field of the record that
+/// the expression `record` gives (or may change one, for `may_change`) on the active screen or the one at `screen_path`.
+///
+/// # Errors
+///
+/// Returns an error when the entity or its definitions cannot be read.
+pub fn has_custom_fields(
+    state: &RenderState,
+    entity_name: &str,
+    record: &str,
+    screen_path: &str,
+    may_change: bool,
+) -> Result<bool, Error> {
+    let active = path_under_apps(&active_screen_path(state));
+    custom_fields::has_custom_fields(entity_name, record, screen_path, &active, may_change)
+}
+
 /// `sri.renderDynamicForm(name)`: assemble a `dynamic="true"` form from the context as it is now, then
 /// generate its code (once for each different result) and run it.
 ///

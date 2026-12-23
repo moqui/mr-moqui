@@ -2095,6 +2095,11 @@ interface MoquiScreenRenderer {
     getFieldEntityValue(widget: MoquiElement): string;
     /** The value of a custom list or yes/no field as people read it: the labels of its options. */
     customFieldText(entityName: string, key: string, value: unknown): string;
+    /**
+     * Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at
+     * `screenPath`; with `mayChange`, whether they may change one.
+     */
+    hasCustomFields(entityName: string, record: string, screenPath?: string | null, mayChange?: boolean): boolean;
     getFieldOptions(widget: MoquiElement): Map<string, string>;
     getFieldValidation(subNode: MoquiElement): { classes: string; regexp?: string; message?: string };
     getFormNode(name: string): MoquiElement;

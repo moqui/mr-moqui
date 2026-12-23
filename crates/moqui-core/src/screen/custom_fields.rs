@@ -84,6 +84,8 @@ pub(crate) struct AutoFields {
     options_transition: String,
     /// The form's field the new ones go after.
     after: String,
+    /// How many of them go on a line of a `field-layout`.
+    per_row: usize,
 }
 
 pub(crate) const ELEMENT: &str = "auto-fields-custom";
@@ -119,6 +121,7 @@ pub(super) fn take_elements(form: &MNode) -> Vec<AutoFields> {
                 screen_path: text("screen-path"),
                 options_transition: text("options-transition"),
                 after: text("after"),
+                per_row: text("per-row").trim().parse().unwrap_or(1).clamp(1, 4),
             }
         })
         .collect();
@@ -256,6 +259,7 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) {
     let record = if is_list { None } else { Some(Record::of(form)) };
     let mut after = auto.after.clone();
     let mut columns: Vec<String> = Vec::new();
+    let mut line = None;
     // the form's own columns, which it may leave to its fields
     let own_columns = is_list.then(|| super::form::list_column_fields(form, None));
     for (field, may_change) in fields.iter() {
@@ -279,7 +283,7 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) {
                 columns.push(name.clone());
             }
         } else {
-            add_to_layout(form, &after, &name);
+            add_to_layout(form, &after, &name, auto.per_row, &mut line);
         }
         after = name;
     }
@@ -340,6 +344,22 @@ impl Record {
         }
     }
 
+    /// The record's value of `field`, when it has one.
+    fn value_of(&self, field: &CustomField) -> Option<Value> {
+        match script::value_field(&self.value, FIELD)? {
+            Value::Map(entries) => entries.get(&field.key).filter(|value| !value.is_null()).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Whether `field` is for the type of this record.
+    fn has_type_of(&self, field: &CustomField) -> bool {
+        field
+            .type_field_name
+            .as_deref()
+            .is_none_or(|type_field| field.for_type(&self.text(type_field)))
+    }
+
     fn text(&self, name: &str) -> String {
         script::value_field(&self.value, name)
             .filter(|value| !value.is_null())
@@ -382,7 +402,7 @@ fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record
     {
         if edit && record.inputs.iter().any(|input| input == type_field) {
             when = Some(type_field);
-        } else if !field.for_type(&record.text(type_field)) {
+        } else if !record.has_type_of(field) {
             return None;
         }
     }
@@ -508,11 +528,8 @@ fn add_options(drop: &MNode, field: &CustomField, record: Option<&Record>) {
         return;
     }
     let held: Vec<String> = record
-        .and_then(|record| script::value_field(&record.value, FIELD))
-        .and_then(|document| match document {
-            Value::Map(entries) => entries.get(&field.key).map(items_of),
-            _ => None,
-        })
+        .and_then(|record| record.value_of(field))
+        .map(|value| items_of(&value))
         .unwrap_or_default();
     for option in &field.options {
         // a list's find takes the ended ones too, as records have them
@@ -570,7 +587,7 @@ fn add_display(auto: &AutoFields, node: &MNode, sub: &MNode, field: &CustomField
                 return;
             }
         }
-        CustomFieldType::Link => {
+        CustomFieldType::Link if record.is_none_or(|record| record.value_of(field).is_some()) => {
             let link = sub.append("link");
             let value = value_expression(field, record);
             link.set_attribute("condition", value.clone());
@@ -642,16 +659,27 @@ fn list_field(auto: &AutoFields, field: &CustomField) -> MNode {
 }
 
 /// A `field-ref` for the new field in the form's `field-layout`, on a line of its own below the one that has the field it
-/// goes after; else last. A layout with `fields-not-referenced` shows it there.
-fn add_to_layout(form: &MNode, after: &str, name: &str) {
+/// goes after; else last. With `per_row` over one it shares `line`, the `field-row` of the new fields before it, while
+/// that has room. A layout with `fields-not-referenced` shows it there.
+fn add_to_layout(form: &MNode, after: &str, name: &str, per_row: usize, line: &mut Option<MNode>) {
     let Some(layout) = form.first_named("field-layout") else {
         return;
     };
     if descendant(&layout, &|node| node.has_name("fields-not-referenced")).is_some() {
         return;
     }
-    let reference = MNode::new("field-ref");
+    let mut reference = MNode::new("field-ref");
     reference.set_attribute("name", name);
+    if per_row > 1 {
+        if let Some(line) = line.as_ref().filter(|line| line.child_count() < per_row) {
+            line.append_node(reference);
+            return;
+        }
+        let row = MNode::new("field-row");
+        row.append_node(reference);
+        *line = Some(row.clone());
+        reference = row;
+    }
     let anchor = descendant(&layout, &|node| {
         node.has_name("field-ref") && node.attribute_is("name", after)
     });
@@ -725,6 +753,38 @@ fn add_columns(form: &MNode, after: &str, own: &[(String, Option<String>)], adde
         column.append("field-ref").set_attribute("name", name.clone());
         parent.insert_node(first + at, column);
     }
+}
+
+/// `sri.hasCustomFields(entityName, record, screenPath, mayChange)`: whether the user sees, or for `may_change` may change,
+/// a custom field of the record that the expression `map` gives, on the screen at `screen_path` or `active`.
+pub(super) fn has_custom_fields(
+    entity_name: &str,
+    map: &str,
+    screen_path: &str,
+    active: &str,
+    may_change: bool,
+) -> Result<bool, Error> {
+    let record = Record {
+        map: map.to_string(),
+        value: script::eval_value(map).unwrap_or(Value::Null),
+        inputs: Vec::new(),
+    };
+    if record.is_new() {
+        return Ok(false);
+    }
+    let auto = AutoFields {
+        entity_name: entity_name.to_string(),
+        field_type: "display".to_string(),
+        screen_path: screen_path.to_string(),
+        options_transition: String::new(),
+        after: String::new(),
+        per_row: 1,
+    };
+    let fields = shown_fields(&auto, Some(active))?;
+    let found = fields
+        .iter()
+        .any(|(field, may)| (may || !may_change) && record.has_type_of(field));
+    Ok(found)
 }
 
 /// The name a find selects a form's field by: a custom field's with its type.

@@ -656,6 +656,8 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="after" type="name-field"><xs:annotation><xs:documentation>The form's field that the custom fields
             follow; the field before this element when left out. In a field-layout they go below the line of that field,
             or where fields-not-referenced is.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="per-row" type="xs:positiveInteger" default="1"><xs:annotation><xs:documentation>How many of them
+            share a line of the form's field-layout, up to 4, as in a field-row.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="field-layout"><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">

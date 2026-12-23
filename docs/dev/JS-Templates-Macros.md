@@ -276,6 +276,7 @@ Fields:
 | `getFieldValueTexts(widget, withString)` | `[value string, plain string, value class]` of a display widget's field in one call |
 | `getNamedValuePlain(fieldName, form)` | A value by name as plain text: from a form-single's map, else from the context |
 | `getFieldEntityValue(widget)` | The text of the entity value a `display-entity` field's value points at |
+| `hasCustomFields(entityName, record, screenPath, mayChange)` | Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at `screenPath`; with `mayChange`, whether they may change one |
 | `customFieldText(entityName, key, value)` | The value of a custom list or yes/no field as people read it: the labels of its options, joined with commas |
 | `getFieldOptions(widget)` | A `Map` of key to text, in order: the options of a drop-down, check or radio |
 | `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value |

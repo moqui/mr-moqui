@@ -1374,8 +1374,8 @@ impl ScreenDef {
             return Err(Error::new(format!("{location} root is {} and not screen", node.name())));
         }
         let extended = apply_screen_extends(factory, &node, location, &mut sources)?;
-        // an app home's widgets (saved-find-pins, recent-records) are written as the sections they stand for, so every
-        // render mode draws them (home_widgets)
+        // an app home's widgets (saved-find-pins, recent-records) and custom-fields are written as the sections they
+        // stand for, so every render mode draws them (home_widgets)
         if super::home_widgets::has_home_widgets(&node) {
             super::home_widgets::expand(&node, location)?;
         }

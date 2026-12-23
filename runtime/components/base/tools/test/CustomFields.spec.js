@@ -171,10 +171,17 @@ feature("a list finds and sorts by a custom field as its type, and shows a list 
         save("CF2", {"customFields.weight": 10})
         const list = parameters => sys(() => ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").renderMode("csv")
             .render("apps/customFieldsTest/Record", parameters, null).output).replace("\uFEFF", "").trim().split("\n").join(" ")
-        return {posted, all: list({orderByField: "-customFields.weight"}), least: list({"customFields.weight_from": "9.5"}),
-            tagged: list({"customFields.tags": "blue"})}
+        // the custom-fields widget posts the record's key and stamp with its fields: a second form of the same record is refused
+        const lastUpdatedStamp = String(Number(record("CF2").lastUpdatedStamp))
+        const widget = ["https://a.example", "https://b.example"].map(link => sys(() => ec.screen.makeTest().baseScreenPath("apps/customFieldsTest")
+            .render("Record/storeFields", {testId: "CF2", lastUpdatedStamp, "customFields.link": link}, "post").errorMessages.join()))
+        const {link} = record("CF2").customFields
+        save("CF2", {"customFields.link": null})
+        return {posted, widget, link, all: list({orderByField: "-customFields.weight"}),
+            least: list({"customFields.weight_from": "9.5"}), tagged: list({"customFields.tags": "blue"})}
     },
-    then({posted, all, least, tagged}) {
+    then({posted, widget, link, all, least, tagged}) {
+        widget[0] == "" && widget[1] != "" && link == "https://a.example"
         posted[0] == "" && posted[1].join() == "red,blue"
         posted[2] == "" && posted[3] == "" && posted[4] == null
         all == 'Record,Weight,Tags CF2,10, CF1,2.5,"Red, Blue"'

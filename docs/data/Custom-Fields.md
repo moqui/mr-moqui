@@ -367,6 +367,7 @@ named `customFields.<key>`. A field that ended is left out, and one the form has
 | `screen-path` | The screen the fields are chosen for, when it is not the one rendered: a dialog's, or a tab's |
 | `options-transition` | Answers the options of a user or party field as [dynamic-options](../dev/Practices-App-Dev.md) takes them, given `term`, `customFieldId` and `type` (`CftUser`, `CftParty`), and checks what the user may search. Without it the field takes an ID |
 | `after` | The form's field the new ones follow; the one before the element when left out. In a `field-layout` they go below that field's line, or where `fields-not-referenced` is |
+| `per-row` | How many of them share a line of the `field-layout`, 1 by default and up to 4 |
 
 - **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. An empty or
   null map is a new record, which gets the defaults; opening a record that has no value gives it none. A field for some
@@ -376,6 +377,20 @@ named `customFields.<key>`. A field that ended is left out, and one the form has
   choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
   compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with
   `searchFormMap`.
+
+Where a record's own form is a place of its own, or there is none, `custom-fields` shows the values, two on a line, with an
+Edit button that opens the form for them:
+
+```xml
+<custom-fields id="TaskCustom" entity-name="mantle.work.effort.WorkEffort" record="task"
+        transition="storeCustomFields" read-only="${!canUpdate}"/>
+```
+
+It stands for a section with those two forms, so every render mode draws it, and it takes `screen-path` and
+`options-transition` as `auto-fields-custom` does. It is nothing when the record is null or has no field to show, and has no
+Edit button without a `transition`, when it is `read-only`, or for a user who may change none of the fields. The form posts
+the record's key, its `lastUpdatedStamp` and the fields; the transition's service checks the record, whatever the widget
+shows, and refuses a record that someone changed meanwhile when it passes the stamp on.
 
 A label, a help text and an option are shown as written: nothing in them is run. The fields are added for each render, as
 who sees them is the user's; a form that gets none is the one its screen has, and costs what it did. In the qvt mode such a

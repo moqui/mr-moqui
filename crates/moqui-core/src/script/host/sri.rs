@@ -124,7 +124,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
         "popContext", "setInContext", "pushSingleFormMapContext", "getSingleFormMap", "holdNodeLits",
         "getFieldValueString", "getFieldValue", "getFieldValuePlainString", "getFieldValueClass", "getFieldValueTexts",
-        "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "getFieldOptions", "openFormList", "startFormListRow",
+        "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "hasCustomFields", "getFieldOptions", "openFormList", "startFormListRow",
         "endFormListRow", "formListSubRowCount", "startFormListSubRow", "endFormListSubRow", "safeCloseList",
         "formListColumnCharWidths", "getFormNode", "getFormInstance", "getFormHiddenParameters",
         "getSavedFindFullLocation", "getUserFormListFinds", "getUserDefaultFormListFindId",
@@ -234,6 +234,13 @@ static SRI: &[Method] = &[
     ),
     method!("sri", "getNamedValuePlain", [Text, Node], Keep, get_named_value_plain),
     method!("sri", "getFieldEntityValue", [Node], Keep, get_field_entity_value),
+    method!(
+        "sri",
+        "hasCustomFields",
+        [Text, Text, OptText, OptBool],
+        Keep,
+        has_custom_fields
+    ),
     method!(
         "sri",
         "customFieldText",
@@ -781,6 +788,12 @@ fn get_named_value_plain(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn get_field_entity_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let widget = node(call, 0)?;
     in_render(|_| logic::get_field_entity_value(&widget)).map(Ret::from)
+}
+
+fn has_custom_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity_name, record, path) = (opt_text(call, 0), opt_text(call, 1), opt_text(call, 2));
+    let may_change = call.bool(3).unwrap_or(false);
+    in_render(|state| logic::has_custom_fields(state, entity_name, record, path, may_change)).map(Ret::from)
 }
 
 fn custom_field_text(call: &mut Call<'_>) -> Result<Ret, HostError> {

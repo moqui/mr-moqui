@@ -83,11 +83,15 @@ struct Site {
 impl Site {
     /// The screen with two records, and the fields `define` says.
     fn new(name: &str, define: impl Fn(&EntityFacade)) -> Self {
+        Self::of(name, SCREEN, define)
+    }
+
+    fn of(name: &str, screen: &str, define: impl Fn(&EntityFacade)) -> Self {
         let dir = std::env::temp_dir().join(format!("moqui-custom-fields-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let root = dir.join("Record.xml").to_string_lossy().into_owned();
-        std::fs::write(&root, SCREEN).unwrap();
+        std::fs::write(&root, screen).unwrap();
         let world = World::open("");
         world.user("ada", Some("KEEPERS"));
         world.user("bob", None);
@@ -481,4 +485,114 @@ fn without_elements(screen: &str) -> String {
         .filter(|line| !line.contains("<auto-fields-custom "))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+const WIDGET: &str = r#"<screen require-authentication="false">
+    <parameter name="testId"/><parameter name="locked"/>
+    <transition name="storeFields"><actions><set field="stored" from="true"/></actions><default-response url="."/></transition>
+    <actions><entity-find-one entity-name="moqui.test.TestCustomLocked" value-field="record"><field-map field-name="testId"/></entity-find-one></actions>
+    <widgets>
+        <label text="before"/>
+        <custom-fields id="Extra" entity-name="moqui.test.TestCustomLocked" record="record" transition="storeFields" read-only="${locked == 'Y'}"/>
+        <label text="after"/>
+    </widgets>
+</screen>"#;
+
+#[test]
+fn the_widget_shows_a_records_fields_and_a_dialog_that_changes_them() {
+    let site = Site::of("widget", WIDGET, |facade| {
+        define(facade);
+        let mut record = facade.make_value(ENTITY).unwrap();
+        record.set("testId", text("R4"));
+        let values = r#"{"page":"https://example.com/a","shut":"ada only"}"#;
+        record.set(
+            "customFields",
+            moqui_lib::json::from_json(&serde_json::from_str(values).unwrap()),
+        );
+        record.create(facade).unwrap();
+    });
+    let html = site.get("ada", "html", &[("testId", "R4")]);
+    let values = part(&html, "ExtraValues", "</form>");
+    // two on a line, the link as one, and a field for another type of record left out
+    assert_eq!(values.matches("class=\"field-row\"").count(), 5, "{values}");
+    assert!(
+        values.contains("href=\"https://example.com/a\"") && !values.contains("Notes"),
+        "{values}"
+    );
+    let form = part(&html, "ExtraForm", "</form>");
+    assert!(
+        form.contains("action=\"/storeFields\"")
+            && form.contains("name=\"testId\" id=\"ExtraForm_testId\" value=\"R4\"")
+            && form.contains("name=\"customFields.page\"")
+            && !form.contains("name=\"customFields.shut\""),
+        "{form}"
+    );
+    assert_eq!(form.matches("name=\"lastUpdatedStamp\"").count(), 1, "{form}");
+
+    let qvt = site.get("bob", "qvt", &[("testId", "R4")]);
+    assert!(
+        qvt.contains("<m-container-dialog id=\"ExtraEdit\"") && !qvt.contains("Shut") && !qvt.contains("ada only"),
+        "{qvt}"
+    );
+    super::qvt::assert_compiles(&["custom fields widget".to_string()], &[qvt]);
+    let tui = site.get("ada", "tui", &[("testId", "R4")]);
+    assert!(
+        tui.contains(r#""title":"Shut","w":{"kind":"display","text":"ada only"}"#) && tui.contains("ExtraForm"),
+        "{tui}"
+    );
+
+    // read only, and a record that is not there
+    let html = site.get("ada", "html", &[("testId", "R4"), ("locked", "Y")]);
+    assert!(html.contains("ExtraValues") && !html.contains("ExtraEdit"), "{html}");
+    let csv = site.get("ada", "csv", &[("testId", "R4")]);
+    assert_eq!(csv.trim_start_matches('\u{FEFF}').trim(), "");
+    let none = site.get("ada", "html", &[("testId", "no")]);
+    assert!(none.contains("after") && !none.contains("Extra"), "{none}");
+}
+
+/// Of a field limited to a group that may not change it, its members get the value and no Edit, and others nothing.
+#[test]
+fn the_widget_is_nothing_with_no_field_to_show_and_has_no_edit_with_none_to_change() {
+    let site = Site::of("limits", WIDGET, |facade| {
+        let shut = [
+            ("customFieldId", "shut"),
+            ("entityName", ENTITY),
+            ("fieldKey", "shut"),
+            ("label", "Shut"),
+            ("fieldTypeEnumId", "CftText"),
+            ("limitToGroups", "Y"),
+        ];
+        row(facade, "moqui.entity.CustomField", &shut);
+        let keepers = [
+            ("customFieldId", "shut"),
+            ("userGroupId", "KEEPERS"),
+            ("mayChange", "N"),
+        ];
+        row(facade, "moqui.entity.CustomFieldUserGroup", &keepers);
+    });
+    let record = [("testId", "R1")];
+    let html = site.get("ada", "html", &record);
+    assert!(
+        html.contains(">ada only</span>") && !html.contains("ExtraEdit"),
+        "{html}"
+    );
+    assert_eq!(
+        site.get("bob", "html", &record).replace(char::is_whitespace, ""),
+        "<span>before</span><span>after</span>"
+    );
+}
+
+#[test]
+fn a_widget_with_no_record_is_an_error_that_names_its_line() {
+    let site = Site::of("wrong", &WIDGET.replace("record=\"record\"", ""), |_| {});
+    let page = serve_at(&site.world.factory, request("GET", "/"), &site.root);
+    assert_eq!(page.status, 500);
+    let screens = crate::screen::ScreenFacade::of(&site.world.factory);
+    let error = screens.screen_def(&site.world.factory, &site.root).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Record.xml:7: entity-name and record are required"),
+        "{error}"
+    );
 }
