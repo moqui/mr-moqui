@@ -63,8 +63,10 @@ const num = value => {
     const found = value == null || value === "" ? NaN : Number(value)
     return Number.isFinite(found) ? found : null
 }
+// A provider's text as words, at most max of the first 4,000 characters it sent.
 const plain = (value, max) =>
     text(value)
+        .slice(0, 4000)
         .replace(/<[A-Za-z\/!?][^>]*>/g, " ")
         .replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, " ")
         .replace(/\s+/g, " ")
