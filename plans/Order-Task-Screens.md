@@ -334,7 +334,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | Batch | Lane | State |
 |---|---|---|
 | 1 | Framework | merged 2026-12-23 |
-| 2 | Framework | in review |
+| 2 | Framework | reviewed, fixing |
 | 3 | Orders | merged 2026-12-23 |
 | 4 | Orders | building |
 | 5 | Orders | |
