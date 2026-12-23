@@ -1326,6 +1326,7 @@ test("Compose keeps unsaved changes open without an identity or after storage fa
         // Internal messages on the web use localStorage; a failed write must have the same recovery.
         server.online = true;
         delete window.moquiDesktop;
+        moqui.claimUnsent("ANN");
         moqui.drafts.local = () => ({setItem() { throw new Error("Storage quota exceeded"); }});
         compose.draft.fromValue = "internal";
         compose.draft.body = "<p>These browser changes must stay open.</p>";
@@ -1341,6 +1342,16 @@ test("Compose keeps unsaved changes open without an identity or after storage fa
         assert.equal(JSON.parse(moqui.drafts.get(compose.draftStorageKey)).draft.body, "<p>These browser changes must stay open.</p>");
         await compose.close();
         assert.equal(closed.length, 5);
+        // v5.0.0-14.3.1: another user signed in from another tab. What this page saves as it goes is not theirs to find.
+        const keptDraft = localStorage.getItem(moqui.scopedKey(compose.draftStorageKey));
+        assert.ok(keptDraft, "the control");
+        localStorage.setItem(moqui.scopedKey("moqui.unsent.user"), "BOB");
+        compose.draft.body = "<p>Written after someone else signed in.</p>";
+        await window.Vue.nextTick();
+        window.dispatchEvent(new Event("pagehide"));
+        await until(() => compose.saveError, "the page says that the draft was not kept");
+        assert.equal(localStorage.getItem(moqui.scopedKey(compose.draftStorageKey)), keptDraft);
+        localStorage.setItem(moqui.scopedKey("moqui.unsent.user"), "ANN");
         await moqui.drafts.remove(compose.draftStorageKey);
     } finally {
         root.setUrl = setUrl;

@@ -574,6 +574,7 @@ pub(super) fn offer(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         always_asks: deletes > 0,
+        outside_read: false,
         // the editor's Review merges texts, and has no way to delete a file
         handoff: (deletes == 0).then(|| HandoffTarget {
             path: "/apps/dev/Workspace".into(),

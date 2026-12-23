@@ -272,7 +272,7 @@ impl S2s {
         if self.is_local(&to.domain) {
             return Err(format!("{} is a domain of this server", to.domain));
         }
-        if self.limits.is_blocked(&to.domain) {
+        if self.limits.is_blocked_for(&from.domain, &to.domain) {
             return Err(format!("{} is blocked", to.domain));
         }
         self.pool

@@ -38,6 +38,7 @@ mod assist;
 mod assist_auto;
 mod assist_documents;
 mod assist_modes;
+mod assist_private;
 mod dynamic;
 mod lists;
 mod mouse;

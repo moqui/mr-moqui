@@ -159,8 +159,11 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
             format!("no model is bound to the {asked} feature"),
         ));
     };
-    quietly(|| llm.resolve_feature(&facade, feature))
-        .map_err(|error| SpeechError::new("notConfigured", error.message()))
+    quietly(|| llm.resolve_feature(&facade, feature)).map_err(|error| {
+        // there may be a model that a private conversation's words do not go to
+        let private = run::model::context_run().is_some_and(|run_id| crate::private::run_is_private(&facade, &run_id));
+        SpeechError::new(if private { "refused" } else { "notConfigured" }, error.message())
+    })
 }
 
 /// The provider [`transcribe`] (or, for `speak`, [`crate::speak::speak`]) would use for `feature` (empty is

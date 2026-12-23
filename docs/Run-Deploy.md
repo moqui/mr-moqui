@@ -850,6 +850,9 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `llm-facade/constitution@compact-below-tokens` | `49152` | A model whose context window is under this gets the Constitution's rule titles in its prompt and reads a rule with the `rule` tool ([Constitution](ai/Constitution.md#agent-runs)); `0` always writes the whole text |
 | `llm-facade/limits@max-steps`, `llm-facade/limits@user-max-steps`, `llm-facade/limits@max-run-seconds`, `llm-facade/limits@user-daily-tokens`, `llm-facade/limits@user-daily-cost` | `100`, `400`, `1800`, `10000000`, `20` | An agent run's turns (its steps, and a standard model's tool calls) when its agent sets none; the most a user's Turns allowed may give their drawer and terminal runs (0 none); a run's working seconds; a user's tokens a day and their calls' cost a day at the models' prices, when no `LlmQuota` row applies (0 none). A drawer or terminal run at a limit asks whether to go on ([Assist, Turns and the window](ai/Assist.md#turns-and-the-window)) |
 | `llm-facade/limits@worker-answer-remind-hours`, `llm-facade/limits@worker-answer-days` | `24`, `7` | When a user is reminded of the answer of a local worker that waits for their decision, and when the time to decide is over and its manager is told only that it is done (0: never) ([Assist, Workers](ai/Assist.md#workers)) |
+| `llm-facade/retention@private-days` | `7` | A conversation its user made private is deleted this long after its last message, or after it was made private when that is later ([Assist](ai/Assist.md#private-conversations)); `0` keeps it as any other |
+| `llm-facade/self-audit@days` | `365` | A self audit is deleted this long after it started, its findings and reports with it; `0` keeps them ([Self audit](ai/Self-Audit.md)) |
+| `llm-facade/self-audit@issue-url`, `@security-address` | the project's issues, its private list | Where a person files the reports of a self audit; the server sends nothing there |
 | `llm-facade/retention@conversation-days`, `llm-facade/retention@run-days` | `365`, `90` | Agent conversations are deleted this long after their last message, and runs with no conversation this long after they ended, with what they wrote (`clean#AgentData`, daily; [Assist](ai/Assist.md#post-archive)); `0` keeps them |
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
@@ -1588,7 +1591,8 @@ and https redirects; empty is 443, as in Moqui Java. To make generated URLs use 
 Left false, the URLs follow the listeners ([plan](../plans/archive/Runtime-Config.md), §3.9): while plain HTTP is off and HTTPS
 on, as by default, an http:// URL would reach nothing, so the URLs (in mail, notifications, a render with no request)
 are https at `https-host` (else `http-host`) on `https-port`, else the HTTPS listener's own port (8443); only
-`https-enabled` makes the server redirect a screen asked for over http, or refuse a writing transition over http.
+`https-enabled` makes the server redirect a page asked for over http by GET, and refuse anything else over http (a
+transition, a REST call, a write) with 403, so a program with the wrong scheme fails at once.
 
 | Clients reach the server | Set |
 |---|---|
@@ -1886,6 +1890,20 @@ the process. The unit takes the socket from `moqui-operator.socket` and sets `Li
 dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
 read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
 server logs an error when it runs as root, since every child of it would be root too.
+
+#### Memory encryption
+
+While the server is unsealed its keys, and the data it works on, are plain in memory. The server keeps them from core
+dumps, from other processes of its user and, for the root key, from swap (above); it does not encrypt memory, and
+nothing in it checks whether the host does. That is a choice of the host, for a server whose hardware or hypervisor
+others can reach:
+
+- **A confidential virtual machine**, AMD SEV-SNP or Intel TDX, as the cloud providers offer it: the hypervisor's owner
+  cannot read the guest's memory. In the guest, `dmesg | grep -i "memory encryption"` names what is active.
+- **Memory encryption of the whole machine**, AMD SME or TSME, or Intel TME, turned on in the firmware: it protects
+  against someone who takes the memory modules. The kernel's log names SME; TSME and TME are seen in the firmware's
+  setup.
+- **Swap** off, or on an encrypted volume: only the root key's page is kept out of it.
 
 #### Where secrets live
 
@@ -2387,7 +2405,8 @@ hand on Edge Clients is not checked against the edge node's own names.
 
 **Web access.** Point each host name's DNS at the edge node; in the office's DNS the same name can point at the local
 node. A name is **passthrough**, the default (the edge node sends the connection down the link before any TLS, and the
-local node ends the TLS with its own certificate, so the edge node sees no content), or **terminate** (the edge node
+local node ends the TLS with its own certificate, so the edge node sees no content; over plain HTTP it sends a GET
+or HEAD with no key or session token to https and refuses anything else with 403), or **terminate** (the edge node
 ends the TLS, runs its web protection, and shows an offline page while the link is down). The apps, `/notws` and the
 other sockets, DAV and git over HTTPS work in both, and the local node's logs and web protection see the client's
 address.
@@ -3399,12 +3418,13 @@ every package; the manager's end needs `instances` too). The instance opens no p
 - **A link from a new address.** A link of an instance from another address than its live link's, or than its last
   link's within `manage@address-change-wait-seconds` (300) of that link going down, is refused and told to the
   administrators (topic `InstanceLinkAddress`), until an operator confirms the move on the instance's page (*Allow a new
-  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. The last address, the
-  link's state and the confirmation are on the instance's row (`AppInstancePairing.linkAddress` and `linkMoveDate`,
-  `AppInstanceObserved.linkState`), so the rule and a confirmation hold on every cluster member and over a restart of
-  the manager; an instance that comes back from its usual address, has just paired or never linked is taken at once.
-  When a cluster member stopped without closing its links, their rows say linked until each instance links again, and
-  one that moved meanwhile needs the confirmation. A holder of a stolen link
+  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. A confirmation that no
+  link uses ends after `manage@address-confirm-hours` (24; 0: when it is used). The last address, the link's state, the
+  member that holds it and the confirmation are on the instance's row (`AppInstancePairing.linkAddress` and
+  `linkMoveDate`, `AppInstanceObserved.linkState` and `linkMember`), so the rule and a confirmation hold on every cluster
+  member and over a restart of the manager; an instance that comes back from its usual address, has just paired or never
+  linked is taken at once. When a cluster member stopped without closing its links, the others take them as down since
+  its last heartbeat once it is no longer live, so an instance that moved meanwhile is taken after the same wait. A holder of a stolen link
   key gets no command from a claim of unsealed; under the automatic unseal policy it still gets the root key by
   transit from the instance's own address, or after the wait, until the instance is revoked (the limit of the link key,
   §4.4), and that unseal from a new address raises Monitor's alert.

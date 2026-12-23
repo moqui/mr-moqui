@@ -1,0 +1,50 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- How far a self audit is (Progress.xml): its query (mScreen) names it (selfAuditId). A message on the topic SelfAuditProgress is
+    {selfAuditId, statusId, stepName, doneCount, itemCount, done}. With no socket nothing shows, and Refresh is on the page. -->
+<template><div v-if="state" role="status" aria-live="polite" class="q-my-sm">
+    <q-linear-progress :value="ratio" rounded size="6px" color="primary"></q-linear-progress>
+    <div class="text-caption m-muted q-mt-xs">{{state.doneCount}} / {{state.itemCount}}</div>
+</div></template>
+
+<script>
+module.exports = {
+    name: 'SelfAuditProgress',
+    inject: { mScreen: { default: null } },
+    data() { return { state: null, step: null, stop: null }; },
+    computed: {
+        auditId() { return this.mScreen ? this.mScreen.parameters.selfAuditId : null; },
+        ratio() { return this.state && this.state.itemCount > 0 ? Math.min(1, this.state.doneCount / this.state.itemCount) : 0; }
+    },
+    methods: {
+        receive(sent) {
+            let message = sent ? sent.message : null;
+            if (typeof message === 'string') { try { message = JSON.parse(message); } catch (err) { message = null; } }
+            if (!message || message.selfAuditId !== this.auditId) return;
+            const next = message.done === true || (this.step !== null && this.step !== message.stepName);
+            this.step = message.stepName;
+            this.state = { doneCount: Number(message.doneCount) || 0, itemCount: Number(message.itemCount) || 0 };
+            if (next && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
+        }
+    },
+    mounted() {
+        const client = this.$root.notificationClient || (moqui.webrootVue ? moqui.webrootVue.notificationClient : null);
+        if (!client) return;
+        const listener = (sent) => this.receive(sent);
+        const stop = client.registerListener('SelfAuditProgress', listener);
+        this.stop = typeof stop === 'function' ? stop : () => { if (client.unregisterListener) client.unregisterListener('SelfAuditProgress', listener); };
+    },
+    beforeUnmount() { if (this.stop) this.stop(); this.stop = null; }
+};
+</script>

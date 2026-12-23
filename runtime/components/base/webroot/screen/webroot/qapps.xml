@@ -669,6 +669,8 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootAssistAuto.js')
         // and its workers: their card, their answers to send, their threads (moqui.assist.workers)
         footer_scripts.add('/js/WebrootAssistWorkers.js')
+        // and its private conversations: the lock, the line under the header (moqui.assist.privacy)
+        footer_scripts.add('/js/WebrootAssistPrivate.js')
         // the page as the agent reads and points at it (moqui.assist.page)
         footer_scripts.add('/js/WebrootAssistPage.js')
         // what covers a page while a picture of it is taken (window.moquiPicture)

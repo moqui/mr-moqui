@@ -338,7 +338,7 @@ fn item_json(
         format!(
             "{}/{}",
             encoded(screen_names),
-            moqui_lib::string::url_encode_if_needed(&item.transition)
+            super::url::encode_path_name(&item.transition)
         )
     };
     let mut out = Item::default();

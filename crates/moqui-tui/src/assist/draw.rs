@@ -122,7 +122,7 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     paint.fixed(
         x + u16::try_from(used).unwrap_or(0),
         top,
-        &format!(" · {title}"),
+        &format!(" · {}{title}", if assist.private().on { "Private · " } else { "" }),
         Look::role(Role::Muted),
         room.saturating_sub(used),
     );

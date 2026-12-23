@@ -92,6 +92,22 @@ impl Credential {
         matches!(self, Self::Password | Self::FactorCode)
     }
 
+    /// The credential's name in a sign-in's log line ([`crate::security_events::note_sign_in`]).
+    #[must_use]
+    pub fn method(self) -> &'static str {
+        match self {
+            Self::Password | Self::FactorFinish => "password",
+            Self::FactorCode => "code",
+            Self::Key => "login key",
+            Self::AppPassword => "app password",
+            Self::SshKey => "SSH key",
+            Self::Sso => "identity provider",
+            Self::SipDevice => "SIP digest",
+            Self::Session => "session",
+            Self::Internal => "internal",
+        }
+    }
+
     /// Whether a sign-in that passed with this credential ends a lock window and resets the count: only one that
     /// proved the account's password (with its code when it has a second factor). A key, an app password, an SSH key or
     /// an identity provider that works during a lock leaves it as it is (§3.6).

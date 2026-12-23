@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The Copy button of a report of a self audit: CopyReport.qvue, which copies the saved text (AuditDetail/reportFile). -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Copy" default-menu-include="false" render-modes="vue,qvue,tui" server-static="vue,qvue">
+    <widgets>
+        <render-mode><text type="qvue" location="component://tools/screen/System/SelfAudit/CopyReport.qvue" template="false"/><text type="tui" template="false">[]</text></render-mode>
+    </widgets>
+</screen>

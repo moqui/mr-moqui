@@ -406,7 +406,13 @@ pub(crate) fn closed(facade: &EntityFacade, conversation_id: &str) -> bool {
     };
     let read = quietly(|| -> Result<bool, Error> {
         let registry = crate::facade(&factory).registry(facade);
-        let keeps_local = || model::conversation_keeps_local(&registry, facade, conversation_id);
+        // a private one is closed to an agent elsewhere though its own calls go there for want of a local model
+        let keeps_local = || {
+            Ok::<_, Error>(
+                model::conversation_keeps_local(&registry, facade, conversation_id)?
+                    || crate::private::of(facade, conversation_id)?.is_some(),
+            )
+        };
         let Some(run_id) = &origin.run_id else {
             return keeps_local();
         };

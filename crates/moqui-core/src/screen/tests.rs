@@ -248,8 +248,20 @@ fn login_method_parameter_and_csrf_misses() {
     otp.set_header("content-type", "application/x-www-form-urlencoded");
     otp.body = b"factorId=EMAIL".to_vec();
     otp.session_cookie = Some(session);
-    let response = serve_at(&world.factory, otp, &root);
+    otp.peer_ip = "192.0.2.78".to_string();
+    // v5.0.0-16.3.3: the refusal is a log line with who sent it and what it asked for
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let response = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+        serve_at(&world.factory, otp, &root)
+    });
     assert_eq!(response.status, 401, "{}", response.body_text());
+    let lines = lines.lock().unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Request refused (csrf) from 192.0.2.78: POST /rest/sendOtp")),
+        "{lines:?}"
+    );
 }
 
 #[test]
@@ -461,6 +473,60 @@ fn anonymous_entity_rest_is_401_and_a_user_without_an_allow_is_403() {
     denied.set_header("authorization", basic("plain"));
     let response = serve_at(&world.factory, denied, &root);
     assert_eq!(response.status, 403, "{}", response.body_text());
+}
+
+/// ASVS 16.3.1: a refused sign-in is one line of the log, by the REST login, Basic and a script's `ec.user.loginUser` alike,
+/// and the client still gets the refusal.
+#[test]
+fn a_refused_sign_in_is_one_line_of_the_log() {
+    let world = World::open(authz_conf());
+    world.user("admin", Some("ADMIN"));
+    let root = webroot().to_string_lossy().into_owned();
+    let form = |path: &str| {
+        let mut form = request("POST", path);
+        form.set_header("content-type", "application/x-www-form-urlencoded");
+        form.body = b"username=admin&password=wrong".to_vec();
+        form
+    };
+    let mut basic = request("GET", "/rest/e1/moqui.basic.Enumeration");
+    basic.set_header("authorization", "Basic YWRtaW46d3Jvbmc=");
+    for (asked, wanted) in [(form("/rest/login"), 401), (basic, 401), (form("/Login/login"), 302)] {
+        let what = format!("{} {}", asked.method, asked.path);
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let response = tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+            serve_at(&world.factory, asked, &root)
+        });
+        assert_eq!(response.status, wanted, "{what}: {}", response.body_text());
+        let lines = lines.lock().unwrap();
+        let of_it: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("Sign-in ") || line.contains(crate::user::signin_core::REFUSAL))
+            .collect();
+        assert_eq!(of_it.len(), 1, "{what}: {of_it:?}");
+        assert!(
+            of_it[0].contains("Sign-in refused: method password"),
+            "{what}: {of_it:?}"
+        );
+    }
+}
+
+/// A page that asks to sign out for JSON is told that the session ended and where to go, with no redirect to follow: what
+/// the shell waits for before it removes the user's drafts.
+#[test]
+fn a_sign_out_asked_for_json_says_where_to_go() {
+    let world = World::open(authz_conf());
+    let root = webroot().to_string_lossy().into_owned();
+    let mut out = request("GET", "/Login/logout");
+    out.set_header("accept", "application/json");
+    let response = serve_at(&world.factory, out, &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert!(
+        header_value(&response, "Content-Type").is_some_and(|kind| kind.starts_with("application/json")),
+        "{:?}",
+        response.headers
+    );
+    let answer: serde_json::Value = serde_json::from_str(&response.body_text()).unwrap();
+    assert_eq!(answer["screenUrl"], "/", "{answer}");
 }
 
 /// `authUsername` and `authPassword` sign in the request whose body carries them, a form's or a JSON one.

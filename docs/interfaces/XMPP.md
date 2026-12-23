@@ -201,13 +201,16 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   wait for a user, 50 from one server, and a declined one is deleted. Never
   a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked. A message not taken is
   dropped, not answered, so a stranger learns nothing.
-- **Blocking a server.** An administrator blocks a domain, and its subdomains with it, by a `blockedDate` on its
-  `moqui.xmpp.XmppRemoteDomain` row (in the Tools app's entity data edit; no screen of its own yet). It holds both ways: at once
-  nothing from it reaches a user or a room, and its people are out of every room (not told, as nothing goes to it);
-  within 10 seconds, on each node of a cluster, its streams close, none opens, and the calls federation carries with it
-  end. What a user writes in a conversation with someone there fails as `domainBlocked`. Clearing the
-  date or deleting the row lifts it: its people may join the rooms again, by each room's rules. Behind an edge node the
-  local node's block holds for the local node; one on the edge node's own row closes the streams, for every paired node.
+- **Blocking a server.** An administrator blocks a domain, and its subdomains with it, with a comment in System, Mail
+  and protocols, XMPP servers (`org.moqui.admin.ConfigurationServices.store#XmppBlock`, `ADMIN_CONNECTION_MANAGE`),
+  which lists each server blocked now or before (`moqui.xmpp.XmppRemoteDomain`, blocked while it has a `blockedDate`).
+  It holds both ways: at once nothing from it reaches a user or a room, and its people are out of every room (not
+  told, as nothing goes to it); within 10 seconds, on each node of a cluster, its streams close, none opens, and the
+  calls federation carries with it end. What a user writes in a conversation with someone there fails as
+  `domainBlocked`. Lift ends the block and keeps the server listed: its people may join the rooms again, by each
+  room's rules. Behind an edge node the local node's list goes to the edge node, which refuses the server for that
+  node's domains alone ([Federation behind an edge node](#federation-behind-an-edge-node)); a block in the edge node's
+  own list holds for every paired node.
 - **Roster and presence** (RFC 6121). Outside JIDs are `moqui.xmpp.XmppRosterItem` rows with their subscription: a
   roster set adds one, a subscription the user sends or receives moves it (`note#RosterSubscription` and
   `receive#RemoteStanza`). A remote contact's presence reaches the user only once the user subscribed to it; the user's
@@ -250,6 +253,11 @@ servers whether a local node is up or away, and the stanzas cross the link on th
   arrive in order, once; an iq to a JID and a room join are refused `recipient-unavailable`; other presence is not kept.
   Nothing is sent out, as the local node is the source. `send#QueuedStanza` sends a node's `xmppOut` only from that
   pairing's domains.
+- **Blocked servers.** Each paired node replicates its block list (set `xmppBlocks`), kept apart from the others': the
+  edge node refuses a blocked server's streams, dialback and stanzas to that node's domains, and sends it nothing from
+  them, while the server may still speak with the other paired nodes. A stream open when the block arrives closes when
+  every domain it was used for blocks the server; on one that other nodes' domains share, only what names the blocking
+  node's is dropped. The list holds while the node is away, as the copy stays.
 - **DNS.** `_xmpp-server._tcp.<domain>` and `_xmpp-server._tcp.rooms.<domain>` name the edge node and its s2s port; the
   Edge Node wizard's Apply checks them once the edge node offers the port.
 - **An all-in-one node** serves its paired nodes' domains on its own `xmpp-server@s2s-port`, beside its own.

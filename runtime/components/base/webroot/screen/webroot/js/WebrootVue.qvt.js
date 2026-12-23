@@ -12124,6 +12124,8 @@
                 desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
+                // the sign-out under way (signOutNow)
+                signingOut: null,
                 notificationClient: null, sessionTokenBc: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
                 // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
                 leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
@@ -12813,22 +12815,53 @@
                 try { await root.moquiDesktop.printing.configure(); }
                 catch (err) { this.$q.notify({ type: "negative", message: err?.message || String(err) }); }
             },
-            // Logout ends this browser's Web Push subscription first, so the next user of the device gets none of this
-            // user's pushes; bounded by moqui.push.beforeLogout. It closes the page's crypto store too (WebrootCrypto.js), and
-            // runs each of moqui.beforeLogoutHooks (what a screen forgets of the user in this browser: Maps › Browse's live
-            // location shares this tab sends), a failing one passed over.
+            // Logout asks the server to sign out, and only once it answered ends what this browser has of the user: its Web Push
+            // subscription (moqui.push.endHere), what a screen forgets of the user (moqui.beforeLogoutHooks: Maps › Browse's live
+            // location shares this tab sends), the page's crypto store (WebrootCrypto.js) and the drafts and unsent messages
+            // (moqui.forgetUnsent; asked before when there are some). Then it goes where the answer says. With no answer the user
+            // is told, and all of it goes on as it was. The chat keys stay, encrypted, for the user's next sign-in; a browser made
+            // a shared device drops them there (/Device).
             logoutClick(event) {
-                const hooks = Array.from(moqui.beforeLogoutHooks || []);
-                if ((!moqui.push && !moqui.crypto && !hooks.length) || event.defaultPrevented) return;
+                if (event.defaultPrevented) return;
                 event.preventDefault();
-                const href = this.shell.logoutUrl;
-                const crypto = moqui.crypto ? moqui.crypto.close().catch(() => null) : Promise.resolve();
-                const push = moqui.push ? moqui.push.beforeLogout() : Promise.resolve();
-                // each bounded at 2 seconds, as moqui.push.beforeLogout is: a hook that hangs never keeps the user signed in
-                const forgotten = hooks.map((hook) => Promise.race([Promise.resolve().then(hook).catch((err) => { console.warn("A before-logout hook failed", err); }),
-                    new Promise((resolve) => setTimeout(resolve, 2000))]));
-                Promise.all([crypto, push].concat(forgotten)).then(() => { root.location.href = href; });
+                const unsent = this.signingOut ? 0 : moqui.unsentCount();
+                if (!unsent) return this.signOutNow();
+                return moqui.confirmAction(locText("This browser keeps drafts or messages you have not sent, and signing out removes them: {count}. Sign out?")
+                    .replace("{count}", String(unsent)), event.currentTarget).then((confirmed) => (confirmed ? this.signOutNow() : undefined));
             },
+            // One sign-out at a time: a second click waits for the first one's answer. Asked again, the server would say that nobody
+            // is signed in, and the page would go to / in place of the identity provider's address.
+            async signOutNow() {
+                if (!this.signingOut) this.signingOut = this.signOut();
+                const next = await this.signingOut;
+                if (next) this.leaveTo(next);
+                else this.signingOut = null;
+            },
+            // resolves to the address to go to, or null when the server did not confirm the sign-out
+            async signOut() {
+                const href = this.shell.logoutUrl;
+                // each bounded at 2 seconds: one that hangs never keeps the page here
+                const bounded = (work) => Promise.race([Promise.resolve().then(work).catch((err) => { console.warn("A step of the sign-out failed", err); }),
+                    new Promise((resolve) => setTimeout(resolve, 2000))]);
+                const end = (...more) => Promise.all([() => moqui.push && moqui.push.endHere(), () => moqui.crypto && moqui.crypto.close()]
+                    .concat(Array.from(moqui.beforeLogoutHooks || []), more).map(bounded));
+                // the desktop client's host acts on the address itself, and keeps its own drafts and outbox
+                if (moqui.drafts.host() || moqui.hostOutbox()) { await end(); return href; }
+                const stop = new root.AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+                let answer = null;
+                try { answer = (await moqui.request(href, { signal: stop.signal })).json; }
+                catch (err) {
+                    // 401: the session had ended by itself
+                    if (!err || err.status !== 401) {
+                        this.$q.notify({ timeout: 12000, type: "negative",
+                            message: locText("The server did not confirm the sign-out, so you may still be signed in. Your drafts and unsent messages are kept. Try again when you are connected.") });
+                        return null;
+                    }
+                } finally { clearTimeout(timer); }
+                await end(() => moqui.forgetUnsent());
+                return (answer && (answer.redirectUrl || answer.screenUrl)) || "/";
+            },
+            leaveTo(url) { root.location.href = url; },
             appearanceAllowed(key) { return moqui.appearanceAllowed(key); },
             themeMenuAllowed() { return !!this.userId && moqui.themeChoiceAllowed(); },
             appearanceThemes() { return moqui.appearanceThemes(); },
@@ -13342,6 +13375,8 @@
         created() {
             moqui.webrootVue = this;
             if (moqui.floats?.bindAccount) moqui.floats.bindAccount(this.userId);
+            // before any screen reads its drafts: another user's, whose session ended without a sign-out, go
+            moqui.claimUnsent(this.userId);
             moqui.sessionToken = this.moquiSessionToken;
             moqui.pageTraceId = config.pageTraceId || "";
             moqui.appRootPath = this.appRootPath;

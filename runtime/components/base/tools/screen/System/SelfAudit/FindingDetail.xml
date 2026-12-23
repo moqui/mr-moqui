@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- A finding of a self audit: what is wrong and what to do, its examples as links to their conversations, what a person says
+    of it, and its words for the project. An example opens only for who may read other users' conversations (AgentAudit). -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Finding" default-menu-include="false">
+    <parameter name="selfAuditId" required="true"/><parameter name="findingSeqId" required="true"/>
+    <transition name="auditDetail"><default-response url="../AuditDetail"/></transition>
+    <transition name="conversationDetail"><default-response url="//apps/system/Llm/Conversations/ConversationDetail"/></transition>
+    <transition name="updateFinding" method="post">
+        <service-call name="org.moqui.agent.SelfAuditServices.update#Finding" in-map="{selfAuditId, findingSeqId, statusId, statusNote, toUpstream, componentName, upstreamTitle, upstreamText, reproduceText}"/>
+        <default-response url="."><parameter name="selfAuditId"/><parameter name="findingSeqId"/></default-response></transition>
+    <actions><script><![CDATA[
+        finding = ec.entity.find('moqui.agent.AgentSelfAuditFinding').condition({selfAuditId, findingSeqId}).disableAuthz().one()
+        if (!finding) { ec.message.addError(ec.l10n.localize('There is no such finding')); return }
+        const enums = id => ec.l10n.localize(ec.entity.find('moqui.basic.Enumeration').condition({enumId: id}).useCache(true).disableAuthz().one()?.description || id)
+        factText = [enums(finding.kindEnumId), enums(finding.weightEnumId), finding.screenPath, finding.monthEnd === 'Y' ? ec.l10n.localize('comes back at the end of the month') : null, finding.earlierAuditId ? ec.l10n.localize('found before') : null].filter(Boolean).join(' · ')
+        const groupIds = Array.from(ec.entity.find('moqui.agent.AgentSelfAuditFindingGroup').condition({selfAuditId, findingSeqId}).disableAuthz().list()).map(row => row.groupSeqId)
+        exampleList = groupIds.length ? Array.from(ec.entity.find('moqui.agent.AgentSelfAuditItemFacet').condition('selfAuditId', selfAuditId).condition('groupSeqId', 'in', groupIds).orderBy('-signScore,-lastMessageDate').limit(20).disableAuthz().list()).map(row => row.getMap()) : []
+        mayRead = ec.user.hasPermission('AgentAudit')
+    ]]></script></actions>
+    <widgets>
+        <section name="Finding" condition="finding"><widgets>
+            <link url="auditDetail" text="Back to the audit" link-type="anchor"><parameter name="selfAuditId"/></link>
+            <label text="${finding.title}" type="h5"/>
+            <label text="${factText}" type="p"/>
+            <label text="${finding.problem || ''}" type="p"/>
+            <label text="What to do" type="h6"/>
+            <label text="${finding.whatToDo || ''}" type="p"/>
+            <container-box><box-header title="Examples"/><box-body>
+                <label condition="!mayRead" text="To open one you need the permission to read other users' conversations (AgentAudit)." type="p"/>
+                <!-- hemp: tools:outline/SelfAudits#ea5ex -->
+                <form-list name="ExampleList" list="exampleList" skip-form="true">
+                    <field name="lastMessageDate"><default-field title="Date"><link condition="mayRead" url="conversationDetail" text="${ec.l10n.format(lastMessageDate, 'yyyy-MM-dd')}" link-type="anchor"><parameter name="conversationId"/></link>
+                        <display text="${mayRead ? '' : ec.l10n.format(lastMessageDate, 'yyyy-MM-dd')}"/></default-field></field>
+                    <field name="wanted"><default-field><display/></default-field></field>
+                    <field name="problem"><default-field title="What went wrong"><display/></default-field></field>
+                    <field name="outcome"><default-field><display/></default-field></field>
+                </form-list>
+            </box-body></container-box>
+            <container-box><box-header title="What you say of it"/><box-body>
+                <label text="The next audit is told: one that is known or wrong is not found as new." type="p"/>
+                <!-- hemp: tools:outline/SelfAudits#ea5ex -->
+                <form-single name="StateForm" transition="updateFinding">
+                    <field name="selfAuditId"><default-field><hidden/></default-field></field>
+                    <field name="findingSeqId"><default-field><hidden/></default-field></field>
+                    <field name="statusId" from="finding.statusId"><default-field title="State"><drop-down allow-empty="false"><entity-options key="${statusId}" text="${description}"><entity-find entity-name="moqui.basic.StatusItem" cache="true">
+                        <econdition field-name="statusTypeId" value="AgentSelfAuditFinding"/><order-by field-name="sequenceNum"/></entity-find></entity-options></drop-down></default-field></field>
+                    <field name="statusNote" from="finding.statusNote"><default-field title="Note"><text-area rows="2" cols="80"/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit text="Save"/></default-field></field>
+                </form-single>
+            </box-body></container-box>
+            <container-box><box-header title="For the project"/><box-body>
+                <label condition="finding.internalReason" text="${ec.l10n.localize('It stays internal')}: ${ec.l10n.localize(finding.internalReason)}." type="p" style="text-warning"/>
+                <label condition="finding.knownIssue" text="The project knows a like one, issue ${finding.knownIssue}: this becomes an addition to it." type="p"/>
+                <!-- hemp: tools:outline/SelfAudits#ea6pj -->
+                <form-single name="ProjectForm" transition="updateFinding">
+                    <field name="selfAuditId"><default-field><hidden/></default-field></field>
+                    <field name="findingSeqId"><default-field><hidden/></default-field></field>
+                    <field name="toUpstream" from="finding.toUpstream || 'Y'"><default-field title="In the report"><drop-down allow-empty="false"><option key="Y" text="When the checks let it"/><option key="N" text="Keep it out"/></drop-down></default-field></field>
+                    <field name="componentName" from="finding.componentName"><default-field title="Component"><text-line size="30"/></default-field></field>
+                    <field name="upstreamTitle" from="finding.upstreamTitle"><default-field title="Title"><text-line size="80"/></default-field></field>
+                    <field name="upstreamText" from="finding.upstreamText"><default-field title="What happened"><text-area rows="6" cols="80"/></default-field></field>
+                    <field name="reproduceText" from="finding.reproduceText"><default-field title="How to reproduce it" tooltip="Exact steps, or a spec that fails on the demo data. Without either the report says that it was not reproduced."><text-area rows="6" cols="80"/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit text="Save"/></default-field></field>
+                </form-single>
+            </box-body></container-box>
+        </widgets></section>
+    </widgets>
+</screen>

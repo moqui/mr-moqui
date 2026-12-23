@@ -218,3 +218,20 @@ feature("v5.0.0-4.2.1: a body is framed by its chunks when lengths disagree; mal
         malformed.every((res) => res.status == 400 || (res.status > 0 && !res.echo))
     },
 })
+
+// Does not prove: a user's own file, which is sent with the type it was stored with (its charset is not known), nor an
+// application's own answers.
+feature("v5.0.0-4.1.1: an answer with a body names its type, and a text one its charset", {
+    when() {
+        const s = session()
+        const all = [s.get("/Login"), s.get("/js/MoquiLib.js"), s.get("/css/WebrootVue.qvt.css"), s.get("/no/such/page"),
+            s.get("/rest/e1/moqui.basic.Enumeration", { accept: "json" }), s.get("/rest/e1/moqui.basic.Enumeration", { accept: "html" }),
+            s.get("/js/none.js"), s.get("/Login", { headers: { Origin: "https://evil.example" } }), s.request("PROPFIND", "/dav/")]
+        return { all: all.filter((res) => res.text.length > 0).map((res) => ({ path: res.url, status: res.status, type: res.header("Content-Type") ?? "none" })) }
+    },
+    then({ all }) {
+        all.length >= 7
+        const said = (type) => /^application\/json/i.test(type) || /charset=/i.test(type)
+        all.filter(({ type }) => type == "none" || !said(type)).map(({ path, status, type }) => `${path} ${status}: ${type}`) == []
+    },
+})

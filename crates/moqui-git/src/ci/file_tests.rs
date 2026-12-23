@@ -15,7 +15,7 @@
 //! The pipeline file's reader: a valid file, each thing that is not valid with its line, the limits, and MR Moqui's
 //! own `ci.xml`.
 
-use super::{parse, Event, Limits};
+use super::{parse, Event, Job, Limits};
 
 const VALID: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ci xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-git-ci.xsd">
@@ -251,10 +251,10 @@ fn mr_moquis_own_pipelines_are_valid() {
         assert!(commands.contains(&wanted), "the check pipeline runs {wanted}");
     }
     assert_eq!(file.pipelines[2].events, [Event::Schedule, Event::Manual]);
-    assert!(file.pipelines[2].jobs[0]
-        .steps
-        .iter()
-        .any(|step| step.run.contains("accept-all --junit")));
+    for wanted in ["test-limits --junit", "accept-all --junit"] {
+        let runs = |job: &Job| job.steps.iter().any(|step| step.run.contains(wanted));
+        assert!(file.pipelines[2].jobs.iter().any(runs), "the nightly pipeline runs {wanted}");
+    }
     assert_eq!(file.pipelines[3].events, [Event::Tag]);
     assert!(!file.pipelines[3].jobs[0].artifacts.is_empty());
     // every job names the build image and a pool, so the pool's allowed images and limits decide what runs
