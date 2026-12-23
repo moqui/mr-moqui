@@ -1231,7 +1231,8 @@ their parameters (System, Jobs), and the third runs once it is no longer paused:
 - `purge_Visit_daily` removes visits older than `daysToKeep` that no order, payment, login or other record refers to.
 - `purge_EntityAuditLog_daily` removes audit log rows older than `daysToKeep`, of the entities in `entityNames` only.
   Applications read the audit log as data (a document's status history, who submitted it, the stock at a date), so name only
-  entities whose history nothing needs.
+  entities whose history nothing needs. `mantle.order.OrderItem` is not one: a cancelled order is copied with the amounts its
+  lines had, and once they are purged the discounts and charges under its lines are copied at 0.
 - `purge_AccessRecords_daily`, which ships paused, removes sign-ins and refused uses after 365 days and authorization changes
   and vault events after 1095. Each period is a parameter, and 0 keeps everything; each account's last own sign-in stays.
 

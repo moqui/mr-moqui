@@ -312,7 +312,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError() || !content?.ok) {
                 const status = ec.message.hasError() ? 404 : Number(content.status) || 404
                 ec.message.clearErrors()
-                ec.web.sendJsonError(status, status === 422 ? String(content.reason || 'The overlay cannot be drawn') : 'Overlay not available')
+                ec.web.sendJsonError(status, status === 422 || status === 503 ? String(content.reason || 'The overlay cannot be drawn') : 'Overlay not available')
             } else ec.web.sendTextResponse(content.geojson, 'application/json', null)
         ]]></script></actions>
         <default-response type="none"/>

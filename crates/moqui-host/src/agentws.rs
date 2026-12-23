@@ -263,7 +263,7 @@ async fn as_user(
             };
             work(&mut session, &env)
         })
-        .ok_or_else(|| CoreError::new("the user is not found"))
+        .ok_or_else(|| CoreError::new("the user is not found or their account is closed"))
     })
     .await;
     match ran {

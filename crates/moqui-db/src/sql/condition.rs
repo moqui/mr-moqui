@@ -24,8 +24,10 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
+use crate::json_field::{compared_whole, JSON_JAVA_TYPE};
 
 use super::ident::quote_ident;
+use super::json::{json_negation, JsonColumn};
 use super::Statement;
 
 /// Entity alias (optional) plus a logical field name. Entity/view builders resolve physical
@@ -431,6 +433,31 @@ impl Condition {
         Self::Or(conditions)
     }
 
+    /// The field of a comparison with a value or with null.
+    #[must_use]
+    pub fn compared_field(&self) -> Option<&FieldRef> {
+        match self {
+            Self::Equals(field, _)
+            | Self::NotEquals(field, _)
+            | Self::Less(field, _)
+            | Self::Greater(field, _)
+            | Self::LessEqual(field, _)
+            | Self::GreaterEqual(field, _)
+            | Self::In(field, _)
+            | Self::NotIn(field, _)
+            | Self::Between(field, _, _)
+            | Self::NotBetween(field, _, _)
+            | Self::Like(field, _)
+            | Self::NotLike(field, _)
+            | Self::Contains(field, _)
+            | Self::NotContains(field, _)
+            | Self::Begins(field, _)
+            | Self::IsNull(field)
+            | Self::IsNotNull(field) => Some(field),
+            _ => None,
+        }
+    }
+
     pub fn negate(condition: Condition) -> Self {
         Self::Not(Box::new(condition))
     }
@@ -569,6 +596,8 @@ pub(crate) struct Column {
     pub java_type: Option<String>,
     /// The generated full-text column of a `text-fts` field of a plain entity, Java's `{column}_tsv` on Postgres.
     pub fts: Option<String>,
+    /// The key of a `type="json"` field the column is, which compares by its own SQL ([`super::json`]).
+    pub json: Option<Box<JsonColumn>>,
 }
 
 impl Column {
@@ -581,7 +610,16 @@ impl Column {
             text: None,
             java_type: None,
             fts: None,
+            json: None,
         }
+    }
+
+    /// An error for a json field as a whole, a map: a condition compares one key of it.
+    fn comparable(&self) -> Result<(), Error> {
+        if self.json.is_none() && self.java_type.as_deref() == Some(JSON_JAVA_TYPE) {
+            return Err(compared_whole(&self.sql));
+        }
+        Ok(())
     }
 
     fn upper_applies(&self) -> bool {
@@ -674,6 +712,9 @@ impl<'a> Writer<'a> {
             Condition::And(list) => self.join(list, "AND", columns),
             Condition::Or(list) => self.join(list, "OR", columns),
             Condition::Not(inner) => {
+                if let Some(opposite) = json_negation(inner) {
+                    return self.condition(&opposite, columns);
+                }
                 let rendered = self.sub(inner, columns)?;
                 match rendered.sql.as_str() {
                     // Nothing rendered is true, so its negation is false.
@@ -691,6 +732,8 @@ impl<'a> Writer<'a> {
                 Condition::CompareFields(left, op, right) => {
                     let left = columns(left)?;
                     let right = columns(right)?;
+                    left.comparable()?;
+                    right.comparable()?;
                     self.upper_if(&left, left.upper_applies());
                     self.push(" ");
                     self.push(op.sql());
@@ -708,6 +751,8 @@ impl<'a> Writer<'a> {
             Condition::CompareFields(left, op, right) => {
                 let left = columns(left)?;
                 let right = columns(right)?;
+                left.comparable()?;
+                right.comparable()?;
                 self.push(&left.sql);
                 self.push(" ");
                 self.push(op.sql());
@@ -725,6 +770,7 @@ impl<'a> Writer<'a> {
             }
             Condition::FullText(field, value) => {
                 let column = columns(field)?;
+                column.comparable()?;
                 self.full_text(&column, value.clone())
             }
             other => self.compare(other, columns, false),
@@ -793,6 +839,13 @@ impl<'a> Writer<'a> {
             return Ok(());
         }
         let column = columns(field)?;
+        if let Some(json) = column
+            .json
+            .as_deref()
+            .filter(|_| !matches!(condition, Condition::Bound(..)))
+        {
+            return self.compare_json(condition, &column, json, ignore_case);
+        }
         let values: Vec<Value> = values.into_iter().map(|value| column.typed(value)).collect();
         let upper = ignore_case && column.upper_applies();
         if matches!(condition, Condition::IsNull(_) | Condition::IsNotNull(_)) {
@@ -807,6 +860,7 @@ impl<'a> Writer<'a> {
                 return Ok(());
             }
         }
+        column.comparable()?;
         self.upper_if(&column, upper);
         self.push(" ");
         self.push(operator);
@@ -980,20 +1034,29 @@ impl<'a> Writer<'a> {
                 self.push(", ");
             }
             let column = columns(&entry.field)?;
-            match entry.case {
-                Some(upper) if column.text != Some(false) => {
-                    self.push(if upper { "UPPER(" } else { "LOWER(" });
-                    self.push(&column.sql);
-                    self.push(")");
+            let (first, then) = match &column.json {
+                Some(json) => (json.ordered.as_str(), json.tie_break(self.dialect)),
+                None => (column.sql.as_str(), None),
+            };
+            for (at, sql) in std::iter::once(first).chain(then).enumerate() {
+                if at > 0 {
+                    self.push(", ");
                 }
-                _ => self.push(&column.sql),
-            }
-            self.push(if entry.descending { " DESC" } else { " ASC" });
-            if write_nulls {
-                self.push(match entry.nulls {
-                    Some(Nulls::First) => " NULLS FIRST",
-                    Some(Nulls::Last) | None => " NULLS LAST",
-                });
+                match entry.case {
+                    Some(upper) if column.text != Some(false) => {
+                        self.push(if upper { "UPPER(" } else { "LOWER(" });
+                        self.push(sql);
+                        self.push(")");
+                    }
+                    _ => self.push(sql),
+                }
+                self.push(if entry.descending { " DESC" } else { " ASC" });
+                if write_nulls {
+                    self.push(match entry.nulls {
+                        Some(Nulls::First) => " NULLS FIRST",
+                        Some(Nulls::Last) | None => " NULLS LAST",
+                    });
+                }
             }
         }
         Ok(())
@@ -1067,6 +1130,7 @@ mod typed_tests {
             text: Some(false),
             java_type: Some(java_type.to_string()),
             fts: None,
+            json: None,
         }
     }
 

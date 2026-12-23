@@ -176,29 +176,37 @@ fn existence_text(text: &str) -> bool {
 /// Whether the database ended a transaction for another one at the same moment, a deadlock or a serialization failure
 /// (SQLSTATE 40P01, 40001): nothing of it is kept, and the same transaction begun again goes on.
 pub fn is_transaction_conflict(err: &Error) -> bool {
+    names_any(
+        err,
+        &[
+            // Postgres, in whatever language it speaks, and its English words where the code is lost
+            "code: \"40P01\"",
+            "code: \"40001\"",
+            "deadlock detected",
+            "could not serialize access",
+            // MySQL: ERROR 1213 (40001)
+            "(40001)",
+            "Deadlock found when trying to get lock",
+        ],
+    )
+}
+
+/// Whether a statement on MySQL or MariaDB gave up waiting for a lock (`lock_wait_timeout`), and nothing of it was done.
+pub fn is_mysql_lock_timeout(err: &Error) -> bool {
+    names_any(err, &["ERROR 1205", "Lock wait timeout exceeded"])
+}
+
+/// Whether `err` or an error it comes from has one of `texts` in its message or its fields.
+fn names_any(err: &Error, texts: &[&str]) -> bool {
     let mut current = Some(err as &dyn std::error::Error);
     while let Some(item) = current {
-        if conflict_text(&item.to_string()) || conflict_text(&format!("{item:?}")) {
+        let shown = [item.to_string(), format!("{item:?}")];
+        if shown.iter().any(|shown| texts.iter().any(|text| shown.contains(text))) {
             return true;
         }
         current = item.source();
     }
     false
-}
-
-fn conflict_text(text: &str) -> bool {
-    [
-        // Postgres, in whatever language it speaks, and its English words where the code is lost
-        "code: \"40P01\"",
-        "code: \"40001\"",
-        "deadlock detected",
-        "could not serialize access",
-        // MySQL: ERROR 1213 (40001)
-        "(40001)",
-        "Deadlock found when trying to get lock",
-    ]
-    .iter()
-    .any(|known| text.contains(known))
 }
 
 /// How a database quotes and comments SQL text, for [`split_sql_as`] and [`blank_sql`].

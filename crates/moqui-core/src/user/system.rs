@@ -16,7 +16,9 @@
 //! work with no user and authorization off in a fresh execution context sharing the caller's transaction, and the rule
 //! that keeps it to a service's own code (docs/security/Attack-Surface-Web.md, "The system scope"). The scope of a
 //! login, `ec.artifactExecution.runAsLogin(username, body)`, is the same fresh context with authorization on
-//! ([`in_own_scope`]) and is kept to the same callers.
+//! ([`in_own_scope`]) and is kept to the same callers. A login of the caller in either is as narrow as the caller is (an
+//! access token's scope, what they turned off for agents). The login that `runAsLogin` makes is so for another user too;
+//! one that the body of `runAsSystem` makes of another user is whole.
 
 use crate::context::{Error, ErrorKind, ExecutionContext};
 
@@ -39,23 +41,26 @@ pub fn as_system<T>(work: impl FnOnce() -> T) -> Result<T, Error> {
 
 /// Run `work` in a fresh context of its own as [`as_system`] does, but with authorization on: with no user until `work`
 /// logs one in, and with nothing of the caller's artifact stack to inherit, so what it does is authorized by the
-/// records of that user alone.
+/// records of that user alone. The scope keeps what narrows its caller, for a login of the caller in it
+/// ([`super::session::set_user`]).
 ///
 /// # Errors
 ///
 /// Returns an error when no context is entered.
 pub(crate) fn in_own_scope<T>(work: impl FnOnce() -> T) -> Result<T, Error> {
-    let (factory, effective_time, agent_origin) = ExecutionContext::with_current(|ec| {
+    let (factory, effective_time, agent_origin, narrowed_callers) = ExecutionContext::with_current(|ec| {
         (
             std::sync::Arc::clone(ec.factory()),
             ec.effective_time(),
             ec.carried_origin(),
+            ec.session().narrowed_callers(),
         )
     })
     .ok_or_else(|| Error::new("runAsSystem and runAsLogin need an execution context"))?;
     let scope = factory.new_context();
     scope.set_effective_time(effective_time);
     scope.set_agent_origin(agent_origin);
+    scope.session().enter_scope(narrowed_callers);
     let result = {
         let _entered = scope.enter();
         work()

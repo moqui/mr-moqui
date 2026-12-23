@@ -1972,6 +1972,21 @@ fn an_image_preview_is_a_thumbnail_made_once() {
     assert_eq!(out_text(&photo, "contentType"), "image/png");
     assert_eq!((number(photo.get("width")), number(photo.get("height"))), (17, 33));
     let _ = std::fs::remove_file(on_disk(&out_text(&photo, "previewLocation")));
+    // a file that is no image, whatever its name, has no thumbnail, the first time and after
+    ok(
+        "upload#Resource",
+        &[
+            ("driveId", text(&personal)),
+            ("file", upload("scan.png", b"a page not scanned yet")),
+        ],
+    );
+    for _ in 0..2 {
+        let none = ok(
+            "get#Preview",
+            &[("driveId", text(&personal)), ("path", text("scan.png"))],
+        );
+        assert_eq!(out_text(&none, "kind"), "none");
+    }
     ok(
         "upload#Resource",
         &[

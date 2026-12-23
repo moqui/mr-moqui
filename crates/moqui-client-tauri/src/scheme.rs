@@ -119,6 +119,13 @@ pub fn run(job: Job) {
     }
 }
 
+/// The header the runtime itself sets on the request of a window's own document (its main frame's), and only there:
+/// wry's binding from the WebView's `isForMainFrame` (`crates/moqui-mobile/patches/wry`), the CEF runtime from the
+/// request's resource type (`crates/moqui-desktop/patches/tauri-runtime-cef`). Both take off a copy a page sent,
+/// neither browser tells a custom scheme by `Sec-Fetch-Dest`, and the server never gets it (`moqui_client::proxy`
+/// passes the headers it names).
+pub const MAIN_FRAME_HEADER: &str = "x-moqui-main-frame";
+
 /// Whether a request is for a document (a window's or a frame's page), not a page's fetch: `Sec-Fetch-Dest` when the
 /// browser sends it, else an `Accept` that names XHTML, as a navigation's does and `fetch` does not.
 pub fn document_request(headers: &HeaderMap) -> bool {

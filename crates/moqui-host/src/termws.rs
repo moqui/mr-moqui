@@ -540,6 +540,8 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         restart,
         max_history,
     } = first;
+    // the owner may have made the share one to watch while the page took its time
+    let viewer = viewer || !kept.may_type(&username);
     // a thread terminal whose program ended, asked to start again: under the same id, its history first (§4.7)
     #[cfg(all(feature = "devtools", unix))]
     let kept = if restart && kept.kind == Kind::Thread && kept.info().ended.is_some() && !viewer {
@@ -618,10 +620,10 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                     reason = why;
                     break;
                 }
-                // another window took it (D7): this one watches on, and the page offers Take it back
-                Some(Out::Viewer(watching)) => {
-                    viewer = watching;
-                    let role = serde_json::json!({"type": "role", "viewer": watching, "reason": "opened elsewhere"});
+                // another window took it (D7), when the page offers Take it back, or its share is one to watch now
+                Some(Out::Watch(why)) => {
+                    viewer = true;
+                    let role = serde_json::json!({"type": "role", "viewer": true, "reason": why});
                     if !crate::notws::send_within(&mut socket, Message::Text(role.to_string().into())).await {
                         break;
                     }
@@ -636,7 +638,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                 Some(Ok(Message::Binary(_))) if viewer => {}
                 Some(Ok(Message::Binary(bytes))) => {
                     typed = true;
-                    if !kept.write(bytes.to_vec()).await {
+                    if !kept.write(&username, bytes.to_vec()).await {
                         // the program no longer reads: its end comes through `out`
                     }
                 }

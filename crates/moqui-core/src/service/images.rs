@@ -35,7 +35,7 @@
 //! format; and `write#Image` takes the image as encoded bytes in `image`, where Java took an `IIOImage`.
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
+use std::io::{Cursor, Read as _};
 
 use super::util::param_text;
 
@@ -48,8 +48,9 @@ use ::image::{DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageFormat,
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
-use crate::context::ExecutionContext;
+use crate::context::{Error, ExecutionContext, Opened, ResourceFacade};
 use crate::entity::EntityFacade;
+use crate::resource::source::SourceReader;
 use crate::web::multipart::UploadedFile;
 
 /// The file suffixes of the formats written, each of which is read too.
@@ -71,6 +72,11 @@ const MAX_INPUT_SIDE: u32 = 30_000;
 /// The most pixels of an image the decoder takes, read from its header before anything is decoded (SEC-SCR-85): 64
 /// megapixels, past a phone's photo. The allocation limit is what that needs at 8 bytes a pixel (16-bit RGBA), 512 MiB.
 const MAX_INPUT_PIXELS: u64 = 64_000_000;
+/// The largest image file read: what the most pixels take uncompressed at three bytes each (a scanned TIFF), 183 MiB. A
+/// camera's photo is a fraction of it.
+const MAX_INPUT_BYTES: u64 = MAX_INPUT_PIXELS * 3;
+/// How much of a file is read to see whether it is an image: past any header [`is_image`] looks at.
+const HEAD_BYTES: u64 = 1024;
 /// The widest or tallest resized image: WebP's limit, so every listed writer takes it.
 const MAX_OUTPUT_SIDE: u32 = 16_383;
 /// The most pixels in a resized image, 200 MB as RGBA.
@@ -174,20 +180,58 @@ fn input_bytes(parameters: &BTreeMap<String, Value>, name: &str, location_name: 
     if location.is_empty() {
         return Err(LibError::new(format!("No image given in {name} or {location_name}")));
     }
-    let found = ExecutionContext::with_current(|ctx| ctx.factory().resource().get(&location))
+    let found = ExecutionContext::with_current(|ctx| ctx.factory().resource().open(&location))
         .ok_or_else(|| LibError::new("no execution context is entered"))?;
-    match found {
-        Ok(resource) if resource.exists() => resource.read_bytes().map_err(|err| LibError::new(err.message())),
-        _ => Err(LibError::new(format!("Could not find image at [{location}]"))),
-    }
+    let Ok(Some(opened)) = found else {
+        return Err(LibError::new(format!("Could not find image at [{location}]")));
+    };
+    read_image(opened, false)
+        .map_err(|err| LibError::new(format!("Could not read image at [{location}]: {err}")))?
+        .ok_or_else(|| {
+            LibError::new(format!(
+                "The image at [{location}] is larger than {} MiB",
+                MAX_INPUT_BYTES >> 20
+            ))
+        })
 }
 
-/// The image in `bytes`, upright, decoded within the same limits as `convert#Image` (no side over 30,000 pixels, the
-/// decoder's allocation limit) and in its concurrency slot (`image-max-concurrent`, SEC-SCR-85), or None. For the
-/// thumbnails of `ec.files` (SEC-SCR-09).
-pub(crate) fn decode_limited(bytes: &[u8]) -> Option<DynamicImage> {
+/// The bytes of an image file; None when it is larger than [`MAX_INPUT_BYTES`] or, with `only_images`, when its first
+/// bytes are of no image, past which nothing is read.
+fn read_image(opened: Opened, only_images: bool) -> std::io::Result<Option<Vec<u8>>> {
+    if opened.stat.size > MAX_INPUT_BYTES {
+        return Ok(None);
+    }
+    let mut reader = SourceReader::from(opened.source, 0).take(MAX_INPUT_BYTES + 1);
+    let mut bytes = Vec::new();
+    reader.by_ref().take(HEAD_BYTES).read_to_end(&mut bytes)?;
+    if only_images && !is_image(&bytes) {
+        return Ok(None);
+    }
+    reader.read_to_end(&mut bytes)?;
+    // a storage may tell no size
+    Ok((bytes.len() as u64 <= MAX_INPUT_BYTES).then_some(bytes))
+}
+
+/// Whether a file that begins with `head` is of a format [`decode`] may read.
+fn is_image(head: &[u8]) -> bool {
+    is_heif(head) || ::image::guess_format(head).is_ok()
+}
+
+/// The image at `location`, upright, decoded within the same limits as `convert#Image` ([`MAX_INPUT_BYTES`], no side
+/// over 30,000 pixels, the decoder's allocation limit), or None when it is no image or past a limit. It is read in the
+/// decoder's concurrency slot too (`image-max-concurrent`, SEC-SCR-85), so as many files are in memory as decode at
+/// once. For the thumbnails of `ec.files` (SEC-SCR-09).
+///
+/// # Errors
+///
+/// Returns an error when there is no such file or it cannot be read.
+pub(crate) fn decode_at(resources: &ResourceFacade, location: &str) -> Result<Option<DynamicImage>, Error> {
     let _slot = image_slot();
-    decode(bytes).ok().map(|(image, _)| image)
+    let opened = resources
+        .open(location)?
+        .ok_or_else(|| Error::new(format!("No file at {location}")))?;
+    let bytes = read_image(opened, true).map_err(|err| Error::new(format!("{location} could not be read: {err}")))?;
+    Ok(bytes.and_then(|bytes| decode(&bytes).ok()).map(|(image, _)| image))
 }
 
 /// Decode an image, upright (its EXIF orientation applied; a HEIC's `irot` and `imir` too), and the name of its format
@@ -915,10 +959,10 @@ fn convert_image(
         return Ok(out);
     }
     let started = std::time::Instant::now();
-    let bytes = input_bytes(parameters, "inputImageStream", "inputLocation")?;
     // every variant made first, then written together: one commit of a git:// repository
     let files = {
         let _slot = image_slot();
+        let bytes = input_bytes(parameters, "inputImageStream", "inputLocation")?;
         let (image, input_format) = decode(&bytes)?;
         let mut files = Vec::with_capacity(targets.len());
         for (suffix, width, location) in targets {
@@ -953,9 +997,9 @@ fn write_image_service(
     let location = location_of(parameters.get("outputResourceReference"))
         .ok_or_else(|| LibError::new("outputResourceReference is required"))?;
     let output_format = param_text(parameters, "outputImageFormat");
-    let bytes = input_bytes(parameters, "image", "inputLocation")?;
-    // decoded and written in the concurrency slot, as convert#Image is (SEC-SCR-85)
+    // read, decoded and written in the concurrency slot, as convert#Image is (SEC-SCR-85)
     let _slot = image_slot();
+    let bytes = input_bytes(parameters, "image", "inputLocation")?;
     let (image, found_format) = decode(&bytes)?;
     let input_format = Some(param_text(parameters, "inputImageFormat"))
         .filter(|name| !name.is_empty())

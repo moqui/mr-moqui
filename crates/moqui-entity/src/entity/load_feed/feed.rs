@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use moqui_db::json_field::JsonKey;
 use moqui_db::sql::{
     insert, quote_column, quote_ident, quote_physical_ident, select, Condition, FieldRef, LimitOffset,
 };
@@ -29,7 +30,7 @@ use moqui_lib::sync::lock;
 
 use super::{error_chain, with_load_slot, with_load_slot_read, FeedServiceNames};
 use crate::driver::{DbConnection, DbRow};
-use crate::entity::document;
+use crate::entity::document::{self, field_path_to_list};
 use crate::entity::facade::EntityFacade;
 use crate::entity::FieldMap;
 use crate::transaction::{TransactionManager, DEFAULT_TIMEOUT};
@@ -1234,7 +1235,7 @@ fn document_fields(
         }
     };
     for (path, alias) in paths {
-        let parts: Vec<&str> = path.split(':').collect();
+        let parts = field_path_to_list(path);
         let Some((field, relationships)) = parts.split_last() else {
             continue;
         };
@@ -1263,11 +1264,13 @@ fn document_fields(
             current = full;
         }
         if reached {
-            let condition = (!alias.is_empty())
+            // a key of a json field changes with its field, and a condition on it is left to the document's own find
+            let json = JsonKey::split(field).map(|(field, _)| field);
+            let condition = (!alias.is_empty() && json.is_none())
                 .then(|| conditions.get(&(document_id.to_string(), alias.clone())))
                 .flatten()
-                .map(|value| ((*field).to_string(), value.clone()));
-            add(&current, field, condition);
+                .map(|value| (field.clone(), value.clone()));
+            add(&current, json.unwrap_or(field), condition);
         }
     }
     out
@@ -1309,7 +1312,7 @@ fn push_target(
 fn related_entities(facade: &EntityFacade, primary: &str, paths: &[String]) -> Vec<(String, Vec<(String, String)>)> {
     let mut names: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for path in paths {
-        let parts: Vec<&str> = path.split(':').collect();
+        let parts = field_path_to_list(path);
         // The relationships, before the field.
         let Some((_, relationships)) = parts
             .split_last()
@@ -1332,7 +1335,7 @@ fn related_entities(facade: &EntityFacade, primary: &str, paths: &[String]) -> V
             let Some(full) = model_name(facade, &next) else {
                 break;
             };
-            steps.push((current.clone(), (*rel_name).to_string()));
+            steps.push((current.clone(), rel_name.clone()));
             let entry = (full.clone(), steps.clone());
             if !names.contains(&entry) {
                 names.push(entry);

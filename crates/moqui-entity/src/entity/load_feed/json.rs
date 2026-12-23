@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::BufRead;
 
+use moqui_db::json_field;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -176,7 +177,11 @@ fn json_record_in(
             continue;
         }
         match value {
-            Json::Object(_) | Json::Array(_) => nested_values.push((key, value)),
+            Json::Object(_) | Json::Array(_)
+                if shape.fields.get(key.as_str()).map(String::as_str) != Some(json_field::JSON_TYPE) =>
+            {
+                nested_values.push((key, value));
+            }
             _ => {
                 if !shape.fields.contains_key(key.as_str()) {
                     tracing::warn!(entity = %shape.full_name, field = %key, "json field is not on the entity");
@@ -295,8 +300,35 @@ fn json_field_value(field_type: &str, value: &Json) -> Result<Option<Value>, Err
         Json::Bool(flag) => Ok(Some(Value::Bool(*flag))),
         // The text as written: `convert_fields` converts it by the field type, so no digits are lost to `f64`.
         Json::Number(text) => Ok(Some(Value::string(text))),
-        Json::Array(_) | Json::Object(_) => Ok(None),
+        // a json field: the other types' are records, read before
+        Json::Array(_) | Json::Object(_) => json_document(value).map(Some),
     }
+}
+
+/// The value of a json field as it is written, a number with all its digits.
+///
+/// # Errors
+///
+/// Returns an error for a number with more digits than a decimal holds.
+fn json_document(value: &Json) -> Result<Value, Error> {
+    Ok(match value {
+        Json::Null => Value::Null,
+        Json::Bool(flag) => Value::Bool(*flag),
+        Json::Number(text) => json_field::json_number(text).ok_or_else(|| {
+            let shown: String = text.chars().take(60).collect();
+            Error::new(format!(
+                "the number {shown} in a json field has more digits than a decimal holds"
+            ))
+        })?,
+        Json::String(text) => Value::string(text),
+        Json::Array(items) => Value::List(items.iter().map(json_document).collect::<Result<_, _>>()?),
+        Json::Object(pairs) => Value::Map(
+            pairs
+                .iter()
+                .map(|(name, value)| Ok((name.clone(), json_document(value)?)))
+                .collect::<Result<_, Error>>()?,
+        ),
+    })
 }
 
 enum JsonStart {
