@@ -311,7 +311,8 @@ quota counts the prompt read from the provider's cache as a tenth of its tokens,
 host's room for one more open call (below; 503 or 429 `too_many_open_calls`), and only then the requests per minute of
 the user's `LlmQuota` (the smallest of its rows) and of the client (429 `rate_limit_exceeded` with the seconds until a
 request of the last minute ages out) and the AT_LLM tarpit (`gateway:<alias>`, 120 a minute per user in the seed data),
-so a call the host has no room for counts against neither. Requests per minute are counted per node in memory, so a
+so a call the host has no room for counts against neither. A chat on the built-in engine is read after all of these, so
+one refused for its messages (400) counts as a request. Requests per minute are counted per node in memory, so a
 cluster of n nodes lets up to n times the limit through; the quotas are counted from the database.
 
 A call runs on a thread of the host's own, not a request worker, counted with the A2A server's waits and streams (256 on
