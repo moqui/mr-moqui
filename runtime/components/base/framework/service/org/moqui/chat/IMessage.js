@@ -69,8 +69,8 @@ function bridgesOf(userId) {
 
 /** The host of an http or https address, in lower case and without brackets; null for another. */
 function hostOf(url) {
-  const found = /^https?:\/\/(?:[^@\/?#]*@)?(\[[^\]]+\]|[^\/:?#]+)/i.exec(String(url || '').trim())
-  return found ? found[1].replace(/^\[|\]$/g, '').toLowerCase() : null
+  const parts = WebUtilities.urlParts(String(url || ''))
+  return parts && /^https?$/.test(parts.scheme) ? parts.host : null
 }
 
 /**
@@ -78,10 +78,8 @@ function hostOf(url) {
  * and port (the scheme's default when none is written); null for another.
  */
 function originOf(url) {
-  const found = /^(https?):\/\/(?:[^@\/?#]*@)?(\[[^\]]+\]|[^\/:?#]+)(?::(\d+))?/i.exec(String(url || '').trim())
-  if (!found) return null
-  const scheme = found[1].toLowerCase()
-  return scheme + '://' + found[2].toLowerCase() + ':' + (found[3] ? String(Number(found[3])) : (scheme === 'https' ? '443' : '80'))
+  const parts = WebUtilities.urlParts(String(url || ''))
+  return parts && /^https?$/.test(parts.scheme) ? parts.scheme + '://' + parts.host + ':' + parts.port : null
 }
 
 /** A secret kept for a bridge, reused only for the same Mac (the same origin); never sent to another address. */

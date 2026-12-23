@@ -134,6 +134,14 @@ enum Credential {
 }
 
 impl Credential {
+    /// Stand on the id the session has now, when a re-authentication gave it a new one
+    /// ([`moqui_core::user::session::current_id`]).
+    fn follow(&mut self, factory: &ExecutionContextFactory) {
+        if let Self::Session(id) = self {
+            *id = moqui_core::user::session::current_id(factory, id);
+        }
+    }
+
     /// The user the credential is for now, from a request worker, awaited without a waiting thread.
     async fn user(&self, factory: &Arc<ExecutionContextFactory>) -> Result<Option<String>, CoreError> {
         match self {
@@ -539,25 +547,7 @@ fn session_user_id(factory: &ExecutionContextFactory, session_id: &str) -> Resul
     {
         return Ok(None);
     }
-    // a login the eventual flush has not written yet is in the live session of this node
-    if let Some(user_id) = moqui_core::user::live_session_user_id(factory, session_id) {
-        return Ok(user_id);
-    }
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz)
-        .ok_or_else(|| CoreError::new("no execution context is entered"))?;
-    let facade = factory
-        .entity()
-        .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    let row = facade
-        .find("moqui.server.HttpSession")?
-        .eq("sessionId", Value::string(session_id))
-        .one()?;
-    Ok(row.and_then(|row| {
-        row.get("userId")
-            .and_then(Value::as_str)
-            .filter(|user_id| !user_id.is_empty())
-            .map(str::to_string)
-    }))
+    moqui_core::user::session::session_user_id(factory, session_id)
 }
 
 async fn run_socket(
@@ -565,7 +555,7 @@ async fn run_socket(
     factory: Arc<ExecutionContextFactory>,
     session_id: String,
     user_id: String,
-    credential: Credential,
+    mut credential: Credential,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(SOCKET_QUEUE);
@@ -608,6 +598,7 @@ async fn run_socket(
                 break;
             }
             _ = check.tick() => {
+                credential.follow(&factory);
                 let current = credential.user(&factory).await;
                 if !matches!(current, Ok(Some(ref user)) if user == &slot.user_id) {
                     let _ = send_within(&mut socket, Message::Close(Some(axum::extract::ws::CloseFrame {

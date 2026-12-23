@@ -368,6 +368,11 @@ complete_task() {
             --lite --debug --release --enterprise --nobuild ;;
         accept-all) filter_prefix "$cur" --junit --lite --debug --release --enterprise --nobuild ;;
         release-audit) filter_prefix "$cur" --version ;;
+        sbom)
+            case $prev in --version) return ;; esac
+            filter_prefix "$cur" --version
+            ;;
+        advisories) filter_prefix "$cur" --release ;;
         release-test)
             case $prev in
                 --dir) echo @dirs; return ;;

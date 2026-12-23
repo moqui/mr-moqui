@@ -15,6 +15,7 @@
 //! What a web session proved of an account before the step it waits for: a sign-in waiting for its second factor's code,
 //! or a password change waiting for one. One marker holds the user, what was proved, when, and a digest of the stored
 //! password; each next step takes only the proofs meant for it, for [`WAIT_MILLIS`] and while the password is the same.
+//! It also names the attempt, a random value: a code sent for it is taken in it alone ([`super::code_attempt`]).
 
 use serde_json::{json, Value as Json};
 
@@ -29,7 +30,7 @@ pub(crate) const PRE_AUTHC_USERNAME: &str = "moquiPreAuthcUsername";
 pub(crate) const AUTHC_FACTOR_REQUIRED: &str = "moquiAuthcFactorRequired";
 pub(super) const PASSWORD_CHANGE_REQUIRED: &str = "moquiPasswordChangeRequired";
 pub(super) const EXPIRED_CREDENTIALS: &str = "moquiExpiredCredentials";
-/// The marker itself: `{userId, proof, at, password}`.
+/// The marker itself: `{userId, proof, at, password, attempt}`.
 pub(super) const PRE_AUTHC: &str = "moquiPreAuthc";
 
 /// How long a proof waits for its next step: time for a mailed or texted code to arrive.
@@ -108,10 +109,43 @@ pub(super) fn note(account: &EntityValue, stored: &str, proof: Proof) -> Result<
         "proof": proof.as_str(),
         "at": login::now_millis(),
         "password": password::hash_login_key(stored)?,
+        "attempt": super::factor::random_string(32)?,
     });
     session::set_session_attribute(PRE_AUTHC_USERNAME, Some(&login::text_field(account, "username")));
     session::set_session_attribute_json(PRE_AUTHC, Some(marker));
     Ok(())
+}
+
+/// The attempt the session's marker is of, `None` without one.
+pub(super) fn attempt() -> Option<String> {
+    let marker = session::session_attribute_values().remove(PRE_AUTHC)?;
+    marker.get("attempt").and_then(Json::as_str).map(str::to_string)
+}
+
+/// The account whose sign-in this session waits to finish, by its id, with the attempt: what [`keep_attempt`] takes.
+pub(super) fn waiting_attempt() -> Result<Option<(String, String)>, Error> {
+    let waiting = pre_authenticated(Step::SignIn)?;
+    Ok(waiting.and_then(|waiting| Some((waiting.user_id, attempt()?))))
+}
+
+/// The session proved the password again, to give a code beside it: when its sign-in waited for the code of the same
+/// account, it is still that attempt, whose code it is. Another account's sign-in is an attempt of its own.
+pub(super) fn keep_attempt((user_id, attempt): &(String, String)) {
+    let same = session::session_attribute_values()
+        .get(PRE_AUTHC)
+        .is_some_and(|marker| marker.get("userId").and_then(Json::as_str) == Some(user_id));
+    if same {
+        resume_attempt(attempt);
+    }
+}
+
+/// Make the session's marker one of `attempt`: a dialog with no session of its own proves the password again to give the
+/// code that was sent for it before ([`super::login_with_code`]).
+pub(super) fn resume_attempt(attempt: &str) {
+    if let Some(mut marker) = session::session_attribute_values().remove(PRE_AUTHC) {
+        marker["attempt"] = json!(attempt);
+        session::set_session_attribute_json(PRE_AUTHC, Some(marker));
+    }
 }
 
 /// Forget what an earlier attempt proved, so a finished login does not leave another attempt's state behind.

@@ -99,13 +99,17 @@ pub(crate) fn parse_mirror_url(url: &str, private_network: bool) -> Result<Mirro
 /// Where an ssh mirror's push connects, for its URL's `host` (`host`, `host:port`, `[v6]:port`, one parser for the
 /// check and the connection): one of the addresses the name resolves to, each of them public, so a name that resolves
 /// again to an internal address between the check and the connection (DNS rebinding) is not followed; the host key
-/// is pinned, so a connection by address reaches the same server. By name with private networks allowed.
+/// is pinned, so a connection by address reaches the same server. By name with private networks allowed, a host of the
+/// deployer's list all the same.
 pub(crate) fn ssh_address(host: &str, private: bool) -> Result<(String, u16), Error> {
     let (name, port) = moqui_core::sftp::split_host_port(host, 22)?;
     if private {
+        if let Some(refusal) = moqui_lib::net::outbound_refusal(&name, port, None) {
+            return Err(Error::new(format!("push mirror {name}: {refusal}")));
+        }
         return Ok((name, port));
     }
-    let addresses = moqui_lib::net::public_addresses(&name, port)
+    let addresses = moqui_lib::net::guarded_addresses(&name, port)
         .map_err(|err| Error::new(format!("push mirror {name}: {err}")))?;
     let address = addresses
         .first()

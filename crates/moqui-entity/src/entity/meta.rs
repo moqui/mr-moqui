@@ -1708,7 +1708,7 @@ fn catalog_note(table: &str, columns: &[String]) {
     });
 }
 
-fn table_exists_conn(conn: &mut dyn DbConnection, dialect: &Dialect, table: &str) -> Result<bool, Error> {
+pub(super) fn table_exists_conn(conn: &mut dyn DbConnection, dialect: &Dialect, table: &str) -> Result<bool, Error> {
     if let Some(found) = catalog_table(&physical_name(dialect, table)) {
         return Ok(found.is_some());
     }

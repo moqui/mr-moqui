@@ -81,7 +81,7 @@ use std::time::Instant;
 use moqui_lib::object::Value;
 
 use crate::context::{Error, ExecutionContextFactory};
-use crate::user::{self, login_user};
+use crate::user;
 use crate::web::{self, WebRequest, WebResponse};
 
 pub use agent_tools::{AgentSkill, AgentTool};
@@ -336,12 +336,24 @@ fn handle(
     let _no_visit = user::session::NoVisitGuard::set(just_content);
     // what the request decides about its session (a screen may decline one), from before the bind
     let _request_session = user::session::RequestSessionScope::begin();
-    let guard = user::bind(
+    let Some(guard) = user::session::bind_request(
         factory,
         session_cookie.as_deref(),
         visitor_cookie.as_deref(),
         request.https,
-    )?;
+        user::session::Asked {
+            at: request.arrived_at,
+            what: &format!(
+                "{} {}?{}",
+                request.method,
+                request.path,
+                request.raw_query.as_deref().unwrap_or("")
+            ),
+        },
+    )?
+    else {
+        return Ok(sent_again(request));
+    };
     let token_before = peek_token();
     if let Err(err) = user::session::remember_client_ip(&web::client_ip(request)) {
         let mut response = web::json_error_of(&err);
@@ -373,7 +385,7 @@ fn handle(
             }
             stamp_http_log(&mut response);
             // a refused request carries no session cookie: one made for it now is never seen again
-            if presented.as_deref() != Some(guard.session_id().as_str()) {
+            if user::session::session_made_for_request() {
                 user::session::discard_bound_session();
             }
             return Ok(response);
@@ -381,7 +393,7 @@ fn handle(
         Err(err) => {
             let mut response = web::json_error_of(&err);
             stamp_http_log(&mut response);
-            if presented.as_deref() != Some(guard.session_id().as_str()) {
+            if user::session::session_made_for_request() {
                 user::session::discard_bound_session();
             }
             return Ok(response);
@@ -458,7 +470,7 @@ fn handle(
         .is_some_and(|mark| !mark.is_empty())
         .then(|| crate::entity::fence::enter_firm("an act of Assist in the user's page"));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
-    let new_session = presented.as_deref() != Some(guard.session_id().as_str());
+    let new_session = user::session::session_is_new(presented.as_deref());
     let scripts = factory.webapp_scripts();
     // As Java's `ExecutionContextImpl.destroy`, the after-request actions run however the request ended, and before
     // the session work ends.
@@ -497,6 +509,9 @@ fn handle(
     };
     if choice.declined {
         user::session::take_back_request_visit();
+    }
+    if !choice.declined && !choice.discard {
+        user::session::end_over_max_per_user();
     }
     if choice.discard {
         user::session::discard_bound_session();
@@ -665,6 +680,7 @@ fn serve_servlet(
     } else {
         parameters
     };
+    user::session::note_page(!matches!(found.servlet.handler, Handler::Script(_)));
     match &found.servlet.handler {
         Handler::Screen => dispatch_request(factory, request, root, parameters, json_list, login_error, flags, None),
         Handler::Fop => {
@@ -1116,9 +1132,7 @@ fn is_public(response: &WebResponse) -> bool {
 /// not kept (impl-shop F42). A signed cookie naming a session that is gone counts as none, so a public response never
 /// carries a new session's cookie for a cache to hand to others. A screen that declined a session
 /// (`ec.web.declineSession()`, impl-commerce F86) gets the same whatever its caching, and a session the request brought
-/// is kept but sent nothing new; either way the Visit the request started is taken back. A request that came by the id a
-/// sign-in replaced moments ago (sent before the browser had the new cookie) counts as declined while nobody is signed in,
-/// so its response does not put an empty session's cookie over the signed-in one.
+/// is kept but sent nothing new; either way the Visit the request started is taken back.
 #[derive(Clone, Copy, Debug)]
 struct SessionChoice {
     declined: bool,
@@ -1127,17 +1141,36 @@ struct SessionChoice {
 
 /// The choice for a request whose response is `public` ([`is_public`]), as the request stands now.
 fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Error> {
+    let declined = user::session::session_declined();
     // a scoped key's request runs as its user, whom the session never holds: what the session itself has decides
     let anonymous = if user::session::scoped_login_noted() {
         user::session::stored_user_id().is_none()
     } else {
         user::session::current_user_id()?.is_none()
     };
-    let declined = user::session::session_declined() || (anonymous && user::session::came_by_replaced_id());
     Ok(SessionChoice {
         declined,
-        discard: anonymous && new_session && (declined || public),
+        // nor does one made in the place of an id that was replaced: the browser has another cookie by then
+        discard: anonymous && new_session && (declined || public) || user::session::session_ends_with_request(),
     })
+}
+
+/// The answer to a request that was on its way with a session's old id when that ended ([`user::session::bind_request`]):
+/// the same request again, which the browser sends with the cookie it has by then. No cookie goes with it. The address is
+/// this server's own, whatever the path begins with.
+fn sent_again(request: &WebRequest) -> WebResponse {
+    let path = request.path.split('?').next().unwrap_or("");
+    let mut location = format!("/{}", path.trim_start_matches(['/', '\\']));
+    if let Some(query) = request.raw_query.as_deref().filter(|query| !query.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    let mut response = WebResponse::new(307, Vec::new());
+    response.headers.push(("Location".to_string(), location));
+    response
+        .headers
+        .push(("Cache-Control".to_string(), "no-store".to_string()));
+    response
 }
 
 /// What a request's head hook needs of it ([`head_hook`]).
@@ -1163,7 +1196,7 @@ fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool
             // behind an edge node, whose next request (a page's own files, fetched while it streams) can go to another
             // member (plans/archive/Edge-Node2.md §4.4)
-            if parts.presented.as_deref() != Some(parts.cookies.session_id().as_str()) {
+            if user::session::sends_session(parts.presented.as_deref()) {
                 user::session::write_new_first();
             }
             attach_session(
@@ -1193,7 +1226,8 @@ fn attach_session(
     visitor_cookie: Option<&str>,
     token_before: Option<&str>,
 ) -> Result<(), Error> {
-    if presented != Some(cookies.session_id().as_str()) {
+    let sends = user::session::sends_session(presented);
+    if sends {
         response
             .headers
             .push(("Set-Cookie".to_string(), cookies.session_cookie_header()?));
@@ -1204,7 +1238,7 @@ fn attach_session(
         }
     }
     let token_after = user::csrf_token()?;
-    if presented != Some(cookies.session_id().as_str()) || token_before != Some(token_after.as_str()) {
+    if sends || token_before != Some(token_after.as_str()) {
         response
             .headers
             .push(("moquiSessionToken".to_string(), token_after.clone()));
@@ -1269,7 +1303,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
     if let Some(header) = request.header("authorization") {
         if let Some((username, password)) = web::basic_credentials(header) {
             // A password login that still needs a second factor leaves nobody logged in.
-            match login_user(&username, &password) {
+            match user::login_request_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {
@@ -1289,7 +1323,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         let username = text_of(in_body("authUsername"));
         let password = text_of(in_body("authPassword"));
         if !username.is_empty() && !password.is_empty() {
-            match login_user(&username, &password) {
+            match user::login_request_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {

@@ -24,7 +24,7 @@ const requireFixture = (username, password) => {
 }
 
 const PW_USER = "sec.pw.proof"
-const PW = "SecPwProof1!!"
+const PW = "Violet-ridge-72!"
 // A password change through the sign-in page's form; no sign-in first, as the form needs none.
 const changePassword = (form) => {
     const s = session()
@@ -37,14 +37,14 @@ const changePassword = (form) => {
 // Does not prove: the deployment's own minimum beyond one five-character try, nor the admin and REST password paths.
 feature("v5.0.0-6.2.1: a new password shorter than the minimum length is refused", {
     when() {
-        requireFixture("sec.all.only", "SecAll1!!")
+        requireFixture("sec.all.only", "Garnet-ridge-57!")
         const s = session()
-        s.login("sec.all.only", "SecAll1!!")
+        s.login("sec.all.only", "Garnet-ridge-57!")
         const res = s.post("/Login/changePassword", {
-            form: { username: "sec.all.only", oldPassword: "SecAll1!!", newPassword: "short", newPasswordVerify: "short" },
+            form: { username: "sec.all.only", oldPassword: "Garnet-ridge-57!", newPassword: "short", newPasswordVerify: "short" },
             accept: "json",
         })
-        const still = restLogin("sec.all.only", "SecAll1!!")
+        const still = restLogin("sec.all.only", "Garnet-ridge-57!")
         return { res, still }
     },
     then({ res, still }) {
@@ -146,10 +146,10 @@ feature("v5.0.0-6.3.2: no initial administrator can be created over HTTP once ac
         s.get("/Login")
         assert(s.token(), "GET /Login did not give a session token")
         const res = s.post("/Login/createInitialAdminAccount", {
-            form: { username: "sec.should.not.exist", newPassword: "SecAdmin1!!", newPasswordVerify: "SecAdmin1!!" },
+            form: { username: "sec.should.not.exist", newPassword: "Fjord-ridge-56!", newPasswordVerify: "Fjord-ridge-56!" },
             accept: "json",
         })
-        const probe = restLogin("sec.should.not.exist", "SecAdmin1!!")
+        const probe = restLogin("sec.should.not.exist", "Fjord-ridge-56!")
         return { res, probe }
     },
     then({ res, probe }) {
@@ -206,7 +206,7 @@ feature("v5.0.0-6.4.2: no form of the sign-in page asks for a password hint or a
 
 // sec.pw.long's password, which the 6.2.9 proof changes and ClientFixtures sets again on every run.
 const LONG_USER = "sec.pw.long"
-const LONG_PW = "SecPwLong1!!"
+const LONG_PW = "Umber-ridge-71!"
 
 // A long password is set through the sign-in page's change form and signs in whole; the first 64 or 72 of its
 // characters (where a hash that cuts long passwords would stop) do not.
@@ -214,7 +214,7 @@ const LONG_PW = "SecPwLong1!!"
 feature("v5.0.0-6.2.9: a 128-character password is set and signs in whole, never cut short", {
     given() { needsFixtures(`the user ${LONG_USER}`) },
     when() {
-        const long = `SecPwLong${Date.now()}!`.padEnd(128, "-abcdefghijklmnopqrstuvwxyz")
+        const long = `Harbour${Date.now()}!`.padEnd(128, "-abcdefghijklmnopqrstuvwxyz")
         const inputs = loginInputs(["password", "oldPassword", "newPassword", "newPasswordVerify"])
         const res = changePassword({ username: LONG_USER, oldPassword: LONG_PW, newPassword: long, newPasswordVerify: long })
         // the cut ones first, each a failed sign-in; the whole one then clears the count
@@ -270,8 +270,8 @@ feature("v5.0.0-6.6.3: wrong codes sent at once are each counted, and the accoun
             if (asked.status != 200 || asked.json().secondFactorRequired != true) return { asked: false, status: asked.status }
             const res = http.post("/rest/verifyOtp", { form: { code: String(20000000 + index) }, accept: "json" })
             return { asked: true, status: res.status }
-        }, { user: "sec.mfa.burst", password: "SecMfaBurst1!!" }, { timeout: 60 })
-        return { burst, after: restLogin("sec.mfa.burst", "SecMfaBurst1!!") }
+        }, { user: "sec.mfa.burst", password: "Quince-ridge-67!" }, { timeout: 60 })
+        return { burst, after: restLogin("sec.mfa.burst", "Quince-ridge-67!") }
     },
     then({ burst, after }) {
         burst.errors.length == 0
@@ -280,6 +280,125 @@ feature("v5.0.0-6.6.3: wrong codes sent at once are each counted, and the accoun
         burst.results.every((result) => !result.asked || result.status == 403)
         // locked: the right password is refused
         after.status == 401
+    },
+})
+
+// A sign-in's second step over REST: the password, then the code. The answer to the code.
+const codeLogin = (username, password, code) => {
+    const s = session()
+    const asked = s.post("/rest/login", { json: { username, password }, accept: "json", csrf: false })
+    assert(asked.status == 200 && asked.json().secondFactorRequired == true, `${username} was not asked for a code: ${asked.status}`)
+    return s.post("/rest/verifyOtp", { form: { code }, accept: "json" })
+}
+
+const SCREEN_USER = "sec.pw.screen"
+const SCREEN_PW = "Zinnia-ridge-88!"
+const newPassword = (password) => changePassword({
+    username: SCREEN_USER, oldPassword: SCREEN_PW, newPassword: password, newPasswordVerify: password,
+}).text.toLowerCase()
+
+// The list is the UK NCSC's 100,000 most used of Have I Been Pwned (crates/moqui-core/src/user/screen.rs), compared
+// without regard to case, so it answers for breached passwords (6.2.12) as well as common ones.
+// Does not prove: the list's size (screen_tests.rs), nor a breached password that is not among the most used.
+feature("v5.0.0-6.2.4: a common or breached password is refused as a new one, in any case", {
+    given() { requireFixture(SCREEN_USER, SCREEN_PW) },
+    when() {
+        return { tries: ["password1", "PassWord1", "iloveyou1"].map(newPassword), still: restLogin(SCREEN_USER, SCREEN_PW) }
+    },
+    then({ tries, still }) {
+        tries.every((text) => text.includes("list of common and breached passwords") && !text.includes("password updated"))
+        loggedIn(still)
+    },
+})
+
+// Does not prove: the names of an organization, which the conf's refuse-words-service gives (mr-mantle), nor a word of
+// the deployment's own list (user-facade/password@refuse-words, empty as shipped).
+feature("v5.0.0-6.2.11: a new password with the user's name or the system's in it is refused", {
+    given() { requireFixture(SCREEN_USER, SCREEN_PW) },
+    when() {
+        return { own: newPassword("quartz-SCREEN-lantern"), system: newPassword("quartz-Moqui-lantern") }
+    },
+    then({ own, system }) {
+        own.includes("may not contain your user name")
+        !own.includes("password updated")
+        system.includes("may not contain the name of this system")
+        !system.includes("password updated")
+    },
+})
+
+// After the two above, and their control: the same user's change is taken when nothing is wrong with the password.
+// ClientFixtures sets the password again on the next run.
+// Does not prove: a deployment that asks for digits or others (@min-digits, @min-others).
+feature("v5.0.0-6.2.5: a new password of lower-case letters alone is taken, and so is one with markup in it", {
+    given() { requireFixture(SCREEN_USER, SCREEN_PW) },
+    when() {
+        const letters = "harbourquietlanternfold", markup = "<b>quiet harbour & fold</b>"
+        const first = newPassword(letters)
+        const second = changePassword({ username: SCREEN_USER, oldPassword: letters, newPassword: markup, newPasswordVerify: markup })
+        return { first, second, withMarkup: restLogin(SCREEN_USER, markup), withOld: restLogin(SCREEN_USER, letters), markup }
+    },
+    then({ first, second, withMarkup, withOld, markup }) {
+        first.includes("password updated")
+        second.text.toLowerCase().includes("password updated")
+        !second.text.includes(markup)
+        loggedIn(withMarkup)
+        withOld.status == 401
+    },
+})
+
+// The reset password is one ClientFixtures stored as reset#Password does (it is mailed, so no client sees it).
+// Does not prove: the mail itself, nor a reset by an administrator.
+feature("v5.0.0-6.4.3: a reset password changes the password only with the second factor's code", {
+    given() { needsFixtures("the user sec.mfa.reset") },
+    when() {
+        const username = "sec.mfa.reset", oldPassword = "mailedResetPassword22c", fresh = "Tamarind-ridge-92!"
+        const change = (code) => changePassword({ username, oldPassword, newPassword: fresh, newPasswordVerify: fresh, ...code })
+        const signIn = restLogin(username, oldPassword)
+        const without = change({})
+        const wrong = change({ code: "11112222" })
+        const right = change({ code: "70316007" })
+        return { signIn, without, wrong, right, after: restLogin(username, fresh) }
+    },
+    then({ signIn, without, wrong, right, after }) {
+        // the reset password is no sign-in, and no change without the code
+        !loggedIn(signIn)
+        !without.text.toLowerCase().includes("password updated")
+        !wrong.text.toLowerCase().includes("password updated")
+        // the control: with the code it is
+        right.text.toLowerCase().includes("password updated")
+        // and the new password still asks for the second factor
+        after.json().secondFactorRequired == true
+        !loggedIn(after)
+    },
+})
+
+// Does not prove: an authenticator's code (totp.rs a_code_is_taken_for_a_step_after_the_last_one), nor two uses at once.
+feature("v5.0.0-6.5.1: a single-use code signs in once", {
+    given() { needsFixtures("the user sec.mfa.once") },
+    when() {
+        return { first: codeLogin("sec.mfa.once", "Mango-ridge-89!", "70316004"),
+            again: codeLogin("sec.mfa.once", "Mango-ridge-89!", "70316004") }
+    },
+    then({ first, again }) {
+        loggedIn(first)
+        again.status == 403
+        !loggedIn(again)
+    },
+})
+
+// The refused code is right for the user and in date, but its row names another sign-in (UserAuthcFactor.attemptHash).
+// Does not prove: that a sent code is taken in the session that asked, which needs its mail (test/SignInCodes.spec.js).
+feature("v5.0.0-6.6.2: a code sent in one sign-in is refused in another", {
+    given() { needsFixtures("the user sec.mfa.attempt") },
+    when() {
+        return { others: codeLogin("sec.mfa.attempt", "Olive-ridge-90!", "703165"),
+            unbound: codeLogin("sec.mfa.attempt", "Olive-ridge-90!", "703166") }
+    },
+    then({ others, unbound }) {
+        others.status == 403
+        !loggedIn(others)
+        // the control: the same user's other code, of no sign-in in particular
+        loggedIn(unbound)
     },
 })
 

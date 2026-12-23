@@ -1,6 +1,6 @@
 // The security proof of OWASP ASVS 5.0.0 v5.0.0-6.4.1 (docs/security/proofs/V6-Authentication.md), in-process: the
-// password the system makes, reset#Password's reset password (ec.user.randomString(12): twelve URL-safe base64
-// characters of twelve bytes from the operating system's random source, getrandom, so 72 bits), is random, mailed and
+// password the system makes, reset#Password's reset password (ec.user.randomString(22): 22 URL-safe base64
+// characters from the operating system's random source, getrandom, so 132 bits, v5.0.0-11.5.1), is random, mailed and
 // kept only as its argon2 hash, signs nobody in (update#Password alone takes it, as the old password), is taken once (a
 // password change clears it), and is refused once older than user-facade/password@email-expire-hours (48 by default).
 // The reset password is read from the mail capture, which needs a from address on the PASSWORD_RESET template: the spec
@@ -13,12 +13,12 @@ const ONCE = "RESETPW_SPEC_ONCE"
 const LATE = "RESETPW_SPEC_LATE"
 const SAME = "RESETPW_SPEC_SAME"
 const AGAIN = "RESETPW_SPEC_AGAIN"
-// a reset password as one could come out of randomString(12) that meets the password rules (a digit and an other
-// character), so only the reset password check can refuse it as the new password
-const PROBE_RESET = "Probe-reset-7_"
-const PASSWORD = "Reset-spec-9!"
-const NEW_PASSWORD = "Reset-spec-10!"
-const NEWER_PASSWORD = "Reset-spec-11!"
+// a reset password as one could come out of randomString(22) that the password rules
+// take, so only the reset password check can refuse it as the new password
+const PROBE_RESET = "Qz7_lagoonK-41xWvTb9mE"
+const PASSWORD = "Lagoon-quartz-9!"
+const NEW_PASSWORD = "Lagoon-quartz-10!"
+const NEWER_PASSWORD = "Lagoon-quartz-11!"
 const USER = "org.moqui.impl.UserServices."
 const REFUSED = "Password could not be updated with the information provided."
 const EXPIRE_HOURS = "user-facade/password@email-expire-hours"
@@ -107,7 +107,7 @@ spec({
     }
 })
 
-feature("a reset password is random, mailed, kept only as its argon2 hash, and signs nobody in", {
+feature("a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in", {
     when() {
         ec.user.logoutUser()
         const asked = [ONCE, LATE].map((userId) => run("reset#Password", {username: username(userId)}))
@@ -120,8 +120,8 @@ feature("a reset password is random, mailed, kept only as its argon2 hash, and s
     },
     then({asked, once, late, stored, signedIn, after}) {
         asked.every((out) => out.said.includes("a reset password was sent"))
-        /^[A-Za-z0-9_-]{12}$/.test(once)
-        /^[A-Za-z0-9_-]{12}$/.test(late)
+        /^[A-Za-z0-9_-]{22}$/.test(once)
+        /^[A-Za-z0-9_-]{22}$/.test(late)
         once != late
         stored.resetPassword.startsWith("$argon2id$")
         !stored.resetPassword.includes(once)

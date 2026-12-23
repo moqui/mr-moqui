@@ -20,7 +20,7 @@ use moqui_lib::object::{basic_convert, Value};
 use super::super::super::postgres::PostgresConn;
 use super::*;
 
-struct DirGuard(PathBuf);
+pub(super) struct DirGuard(pub(super) PathBuf);
 
 impl Drop for DirGuard {
     fn drop(&mut self) {
@@ -1596,7 +1596,7 @@ fn kind(text: &str, java_type: &str) -> Value {
     converted.value
 }
 
-fn temp_cluster_dir() -> PathBuf {
+pub(super) fn temp_cluster_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

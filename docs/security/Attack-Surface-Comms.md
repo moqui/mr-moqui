@@ -374,8 +374,8 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 - **Who is answered.** An INVITE from a trunk's host (each address of its SRV targets, for a trunk set up by name
   with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call (on a
   trunk a number's person set up from their own account, only one to that number: "JMP's account commands"); any other
-  INVITE or REGISTER is challenged with SIP Digest (SHA-256 and MD5, nonces that expire after 5 minutes and carry
-  random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
+  INVITE or REGISTER is challenged with SIP Digest (SHA-256, then MD5 unless `sip-server@md5-digest` is false; nonces
+  that expire after 5 minutes and carry random bytes and a MAC under a per-process key, nonce counts that must go up). Only a PBX trunk's credentials
   (profile "PBX on a private network") answer it: a provider trunk's are the provider account's password, so a digest
   with them is refused and counted as a failure, and a provider's calls come only from its addresses. A listed address
   range is at most a /8 (IPv4) or a /32 (IPv6); the services refuse a wider one and the engine ignores it. An OPTIONS from a trunk's address is answered 200 and
@@ -607,9 +607,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   `check#PlainPassword`, `check#Credential` and the four FAST token services are `authenticate="false"` and run with
   authorization disabled (`Caller::Internal`). App passwords are made in BasicComms Settings, Chat apps ([The BasicComms
   app](#the-basiccomms-app)), with the scope `xmpp`; SCRAM (`get_scram_credentials`) and PLAIN
-  (`login_app_password(.., "xmpp")`) take only a row made for `xmpp` or one made before scopes. Chat apps lists exactly
-  those rows, as `docs/interfaces/XMPP.md` says. A row made before the SCRAM fields existed is left out of SCRAM, so it
-  signs in by PLAIN over TLS only; the screen lists it with no note of that.
+  (`login_app_password(.., "xmpp")`) take only a row made for `xmpp`. Chat apps lists exactly
+  those rows, as `docs/interfaces/XMPP.md` says.
   Only a TCP connection without TLS must STARTTLS (`session/auth.rs`). A WebSocket whose request was not HTTPS in this
   process is taken: it is offered SCRAM-SHA-256 without PLAIN, and its stanzas go in the clear unless a proxy in front
   ends TLS. PLAIN's authzid must be the authcid. `issue#FastToken` stores the mechanism the client asked for, and

@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="kind"/>
     <parameter name="userPermissionId"/>
 
-    <transition name="createGroup">
+    <transition name="createGroup" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.create#Group" out-map="created"
                     in-map="{userGroupId:userGroupId, description:description, groupTypeEnumId:groupTypeEnumId}"/>
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the instance administrator's transition: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="createUserGroup">
+    <transition name="createUserGroup" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.UserGroup"/>
         <default-response url="../GroupDetail">

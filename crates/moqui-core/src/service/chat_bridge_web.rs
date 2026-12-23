@@ -991,7 +991,7 @@ fn send_bridge_direct(
     };
     let key = param(parameters, "idempotencyKey").unwrap_or_else(|| {
         let mut bytes = [0u8; 12];
-        let _ = getrandom::fill(&mut bytes);
+        getrandom::fill(&mut bytes).expect("the system random source works");
         format!(
             "moqui-direct:{}",
             bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()

@@ -1799,7 +1799,7 @@
                 if(board)reads.push(path+"/board"+suffix);
                 if(room)reads.push(path+"/room"+suffix);
                 if(meeting)reads.push(app+"/Calls/callState"+suffix);
-                const replies=await Promise.all(reads.map(url=>root.fetch(url,{credentials:"same-origin",redirect:"error",
+                const replies=await Promise.all(reads.map(url=>moqui.fetchHere(url,{credentials:"same-origin",
                     headers:{"X-Moqui-Client-Modes":"qvue,qjs","Accept":"text/html,application/json"}})));
                 if(sequence!==call.followSequence || !state.following)return;
                 if(replies.some(r=>!r.ok || r.status===205 || r.headers.has("X-Redirect-To")))throw new Error();
@@ -4904,7 +4904,7 @@
                         upload:async (wikiPageId,blob,filename)=>{
                             const form=new FormData();
                             form.append("credential",this.credential);form.append("wikiPageId",wikiPageId);form.append("attachmentFile",blob,filename);
-                            const response=await fetch(this.base+"/uploadBoardFile",{method:"POST",body:form,redirect:"error"});
+                            const response=await moqui.fetchHere(this.base+"/uploadBoardFile",{method:"POST",body:form});
                             if(!response.ok)throw Error(t("Could not attach image"));
                             return response.json();
                         }

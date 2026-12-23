@@ -17,6 +17,7 @@
 
 #[cfg(feature = "tui")]
 mod agent;
+mod algorithms;
 pub mod client;
 pub mod cluster;
 #[cfg(feature = "git")]

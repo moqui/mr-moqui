@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="grantItem"/>
 
     <!-- the permissions and bindings of a registered bundle, for the grant dialog -->
-    <transition name="grantItems" read-only="true">
+    <transition name="grantItems" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.get#Group" out-map="found"
                     in-map="{userGroupId:userGroupId, includeOptions:true}"/>
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeGroup">
+    <transition name="storeGroup" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.store#Group" out-map="stored"
                     in-map="{userGroupId:userGroupId, expectedRevision:expectedRevision, description:description,
@@ -69,7 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="userGroupId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="addMember">
+    <transition name="addMember" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.store#Membership" out-map="stored"
                     in-map="{userGroupId:userGroupId, userId:memberUserId, fromDate:(fromDate || null), thruDate:(thruDate || null),
@@ -81,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="userGroupId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="endMember">
+    <transition name="endMember" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.end#Membership" out-map="ended"
                     in-map="{userGroupId:userGroupId, userId:memberUserId, userGroupMemberId:userGroupMemberId, expectedRevision:expectedRevision,
@@ -93,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="userGroupId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="applyGrants">
+    <transition name="applyGrants" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.apply#Grants" out-map="applied"
                     in-map="{userGroupId:userGroupId, expectedRevision:expectedRevision, reason:(reason || null),
@@ -108,7 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="userGroupId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="storePreference">
+    <transition name="storePreference" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.store#GroupPreference" out-map="stored"
                     in-map="{userGroupId:userGroupId, preferenceKey:preferenceKey, preferenceValue:(preferenceValue || ''),
@@ -122,82 +122,82 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="updateUserGroup">
+    <transition name="updateUserGroup" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.UserGroup"/>
         <default-response url="."/>
     </transition>
-    <transition name="createUserPermission">
+    <transition name="createUserPermission" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.UserPermission"/>
         <default-response url="."/>
     </transition>
-    <transition name="createUserGroupPermission">
+    <transition name="createUserGroupPermission" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.UserGroupPermission"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateUserGroupPermission">
+    <transition name="updateUserGroupPermission" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.UserGroupPermission"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteUserGroupPermission">
+    <transition name="deleteUserGroupPermission" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.UserGroupPermission"/>
         <default-response url="."/>
     </transition>
-    <transition name="createUserGroupPreference">
+    <transition name="createUserGroupPreference" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.UserGroupPreference"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateUserGroupPreference">
+    <transition name="updateUserGroupPreference" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.UserGroupPreference"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteUserGroupPreference">
+    <transition name="deleteUserGroupPreference" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.UserGroupPreference"/>
         <default-response url="."/>
     </transition>
-    <transition name="createArtifactAuthz">
+    <transition name="createArtifactAuthz" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.ArtifactAuthz"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateArtifactAuthz">
+    <transition name="updateArtifactAuthz" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.ArtifactAuthz"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteArtifactAuthz">
+    <transition name="deleteArtifactAuthz" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.ArtifactAuthz"/>
         <default-response url="."/>
     </transition>
-    <transition name="createArtifactTarpit">
+    <transition name="createArtifactTarpit" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateArtifactTarpit">
+    <transition name="updateArtifactTarpit" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteArtifactTarpit">
+    <transition name="deleteArtifactTarpit" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.security.ArtifactTarpit"/>
         <default-response url="."/>
     </transition>
-    <transition name="createUserGroupMember">
+    <transition name="createUserGroupMember" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.security.UserGroupMember"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateUserGroupMember">
+    <transition name="updateUserGroupMember" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.security.UserGroupMember"/>
         <default-response url="."/>

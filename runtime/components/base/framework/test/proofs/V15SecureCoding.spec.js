@@ -51,9 +51,9 @@ feature("v5.0.0-15.3.4: a client's forwarding headers do not change the address 
         const allowed = "10.99.99.99"
         return {
             allowed,
-            plain: restLogin("sec.ip.v4", "SecIpV41!!"),
-            named: restLogin("sec.ip.v4", "SecIpV41!!", forwarding(allowed)),
-            loop: restLogin("sec.ip.loop", "SecIpLoop1!!", forwarding(allowed)),
+            plain: restLogin("sec.ip.v4", "Maple-ridge-63!"),
+            named: restLogin("sec.ip.v4", "Maple-ridge-63!", forwarding(allowed)),
+            loop: restLogin("sec.ip.loop", "Lilac-ridge-62!", forwarding(allowed)),
         }
     },
     then({ allowed, plain, named, loop }) {

@@ -33,7 +33,7 @@ use crate::driver::{DbCancel, DbConnection, DbDriver};
 
 use super::pool::{Pool, PoolConfig, PoolStats, PooledConn};
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How much longer than the transaction's remaining time one read from the database may wait: the deadline's cancel
 /// answers first when the database is there, and this bounds the wait when it is not.
 const READ_MARGIN: Duration = Duration::from_secs(15);

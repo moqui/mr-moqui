@@ -13,7 +13,7 @@ Each provider needs the deployment's own OAuth client. Nothing is shared: no cli
 
 | Conf setting (set by its environment name in `runtime/.env` or the environment) | |
 | --- | --- |
-| `email-client@oauth-redirect-uri` | The callback registered at both providers, exactly. Empty: the `webroot` webapp's URL from the conf (`webapp-list/webapp[webroot]@http-host`, `webapp-list/webapp[webroot]@https-enabled`, the ports) and `/emailOAuth/callback`, such as `https://erp.example.com/emailOAuth/callback`. It is never taken from a request. |
+| `email-client@oauth-redirect-uri` | The start of the callback addresses. Empty: the `webroot` webapp's URL from the conf (`webapp-list/webapp[webroot]@http-host`, `webapp-list/webapp[webroot]@https-enabled`, the ports) and `/emailOAuth/callback`, such as `https://erp.example.com/emailOAuth/callback`. Each provider has an address of its own, this with its id, which is what is registered there: `https://erp.example.com/emailOAuth/callback/EopGoogle` and `.../EopMicrosoft`. It is never taken from a request. |
 | `email-client/oauth-provider[google]@client-id`, `email-client/oauth-provider[google]@client-secret` | The Google client. |
 | `email-client/oauth-provider[microsoft]@client-id`, `email-client/oauth-provider[microsoft]@client-secret` | The Microsoft client. |
 | `email-client/oauth-provider[microsoft]@tenant` | `common` (the default: work, school and personal accounts), `organizations`, `consumers` or a tenant id. |
@@ -21,7 +21,7 @@ Each provider needs the deployment's own OAuth client. Nothing is shared: no cli
 
 A provider whose client id or secret is missing, or whose row is `disabled`, is not offered: `discover#EmailServer` answers
 `oauthConfigured` false and `start#OAuthSignIn` refuses it. `get#OAuthProviders` lists the providers, whether each is set up,
-and the redirect URI to register. The client secret can also be set on the `EmailOAuthProvider` row (`clientSecret`, an
+and the redirect URI to register at it. The client secret can also be set on the `EmailOAuthProvider` row (`clientSecret`, an
 encrypted field); a property wins over the row.
 
 ## Google (Gmail and Google Workspace)
@@ -29,7 +29,8 @@ encrypted field); a property wins over the row.
 1. In the Google Cloud console make a project, then in **Google Auth Platform** set the branding (app name, support email,
    authorized domain of the redirect URI), the **audience**, and under **Data access** the scopes `https://mail.google.com/`,
    `openid` and `.../auth/userinfo.email`.
-2. **Clients**, create an OAuth client of type **Web application** with the redirect URI above as an authorized redirect URI.
+2. **Clients**, create an OAuth client of type **Web application** with the redirect URI above that ends in `/EopGoogle` as an
+   authorized redirect URI.
 3. Set `email-client/oauth-provider[google]@client-id` and `email-client/oauth-provider[google]@client-secret`: in
    `runtime/.env` or the environment, `moqui_conf__email_client__oauth_provider__GOOGLE__client_id` and
    `moqui_conf__email_client__oauth_provider__GOOGLE__client_secret`.
@@ -55,7 +56,7 @@ What Google requires (checked Oct 19, 2026 against Google's documentation):
 1. In the Microsoft Entra admin center, **App registrations**, register an app. **Supported account types**: "Accounts in any
    organizational directory and personal Microsoft accounts" for the `common` tenant (work, school and Outlook.com); a single
    organization may register for its own directory only and set `email-client/oauth-provider[microsoft]@tenant` to its tenant id.
-2. **Authentication**: a **Web** platform with the redirect URI above.
+2. **Authentication**: a **Web** platform with the redirect URI above that ends in `/EopMicrosoft`.
 3. **Certificates & secrets**: a client secret (it expires, at most after 24 months: rotate it before then).
 4. **API permissions**: the delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`, `openid`, `email` and
    `profile`, and `POP.AccessAsUser.All` when accounts read their mail over POP3. The sign-in asks for them as
@@ -104,11 +105,12 @@ its first POP sign-in at Microsoft (no POP scope granted) and waits for a new si
    `EasActive` makes it sync at once, only with a window. An account signing in again keeps its status and window.
    `find#OAuthProvider(emailAddress, storeHost)` says whose sign-in an address takes with no network (the domain, then the incoming
    server; the MX hosts only with `lookupMx`), and `get#OAuthProviders` lists each provider's domains and suffixes.
-2. The provider sends the popup back to `/emailOAuth/callback` (the opener also asks `get#OAuthStatus` every two seconds, so a
+2. The provider sends the popup back to `/emailOAuth/callback/{oauthProviderEnumId}` (the opener also asks `get#OAuthStatus` every two seconds, so a
    page whose window Google's Cross-Origin-Opener-Policy cut off hears the outcome; it gives up after three minutes, and the
    promise's `cancel()` stops it). `complete#OAuthSignIn` takes the state once from the user's
-   session, exchanges the code with the PKCE verifier, checks the granted mail scopes and the ID token (audience, issuer, expiry,
-   nonce; its signature is not checked, as it comes straight from the token endpoint over TLS), compares the signed-in address with
+   session, refuses an answer that came to another provider's address than the browser was sent to or that names another issuer
+   (RFC 9207), exchanges the code with the PKCE verifier, checks the granted mail scopes and the ID token (its signature, RS256 or
+   ES256, by a key the provider publishes at `keysUrl`; audience, issuer, expiry, nonce), compares the signed-in address with
    the account's, stores the refresh token encrypted (the first access token stays in memory), and makes the account (or makes it
    active again). The page tells the opener (this server's own origin only) and closes.
 3. Before each IMAP or SMTP sign-in an access token is refreshed when it ends within a minute, one refresh at a time per account.
@@ -134,4 +136,4 @@ its first POP sign-in at Microsoft (no POP scope granted) and waits for a new si
 ## Not done
 
 Microsoft Graph or Gmail API access; calendar and contact sync over the same client
-(design §21 keeps those for later); a check of the ID token's signature (not needed for a token from the token endpoint).
+(design §21 keeps those for later).

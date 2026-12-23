@@ -21,6 +21,10 @@ use super::{
     with_listed_sets, DeployRequest, Error, ErrorKind, Storage,
 };
 
+fn remote(url: &str) -> moqui_lib::remote_url::RemoteUrl {
+    super::remote_of(url).unwrap()
+}
+
 #[test]
 fn a_deploy_fetches_over_https_or_ssh_only() {
     assert!(check_url("https://github.com/moqui/mr-pass.git").is_ok());
@@ -32,6 +36,9 @@ fn a_deploy_fetches_over_https_or_ssh_only() {
         "http://example.com/repo.git",
         "git://example.com/repo.git",
         "https:///repo.git",
+        // read as listed.example by one parser and as 10.0.0.1 by another (moqui_lib::remote_url has the table)
+        "https://listed.example\\@10.0.0.1/r.git",
+        "https::https://listed.example/r.git@x",
     ] {
         assert_eq!(
             check_url(refused).unwrap_err().kind(),
@@ -71,7 +78,10 @@ fn the_deploy_token_is_in_git_s_environment_not_its_arguments() {
         .collect();
     for (name, value) in [
         ("GIT_CONFIG_COUNT", "1".to_string()),
-        ("GIT_CONFIG_KEY_0", "http.extraHeader".to_string()),
+        (
+            "GIT_CONFIG_KEY_0",
+            "http.https://example.com:443/.extraHeader".to_string(),
+        ),
         ("GIT_CONFIG_VALUE_0", format!("Authorization: Basic {basic}")),
     ] {
         assert!(env.contains(&(name.to_string(), value)), "{name} in {env:?}");
@@ -90,37 +100,40 @@ fn a_clone_fetch_is_pinned_to_the_checked_address() {
     let v4: std::net::IpAddr = "93.184.216.34".parse().unwrap();
     let v6: std::net::IpAddr = "2606:2800:220:1::1".parse().unwrap();
     assert_eq!(
-        super::pins_to("https://git.example.com/r.git", "git.example.com", 443, v4).unwrap(),
+        super::pins_to(&remote("https://git.example.com/r.git"), v4, None).unwrap(),
         [(
             "http.curloptResolve".to_string(),
             "git.example.com:443:93.184.216.34".to_string()
         )]
     );
     assert_eq!(
-        super::pins_to("https://git.example.com:8443/r.git", "git.example.com", 8443, v6).unwrap(),
+        super::pins_to(&remote("https://git.example.com:8443/r.git"), v6, None).unwrap(),
         [(
             "http.curloptResolve".to_string(),
             "git.example.com:8443:[2606:2800:220:1::1]".to_string()
         )]
     );
     assert_eq!(
-        super::pins_to("git@git.example.com:org/r.git", "git.example.com", 22, v4).unwrap(),
+        super::pins_to(&remote("git@git.example.com:org/r.git"), v4, None).unwrap(),
         [(
             "core.sshCommand".to_string(),
-            "ssh -o HostName=93.184.216.34 -o HostKeyAlias=git.example.com -o CheckHostIP=no".to_string()
+            "ssh -o HostName=93.184.216.34 -o 'HostKeyAlias=git.example.com' -o CheckHostIP=no".to_string()
         )]
     );
-    assert!(super::pins_to("ssh://x;touch y/r.git", "x;touch y", 22, v4).is_err());
-    assert!(super::address_pins("https://93.184.216.34/r.git").unwrap().is_empty());
-    assert!(super::address_pins("https://127.0.0.1/r.git").is_err());
-    assert!(super::address_pins("https://user@10.0.0.1/r.git").is_err());
+    assert!(moqui_git::pinned_ssh_command("ssh", "x;touch y", 22, v4).is_err());
+    assert!(super::remote_of("ssh://x;touch/r.git").is_err());
+    assert!(super::address_pins(&remote("https://93.184.216.34/r.git"), None)
+        .unwrap()
+        .is_empty());
+    assert!(super::address_pins(&remote("https://127.0.0.1/r.git"), None).is_err());
+    assert!(super::address_pins(&remote("https://user@10.0.0.1/r.git"), None).is_err());
 
     let request = DeployRequest {
         url: "https://git.example.com/r.git".to_string(),
         token: Some("t".to_string()),
         ..DeployRequest::default()
     };
-    let pins = super::pins_to(&request.url, "git.example.com", 443, v4).unwrap();
+    let pins = super::pins_to(&remote(&request.url), v4, None).unwrap();
     let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &pins).unwrap();
     let env: Vec<(String, String)> = command
         .get_envs()
@@ -141,20 +154,98 @@ fn a_clone_fetch_is_pinned_to_the_checked_address() {
             "{name} in {env:?}"
         );
     }
+    // git takes the environment's ssh command before the configuration's, which would leave the pin out
+    let ssh = remote("ssh://git@git.example.com:2222/r.git");
+    let pins = super::pins_to(&ssh, v4, None).unwrap();
+    assert!(pins[0].1.contains("'HostKeyAlias=[git.example.com]:2222'"), "{pins:?}");
+    let command = super::git_process_with(None, &request, &["fetch", "origin"], None, &pins).unwrap();
+    assert!(
+        command
+            .get_envs()
+            .any(|(name, value)| name == "GIT_SSH_COMMAND" && value.is_none()),
+        "{command:?}"
+    );
+}
+
+/// The system `git` of a deploy goes to the address that was checked, not where the machine's `url.<base>.insteadOf`
+/// sends it: the rule for that very address, which the deploy gives it, is the longest. Asked of a real `git`.
+#[test]
+fn a_deploys_git_is_not_sent_elsewhere_by_the_machines_rewrites() {
+    // over ssh, since the check of a web address asks it for its redirects
+    let url = "ssh://git@93.184.216.34/org/r.git";
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
+    let request = DeployRequest {
+        url: url.to_string(),
+        ..DeployRequest::default()
+    };
+    let allowed = network_allowed(context.factory(), &request, None);
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(None));
+    let (source, config) = allowed.unwrap();
+    let machine = std::env::temp_dir().join(format!("moqui-instead-of-{}", std::process::id()));
+    std::fs::write(
+        &machine,
+        "[url \"ssh://git@elsewhere.invalid/\"]\n\tinsteadOf = ssh://git@93.184.216.34/\n",
+    )
+    .unwrap();
+    let asked = |config: &[(String, String)]| {
+        let mut git =
+            super::git_process_with(None, &source, &["ls-remote", "--get-url", &source.url], None, config).unwrap();
+        let output = git
+            .env("GIT_CONFIG_GLOBAL", &machine)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let (without, with) = (asked(&[]), asked(&config));
+    let _ = std::fs::remove_file(&machine);
+    assert_eq!(
+        without, "ssh://git@elsewhere.invalid/org/r.git",
+        "the machine's rule holds"
+    );
+    assert_eq!(with, url);
+}
+
+/// A refusal by the deployer's list names the setting, for the host a deploy names and for the pins of its fetch; a
+/// host on the list goes on to the lookup.
+#[test]
+fn a_deploy_host_that_is_not_listed_is_refused_by_the_setting_s_name() {
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    let context = ExecutionContextFactory::test_context_in(
+        r#"<moqui-conf><resource-facade outbound-hosts="93.184.216.34, https://listed.invalid/org"/></moqui-conf>"#,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let _entered = context.enter();
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
+    let checked = |url: &str| check_url(url).map(|_| ()).map_err(|err| err.to_string());
+    let unlisted = checked("https://git.example.com/r.git");
+    let pins = super::address_pins(&remote("git@git.example.com:org/r.git"), None).map_err(|err| err.to_string());
+    let listed = checked("https://93.184.216.34/r.git");
+    let by_url = checked("https://me:pw@listed.invalid/org/r.git");
+    let above = checked("https://listed.invalid/other/r.git");
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(None));
+    for refused in [unlisted, pins.map(|_| ()), above] {
+        let text = refused.unwrap_err();
+        assert!(text.contains("resource-facade@outbound-hosts"), "{text}");
+        assert!(!text.contains("not found"), "{text}");
+    }
+    assert_eq!(listed, Ok(()));
+    assert!(by_url.unwrap_err().contains("listed.invalid was not found"));
 }
 
 /// SEC-TLS-08: on a production instance user info does not hide an internal host, and a host that does not resolve is
 /// refused rather than taken as public.
 #[test]
 fn on_production_an_internal_or_unknown_deploy_host_is_refused() {
+    let host = |url: &str| (remote(url).host().to_string(), remote(url).port());
     assert_eq!(
-        super::url_host("https://user:secret@127.0.0.1:8443/r.git"),
-        Some(("127.0.0.1".to_string(), 8443))
+        host("https://user:secret@127.0.0.1:8443/r.git"),
+        ("127.0.0.1".to_string(), 8443)
     );
-    assert_eq!(
-        super::url_host("git@10.0.0.5:org/r.git"),
-        Some(("10.0.0.5".to_string(), 22))
-    );
+    assert_eq!(host("git@10.0.0.5:org/r.git"), ("10.0.0.5".to_string(), 22));
     moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
     let checked: Vec<_> = [
         "https://user:secret@127.0.0.1/r.git",
@@ -356,6 +447,152 @@ fn a_working_clone_is_made_and_fast_forwarded_from_a_local_bare_repository() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Each request a [`file_server`] was asked: its path, and the Authorization header sent with it or empty.
+type Asked = std::sync::Mutex<Vec<(String, String)>>;
+
+/// An HTTP server of the files under `root` (a bare repository's, which `git` reads by its older protocol) that answers
+/// a path under `/old.git` with a redirect to the same path under `moved`. Its port, and the path and `Authorization`
+/// of each request it was sent.
+fn file_server(root: &Path, moved: &str) -> (u16, std::sync::Arc<Asked>) {
+    use std::io::{BufRead as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (root, moved, log) = (root.to_path_buf(), moved.to_string(), seen.clone());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut lines = std::io::BufReader::new(stream.try_clone().unwrap())
+                .lines()
+                .map_while(Result::ok);
+            let asked = lines.next().unwrap_or_default();
+            let path = asked.split(' ').nth(1).unwrap_or_default().to_string();
+            let authorization = lines
+                .take_while(|line| !line.is_empty())
+                .find_map(|line| line.to_ascii_lowercase().starts_with("authorization:").then_some(line))
+                .unwrap_or_default();
+            log.lock().unwrap().push((path.clone(), authorization));
+            let (status, header, body) = match path.strip_prefix("/old.git") {
+                Some(rest) => ("302 Found", format!("Location: {moved}{rest}\r\n"), Vec::new()),
+                None => match std::fs::read(root.join(path.split('?').next().unwrap().trim_start_matches('/'))) {
+                    Ok(body) => ("200 OK", String::new(), body),
+                    Err(_) => ("404 Not Found", String::new(), Vec::new()),
+                },
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
+        }
+    });
+    (port, seen)
+}
+
+/// A repository's redirect is followed before `git` runs, never by it. Renamed on its own server it is cloned with the
+/// token; moved to another one it is cloned without; and where that other one is refused, nothing is sent to it, nor by
+/// a `git` that meets the redirect later. The servers are plain http ones on this machine: that a deploy takes https
+/// alone, and the check a production instance makes of each address, are [`check_url`]'s and the tests' above.
+#[test]
+fn a_redirect_is_resolved_before_git_runs_and_the_token_stays_with_its_host() {
+    let dir = std::env::temp_dir().join(format!("moqui-deploy-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    system_git(&dir, &["init", "-q", "--bare", "new.git"]);
+    system_git(&dir, &["clone", "-q", "new.git", "work"]);
+    push_files(
+        &dir.join("work"),
+        &[("component.xml", r#"<component name="moved"/>"#)],
+        "first",
+    );
+    system_git(&dir.join("new.git"), &["update-server-info"]);
+    let (other, other_seen) = file_server(&dir, "/new.git");
+    let (renamed, renamed_seen) = file_server(&dir, "/new.git");
+    let (away, away_seen) = file_server(&dir, &format!("http://127.0.0.1:{other}/new.git"));
+    let context = ExecutionContextFactory::test_context();
+    let request = |port: u16| DeployRequest {
+        url: format!("http://127.0.0.1:{port}/old.git"),
+        token: Some("t0ken".to_string()),
+        ..DeployRequest::default()
+    };
+    let clone = |source: &DeployRequest, config: &[(String, String)], to: &str| {
+        super::git_command_with(
+            None,
+            source,
+            &["clone", "-q", "--branch", "main", "--single-branch", "--", &source.url],
+            Some(&dir.join(to)),
+            config,
+        )
+    };
+    let taken = |seen: &Asked| std::mem::take(&mut *seen.lock().unwrap());
+
+    let (source, config) = network_allowed(context.factory(), &request(renamed), None).unwrap();
+    assert_eq!(source.url, format!("http://127.0.0.1:{renamed}/new.git"));
+    clone(&source, &config, "renamed").unwrap();
+    assert!(dir.join("renamed/component.xml").is_file());
+    let seen = taken(&renamed_seen);
+    assert!(
+        seen.len() > 2 && seen.iter().all(|(_, sent)| !sent.is_empty()),
+        "{seen:?}"
+    );
+
+    let (source, config) = network_allowed(context.factory(), &request(away), None).unwrap();
+    assert_eq!(source.url, format!("http://127.0.0.1:{other}/new.git"));
+    clone(&source, &config, "away").unwrap();
+    assert!(dir.join("away/component.xml").is_file());
+    let seen = taken(&other_seen);
+    assert!(
+        seen.len() > 1 && seen.iter().all(|(_, sent)| sent.is_empty()),
+        "{seen:?}"
+    );
+    let seen = taken(&away_seen);
+    assert!(seen.len() == 1 && !seen[0].1.is_empty(), "{seen:?}");
+
+    // git is given what was read, not the text that came in: here a host written in another way
+    let encoded = DeployRequest {
+        url: format!("http://%31%32%37.0.0.1:{renamed}/old.git"),
+        ..DeployRequest::default()
+    };
+    let (source, _) = network_allowed(context.factory(), &encoded, None).unwrap();
+    assert_eq!(source.url, format!("http://127.0.0.1:{renamed}/new.git"));
+    let direct = DeployRequest {
+        url: format!("http://%31%32%37.0.0.1:{renamed}/new.git"),
+        ..DeployRequest::default()
+    };
+    let (source, _) = network_allowed(context.factory(), &direct, None).unwrap();
+    assert_eq!(source.url, format!("http://127.0.0.1:{renamed}/new.git"));
+    let both = DeployRequest {
+        url: format!("http://127.0.0.1:{renamed}\\@127.0.0.1:{other}/new.git"),
+        ..DeployRequest::default()
+    };
+    assert!(network_allowed(context.factory(), &both, None).is_err());
+    assert_eq!(taken(&other_seen), [], "the other server was asked");
+
+    let refuse_other = |url: &str| {
+        if url.contains(&format!(":{other}/")) {
+            Err(super::refused(ErrorKind::BadRequest, "not listed"))
+        } else {
+            Ok(())
+        }
+    };
+    let refused = super::resolve_redirects(&request(away), false, &refuse_other).map(|source| source.url);
+    assert_eq!(refused.unwrap_err().message(), "not listed");
+    // a server that redirects only once git asks
+    assert!(clone(&request(away), &config, "late").is_err());
+    assert_eq!(taken(&other_seen), [], "the refused server was asked");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A repository's `.lfsconfig` names the server its Git LFS files come from: a clone asks it nothing, whatever
+/// `git-lfs` is installed, and keeps the pointer.
+#[test]
+fn a_clone_leaves_git_lfs_files_as_their_pointers() {
+    let request = DeployRequest::default();
+    let command = super::git_process_with(None, &request, &["clone"], None, &[]).unwrap();
+    assert!(command
+        .get_envs()
+        .any(|(name, value)| name == "GIT_LFS_SKIP_SMUDGE" && value.is_some_and(|value| value == "1")));
+}
+
 /// A working clone's fetch with the system `git` is refused while sim mode is active, as the in-process fetch of the
 /// other storages is, with the URL's credentials left out of the message.
 #[test]
@@ -363,10 +600,14 @@ fn a_working_clone_fetch_is_refused_in_sim_mode() {
     let context = ExecutionContextFactory::test_context();
     let entity = moqui_core::testing::open();
     context.factory().set_entity(entity.clone());
-    let url = "https://someone:secret-token@example.com/site.git";
-    assert!(network_allowed(context.factory(), url).is_ok());
+    // no server is there: what a fetch would say of it is git's to report
+    let request = DeployRequest {
+        url: "https://someone:secret-token@127.0.0.1:1/site.git".to_string(),
+        ..DeployRequest::default()
+    };
+    assert!(network_allowed(context.factory(), &request, None).is_ok());
     entity.set_sim_active(true);
-    let refused = network_allowed(context.factory(), url);
+    let refused = network_allowed(context.factory(), &request, None);
     entity.set_sim_active(false);
     let err = refused.unwrap_err();
     assert!(err.message().contains("sim mode"), "{err}");

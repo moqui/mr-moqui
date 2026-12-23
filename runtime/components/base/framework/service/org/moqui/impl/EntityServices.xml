@@ -347,6 +347,8 @@ along with this software (see the LICENSE.md file). If not, see
                 } else {
                     recordsWritten = edw.zipFile(baseName + "." + fileType.toLowerCase(), ec.factory.getRuntimePath() + "/db/snapshot/" + baseName + ".zip")
                 }
+                // the file is there, and a restore of it would lose these values: an error, so the job's run says it
+                if (edw.getLeftOut()) ec.message.addError(edw.getLeftOut())
             ]]></script>
         </actions>
     </service>
@@ -421,8 +423,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="EncryptedFieldStatus" type="rust"
             location="moqui_core::service::tools::get_encrypted_field_status" transaction="ignore">
-        <description>For each entity with an encrypted field: the values still in a format of Moqui Java
-            (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
+        <description>For each entity with an encrypted field: the values not in the current format, so in one
+            of Moqui Java or in plain text (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
             sign-in; it gives counts only, never a value.</description>
         <out-parameters>
             <parameter name="oldFormatTotal" type="Long"/>

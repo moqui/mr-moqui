@@ -53,20 +53,21 @@ along with this software (see the LICENSE.md file). If not, see
                         Object.values(pkMap).join("_") + "." + (fileType == 'JSON' ? 'json' : 'xml')
 
                 const edw = ec.entity.makeDataWriter().dependentLevels(parseInt(dependentLevels || '2', 10))
-                        .fileType(fileType == 'JSON' ? EntityDataWriter.JSON : EntityDataWriter.XML)
+                        .fileType(fileType == 'JSON' ? 'JSON' : 'XML')
                         .entityName(aen).filterMap(pkMap)
                 if (masterName) edw.master(masterName)
                 noResponse = false
                 if (context.output == "file") {
                     edw.file(filename)
+                    if (edw.getLeftOut()) ec.message.addMessage(edw.getLeftOut(), "danger")
                 } else if (context.output == "browser") {
-                    // stream to ec.web.response
-                    const response = ec.web.response
-                    response.setContentType(fileType == 'JSON' ? 'application/json' : 'text/xml')
-                    response.setCharacterEncoding("UTF-8")
-                    response.setHeader("Content-Disposition", `attachment; filename="${filename}";`)
-                    response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
-                    edw.writer(response.getWriter())
+                    const text = edw.text()
+                    if (ec.message.hasError()) return
+                    ec.web.sendTextResponse(text, fileType == 'JSON' ? 'application/json' : 'text/xml', filename)
+                    // as Data › Export: the file is sent all the same, and what it is without comes as a notification
+                    if (edw.getLeftOut()) ec.makeNotificationMessage().topic("EntityExportIncomplete").userId(ec.user.userId)
+                        .message({leftOut: edw.getLeftOut()}).send()
+                    ec.web.response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
                     noResponse = true
                 }
 

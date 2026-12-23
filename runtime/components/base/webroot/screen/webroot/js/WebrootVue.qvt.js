@@ -3308,6 +3308,8 @@
                 let target = this.$root.appRootPath + this.action;
                 const init = { method, credentials: "same-origin", headers: { Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken } };
                 if (method === "GET") {
+                    // the session's token goes in the header alone: an address is kept in logs and the history
+                    formData.delete("moquiSessionToken");
                     const search = new root.URLSearchParams(formData).toString();
                     target += (target.indexOf("?") > 0 ? "&" : "?") + search;
                 } else init.body = formData;

@@ -272,6 +272,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="ExportEntityDataSnapshot" description="Export Entity Data Snapshot"
             serviceName="org.moqui.impl.EntityServices.export#EntityDataSnapshot" topic="ExportEntityDataSnapshot"
             transactionTimeout="3600"/>
+    <!-- Tools › Data › Export and a record's export: the file went to the browser, and is without some encrypted values -->
+    <moqui.security.user.NotificationTopic topic="EntityExportIncomplete" inboxEnumId="NinUpdates" description="Entity Data Export Not Complete"
+            typeString="danger" showAlert="Y" alertNoAutoHide="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
+            titleTemplate="${leftOut}"/>
     <moqui.security.user.NotificationTopic topic="ImportEntityDataSnapshot" inboxEnumId="NinUpdates" description="Import Entity Data Snapshot Completed"
             typeString="success" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" emailTemplateId="NOTIFICATION"
             titleTemplate="Imported ${results.recordsLoaded} records from Entity Data Snapshot ${parameters.zipFilename}"
