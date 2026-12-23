@@ -12,10 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The security advisories of the Rust crates against the patching deadlines (`moqui-release advisories`,
+//! The security advisories of the Rust crates against the project's patching goals (`moqui-release advisories`,
 //! `./moq advisories`): what `cargo deny check advisories` finds for the workspace and the apps, each vulnerability with
-//! its severity and the day it is due. One past its day fails the check; with `--release` everything found does, since
-//! what has no day of its own is due by the next release. CI runs it every night (ci.xml).
+//! its severity and the day that is its goal. The goals are what a volunteer project aims for, not commitments. The
+//! check fails, to remind the maintainers, on one past its goal, and with `--release` on everything found, since the goal
+//! of what has no day of its own is the next release. CI runs it every night in a job of its own, not on a push (ci.xml).
+//!
+//! It sees crates only (`./moq audit-js` has the JavaScript libraries). The programs the packages carry (Postgres,
+//! OpenSearch, the browser engine) and the crates taken from git forks are in no advisory check.
 
 use std::path::PathBuf;
 
@@ -24,7 +28,7 @@ use jiff::ToSpan as _;
 
 use crate::licenses::{self, Diagnostic};
 
-/// Days from an advisory's publication to its fix.
+/// The goals: days from an advisory's publication to its fix.
 const CRITICAL_DAYS: i64 = 14;
 const HIGH_DAYS: i64 = 30;
 
@@ -38,14 +42,14 @@ pub struct Options {
     pub release: bool,
 }
 
-/// How soon a finding is due.
+/// How soon the goal is to fix a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Critical,
     High,
-    /// A vulnerability with no CVSS 3 score (none, or a CVSS 4 vector): due as a critical one, until somebody reads it.
+    /// A vulnerability with no CVSS 3 score (none, or a CVSS 4 vector): a critical one's goal, until somebody reads it.
     Unscored,
-    /// A lower score, or a finding that is no vulnerability (unmaintained, unsound, yanked): due by the next release.
+    /// A lower score, or a finding that is no vulnerability (unmaintained, unsound, yanked): the next release.
     Other,
 }
 
@@ -75,22 +79,22 @@ impl Severity {
         match self {
             Self::Critical => "critical",
             Self::High => "high",
-            Self::Unscored => "no CVSS 3 score, due as critical",
+            Self::Unscored => "no CVSS 3 score, taken as critical",
             Self::Other => "by the next release",
         }
     }
 }
 
-/// A finding against its deadline.
+/// A finding against its goal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Due {
+pub struct Goal {
     pub line: String,
     pub failed: bool,
 }
 
-/// `found`, seen in `place`, on `today`. A vulnerability whose advisory has no readable date is late: nothing says it is
-/// not.
-pub fn due(place: &str, found: &Diagnostic, today: Date, release: bool) -> Due {
+/// `found`, seen in `place`, on `today`. A vulnerability whose advisory has no readable date is past its goal: nothing says
+/// it is not.
+pub fn goal(place: &str, found: &Diagnostic, today: Date, release: bool) -> Goal {
     let severity = Severity::of(found);
     let mut line = format!(
         "{} {} in {place}: {} ({})",
@@ -107,25 +111,25 @@ pub fn due(place: &str, found: &Diagnostic, today: Date, release: bool) -> Due {
             .and_then(|d| d.parse::<Date>().ok())
             .and_then(|d| d.checked_add(days.days()).ok());
         match day {
-            Some(day) if today <= day => line.push_str(&format!(", due {day}")),
+            Some(day) if today <= day => line.push_str(&format!(", goal {day}")),
             Some(day) => {
-                line.push_str(&format!(", LATE: was due {day}"));
+                line.push_str(&format!(", PAST ITS GOAL of {day}"));
                 failed = true;
             }
             None => {
-                line.push_str(", LATE: the advisory has no date");
+                line.push_str(", PAST ITS GOAL: the advisory has no date");
                 failed = true;
             }
         }
     }
-    Due { line, failed }
+    Goal { line, failed }
 }
 
-/// Prints what cargo deny finds, and whether it is late.
+/// Prints what cargo deny finds, and whether it is past its goal.
 ///
 /// # Errors
 ///
-/// A finding is past its deadline, or with `release` there is one; or cargo deny does not run, for the workspace or an
+/// A finding is past its goal, or with `release` there is one; or cargo deny does not run, for the workspace or an
 /// app: what was not checked is not passed.
 pub fn run(opts: &Options) -> Result<(), String> {
     let today = jiff::ZonedDateTime::now().date();
@@ -137,17 +141,17 @@ pub fn run(opts: &Options) -> Result<(), String> {
             Some(target.as_str()),
         ));
     }
-    let (mut late, mut seen, mut not_run) = (0, 0, Vec::new());
+    let (mut past, mut seen, mut not_run) = (0, 0, Vec::new());
     for (place, manifest, target) in &places {
         match licenses::cargo_deny(&opts.root, manifest.as_deref(), *target, &["advisories"]) {
             Err(e) => not_run.push(format!("{place}: {e}")),
             Ok(result) => {
                 // a note is an advisory deny.toml ignores, with its reason there
                 for found in result.errors().chain(result.warnings()) {
-                    let due = due(place, found, today, opts.release);
-                    println!("{}", due.line);
+                    let goal = goal(place, found, today, opts.release);
+                    println!("{}", goal.line);
                     seen += 1;
-                    late += usize::from(due.failed);
+                    past += usize::from(goal.failed);
                 }
             }
         }
@@ -155,15 +159,15 @@ pub fn run(opts: &Options) -> Result<(), String> {
     if opts.release {
         println!("{seen} advisories found on {today}");
     } else {
-        println!("{seen} advisories found, {late} late, on {today}");
+        println!("{seen} advisories found, {past} past the patching goal, on {today}");
     }
     if !not_run.is_empty() {
         return Err(format!("Not checked:\n{}", not_run.join("\n")));
     }
-    match late {
+    match past {
         0 => Ok(()),
-        _ if opts.release => Err("The advisories above are to be fixed before the release.".to_string()),
-        _ => Err("Advisories are past their patching deadline: see LATE above.".to_string()),
+        _ if opts.release => Err("The patching goal for the advisories above is this release.".to_string()),
+        _ => Err("Advisories are past their patching goal: see PAST ITS GOAL above.".to_string()),
     }
 }
 

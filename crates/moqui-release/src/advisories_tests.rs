@@ -51,10 +51,10 @@ fn a_cvss_3_vector_has_its_base_score() {
     assert_eq!(cvss3_score("CVSS:3.1/AV:N"), None);
 }
 
-/// An advisory is late the day after its deadline and not on it: 14 days for a critical one, 30 for a high one. One with
-/// no CVSS 3 score has the critical one's, and one with no date is late (ASVS 15.2.1).
+/// An advisory is past its goal the day after it and not on it: 14 days for a critical one, 30 for a high one. One with
+/// no CVSS 3 score has the critical one's, and one with no date is past it (ASVS 15.2.1).
 #[test]
-fn an_advisory_past_its_deadline_fails_the_check() {
+fn an_advisory_past_its_patching_goal_fails_the_check() {
     let published = "2026-12-01";
     for (cvss, last_day) in [
         (Some(CRITICAL), "2026-12-15"),
@@ -67,14 +67,14 @@ fn an_advisory_past_its_deadline_fails_the_check() {
     ] {
         let found = finding("vulnerability", published, cvss);
         let last: Date = last_day.parse().unwrap();
-        let on_time = due("the workspace", &found, last, false);
+        let on_time = goal("the workspace", &found, last, false);
         assert!(!on_time.failed, "{}", on_time.line);
-        assert!(on_time.line.ends_with(&format!("due {last_day}")), "{}", on_time.line);
-        let late = due("the workspace", &found, last.tomorrow().unwrap(), false);
-        assert!(late.failed && late.line.contains("LATE"), "{}", late.line);
+        assert!(on_time.line.ends_with(&format!("goal {last_day}")), "{}", on_time.line);
+        let past = goal("the workspace", &found, last.tomorrow().unwrap(), false);
+        assert!(past.failed && past.line.contains("PAST ITS GOAL"), "{}", past.line);
     }
     assert!(
-        due(
+        goal(
             "x",
             &finding("vulnerability", "", Some(CRITICAL)),
             "2026-12-02".parse().unwrap(),
@@ -86,16 +86,16 @@ fn an_advisory_past_its_deadline_fails_the_check() {
 
 /// A lower score, or a crate that is unmaintained or yanked, has no day of its own: it fails a release's check only.
 #[test]
-fn everything_else_is_due_by_the_next_release() {
+fn the_goal_for_everything_else_is_the_next_release() {
     let today: Date = "2027-12-01".parse().unwrap();
     for found in [
         finding("vulnerability", "2026-12-01", Some(MEDIUM)),
         finding("unmaintained", "2026-12-01", None),
         finding("yanked", "2026-12-01", None),
     ] {
-        let nightly = due("the workspace", &found, today, false);
+        let nightly = goal("the workspace", &found, today, false);
         assert!(!nightly.failed, "{}", nightly.line);
         assert!(nightly.line.contains("by the next release"), "{}", nightly.line);
-        assert!(due("the workspace", &found, today, true).failed);
+        assert!(goal("the workspace", &found, today, true).failed);
     }
 }

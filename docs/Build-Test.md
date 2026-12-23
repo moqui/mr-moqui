@@ -1155,7 +1155,10 @@ its own version:
   repository's `ReleaseNotes.md` section for its version, then the entity compatibility of step 3 below as the
   report's last section. Needs cargo-deny.
 - `./moq advisories --release` fails when any advisory is left; without `--release`, as CI's nightly pipeline runs it, it
-  lists each vulnerability with the day its fix is due and fails on one that is late (`crates/moqui-release/src/advisories.rs`).
+  lists each vulnerability with the day that is the goal for its fix (critical 14 days, high 30, from its publication) and
+  fails, as a reminder, on one past it (`crates/moqui-release/src/advisories.rs`). The times are goals of a volunteer
+  project, not commitments. It sees the crates, and `./moq audit-js` the JavaScript libraries; the programs the packages
+  carry (Postgres, OpenSearch, the browser engine) and the crates taken from git forks are in no advisory check.
 - `./moq release-test` runs steps 1 to 5 and 7 below, with the source archive and its offline check, and writes
   `release-test-<version>.md`: the security proofs first (the ASVS proofs of `test/proofs`, the clients' MASVS tests),
   then each step's result, time and counts, each failure with its message and log, the budget lines, the steps not run
@@ -1474,7 +1477,7 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   the `ci.xml` at this repository's root runs the lints and `./moq test-framework` on every push and merge request,
   `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, each a job of its own, in the `moqui-build` image,
   with two more for the crates' security advisories: `cargo deny check advisories sources` fails on the night one is
-  published, and `./moq advisories` when one is past its patching deadline. `#[cfg(windows)]` is
+  published, and `./moq advisories` when one is past its patching goal (neither runs on a push). `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
   push to master and on a pull request. A component's own

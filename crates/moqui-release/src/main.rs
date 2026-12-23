@@ -21,7 +21,7 @@
 //! - `known-issues`: the project's open issues in the file a self audit reads (known_issues.rs);
 //! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs);
 //! - `sbom`: the inventory of a release's third-party components, as CycloneDX JSON (sbom.rs);
-//! - `advisories`: the security advisories of the crates against the patching deadlines (advisories.rs).
+//! - `advisories`: the security advisories of the crates against the project's patching goals (advisories.rs).
 
 mod advisories;
 mod audit;

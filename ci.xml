@@ -79,11 +79,12 @@ along with this software (see the LICENSE.md file). If not, see
             <report junit="test-results/*/*.xml"/>
         </job>
         <!-- the published advisories against the crates, which change with no commit of ours: any fails the first job, on
-             the night it is published; the second lists each with the day it is due and fails when one is late -->
+             the night it is published; the second lists each with the day that is its patching goal and fails, to remind the
+             maintainers, when one is past it. Not on a push. The bundled programs and the git forks are in no check -->
         <job name="advisories" image="moqui-build" pool="linux" timeout-minutes="30">
             <step run="cargo deny check advisories sources"/>
         </job>
-        <job name="advisory-deadlines" image="moqui-build" pool="linux" timeout-minutes="30">
+        <job name="advisory-goals" image="moqui-build" pool="linux" timeout-minutes="30">
             <step run="./moq advisories"/>
         </job>
     </pipeline>
