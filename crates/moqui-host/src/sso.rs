@@ -103,6 +103,13 @@ impl ReqwestTransport {
                 url.host_str().unwrap_or_default()
             ));
         }
+        if let Some(refusal) = self
+            .deny_internal
+            .then(|| moqui_lib::http::outbound_refusal(&url))
+            .flatten()
+        {
+            return Err(refusal);
+        }
         if moqui_lib::http::link_local_literal(&url) {
             return Err(format!(
                 "{} is a link-local address, which no provider may use",

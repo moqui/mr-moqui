@@ -314,7 +314,7 @@ fn pin_ssh(repo: &mut gix::Repository, url: &str) -> Result<(), Error> {
     let Some((host, port)) = ssh_host(url) else {
         return Ok(());
     };
-    let addresses = moqui_lib::net::public_addresses(&host, port)
+    let addresses = moqui_lib::net::guarded_addresses(&host, port)
         .map_err(|err| Error::new(format!("the ssh host {host}: {err}")))?;
     let Some(address) = addresses.first() else {
         return Err(Error::new(format!("the ssh host {host} was not found")));
@@ -360,6 +360,9 @@ fn public_only_options(repo: &gix::Repository, url: &str) -> Result<Option<Box<d
         configure_request: Some(Box::new(|request| {
             if moqui_lib::http::internal_literal(request.url()) {
                 return Err(gix::error::message("the fetch was sent to an internal address").raise());
+            }
+            if let Some(refusal) = moqui_lib::http::outbound_refusal(request.url()) {
+                return Err(gix::error::message!("{refusal}").raise());
             }
             Ok(())
         })),

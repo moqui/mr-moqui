@@ -1038,12 +1038,18 @@
         that browser; after access is taken away the ranges it already has stay readable there until then, and any
         other is refused at once; 0 asks each time. trash-days: how many days a dbresource file or folder a user deleted
         stays in the trash (dbresource://.trash, or its drive's .trash) before purge#Trash deletes it for good; 0 keeps
-        it until the trash is emptied. -->
+        it until the trash is emptied.
+        outbound-hosts: the hosts the server may call when the address comes from a user or a stored row (a link's preview,
+        a webhook, a remote, an http resource location, a script's rest(), a mail server, a git remote), beside the refusal
+        of internal addresses and wherever that holds: on a production instance, and not for a row allowed the private
+        network. Entries apart by commas or white space: api.example.com, api.example.com:8443, *.example.com (the names
+        below it), or a URL whose path and those below it are allowed. Empty, the default, is any public host. Not held to
+        it: mail to its recipients' servers and XMPP federation, which go where an address says. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"
             image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false" script-heap-cap-mib="64"
             drive-root="dbresource://drive"
-            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
+            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400" outbound-hosts="">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
             folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds (and the most folders below it); a

@@ -247,7 +247,7 @@ fn check_url(url: &str) -> Result<(), Error> {
     }
     let (host, port) = url_host(url).ok_or_else(|| refused(ErrorKind::BadRequest, "the URL has no host"))?;
     if moqui_core::web::is_production() {
-        if let Err(err) = moqui_lib::net::public_addresses(&host, port) {
+        if let Err(err) = moqui_lib::net::guarded_addresses(&host, port) {
             return Err(refused(
                 ErrorKind::BadRequest,
                 if err.to_string().contains("internal address") {
@@ -1842,7 +1842,7 @@ fn network_allowed(factory: &ExecutionContextFactory, url: &str) -> Result<Vec<(
 /// name. A host written as an address needs none; one with an internal address, or none, is refused.
 fn address_pins(url: &str) -> Result<Vec<(String, String)>, Error> {
     let (host, port) = url_host(url.trim()).ok_or_else(|| refused(ErrorKind::BadRequest, "the URL has no host"))?;
-    let addresses = moqui_lib::net::public_addresses(&host, port).map_err(|err| {
+    let addresses = moqui_lib::net::guarded_addresses(&host, port).map_err(|err| {
         let text = if err.to_string().contains("internal address") {
             "the URL's host is a loopback, private or link-local address".to_string()
         } else {

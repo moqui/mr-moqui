@@ -1250,7 +1250,7 @@ pub(super) fn connect_tcp(host: &str, port: u16, deny_internal: bool) -> Result<
     moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Mail, &format!("{host}:{port}"))
         .map_err(|err| Error::new(err.message()))?;
     let found = if deny_internal {
-        moqui_lib::net::public_addresses(host, port)
+        moqui_lib::net::guarded_addresses(host, port)
     } else {
         moqui_lib::net::non_link_local_addresses(host, port)
     };

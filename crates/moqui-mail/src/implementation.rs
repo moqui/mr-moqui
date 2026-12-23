@@ -2333,7 +2333,7 @@ fn not_link_local(host: &str, port: u16) -> Result<(), Error> {
 /// not resolve or any of its addresses is loopback, private, link-local or otherwise internal.
 fn public_address(host: &str, port: u16) -> Result<String, Error> {
     let refused = || Error::new(format!("{host} {INTERNAL_SERVER}"));
-    let addresses = moqui_lib::net::public_addresses(host, port).map_err(|err| {
+    let addresses = moqui_lib::net::guarded_addresses(host, port).map_err(|err| {
         if err.to_string().contains("internal address") {
             refused()
         } else {

@@ -117,6 +117,12 @@ pub trait HttpSender: Send + Sync {
 
 static SENDER: InstallSlot<dyn HttpSender> = InstallSlot::new();
 
+/// Have the guard against internal addresses hold what it covers to `resource-facade@outbound-hosts`, read as it is at
+/// each request.
+pub(crate) fn install_hosts() {
+    moqui_lib::net::install_outbound_hosts(|| crate::context::conf_env::setting("resource-facade@outbound-hosts"));
+}
+
 /// Use `sender` for every outbound call in this process.
 pub fn install_http_sender(sender: Arc<dyn HttpSender>) {
     SENDER.install(sender);
@@ -724,6 +730,50 @@ mod http_tests {
         };
         let refused = send_default(metadata).unwrap_err();
         assert!(refused.message().contains("link-local address"), "{refused}");
+    }
+
+    /// ASVS 1.3.6: with `resource-facade@outbound-hosts` set, a request whose address a user or a row gave
+    /// (`deny_internal`) goes to a listed host alone, and to a listed one only when it is not internal; one to an address
+    /// of the conf's is not held to it. With no list any public address is taken.
+    #[test]
+    fn a_request_under_the_guard_goes_only_to_a_listed_host() {
+        super::install_hosts();
+        let refusal = |hosts: &str, url: &str, deny_internal| {
+            let context = crate::context::ExecutionContextFactory::test_context_in(
+                &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+                crate::service::ServicePools::idle(),
+                crate::context::framework_dir(),
+            );
+            let _entered = context.enter();
+            let request = Request {
+                method: Method::Get,
+                url: url.to_string(),
+                headers: Vec::new(),
+                body: None,
+                timeout: Some(std::time::Duration::from_secs(2)),
+                deny_internal,
+            };
+            send_default(request).map(|_| ()).unwrap_err().message().to_string()
+        };
+        let unlisted = "is not one of the hosts";
+        // refused before any lookup: the name does not exist
+        let denied = refusal("api.example.com", "https://other.invalid/x", true);
+        assert!(
+            denied.contains(unlisted) && denied.contains("other.invalid"),
+            "{denied}"
+        );
+        // the controls: no list, a listed host (its lookup fails, or it is an internal address), and a request the guard
+        // does not cover
+        for (hosts, url, deny) in [
+            ("", "https://other.invalid/x", true),
+            ("*.invalid", "https://other.invalid/x", true),
+            ("127.0.0.1:1", "http://127.0.0.1:1/x", true),
+            ("api.example.com", "http://127.0.0.1:1/x", false),
+        ] {
+            let tried = refusal(hosts, url, deny);
+            assert!(!tried.contains(unlisted), "{hosts} {url}: {tried}");
+        }
+        assert!(refusal("127.0.0.1:1", "http://127.0.0.1:1/x", true).contains("internal address"));
     }
 
     /// [`super::open`]'s transport with `deny_internal` refuses an internal address before any socket, whether it

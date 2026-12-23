@@ -206,7 +206,7 @@ pub(crate) async fn login(config: &SftpConfig, trust: Trust) -> Result<client::H
     let deny_internal = config.deny_internal;
     let addresses = tokio::task::spawn_blocking(move || {
         if deny_internal {
-            moqui_lib::net::public_addresses(&host, port)
+            moqui_lib::net::guarded_addresses(&host, port)
         } else {
             moqui_lib::net::non_link_local_addresses(&host, port)
         }

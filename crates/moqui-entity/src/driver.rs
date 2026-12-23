@@ -322,7 +322,7 @@ impl AddressGuard {
                 .map(Iterator::collect)
                 .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) }),
             Self::LinkLocal => moqui_lib::net::non_link_local_addresses(host, port),
-            Self::Internal => moqui_lib::net::public_addresses(host, port),
+            Self::Internal => moqui_lib::net::guarded_addresses(host, port),
         };
         checked.map_err(|err| Error::new(format!("connect {host}:{port}: {err}")))
     }

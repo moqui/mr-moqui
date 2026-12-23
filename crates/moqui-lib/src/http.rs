@@ -945,7 +945,8 @@ enum AddressGuard {
 }
 
 impl AddressGuard {
-    /// Refuse a URL whose host is an address this guard refuses, written out. A name is left to the resolver.
+    /// Refuse a URL whose host is an address this guard refuses, written out, and with the full guard one that is not on
+    /// the deployer's list ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
     fn check_literal(self, url: &reqwest::Url) -> Result<(), Error> {
         let refused = match self {
             Self::Off => return Ok(()),
@@ -963,8 +964,22 @@ impl AddressGuard {
                 redacted(url.as_str())
             )));
         }
-        Ok(())
+        match self {
+            Self::Internal => outbound_refusal(url).map_or(Ok(()), |refusal| Err(Error::new(refusal))),
+            _ => Ok(()),
+        }
     }
+}
+
+/// [`crate::net::outbound_refusal`] of `url`, for a client built outside [`RestClient`] with the [`PublicOnly`]
+/// resolver, which asks it before each request.
+pub fn outbound_refusal(url: &reqwest::Url) -> Option<String> {
+    let host = url.host_str().unwrap_or_default();
+    crate::net::outbound_refusal(
+        host,
+        url.port_or_known_default().unwrap_or_default(),
+        Some(url.as_str()),
+    )
 }
 
 /// Refuse a URL whose host is an address `guard` refuses, written out; with a guard, also one with no host.

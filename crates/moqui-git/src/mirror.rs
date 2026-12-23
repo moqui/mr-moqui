@@ -105,7 +105,7 @@ pub(crate) fn ssh_address(host: &str, private: bool) -> Result<(String, u16), Er
     if private {
         return Ok((name, port));
     }
-    let addresses = moqui_lib::net::public_addresses(&name, port)
+    let addresses = moqui_lib::net::guarded_addresses(&name, port)
         .map_err(|err| Error::new(format!("push mirror {name}: {err}")))?;
     let address = addresses
         .first()
