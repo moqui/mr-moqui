@@ -5338,7 +5338,7 @@ along with this software (see the LICENSE.md file). If not, see
               that fails (or an address on a private network, which is refused) is logged and the next way is tried.
             - mailto: a message to the mailto address (its subject and body from the address, else "unsubscribe"; each
               one short line, Unsubscribe.js), sent from the message's account (send permission); it is in Sent after.
-              The sender of the mail wrote all of it, so a person is shown it first: with allowMailto false it is
+              The sender of the mail wrote all of it, so a person is shown it first: without allowMailto it is
               answered (mailtoAddress, mailtoSubject, mailtoBody) and not sent, and a second call with onlyMailto sends it.
             - url: the http or https address for the client to open (the list's own page), when neither of the others
               could be done.
@@ -5348,7 +5348,7 @@ along with this software (see the LICENSE.md file). If not, see
         </description>
         <in-parameters>
             <parameter name="emailMessageId" required="true"/>
-            <parameter name="allowMailto" type="Boolean" default="true"/>
+            <parameter name="allowMailto" type="Boolean" default="false"/>
             <parameter name="onlyMailto" type="Boolean" default="false"><description>Send the message, the user having seen it,
                 and try no other way</description></parameter>
         </in-parameters>

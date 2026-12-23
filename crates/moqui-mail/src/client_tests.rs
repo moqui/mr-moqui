@@ -2762,10 +2762,7 @@ fn unsubscribe_one_click_mailto_and_url() {
 
     // the POST fails: the message for the mailto address is answered for the user to see, then sent from the account
     server.status.store(500, std::sync::atomic::Ordering::SeqCst);
-    let shown = ok(
-        "unsubscribe#Message",
-        &[("emailMessageId", text("U2")), ("allowMailto", Value::Bool(false))],
-    );
+    let shown = ok("unsubscribe#Message", &[("emailMessageId", text("U2"))]);
     let of = |out: &BTreeMap<String, Value>| {
         ["method", "mailtoAddress", "mailtoSubject", "mailtoBody"].map(|name| out_text(out, name))
     };
@@ -2782,7 +2779,10 @@ fn unsubscribe_one_click_mailto_and_url() {
     assert_eq!(asked.get("unsubscribed"), Some(&Value::Bool(true)));
     assert_eq!(sink.sent().len(), 1);
     assert_eq!(server.seen.lock().unwrap().len(), 2, "no other way is tried");
-    let mailto = ok("unsubscribe#Message", &[("emailMessageId", text("U2"))]);
+    let mailto = ok(
+        "unsubscribe#Message",
+        &[("emailMessageId", text("U2")), ("allowMailto", Value::Bool(true))],
+    );
     assert_eq!(out_text(&mailto, "method"), "mailto");
     assert!(out_text(&mailto, "postError").contains("HTTP 500"), "{mailto:?}");
     let sent = sink.sent();
