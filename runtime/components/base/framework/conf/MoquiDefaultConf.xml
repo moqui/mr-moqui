@@ -1128,6 +1128,11 @@
         <!-- the theme composition adapter's budgets (ec.resource.theme, docs/ui/Themes.md); an operator may lower
             any of them here, e.g. <theme-limits max-sections="50" page-time-ms="2000"/> -->
 
+        <!-- server-side object storage profiles (org.moqui.storage.ObjectStoreServices): declare named local
+            (file:///path) or S3 / S3-compatible (s3://bucket?region=...&endpoint=...) profiles in runtime conf or
+            through moqui_conf__resource_facade__object_store__<NAME>__* environment variables; access-key and
+            secret-key stay server-side only -->
+
         <script-runner extension=".xml" class="org.moqui.impl.context.runner.XmlActionsScriptRunner"/>
         <script-runner extension=".js" engine="javascript"/>
     </resource-facade>
