@@ -77,6 +77,18 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 | Shop payments | Before production, an Authorize.Net sandbox check of the stored-credential indicators and renewals (F106, F115) | mr-pass `plan/impl-shop.md` |
 | Mantle | Not called by `moqui test mr-mantle` because they need a network: the three Google services (`GooglePartyServices`) and `create#ContactRequestReCaptcha` | [ConvertProcess](archive/ConvertProcess.md), [MantleFlowTests](archive/MantleFlowTests.md) |
 
+### Payment gateways, by the first adopters
+
+The specs send to HTTP fixtures and a test gateway; no request has reached Authorize.Net or PayTrace. The first sites that use one
+are likely to run these, in a sandbox account and before they take real payments. Guides: mr-mantle `docs/AuthorizeNet.md`
+and `docs/PayTrace.md`.
+
+| Area | Item | Source |
+|---|---|---|
+| Authorize.Net API | In a sandbox account: authorize, capture, void and refund, in full and in part; a declined card and a held transaction; the look-up after an answer is lost (cut the network after the send: one transaction, found again); a customer payment profile made, charged and deleted | mr-mantle `service/mantle/ext/account/gateway/AuthorizeNet.js` |
+| PayTrace API | The same in a PayTrace sandbox, with its vault customers, the enhanced data of a business card and the settlement look-up | mr-mantle `service/mantle/ext/account/gateway/PayTrace.js` |
+| New card on an order | Once batch 15 of the order screens is merged, BOSS on https: a new card kept for later, and one for this order only (gone from the vault when the order is paid); the same card twice, a refused card, a window closed halfway or left for 20 minutes; an iPhone and an Android phone, a password manager, a popup blocker. PayTrace's card entry stays off until a site has checked it: whether its fields work in the window, and which addresses its script calls (the browser's console names a refused one) | [Order-Task-Screens](Order-Task-Screens.md) |
+
 ### Java import
 
 The whole rehearsal passed on a real Java database (the mantle-usl demo and test data, 37,376 rows:

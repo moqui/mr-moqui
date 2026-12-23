@@ -36,6 +36,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O12. A new card is typed in only through the vault of the payment processor: the number and the security code go from the browser to the
   processor and are never sent to or stored on the server, which keeps the vault's reference and the masked card. Where the gateway
   that the order uses has no vault set up, the choice is there but disabled and says why (the user, 2026-12-23).
+  Staff may type a number that a customer reads to them; the guide says plainly that their computers then fall under the card
+  industry's rules (the user, 2026-12-23). No sandbox has been used: the checks are in [Testing-Needed](Testing-Needed.md), most
+  likely for the first sites that use a gateway, and PayTrace's card entry is off until one has checked it.
 
 **Custom fields**
 
