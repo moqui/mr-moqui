@@ -621,7 +621,8 @@ Public Suffix List, or the host, the origin, a prefix, or never, per URI.
 The web tabs fill a sign-in from the same session (§3.6, `src/browser/fill.rs`): on the user's act the host finds the
 fields in an isolated world of the frames of the page's own site, reads the top document's and the frame's origins from
 Chromium, and fills only an item one of whose URIs matches the frame; at the fill it reads the frame again and fills
-only the document it checked. A site no item names is filled only after the user adds it to the item, a new revision
+only the document it checked, each value set by the script that finds its field there, whatever has the focus. A site
+no item names is filled only after the user adds it to the item, a new revision
 (`host_add_uri`). A fill or a copy of an item of a vault someone else holds too is an event, `record#VaultItemUse`
 (`VeItemFill`, `VeItemCopy`, the item and its own URI that matched, never the page's URL); for a vault the user holds
 alone the app sends nothing, and the service refuses it (D8). An identity, a contact or a card fills the fields a form
