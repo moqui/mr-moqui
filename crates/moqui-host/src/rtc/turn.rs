@@ -421,6 +421,9 @@ enum In {
     Live(Box<TurnLive>),
 }
 
+/// A client's connection as the loop knows it: what is written to it, and whether it holds a relay yet.
+type Stream = (mpsc::Sender<Vec<u8>>, Arc<Unproven>);
+
 /// A connection's place among those with no relay allocated yet ([`StreamLimits::max_unproven`]), until it has one.
 struct Unproven {
     slot: Mutex<Option<SourceSlot>>,
@@ -766,7 +769,7 @@ fn run(
     let mut listen_udp: Option<SocketAddr> = None;
     // by the address the server reports (the public one), the socket bound on `bind`
     let mut relays: HashMap<SocketAddr, UdpSocket> = HashMap::new();
-    let mut streams: HashMap<(SocketAddr, SocketAddr), (mpsc::Sender<Vec<u8>>, Arc<Unproven>)> = HashMap::new();
+    let mut streams: HashMap<(SocketAddr, SocketAddr), Stream> = HashMap::new();
     let mut cursor = relay_start(range);
     let mut buf = vec![0u8; 2_048];
     let mut next = Instant::now();
