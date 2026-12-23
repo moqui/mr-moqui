@@ -552,3 +552,37 @@ feature("telemetry readiness summarizes each configured exporter without publish
         assert.equal(telemetryCheck({local: "ready", remote: "ready"}).state, "ready")
     },
 })
+
+feature("the mails of a second factor's recovery are checked: a From address and a relay for each, and an address for the Cancel link", {
+    when() {
+        const set = fields => ["LINK", "NOTICE", "CODE", "DONE"].forEach(kind => {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_" + kind}).one()
+            template.setFields(fields, true, null, null)
+            template.update()
+        })
+        const state = () => {
+            const [row] = Array.from(as(users.reader, () => invoke(CHECK, {providerKey: "admin.recoveryMail"})).checks || [])
+            return row.reasonCode || row.state
+        }
+        ec.artifactExecution.disableAuthz()
+        const loaded = state()
+        make("moqui.basic.email.EmailServer", {emailServerId: "SPEC_READINESS_RELAY", smtpHost: "relay.example.com"})
+        set({fromAddress: "accounts@example.com", emailServerId: "SPEC_READINESS_RELAY", webHostName: "erp.example.com"})
+        const whole = state()
+        set({webHostName: "localhost"})
+        return {loaded, whole, here: state(), registered: keysOf(readiness(users.reader, {})).includes("admin.recoveryMail")}
+    },
+    then({loaded, whole, here, registered}) {
+        loaded == "RECOVERY_MAIL"
+        whole == "ready"
+        here == "RECOVERY_LINK"
+        registered == true
+    },
+    cleanup() {
+        for (const kind of ["LINK", "NOTICE", "CODE", "DONE"]) {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_" + kind}).one()
+            template.setAll({fromAddress: "", emailServerId: "SYSTEM", webHostName: ""})
+            template.update()
+        }
+    }
+})
