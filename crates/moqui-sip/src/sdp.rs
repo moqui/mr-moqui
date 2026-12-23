@@ -109,7 +109,7 @@ pub struct LocalMedia {
 impl LocalMedia {
     pub fn new(address: IpAddr, port: u16, key: Option<MasterKey>) -> Self {
         let mut id = [0u8; 4];
-        let _ = getrandom::fill(&mut id);
+        getrandom::fill(&mut id).expect("the system random source works");
         LocalMedia {
             address,
             port,

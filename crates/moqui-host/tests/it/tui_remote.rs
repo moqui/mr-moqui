@@ -123,6 +123,55 @@ fn the_remote_link_logs_in_with_a_key_and_reads_screens() {
     coded.login("code.user", "moqui", "246810").unwrap();
     // Logged in: a screen it may not view is refused, not a login again.
     assert!(!matches!(coded.level(USERS, &none), Err(LinkError::Auth(_))));
+
+    sent_codes_sign_in(&gate, &server);
+}
+
+/// A code the server sends (`MAIL_FACTOR`) signs in where it was asked for: in the terminal over HTTP, in the Desktop
+/// and Mobile apps' sign-in (`moqui_lib::remote_login` on a client that keeps no cookies), and in the SSH sign-in
+/// dialog, which has no web session. A sign-in that opens a session of its own beside it is asked for the code again.
+fn sent_codes_sign_in(gate: &crate::common::Gate, server: &str) {
+    use moqui_lib::remote_login::{send_code, sign_in, SignIn};
+    let factory = gate.server.factory();
+    let mailed = |code: &str| crate::common::know_sent_code(factory, "MAIL_USER", code);
+    let (user, password) = ("mail.user", "moqui");
+    crate::common::add_mail_user(factory);
+
+    let terminal = HttpLink::connect(server, None).unwrap();
+    terminal.send_code(user, password, "MAIL_FACTOR").unwrap();
+    mailed("135790");
+    match terminal.login(user, password, "000000") {
+        Err(LinkError::Code(ask)) => assert_eq!(ask.text, "Authentication code is not valid"),
+        other => panic!("a wrong code: {other:?}"),
+    }
+    terminal.login(user, password, "135790").unwrap();
+
+    let app = moqui_lib::dev_ca::builder(false).unwrap().build().unwrap();
+    send_code(&app, server, user, password, "MAIL_FACTOR").unwrap();
+    mailed("246801");
+    let (status, beside) = moqui_lib::remote_login::post_form(
+        &app,
+        &format!("{server}/rest/login"),
+        &[("username", user), ("password", password), ("code", "246801")],
+        &[],
+    )
+    .unwrap();
+    assert!(
+        status < 400 && beside["secondFactorRequired"] == true && beside["loggedIn"] != true,
+        "a session of its own: {beside}"
+    );
+    let signed = sign_in(&app, server, user, password, "246801", Some("Laptop")).unwrap();
+    assert!(matches!(signed, SignIn::Key(_)), "{signed:?}");
+
+    let dialog = moqui_host::tui::HostLink::new(factory).from_address("192.0.2.7");
+    dialog.send_code(user, password, "MAIL_FACTOR").unwrap();
+    mailed("357913");
+    let beside = moqui_host::tui::HostLink::new(factory).from_address("192.0.2.7");
+    assert!(matches!(
+        beside.login(user, password, "357913"),
+        Err(LinkError::Code(_))
+    ));
+    dialog.login(user, password, "357913").unwrap();
 }
 
 /// `code.user`, john.doe's password and a single-use code `246810`; `OTHER_FACTOR` is john.doe's.
@@ -132,22 +181,7 @@ fn add_code_user(factory: &std::sync::Arc<moqui_core::context::ExecutionContextF
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
     let facade = factory.entity().unwrap();
-    let john = facade
-        .find("moqui.security.UserAccount")
-        .unwrap()
-        .eq("username", Value::string("john.doe"))
-        .one()
-        .unwrap()
-        .unwrap();
-    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
-    for field in ["currentPassword", "passwordHashType", "passwordSalt", "passwordBase64"] {
-        if let Some(value) = john.get(field) {
-            account.set(field, value.clone());
-        }
-    }
-    account.set("userId", Value::string("CODE_USER"));
-    account.set("username", Value::string("code.user"));
-    account.create(&facade).unwrap();
+    crate::common::add_user_like_john(&facade, "CODE_USER", "code.user");
     for (factor_id, user_id, kind, option) in [
         (
             "CODE_USER_1",

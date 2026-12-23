@@ -79,6 +79,8 @@ pub struct EntityFind {
     result_set_type: i32,
     /// Java's `useClone`: read from a clone datasource of the entity's group when one is open.
     use_clone: bool,
+    /// Set by [`Self::stored`]: the rows as the database has them.
+    stored: bool,
     /// SQL actually executed by this find; clones retain its diagnostic history.
     query_texts: Arc<Mutex<Vec<String>>>,
     /// Rows a bulk write reads in one query ([`Self::bulk_chunk`]); `None` is [`BULK_CHUNK`].
@@ -133,6 +135,7 @@ impl EntityFind {
             scrollable: false,
             result_set_type: TYPE_FORWARD_ONLY,
             use_clone: false,
+            stored: false,
             query_texts: Arc::new(Mutex::new(Vec::new())),
             bulk_chunk: None,
             simple: Vec::new(),
@@ -185,6 +188,19 @@ impl EntityFind {
     #[must_use]
     pub fn use_cache(mut self, flag: bool) -> Self {
         self.use_cache = Some(flag);
+        self
+    }
+
+    /// Read the rows as the database has them: past the entity cache, and past the transaction cache, whose held writes
+    /// of the entity are written first. For a path that carries an encrypted field as the text it is stored as
+    /// ([`EntityValue::sealed_field`]: a backup, a partner's replica): a transaction-cache frame gives its rows opened, as
+    /// it matches and sorts them in memory, and an opened value cannot be told from one that was never sealed. Nor does
+    /// the frame keep the rows, so a cursor over a whole table holds none of it in memory. In a sim the rows are the
+    /// sim's, each encrypted value sealed again, as the sim's own tables have it.
+    #[must_use]
+    pub fn stored(mut self) -> Self {
+        self.stored = true;
+        self.use_cache = Some(false);
         self
     }
 
@@ -548,13 +564,7 @@ impl EntityFind {
             return Ok(self.attach_l10n(EntityList::new(values)));
         }
         let bypass = self.bypasses_cache();
-        let cached = if bypass {
-            self.require_transaction_for_lock()?;
-            cache::before_selective_find(&self.facade, &lookup, &self.selective())?
-        } else {
-            cache::before_find(&self.facade, &lookup)?
-        };
-        if let Some(cached) = cached {
+        if let Some(cached) = self.before_query(&lookup)? {
             return Ok(self.attach_l10n(cached));
         }
         // As Java: a find on a table that does not exist finds nothing.
@@ -570,6 +580,9 @@ impl EntityFind {
         cache::note_db_read(&plan.tx);
         let values = self.rows_to_values(&plan, rows)?;
         let list = EntityList::new(values);
+        if self.stored {
+            return Ok(self.attach_l10n(list));
+        }
         if bypass {
             cache::after_selective_find(&self.facade, &lookup, &self.selective(), &list);
         }
@@ -580,6 +593,47 @@ impl EntityFind {
             }
         }
         Ok(self.attach_l10n(list))
+    }
+
+    /// The rows of a list or iterator find that the entity cache, the transaction cache or a sim answers with no query;
+    /// `None` for the database to answer, and always for [`Self::stored`] outside a sim.
+    fn before_query(&self, lookup: &FindLookup) -> Result<Option<EntityList>, Error> {
+        if self.stored && !cache::sim_session_open() {
+            cache::flush_held_of(&self.facade, &self.entity_name)?;
+            self.require_transaction_for_lock()?;
+            return Ok(None);
+        }
+        let answered = if self.bypasses_cache() {
+            self.require_transaction_for_lock()?;
+            cache::before_selective_find(&self.facade, lookup, &self.selective())?
+        } else {
+            cache::before_find(&self.facade, lookup)?
+        };
+        match answered {
+            Some(rows) if self.stored => self.sealed_again(rows).map(Some),
+            answered => Ok(answered),
+        }
+    }
+
+    /// `rows` of a sim, which are opened, with each encrypted value sealed as a write of the row would. One that did not
+    /// open stays as it is, so a path that carries ciphertext leaves it out.
+    fn sealed_again(&self, rows: EntityList) -> Result<EntityList, Error> {
+        let facade = self.facade.clone();
+        self.facade.with_entity(&self.entity_name, |entity, _, _| {
+            let name: Arc<str> = Arc::from(entity.full_name.as_str());
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows.into_values() {
+                let fields = row.into_fields();
+                out.push(match field_rw::seal_stored(&facade, entity, fields.clone()) {
+                    Ok(sealed) => {
+                        let (stored, sealed) = field_rw::seal_read(&facade, entity, sealed)?;
+                        sealed_value(&facade, &name, stored, sealed, &[])
+                    }
+                    Err(_) => EntityValue::from_fields(Arc::clone(&name), fields),
+                });
+            }
+            Ok(EntityList::new(out))
+        })
     }
 
     /// The store fence of this find, taken before its query (plans/archive/High-Level-Review.md HL-023); `None` when its result
@@ -843,13 +897,7 @@ impl EntityFind {
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", "iterator")?;
         let condition = self.combined();
         let lookup = self.lookup(condition.as_ref());
-        let cached = if self.bypasses_cache() {
-            self.require_transaction_for_lock()?;
-            cache::before_selective_find(&self.facade, &lookup, &self.selective())?
-        } else {
-            cache::before_find(&self.facade, &lookup)?
-        };
-        if let Some(cached) = cached {
+        if let Some(cached) = self.before_query(&lookup)? {
             return Ok(EntityListIterator::memory(self.facade, self.entity_name, cached));
         }
         if !self.facade.table_ready(&self.entity_name) {

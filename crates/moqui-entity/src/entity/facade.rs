@@ -28,7 +28,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use moqui_lib::sync::{lock, read, write};
 
-use super::crypto::{pass_field_key, CryptConfig, FieldKeys};
+use super::crypto::{decrypt_with_alts, pass_field_key, CryptConfig, FieldKeys};
 use super::find::EntityFind;
 use super::load_feed::EcaIndex;
 use super::query_rest;
@@ -211,6 +211,8 @@ pub(crate) struct Inner {
     field_keys: RwLock<Option<Arc<FieldKeys>>>,
     /// `entity-facade` `crypt-read-plain`: stored text of an encrypted field that is not ciphertext reads as its value.
     crypt_read_plain: AtomicBool,
+    /// `entity-facade` `crypt-read-java`: a value in a format of Moqui Java is read ([`EntityFacade::java_plain`]).
+    crypt_read_java: AtomicBool,
     /// Where each entity's "v2 only" mark is kept (the seal's file), when one is set ([`super::rewrap::V2OnlyStore`]).
     v2_only: RwLock<Option<Arc<dyn super::rewrap::V2OnlyStore>>>,
     /// Where each read of an encrypted field is logged, when the framework set a log ([`super::decrypt_log`]).
@@ -226,6 +228,12 @@ pub(crate) struct Inner {
     /// Definitions built at runtime, consulted when the file model has no such name. See [`super::derived`].
     pub(crate) derived: super::derived::DerivedDefinitions,
 }
+
+/// Why a value in a format of Moqui Java is not read by default (`entity-facade` `crypt-read-java`), and what to do.
+pub const JAVA_FORMAT_REFUSED: &str =
+    "the value is not in the v2 format, and a value in a format of Moqui Java is not read \
+    here: for a migration set entity-facade@crypt-read-java to true, restart, run \
+    org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set it back to false";
 
 /// Starts the sim overlay and answers its pool. See [`EntityFacade::set_sim_starter`].
 pub type SimStarter = Box<dyn Fn() -> Result<TransactionManager, Error> + Send + Sync>;
@@ -427,6 +435,7 @@ impl EntityFacade {
                 field_key_source: RwLock::new(None),
                 field_keys: RwLock::new(None),
                 crypt_read_plain: AtomicBool::new(false),
+                crypt_read_java: AtomicBool::new(false),
                 v2_only: RwLock::new(None),
                 decrypt_log: RwLock::new(None),
                 sim_starter: Mutex::new(None),
@@ -696,7 +705,8 @@ impl EntityFacade {
         Ok(out)
     }
 
-    /// Install the cipher from `entity-facade` and its `decrypt-alt` children, and `crypt-read-plain`. A `decrypt-alt`
+    /// Install the cipher from `entity-facade` and its `decrypt-alt` children, `crypt-read-plain` and
+    /// `crypt-read-java`. A `decrypt-alt`
     /// with no `crypt-pass` takes the `entity-facade`'s, and one with `old="true"` its `crypt-pass-old`
     /// (plans/archive/Conf-Paths.md §6.6); one whose pass is empty is left out.
     ///
@@ -717,6 +727,8 @@ impl EntityFacade {
         };
         let read_plain = facade.attribute("crypt-read-plain").unwrap_or_default();
         self.set_crypt_read_plain(read_plain.trim() == "true");
+        let read_java = facade.attribute("crypt-read-java").unwrap_or_default();
+        self.set_crypt_read_java(read_java.trim() == "true");
         let pass = facade.attribute("crypt-pass").unwrap_or_default();
         if pass.is_empty() {
             return match self.first_encrypted_field() {
@@ -773,6 +785,11 @@ impl EntityFacade {
         read(&self.inner.crypt).clone()
     }
 
+    /// Whether a crypt pass is set.
+    pub(crate) fn has_crypt(&self) -> bool {
+        read(&self.inner.crypt).is_some()
+    }
+
     /// Read stored text of an encrypted field that is not ciphertext as its value, each read logged: for a migration of
     /// values stored before their field was encrypted (`entity-facade` `crypt-read-plain`). Off, such text reads as
     /// [`super::field_rw::DECRYPT_FAILED`], so a writer of the database cannot set a secret field to a value of their
@@ -783,6 +800,36 @@ impl EntityFacade {
 
     pub fn crypt_read_plain(&self) -> bool {
         self.inner.crypt_read_plain.load(Ordering::Acquire)
+    }
+
+    /// Read values in the formats of Moqui Java (AES-128-CBC and DES-CBC, with no MAC), for a migration until the rewrap
+    /// has moved them (`entity-facade` `crypt-read-java`). Off, one reads as [`super::field_rw::DECRYPT_FAILED`], with an
+    /// error naming the setting, and a write refuses that. The alternates stay installed either way: their passes also
+    /// give the keys of `v2` values written under an earlier crypt pass ([`Self::field_keys`]).
+    pub fn set_crypt_read_java(&self, read_java: bool) {
+        self.inner.crypt_read_java.store(read_java, Ordering::Release);
+    }
+
+    pub fn crypt_read_java(&self) -> bool {
+        self.inner.crypt_read_java.load(Ordering::Acquire)
+    }
+
+    /// The text of `stored`, a value in a format of Moqui Java, under the crypt pass or an alternate: the one way a
+    /// stored value of those formats is opened.
+    ///
+    /// # Errors
+    ///
+    /// [`JAVA_FORMAT_REFUSED`] while `crypt-read-java` is off, no crypt pass, or a value that does not open.
+    pub(crate) fn java_plain(&self, stored: &str) -> Result<String, Error> {
+        if !self.crypt_read_java() {
+            return Err(Error::new(JAVA_FORMAT_REFUSED));
+        }
+        let Some((primary, alts)) = self.crypt() else {
+            return Err(Error::new(
+                "the value is in a format of Moqui Java and there is no crypt pass to read it",
+            ));
+        };
+        decrypt_with_alts(stored, &primary, &alts)
     }
 
     /// The facade's flags, with the switches of the loads running on this thread ([`WriteSwitches::enter`]) added.

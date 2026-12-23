@@ -43,10 +43,12 @@ const WEBAPP: &str = "webroot";
 
 /// The attributes answered: the `user-facade` child (or `session-config` of the web session), the attribute, and the
 /// value the code falls back to when the conf has none (`user/policy.rs`, `user/session.rs`).
-const ATTRIBUTES: [(&str, &str, &str); 13] = [
+const ATTRIBUTES: [(&str, &str, &str); 21] = [
     ("password", "min-length", "8"),
-    ("password", "min-digits", "1"),
-    ("password", "min-others", "1"),
+    ("password", "min-digits", "0"),
+    ("password", "min-others", "0"),
+    ("password", "screen", "true"),
+    ("password", "refuse-words", ""),
     ("password", "history-limit", "5"),
     ("password", "change-weeks", "104"),
     ("password", "email-require-change", "false"),
@@ -55,8 +57,14 @@ const ATTRIBUTES: [(&str, &str, &str); 13] = [
     ("login-key", "device-expire-hours", "2160"),
     ("login", "max-failures", "3"),
     ("login", "disable-minutes", "5"),
+    ("login", "sent-code-minutes", "10"),
+    ("login", "sent-codes-per-hour", "10"),
+    ("login", "authenticator-drift-steps", "1"),
+    ("login", "phone-codes", "true"),
     ("login", "history-store", "true"),
     ("session-config", "timeout", ""),
+    ("session-config", "absolute-hours", ""),
+    ("session-config", "max-per-user", ""),
 ];
 
 pub(in crate::service) fn register(
@@ -104,6 +112,13 @@ fn get_sign_in_policy_values(
                         .map(|value| value.trim().to_string())
                         .filter(|value| !value.is_empty())
                 };
+                // over its most it is used as that
+                let value = value.map(|value| match *name {
+                    "sent-code-minutes" => crate::user::policy::sent_code_minutes().to_string(),
+                    "sent-codes-per-hour" => crate::user::policy::sent_codes_per_hour().to_string(),
+                    "authenticator-drift-steps" => crate::user::policy::authenticator_drift_steps().to_string(),
+                    _ => value,
+                });
                 (
                     key(child, name),
                     Value::string(value.unwrap_or_else(|| (*fallback).to_string())),

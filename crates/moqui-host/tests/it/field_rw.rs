@@ -82,15 +82,26 @@ fn encrypt_audit_and_localized_reads() {
     host.set("accessToken", Value::string("TestEntityFieldValue"));
     host.create(&facade).unwrap();
     assert_eq!(password_of(&facade).as_deref(), Some("TestEntityFieldValue"));
-    // written in the v2 format, bound to its row (plans/archive/Sealed-Secrets.md §3.2); Java's format still reads
+    // written in the v2 format, bound to its row (plans/archive/Sealed-Secrets.md §3.2)
     let stored = stored_password(&facade);
     assert!(stored.starts_with("v2:"), "{stored}");
     assert!(!stored.contains("TestEntityFieldValue"), "{stored}");
-    set_password(&facade, ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=");
+    let failed = moqui_core::entity::field_rw::DECRYPT_FAILED;
+    // the shipped conf refuses the formats of Moqui Java; a migration's setting reads them, and leaves them as they are
+    let java = ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=";
+    set_password(&facade, java);
+    assert_eq!(password_of(&facade).as_deref(), Some(failed));
+    facade.set_crypt_read_java(true);
+    assert_eq!(password_of(&facade).as_deref(), Some("TestEntityFieldValue"));
+    assert_eq!(stored_password(&facade), java);
+    // moved by the rewrap, it reads with the setting off again
+    let report = moqui_core::entity::rewrap::rewrap_entity(&facade, "moqui.server.DeployedComponent").unwrap();
+    assert_eq!((report.rewrapped, report.old_format_left), (1, 0));
+    facade.set_crypt_read_java(false);
+    assert!(stored_password(&facade).starts_with("v2:"));
     assert_eq!(password_of(&facade).as_deref(), Some("TestEntityFieldValue"));
 
     // Stored text that is not ciphertext reads as itself only while crypt-read-plain is on, for a migration (SEC-DAT-10).
-    let failed = moqui_core::entity::field_rw::DECRYPT_FAILED;
     set_password(&facade, "legacy-plain");
     assert_eq!(password_of(&facade).as_deref(), Some(failed));
     facade.set_crypt_read_plain(true);

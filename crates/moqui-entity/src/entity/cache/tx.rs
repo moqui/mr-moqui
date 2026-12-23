@@ -165,6 +165,27 @@ pub(super) fn flush_through(facade: &EntityFacade, entity: &str) -> Result<(), E
         .map(|_| ())
 }
 
+/// Write what the active frame holds of `entity`, or of a view's members ([`flush_through`]), before a read of the rows
+/// as the database has them ([`crate::entity::EntityFind::stored`]).
+pub(crate) fn flush_held_of(facade: &EntityFacade, entity: &str) -> Result<(), Error> {
+    if TX_HOLD.with(|slot| slot.borrow().is_empty()) {
+        return Ok(());
+    }
+    let names = facade.with_entity(entity, |entity, _, model| {
+        Ok(if entity.is_view {
+            base_entities(model, entity, 0)
+        } else {
+            vec![entity.full_name.clone()]
+        })
+    })?;
+    for name in names {
+        if holds_entity(facade, &name) {
+            flush_through(facade, &name)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn push_hold(token: u64, held: Held) -> Result<(), Error> {
     TX_HOLD.with(|slot| slot.borrow_mut().entry(token).or_default().push(held))
 }

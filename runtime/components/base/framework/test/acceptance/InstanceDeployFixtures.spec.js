@@ -32,8 +32,8 @@ const MR_HOME_COMMIT = "d3c054c2b4fa3da83ce009df0ec3fb14dca7e82f"
 const GROUP = "DEPLOY_TEST_ADMIN"
 // username, password, factor id, the TOTP secret (base32 of 20 bytes; InstanceDeploy.spec.js holds the same)
 const USERS = [
-    ["deploy.maker", "DeployMaker1!!", "DEPLOY_TEST_MAKER", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
-    ["deploy.approver", "DeployApprover1!!", "DEPLOY_TEST_APPROVER", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"],
+    ["deploy.maker", "Saffron-quartz-51!", "DEPLOY_TEST_MAKER", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
+    ["deploy.approver", "Barley-quartz-52!", "DEPLOY_TEST_APPROVER", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"],
 ]
 
 const one = (entity, fields) => ec.entity.find(entity).condition(fields).one()

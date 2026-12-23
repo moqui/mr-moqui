@@ -68,7 +68,7 @@ phone.port = opts.devtools
 browser.port = opts.browser_devtools
 
 APP = "org.moqui.mobile"
-PASSWORD = "Md6Droid1!!"
+PASSWORD = "Willow-quartz-45!"
 PHONE_USER = "md6.droid"
 PEER_USER = "md6.peer"
 PEER_MAIL = "md6.peer@md6.example.invalid"

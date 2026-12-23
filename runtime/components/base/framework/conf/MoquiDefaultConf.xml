@@ -307,6 +307,8 @@
         a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default);
         sip-server@stun-server a STUN server (host or host:port, 3478 by default) that gives a Jingle call's media a
         server-reflexive candidate behind a NAT (plans/JMP-Chat2.md JC2), none when empty.
+        sip-server@md5-digest: whether a phone or trunk that knows only the MD5 digest signs in, after SHA-256, which is offered
+        first; on, since many desk phones and trunks know nothing else. False where all of yours know SHA-256.
         Trunk credentials are VoiceTrunk.authJson, encrypted; the fraud limits are VoicePolicy (System/Voice). The flood caps
         (0 turns one off): sip-server/limits@request-rate new requests a second from one source, sip-server/limits@request-burst of them at once;
         sip-server/limits@max-transactions, past which new requests are dropped; sip-server/limits@max-connections, TCP and TLS connections at once,
@@ -323,7 +325,7 @@
         expiry is held between sip-server/registrar@min-expires and sip-server/registrar@max-expires seconds (sip-server/registrar@default-expires
         when the phone asks none), and to sip-server/registrar@nat-expires for a phone behind a NAT without Outbound (RFC 5626). -->
     <sip-server enabled="false" port="5060" host="127.0.0.1" tls-port="" tls-host="" tls-ca-file="" rtp-ports="20000-20999" rtp-host=""
-            public-address="" domain="" stun-server="">
+            public-address="" domain="" md5-digest="true" stun-server="">
         <limits request-rate="20" request-burst="100" max-transactions="2000" max-connections="500"
                 max-connections-per-source="100" max-connections-per-unknown-source="10" max-unknown-connections="250"
                 unauthenticated-seconds="30" edge-blocks-per-hour="200" edge-alerts-per-hour="10"/>
@@ -820,13 +822,17 @@
                 <url-pattern>/dashboard/*</url-pattern>
             </servlet>
 
-            <!-- timeout: minutes without a request before a web session expires, 0 never. max: the most web sessions kept in
+            <!-- timeout: minutes without a request before a web session expires, 0 never. absolute-hours: hours after its
+                sign-in at which a session ends however much it is used, and with it the login keys made in it (an installed
+                app's, renewed or not); a fraction is allowed, empty or 0 sets none. max-per-user: the most browser sessions
+                one account may have, a sign-in over it ending those used longest ago; empty or 0 sets none. What each is for:
+                docs/Run-Deploy.md, Session limits. max: the most web sessions kept in
                 memory; over it the sessions used longest ago are written and dropped, and reload from HttpSession when
                 they come back; 0 keeps every session. flush: eventual, or guarantee to write a changed session before
                 the response. cookie-key: the HMAC key of the session cookie, 32 random bytes in base64, generated at the
                 first start into runtime/.env (moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key) and
                 the same on every member of a cluster. -->
-            <session-config timeout="60" flush="eventual" max="10000" cookie-key="CHANGEME"/>
+            <session-config timeout="60" absolute-hours="" max-per-user="" flush="eventual" max="10000" cookie-key="CHANGEME"/>
 
             <!-- Notification Message Endpoint: the html and qvt clients of a signed in user connect to it; enabled="false"
                 turns it off. timeout: milliseconds with nothing from the client before the socket closes. -->
@@ -926,7 +932,7 @@
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
                     SEC-WEB-87); with PASS sign-in (public/Account.js startSession, completeSession) at
                     its servlet path -->
-                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge" methods="POST"
+                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code" methods="POST"
                         requests="10" seconds="60" burst="10"/>
                 <!-- git with no credentials (a clone or fetch of a public repository, its LFS files; a clone is three or
                     more requests), under /git/ and at a page's URL on a public-site host. A signed-in client is not
@@ -971,7 +977,13 @@
         <artifact-execution type="AT_OTHER" authz-enabled="true" tarpit-enabled="true"/>
     </artifact-execution-facade>
     <user-facade>
-        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="1" min-others="1"
+        <!-- min-digits, min-others: no kind of character is asked for by default (a rule such as "one digit" makes
+            passwords easier to guess, not harder). screen: a new password may not be common or breached (a list the
+            server ships) nor contain a name of the account, the host or the organization (crates/moqui-core/src/user/
+            screen.rs). refuse-words: more words it may not contain, comma separated. refuse-words-service: a service that
+            answers the organization's names as the list words. None of these stops a sign-in with a password set before. -->
+        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0"
+                  screen="true" refuse-words="" refuse-words-service=""
                   history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
                   argon2-memory-kib="65536" argon2-passes="3"/>
         <login-key encrypt-hash-type="SHA-256" expire-hours="144" device-expire-hours="2160"/><!-- default expire 6 days, 144 hours; a device's key 90 days -->
@@ -983,8 +995,16 @@
             peer through no proxy); in-process, only a request made in the server's own process, as the Desktop app's
             window, which its node sets so that another account of the computer needs the secret (SEC-CLI-101).
             initial-admin-secret: the setup secret, when the server's starter chooses it and hands it to its own client
-            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log. -->
-        <login max-failures="3" disable-minutes="5" history-store="true" initial-admin-enabled="false"
+            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log.
+            sent-code-minutes: how long a code sent by email or text message is good for, 10 at most. sent-codes-per-hour:
+            how many an account may have sent in an hour, to all its addresses and phones, besides one each half minute.
+            authenticator-drift-steps: 1 takes an authenticator app's code of the 30 seconds before and after too, so one is
+            good for about 90 seconds and a phone's clock may be off by that; 0 takes the present code only (OWASP ASVS
+            v5.0.0-6.5.5, 30 seconds at most). phone-codes: false takes text
+            messages out of the second factors: none is set up or sent, and an account that has only a phone takes its code
+            by email. -->
+        <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
+               phone-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
@@ -1041,12 +1061,18 @@
         that browser; after access is taken away the ranges it already has stay readable there until then, and any
         other is refused at once; 0 asks each time. trash-days: how many days a dbresource file or folder a user deleted
         stays in the trash (dbresource://.trash, or its drive's .trash) before purge#Trash deletes it for good; 0 keeps
-        it until the trash is emptied. -->
+        it until the trash is emptied.
+        outbound-hosts: the hosts the server may call when the address comes from a user or a stored row (a link's preview,
+        a webhook, a remote, an http resource location, a script's rest(), a mail server, a git remote), beside the refusal
+        of internal addresses: on a production instance, and also for a row or setting that allows the private network.
+        Entries apart by commas or white space: api.example.com, api.example.com:8443, *.example.com (the names
+        below it), or a URL whose path and those below it are allowed. Empty, the default, is no list. Not held to
+        it: mail to its recipients' servers and XMPP federation, which go where an address says. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"
             image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false" script-heap-cap-mib="64"
             drive-root="dbresource://drive"
-            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
+            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400" outbound-hosts="">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
             folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds (and the most folders below it); a
@@ -1552,8 +1578,9 @@
         {email}; empty for autoconfig.{domain}, the domain's .well-known URL and the Thunderbird ISPDB. dns-server: the
         DNS server (host:port) for its SRV lookups; empty for the first in /etc/resolv.conf. tls-ca-file: a PEM file of
         more certificate authorities to trust, for a mail server with its own.
-        oauth-redirect-uri: the callback a sign-in provider sends the browser back to, exactly as registered there; empty
-        for the webroot webapp's URL from this conf (its http-host, https-enabled and ports) and /emailOAuth/callback.
+        oauth-redirect-uri: the address the sign-in providers send the browser back to; empty for the webroot webapp's URL
+        from this conf (its http-host, https-enabled and ports) and /emailOAuth/callback. Each provider's own is this with
+        / and its id (EopGoogle, EopMicrosoft), which is what is registered there.
         It is never taken from a request.
         capture-sends: true makes send#EmailMessage keep the message in memory instead of connecting, for specs (the
         MailCapture tool; docs/Build-Test.md); refused on a server that is not a test run.
@@ -1827,7 +1854,7 @@
         never sent in clear text. Empty: STARTTLS when offered, any certificate, else clear text. mx-override (testing and
         staging only): domain=host:port pairs, * for any, in place of the MX. dns-offline (testing only): true makes no
         DNS query.
-        dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env
+        dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-3072) into runtime/.env
         (moqui_conf__mail_delivery__dkim__key) the first time a server needs it; an edge node signs what it delivers with
         it, and a send by SMTP is signed only when it is set or goes to this node's own listener. key-next: a key being
         rolled in under a selector of its own (org.moqui.mail.EmailServices.roll#DkimKey: next, then switch once DNS
@@ -2071,8 +2098,8 @@
     <!-- Rust: java names for fresh schemas; set sql-name-style="legacy" before opening an old Rust database.
         crypt-pass is the key of encrypted fields: at CHANGEME it is generated at the first start and kept in runtime/.env
         (moqui_conf__entity_facade__crypt_pass), which must be kept with the database's backups. crypt-pass-old is the
-        one before it, for values encrypted under it (the decrypt-alt entries marked old); its default is the public
-        default pass, so values stored before a pass was generated still read. database-locale empty is the instance's
+        one before it, for values encrypted under it (the decrypt-alt entries marked old); one left at its default, the
+        public default pass, is not used once crypt-pass is another. database-locale empty is the instance's
         default-locale. -->
     <entity-facade sql-name-style="java"
             default-group-name="transactional" entity-eca-enabled="true" sequenced-id-prefix=""
@@ -2081,15 +2108,21 @@
             rest-max-page-size="1000" screen-max-rows="100000" max-reply-bytes="1073741824"
             crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128"
             crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="MoquiDefaultPassword:CHANGEME"
-            crypt-read-plain="false"
+            crypt-read-plain="false" crypt-read-java="false"
             disable-fk-create="false">
         <!-- crypt-read-plain: true reads the stored text of an encrypted field that is not ciphertext as its value
             (logged), for a migration of values stored before their field was encrypted; off, such text is
             _DECRYPT_FAILED_ (SEC-DAT-10) -->
+        <!-- crypt-read-java: true reads values in the formats of Moqui Java (the crypt-algo of this element and of the
+            decrypt-alt entries: AES-CBC and DES-CBC with no integrity check), only for a migration: turn it on, run
+            org.moqui.impl.EntityServices.rewrap#EncryptedFields, turn it off. Off, such a value is _DECRYPT_FAILED_, kept
+            as it is, and the start logs an error naming the first it finds; once one finds none, no start looks
+            again until an import from Moqui Java -->
 
-        <!-- alternate decrypt using original algo (PBEWithMD5AndDES), etc for decrypting old values, all new values will
-            encrypt using the 4 attributes on entity-facade element; one with no crypt-pass takes the entity-facade's,
-            and one with old="true" its crypt-pass-old -->
+        <!-- alternate decrypt using original algo (PBEWithMD5AndDES), etc for decrypting old values while crypt-read-java is
+            on; new values are always in the v2 format. One with no crypt-pass takes the entity-facade's, and one with
+            old="true" its crypt-pass-old. The passes named here also open v2 values written under them, whatever
+            crypt-read-java says -->
         <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES"/>
         <!-- alternate decrypts for crypt pass migration with both DES and AES -->
         <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES" old="true"/>
@@ -2138,14 +2171,15 @@
             authority and name, "verify-ca" the authority only, "require" encrypts without checking (libpq and pgjdbc),
             and none falls back to a connection without TLS. sslrootcert is a PEM file of the authorities to trust in
             place of the public ones, such as a managed database's own (with it "require" checks as "verify-ca", as in
-            libpq). For a server, set them in runtime/.env:
+            libpq). sslcert and sslkey are PEM files of the certificate this server shows a Postgres server and of its
+            key, for a role that signs in by certificate and so has no password here. For a server, set them in runtime/.env:
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__host=db.example.com
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__user=moqui
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=...
             The datasource's own inline-jdbc (xa-properties, or jdbc-uri) is read after these, for a conf from Java. -->
         <datasource group-name="transactional" database-conf-name="embedded" host="127.0.0.1" port="" database="moqui"
-                user="" password="" sslmode="" sslrootcert="" schema-name=""
+                user="" password="" sslmode="" sslrootcert="" sslcert="" sslkey="" schema-name=""
                 runtime-add-missing="false" startup-add-missing="true" pg-stat-statements="false">
             <!-- by default no inline-jdbc or jndi-jdbc elements, use default from database conf -->
         </datasource>
@@ -2155,7 +2189,7 @@
             their own (docs/Run-Deploy.md "Content database"). With database-conf-name empty it is the database named by
             database in the embedded cluster when the transactional datasource is embedded, and the transactional
             database itself when that is an external server. postgres, mysql or mysql8 name a server for it: host, port,
-            user, password, sslmode and sslrootcert, each empty for the transactional datasource's, so setting only
+            user, password, sslmode, sslrootcert, sslcert and sslkey, each empty for the transactional datasource's, so setting only
             moqui_conf__entity_facade__datasource__CONTENT__database_conf_name puts it in the database named by database
             on the transactional server. One transaction spans it and the transactional database, which commits after
             it, without two-phase commit. pool-maxsize is the transactional pool's, 90: a transaction can hold a
@@ -2163,7 +2197,7 @@
             webapp's 4 transfer-workers, each reading a window of a streamed download (81), as the transactional pool
             does when the content shares it. -->
         <datasource group-name="content" database-conf-name="" host="" port="" database="moqui_content"
-                user="" password="" sslmode="" sslrootcert="" schema-name=""
+                user="" password="" sslmode="" sslrootcert="" sslcert="" sslkey="" schema-name=""
                 runtime-add-missing="false" startup-add-missing="true" pg-stat-statements="false">
             <inline-jdbc pool-maxsize="90"/>
         </datasource>

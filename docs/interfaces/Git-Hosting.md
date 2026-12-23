@@ -84,7 +84,9 @@ The kinds of repository behave as they do for `git://` locations:
   pack holds them; a clone copies them into its pack as they are ([Storage](#storage-of-db-repositories)). Large files
   are best kept in [Git LFS](#large-files-git-lfs).
 - **`remote`**: a read-only mirror; it can be cloned and fetched, a push is refused. A fetch of the mirror takes every
-  branch and tag and drops the ones the remote dropped.
+  branch and tag and drops the ones the remote dropped. It follows no redirect: the error says where the `remoteUrl`
+  redirects to, to store that one. An ssh remote is read as a component's is
+  ([Component-Deploy](../tools/Component-Deploy.md#deploying-from-git)).
 
 A repository is created on the Git Repositories tools screen (System, Resources), by
 `mantle.work.GitServices.create#ProjectRepository` from a project's Repositories tab, or as a `GitRepository` row.
@@ -704,7 +706,7 @@ merge request`). Match the start of the error; the text after it may change.
 | `GitDefaultBranch` | `delete#GitRef` | the default branch cannot be deleted |
 | `GitArchived` | every write, `create#MergeRequest`, `fork#GitRepository` | the repository is archived (or being deleted) |
 | `GitNoSuchRef` | `delete#GitRef`, `commit#GitFiles`, `create#MergeRequest`, `merge#MergeRequest`, a push to `refs/for/` | no such branch or tag |
-| `GitStaleRef` | the ref writes, `merge#MergeRequest` (`expectedHeadCommitId`) | the ref moved since it was read; the merge request's head is not the expected one |
+| `GitStaleRef` | the ref writes, `merge#MergeRequest` and an approval by `submit#MergeRequestReview` (`expectedHeadCommitId`) | the ref moved since it was read; the merge request's head is not the expected one |
 | `GitFileChanged` | `commit#GitFiles` | `errorCode`, with no error: a path's blob is not the expected one |
 | `GitReservedContext` | `create#GitCommitStatus` | a context the system keeps |
 | `GitHasForks` | `delete#GitRepository` | other repositories were forked from it |
@@ -859,7 +861,7 @@ leaves the rest for the next run. A repository has at most `max-webhooks` (20) w
 more. `find#GitWebhookDeliveries` is the delivery log, each attempt's error kept
 (`SystemMessageError`); `test#GitWebhook` sends a `ping` now. A webhook URL that names, or resolves to, a loopback,
 private or link-local address is refused unless `git-server` `webhook-private-network="true"` (a CI server on the same
-network). A webhook URL is https, plain http only with that setting, and has no user or password in it: `store#GitWebhook`
+network), which still refuses a link-local one and a host off `resource-facade@outbound-hosts`. A webhook URL is https, plain http only with that setting, and has no user or password in it: `store#GitWebhook`
 (through `check#GitWebhookUrl`) and each delivery refuse one, as a push mirror's URL is refused. Pushes and tags are queued by the framework's post-receive rule (`framework/service/Git.gitecas.xml`), merge
 request events by the review services. An event is signed with the webhook's secret, so who may queue one is who may
 change the repository: `queue#GitWebhookEvent` and `queue#MergeRequestEvent` need the update right on the repository,
@@ -985,7 +987,7 @@ read.
 | `create#MergeRequest` | of a branch of the repository by a user who may push; with `sourceRepositoryId`, of a fork's branch by a user who may view the target and has the update right on the fork; one open request per source and target; head, merge base and mergeability read now. With authorization disabled only: `mergeRequestNum`, a free number (an import). Imported (`imported`, with authorization disabled or the delete right): see below |
 | `update#MergeRequest` | title, description, target (a branch of the repository, else `GitNoSuchRef`), draft (marked ready), merge method, delete the source after; by the author or a user with update |
 | `set#MergeRequestReviewers` | replace, add or remove reviewers (not the author) |
-| `submit#MergeRequestReview` | approve, request changes or comment, at the current head; only a user who may push (update) approves, a viewer comments or requests changes; the author does not approve their own |
+| `submit#MergeRequestReview` | approve, request changes or comment, at the current head; only a user who may push (update) approves, a viewer comments or requests changes; the author does not approve their own; an approval that names the head its reviewer read (`expectedHeadCommitId`) is refused (`GitStaleRef`) once the head is another |
 | `close#`, `reopen#MergeRequest` | |
 | `merge#MergeRequest` | by its method (given, its own, else the repository's default) once the target's branch rules are met: the approvals (of the current head when stale ones are dismissed; only those of users who may push now count, each decided as its reviewer), the required checks successful on the head, a method they allow; update right (an application with roles of its own checks them before it calls). What merges is the head the approvals and checks were counted for, by its id: a source that moves meanwhile is not merged, nor is a branch or tag named as that id. With `expectedHeadCommitId` (the head the caller showed) a merge request whose head is another now is refused with `GitStaleRef` before anything is written. The target moves as every ref a service writes does, so a [pre rule](#the-pre-events-of-every-write) sees the merge's commits and its refusal is the error. It writes the target only; the source branch is deleted when asked (`deleteSourceBranch`): one of the same repository when its branch rules allow, one of another repository (a fork) only when the calling user holds the delete right there, with authorization disabled too, unless the call has authorization disabled and `forceDeleteSourceBranch` |
 | `get#MergeRequest` | the request, its reviewers, the head's checks, the target's rules and what keeps it from merging now (`missingList`), and what the user may do |

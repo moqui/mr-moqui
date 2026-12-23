@@ -503,6 +503,84 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
     assert_eq!(found, listed, "unsafe code in the server's crates");
 }
 
+/// ASVS v5.0.0-11.5.2 (docs/security/proofs/V11-Cryptography.md): when the operating system has no random bytes to give, a
+/// key, a nonce or a token is not made. In the server's sources no call drops the random source's error and goes on with
+/// the zeros it was to fill: the media key of a call was made so. A heuristic on the text of the call.
+#[test]
+fn a_failure_of_the_random_source_is_never_ignored() {
+    let (root, sources) = server_sources();
+    let (mut calls, mut ignored) = (0, Vec::new());
+    for path in sources {
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (at, line) in text.lines().enumerate() {
+            let line = line.trim_start();
+            if line.starts_with("//") || !line.contains("getrandom::fill(") {
+                continue;
+            }
+            calls += 1;
+            if line.starts_with("let _ =") || line.contains(").ok();") {
+                let path = path.strip_prefix(&root).unwrap_or(&path);
+                ignored.push(format!("{}:{}", path.display(), at + 1));
+            }
+        }
+    }
+    assert!(calls > 30, "the calls were found: {calls}");
+    assert_eq!(ignored, Vec::<String>::new());
+}
+
+/// ASVS v5.0.0-11.2.4 for the framework's scripts: the hash of a code or a token somebody sent is compared with
+/// `System.secretEquals`, in constant time, never with `===` or `==`. In the scripts of the framework's services, a line
+/// that compares an operand named for one (`codeHash`, `tokenHash`, `verifierHash`, `singleUseCodeHash(...)`,
+/// `passSsoHandoffId`) with anything but null, true or false is named. A heuristic on names, as the one for Rust
+/// below; the components' scripts are theirs to check.
+#[test]
+fn a_script_compares_the_hash_of_a_secret_with_secret_equals() {
+    const NAMES: [&str; 5] = [
+        "codehash",
+        "tokenhash",
+        "verifierhash",
+        "singleusecodehash(",
+        "passssohandoffid",
+    ];
+    let services = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/service/org/moqui");
+    // whether a line compares something with anything but null, true or false
+    let compares = |line: &str| {
+        ["==", "!="].iter().any(|operator| {
+            line.match_indices(operator).any(|(at, _)| {
+                let right = line[at + 2..].trim_start_matches('=').trim_start();
+                !["null", "undefined", "true", "false"]
+                    .iter()
+                    .any(|word| right.starts_with(word))
+            })
+        })
+    };
+    let mut walk = vec![services.clone()];
+    let (mut files, mut found) = (0, Vec::new());
+    while let Some(dir) = walk.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk.push(path);
+                continue;
+            }
+            if !path.extension().is_some_and(|e| e == "js" || e == "xml") {
+                continue;
+            }
+            files += 1;
+            let name = path.strip_prefix(&services).unwrap().display().to_string();
+            for (at, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+                let lower = line.to_lowercase();
+                if compares(&lower) && NAMES.iter().any(|n| lower.contains(n)) {
+                    found.push(format!("{name}:{}: {}", at + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(files > 100, "the scripts were found: {files}");
+    assert_eq!(found, Vec::<String>::new());
+}
+
 /// Sealed-Secrets §3.6 "constant time": a secret, MAC, digest, signature or token is compared with `subtle`,
 /// `Mac::verify_slice` or `moqui_lib::codec::constant_time_eq`, never with `==` or `!=`, which stop at the first byte
 /// that differs. In the server's sources (as [`server_sources`]), an `==` or `!=` with an operand named for one (a word

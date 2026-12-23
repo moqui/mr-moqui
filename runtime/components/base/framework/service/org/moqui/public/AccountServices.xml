@@ -22,6 +22,21 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("completeSession", input || {})</script>
     </actions>
   </service>
+  <service verb="send" noun="SessionCode" authenticate="anonymous-all" allow-remote="false">
+    <description>A code for the sign-in (or password change) that this session waits to finish, or for a form of a signed-in
+      account that asks for a code, to the address or phone of input.factorId, one of the sendableFactors that start#Session
+      or manage#Account (action factors) answered. The answer is the same when nothing waits or
+      the factor is not offered; only a limit is told (kind Tarpit).</description>
+    <in-parameters>
+      <parameter name="input" type="Map"/>
+    </in-parameters>
+    <out-parameters>
+      <parameter name="result" type="Map"/>
+    </out-parameters>
+    <actions>
+      <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("sendSessionCode", input || {})</script>
+    </actions>
+  </service>
   <!-- hemp: framework:process/AccountRecovery -->
   <service verb="begin" noun="Registration" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>

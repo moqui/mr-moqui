@@ -40,6 +40,9 @@ The security events that have a line of their own in the server log, and so in `
 | `moqui.monitor.audit`, WARN, and INFO for incidents, recovery and accounts | What an administrator changes while the server runs: a runtime setting set, extended, reverted or expired, a listener, a reload of the conf or an edit of its file, a component deployed or removed; an incident opened, viewed or changed; a recovery and its decision; a login key made for another account; an agent's account changed | Who, what, and the value before and after where there is one | None |
 | `moqui.report.audit`, INFO | A report run or exported, and a report's definition, schedule or alert rule changed, paused, given to another owner or delivered | Who, which, format and rows | None |
 
+Each password tried on a shared link (`open#PublicShare`) is a line of the log too, with the share's id: `Shared link
+<resourceShareId>: password wrong`, `right`, or `not checked, too many tries`; a link takes 10 tries in ten minutes.
+
 The counters `moqui.security.events`, `.signin_failures`, `.decrypts` (reads of encrypted fields) and `.refusals` have
 no such limit, and the shipped `security-*` alert rules watch the first three; a rule tells no one until a copy of it names a contact
 ([Security alerts](Incident-Response.md)).
@@ -50,14 +53,14 @@ All are rows of the server's database. "Generic tools" are the Tools entity scre
 
 | Table | A row for | Written | Read by | Kept |
 | --- | --- | --- | --- | --- |
-| `moqui.security.UserLoginHistory` | A sign-in or failed one of an account: account, time, visit, result; not the password tried | With `user-facade/login@history-store` (true); at most one failure a minute for an account, and one success a minute for each visit | The account's page in System › Security, the readiness report | No end |
-| `moqui.security.ArtifactAuthzFailure` | A use of a screen, service, entity or operation refused by authorization: artifact, action, user, address | Always; not for a check that only lists what a user may do | Generic tools | No end |
+| `moqui.security.UserLoginHistory` | A sign-in or failed one of an account: account, time, visit, result; not the password tried | With `user-facade/login@history-store` (true); at most one failure a minute for an account, and one success a minute for each visit | The account's page in System › Security, the readiness report | No end until `purge_AccessRecords_daily` is turned on, then `signInDays`, at least the days the new-device notice looks back; an account's last one always |
+| `moqui.security.ArtifactAuthzFailure` | A use of a screen, service, entity or operation refused by authorization: artifact, action, user, address | Always; not for a check that only lists what a user may do | Generic tools | The same job, `refusalDays` |
 | `moqui.security.ArtifactTarpitLock` | An artifact closed to a user by the tarpit until a time | When a tarpit rule trips | The account's page | No end |
 | `moqui.entity.EntityAuditLog` | A change of a field with `enable-audit-log`: old and new value, who, when, visit, artifact stack. An encrypted field's values are encrypted | With the change, in its transaction | `ADMIN_AUDIT_VIEW`; applications show parts as history. Generic tools cannot write it | `purge_EntityAuditLog_daily`: nothing until its `daysToKeep` and `entityNames` are set |
-| `moqui.security.AuthzHistory` | A change of an authorization row, and an ended membership or permission: before, after, who | By entity rules | `ADMIN_ACCESS_VIEW`, in the access review. Not by generic tools | No end |
+| `moqui.security.AuthzHistory` | A change of an authorization row, and an ended membership or permission: before, after, who | By entity rules | `ADMIN_ACCESS_VIEW`, in the access review, which may be wrong for a date before the days kept. Not by generic tools | The same job, `authorizationDays` |
 | `moqui.security.SecretAccessLog` | A read of an encrypted field, a use of a secret; reads on hot paths as a count a minute. Never a value | Always | `ADMIN_ACCESS_VIEW`. Not by generic tools | `seal@secret-access-retention-days` (365), `purge_SecretAccessLog_daily` |
 | `moqui.database.DatabaseAudit` | What ran outside the entity facade: each SQL statement of the SQL console, database jobs, grid saves, loads, ETL; who and how many rows | In a transaction of its own, for a failure too | Who ran a statement, their own history in the SQL console; the rest by SQL. Not by generic tools | `tools@database-audit-days` (90), `DatabaseAuditPurge` |
-| `moqui.security.vault.VaultEvent` | A change of a vault, its members or items, a lease, a machine's use of an item | In the change's transaction: with no event there is no change | The vault's members; a person their own | No end |
+| `moqui.security.vault.VaultEvent` | A change of a vault, its members or items, a lease, a machine's use of an item | In the change's transaction: with no event there is no change | The vault's members; a person their own | The same job, `vaultDays` |
 | `moqui.agent.AgentAuditLog` | A holder of `AgentAudit` opened another person's conversation or run, and why; and each conversation a [self audit](../ai/Self-Audit.md) read whole, with who started it | Before it is shown | System › LLM | No end |
 | `moqui.agent.AgentRun` and its events, `moqui.llm.LlmCall` | What an agent did for whom; a model call's cost, and its text only with `llm-facade/content-log@enabled` (false), secrets removed, and never for a private conversation | As it runs | The person; `AgentAdmin` the lists; `AgentAudit` the content | With its conversation: `llm-facade/retention@conversation-days` (365) after the last message, `llm-facade/retention@private-days` (7) for a private one, or after it was made private when that is later. A run with none, `llm-facade/retention@run-days` (90). A call's text, `llm-facade/content-log@retention-days` (14) |
 | `moqui.agent.AgentSelfAudit`, its facets and findings | A self audit: who started it, the period, the model and cost, what it found, its reports | As it works | `ADMIN`, or a group given `SELF_AUDIT` | `llm-facade/self-audit@days` (365) after it started; a facet goes with its conversation |
@@ -72,6 +75,13 @@ All are rows of the server's database. "Generic tools" are the Tools entity scre
 | `moqui.chat.ChatBridgeWebhookRefused` | A network's webhook whose signature was wrong, with its body | At most 1000 a bridge | `ChatBridgeAdmin` | 30 days |
 | `moqui.server.DeployedComponentHistory` | A component deployed or removed: commit, who, report | Always | Generic tools; no screen lists it | No end |
 | `moqui.call.VoiceAuthFailure`, `VoicemailPinFailure` | Refused SIP sign-ins of an address, wrong voicemail PINs: counts, not a line each | On each failure | System › Voice › Fraud, the blocked addresses | An address's until an administrator clears it; a mailbox's a day after its last failure |
+
+`purge_AccessRecords_daily` (`org.moqui.admin.AuditServices.purge#AccessRecords`) ships paused, with 365 days for sign-ins
+and refused uses and 1095 for the other two; 0 days keeps every row of a table. Who holds `ADMIN_OPERATION_MANAGE` turns it
+on and sets the days in System › Operations › Jobs. The audit log records both, with who did it and the value before, and
+`find#Changes` lists them; a person who runs the service by hand gives the job's own days and no others. That record is a
+row of `EntityAuditLog`, which `purge_EntityAuditLog_daily` deletes when someone names
+`moqui.service.job.ServiceJobParameter` in its `entityNames`, itself a change of a job's parameter.
 
 "No end" means that no job deletes the rows. A deployer who has a period to keep to has no setting for these tables,
 and deletes with SQL or partitions them ([Logs that grow](../Run-Deploy.md#logs-that-grow)).

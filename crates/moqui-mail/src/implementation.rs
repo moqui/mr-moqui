@@ -2061,17 +2061,20 @@ fn delivery_outcome(server: &EntityValue, error: &Error) -> &'static str {
 }
 
 /// [`smtp_transport`] refused the server before any connection (it is disabled until a test of it passes, or it may not
-/// use the private network and its address is internal or was not found): nothing was sent, so the message is tried
-/// again once the server is tested or allowed, never left as possibly sent.
+/// use the private network and its address is internal or was not found, or it is not on the deployer's list): nothing
+/// was sent, so the message is tried again once the server is tested or allowed, never left as possibly sent.
 fn refused_before_connecting(server: &EntityValue, error: &Error) -> bool {
     let text = error.to_string();
     (field_text(server, "disabled") == "Y" && text.contains(DISABLED_SERVER))
         || text.contains(INTERNAL_SERVER)
+        || text.contains(LIST_SETTING)
         || (private_network_denied(server) && text.contains(SERVER_NOT_FOUND))
         || text.contains(SERVER_NOT_REACHED)
 }
 
 const DISABLED_SERVER: &str = "is disabled until a test of it passes";
+/// The setting a refusal by the deployer's list names (`moqui_lib::net::outbound_refusal`).
+const LIST_SETTING: &str = "resource-facade@outbound-hosts";
 pub(super) const INTERNAL_SERVER: &str = "is an internal address, which this server may not use";
 const SERVER_NOT_FOUND: &str = "could not be looked up";
 /// A session's server not reached: not resolved or not connected to, before any command ([`SmtpSession::open`]).
@@ -2249,6 +2252,7 @@ fn smtp_transport(server: &EntityValue, auth: &SmtpAuth, timeout: Option<Duratio
     // looked up once here, refused when any of its addresses is internal, and connected to at the address found, so a
     // second lookup cannot answer another; TLS still verifies the host's name. Any other server is refused a link-local
     // or metadata address.
+    check_listed(&host, port)?;
     let connect_host = if private_network_denied(server) {
         public_address(&host, port)?
     } else {
@@ -2316,6 +2320,12 @@ fn loopback_host(host: &str) -> bool {
         || name
             .parse::<std::net::IpAddr>()
             .is_ok_and(|address| address.is_loopback())
+}
+
+/// An error when `host` is not on the deployer's list (`resource-facade@outbound-hosts`), which holds for every mail
+/// server's row, one that may use the private network too.
+pub(super) fn check_listed(host: &str, port: u16) -> Result<(), Error> {
+    moqui_lib::net::outbound_refusal(host, port, None).map_or(Ok(()), |refusal| Err(Error::new(refusal)))
 }
 
 /// An error when `host` resolves to a link-local or cloud metadata address, which no mail server connection reaches.
@@ -2866,6 +2876,8 @@ pub(super) fn test_failure_kind(text: &str) -> &'static str {
     }
     if has(&["allowed-hosts"]) {
         "the host is not in email-client allowed-hosts"
+    } else if text.contains(LIST_SETTING) {
+        "the host is not in resource-facade outbound-hosts"
     } else if lower.contains(INTERNAL_SERVER) || has(&["link-local address", "internal address"]) {
         "the host is an internal address, which this server may not use"
     } else if has(&["resolve", "looked up", "lookup", "not known", "no address"]) {

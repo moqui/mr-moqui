@@ -244,13 +244,18 @@ along with this software (see the LICENSE.md file). If not, see
                 if (call(SELF_SIGNED).inUse === true) item(others, {key: 'selfSignedCertificate', severity: 'warning', link: '/apps/system/Certificates',
                     text: say('HTTPS serves the self-signed certificate this server made, which browsers warn of: put a certificate in runtime/cert, or set a name up with ACME')})
             })
-            // encrypted values still in a format of Moqui Java (loaded from a Java database), which have no MAC: the rewrap
-            // moves them to v2 and marks their entities v2 only (plans/archive/Sealed-Secrets.md S1.5); for the one who may run it
+            // values of encrypted fields not in the current format: in one of Moqui Java (loaded from a Java database), which
+            // has no MAC, or plain text (crypt-read-plain is that one's setting; the start's log says which): refused
+            // unless entity-facade@crypt-read-java is on for a migration, whose rewrap moves them to v2 and marks their
+            // entities v2 only (plans/archive/Sealed-Secrets.md S1.5); for the one who may run it
             check('oldFormatFields', () => {
                 if (!ec.user.hasPermission('ENCRYPTION_REWRAP') || !mayCall(ENCRYPTED_STATUS, 'view')) return
                 const left = Number(call(ENCRYPTED_STATUS).oldFormatTotal || 0)
-                if (left > 0) item(others, {key: 'oldFormatFields', severity: 'warning', count: Math.min(left, LIMIT),
-                    text: say('${left} encrypted values are still in a format of Moqui Java, with no integrity check: run org.moqui.impl.EntityServices.rewrap#EncryptedFields', {left})})
+                if (left <= 0) return
+                const read = conf('entity-facade@crypt-read-java') === 'true'
+                item(others, {key: 'oldFormatFields', severity: read ? 'warning' : 'critical', count: Math.min(left, LIMIT),
+                    text: read ? say('${left} values of encrypted fields are still in a format of Moqui Java or in plain text, with no integrity check: run org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set entity-facade@crypt-read-java to false', {left})
+                        : say('${left} values of encrypted fields are in a format of Moqui Java or in plain text, which this server does not read: set entity-facade@crypt-read-java (for plain text crypt-read-plain) to true, restart, run org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set it back to false', {left})})
             })
             // accounts whose usernames give one canonical form (data loaded before the form was kept): each signs in by its
             // exact username until all but one are renamed (plans/archive/Sealed-Secrets.md §3.6, S7b); for the one who may see them

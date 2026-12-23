@@ -121,11 +121,19 @@ function unusable(userId, at, memberRows, proposed, context) {
     if (!groupIds.includes(ADMIN_GROUP)) return "NOT_ADMINISTRATOR"
     groupIds.push("ALL_USERS")
     const groups = groupIds.map(groupId => groupFlags(groupId, proposed, context.groups))
+    // what a sign-in asks now (crates/moqui-core/src/user/factor.rs sign_in_factors), less the factors the change ends and
+    // those past their end at the moment checked. A group's requirement is met by a factor of their own only: a code by
+    // email needs a mail server that works.
+    const signIn = ec.user.signInFactors(userId)
     const endedFactors = new Set(Array.from(proposed.endedFactorIds || []).map(String))
-    const factor = rows("moqui.security.UserAuthcFactor", {userId}).some(
-        row => open(row, at) && row.needsValidation !== "Y" && !endedFactors.has(String(row.factorId))
+    const openFactors = new Set(
+        rows("moqui.security.UserAuthcFactor", {userId})
+            .filter(row => open(row, at))
+            .map(row => String(row.factorId))
     )
-    if (!factor && groups.some(group => group.requireAuthcFactor === "Y")) return "FACTOR_REQUIRED"
+    const factor = signIn.factorIds.some(factorId => openFactors.has(factorId) && !endedFactors.has(factorId))
+    const noWay = signIn.required && !signIn.factorIds.length && !signIn.accountEmail
+    if (!factor && (noWay || groups.some(group => group.requireAuthcFactor === "Y"))) return "FACTOR_REQUIRED"
     if (context.clientIp) {
         const patterns = [account.ipAllowed, ...groups.map(group => group.ipAllowed)].filter(
             pattern => !!String(pattern || "").trim()
@@ -245,7 +253,8 @@ function userName(userId) {
 }
 
 // Bounded delegation for an account-wide action on another user (review R1): a user in a privileged group the caller is not
-// in, or holding through a current group a sealed permission the caller lacks, holds access the caller could not be given,
+// in, in a group only the holders of a permission the caller lacks assign (CapabilityBundle.delegablePermissionId), or
+// holding through a current group a sealed permission the caller lacks, holds access the caller could not be given,
 // so the caller may not change, sign out or take over that account (its sign-in fields, factors, locks, sessions,
 // credentials, Login as). The refusal's reason, or null when the caller may act; an instance administrator holds every one.
 // The one rule is the framework's (user::held_beyond), which the git sync and the ETL owner checks ask too.

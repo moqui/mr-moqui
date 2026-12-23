@@ -73,13 +73,13 @@ pub(crate) fn check_url(url: &str, private_network: bool) -> Result<(), String> 
     if authority.is_empty() || url.chars().any(char::is_whitespace) {
         return Err("the URL has no host".into());
     }
-    Ok(())
+    moqui_lib::remote_url::RemoteUrl::parse(url).map(|_| ())
 }
 
 impl Remote<'_> {
     fn client(&self, timeout: Duration) -> RestClient {
         RestClient::new()
-            .deny_internal_addresses(!self.private_network)
+            .private_network(self.private_network)
             .timeout(timeout)
             .redirects(0, false)
     }

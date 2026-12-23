@@ -88,7 +88,7 @@ feature("A01 a method override on entity REST #case", {
 // test_api_rest.py: test_entity_rest_narrow_authz_allows_only_its_entity
 feature("A01 a narrow entity VIEW reads only its entity and cannot create", {
     when() {
-        const s = fixtureSession("sec.ent.view", "SecEntView1!!")
+        const s = fixtureSession("sec.ent.view", "Kelp-ridge-61!")
         return {
             // Exercise list authorization on one known type instead of fetching every installed app's enumerations.
             allowed: s.get("/rest/e1/moqui.basic.Enumeration", {params: {enumTypeId: "ArtifactType"}, accept: "json"}),
@@ -110,7 +110,7 @@ feature("A01 a narrow entity VIEW reads only its entity and cannot create", {
 // test_api_rest.py: test_entity_rest_catchall_authz_allows_other_entities
 feature("A01 a catch-all entity ALL reads another entity and can create", {
     when() {
-        const s = fixtureSession("sec.ent.all", "SecEntAll1!!")
+        const s = fixtureSession("sec.ent.all", "Jasper-ridge-60!")
         const read = s.get("/rest/e1/moqui.security.UserAccount", { accept: "json" })
         // A row left by a failed run would make this create fail.
         s.delete("/rest/e1/moqui.basic.Enumeration/SEC_ENT_ALL_OK")
@@ -137,8 +137,8 @@ feature("A01 a catch-all entity ALL reads another entity and can create", {
 // test_api_rest.py: test_service_rest_moqui_api_view_can_read_users, test_service_rest_moqui_api_all_can_read_users
 feature("A01 MOQUI_API #who can list users and the JSON omits password fields", {
     where: [
-        { who: "VIEW", username: "sec.api.view", password: "SecApiView1!!" },
-        { who: "ALL", username: "sec.api.all", password: "SecApiAll1!!" },
+        { who: "VIEW", username: "sec.api.view", password: "Indigo-ridge-59!" },
+        { who: "ALL", username: "sec.api.all", password: "Hazel-ridge-58!" },
     ],
     when({ username, password }) {
         return { res: fixtureSession(username, password).get("/rest/s1/moqui/users", { accept: "json" }) }
@@ -153,8 +153,8 @@ feature("A01 MOQUI_API #who can list users and the JSON omits password fields", 
 // test_entity_rest_user_account_omits_password_hash_fields
 feature("A01 #which omits UserAccount password fields", {
     where: [
-        { which: "GET /moqui/users/EX_JOHN_DOE", username: "sec.api.view", password: "SecApiView1!!", path: "/rest/s1/moqui/users/EX_JOHN_DOE", account: true },
-        { which: "GET entity REST UserAccount/EX_JOHN_DOE", username: "sec.ent.all", password: "SecEntAll1!!", path: "/rest/e1/moqui.security.UserAccount/EX_JOHN_DOE", account: false },
+        { which: "GET /moqui/users/EX_JOHN_DOE", username: "sec.api.view", password: "Indigo-ridge-59!", path: "/rest/s1/moqui/users/EX_JOHN_DOE", account: true },
+        { which: "GET entity REST UserAccount/EX_JOHN_DOE", username: "sec.ent.all", password: "Jasper-ridge-60!", path: "/rest/e1/moqui.security.UserAccount/EX_JOHN_DOE", account: false },
     ],
     when({ username, password, path }) {
         const res = fixtureSession(username, password).get(path, { accept: "json" })
@@ -172,8 +172,8 @@ feature("A01 #which omits UserAccount password fields", {
 // test_api_rest.py: test_service_rest_moqui_api_view_cannot_update_users, test_service_rest_no_api_authz_cannot_read_users
 feature("A01 #who is 403", {
     where: [
-        { who: "MOQUI_API VIEW patching a user", username: "sec.api.view", password: "SecApiView1!!", method: "PATCH", path: "/rest/s1/moqui/users/SEC_API_VIEW", body: { emailAddress: "sec-should-not-write@example.com" } },
-        { who: "a user with no MOQUI_API authz reading users", username: "sec.none.only", password: "SecNone1!!", method: "GET", path: "/rest/s1/moqui/users", body: null },
+        { who: "MOQUI_API VIEW patching a user", username: "sec.api.view", password: "Indigo-ridge-59!", method: "PATCH", path: "/rest/s1/moqui/users/SEC_API_VIEW", body: { emailAddress: "sec-should-not-write@example.com" } },
+        { who: "a user with no MOQUI_API authz reading users", username: "sec.none.only", password: "Thistle-ridge-70!", method: "GET", path: "/rest/s1/moqui/users", body: null },
     ],
     when({ username, password, method, path, body }) {
         const opts = { accept: "json" }
@@ -191,7 +191,7 @@ feature("A01 #who is 403", {
 // john.doe is not sent a wrong password.
 feature("A01 a user PATCH does not store currentPassword", {
     when() {
-        const s = fixtureSession("sec.api.all", "SecApiAll1!!")
+        const s = fixtureSession("sec.api.all", "Hazel-ridge-58!")
         const target = userIdOf(s, "sec.api.all") || "sec.api.all"
         s.patch("/rest/s1/moqui/users/" + target, { json: { currentPassword: PLANTED }, accept: "json" })
         const attempt = session().post("/rest/login", {
@@ -207,8 +207,8 @@ feature("A01 a user PATCH does not store currentPassword", {
 // test_api_rest.py: test_service_rest_users_patch_does_not_store_disabled
 feature("A01 a user PATCH does not store disabled", {
     when() {
-        fixtureSession("sec.none.only", "SecNone1!!")
-        const s = fixtureSession("sec.api.all", "SecApiAll1!!")
+        fixtureSession("sec.none.only", "Thistle-ridge-70!")
+        const s = fixtureSession("sec.api.all", "Hazel-ridge-58!")
         const target = userIdOf(s, "sec.none.only")
         if (!target) skip("sec.none.only not in /moqui/users list")
         const patched = s.patch("/rest/s1/moqui/users/" + target, {
@@ -216,7 +216,7 @@ feature("A01 a user PATCH does not store disabled", {
         })
         const got = s.get("/rest/s1/moqui/users/" + target, { accept: "json" })
         const again = session().post("/rest/login", {
-            json: { username: "sec.none.only", password: "SecNone1!!" }, accept: "json", csrf: false,
+            json: { username: "sec.none.only", password: "Thistle-ridge-70!" }, accept: "json", csrf: false,
         })
         return { patched, got, again }
     },
@@ -232,8 +232,8 @@ feature("A01 a user PATCH does not store disabled", {
 // test_api_rest.py: test_service_rest_users_patch_stores_full_name
 feature("A01 a user PATCH stores userFullName", {
     when() {
-        fixtureSession("sec.none.only", "SecNone1!!")
-        const s = fixtureSession("sec.api.all", "SecApiAll1!!")
+        fixtureSession("sec.none.only", "Thistle-ridge-70!")
+        const s = fixtureSession("sec.api.all", "Hazel-ridge-58!")
         const target = userIdOf(s, "sec.none.only")
         if (!target) skip("sec.none.only not in /moqui/users list")
         const before = s.get("/rest/s1/moqui/users/" + target, { accept: "json" })
@@ -258,7 +258,7 @@ feature("A01 a user PATCH stores userFullName", {
 // test_api_rest.py: test_entity_rest_does_not_create_user_login_key
 feature("A01 entity REST does not create or read UserLoginKey", {
     when() {
-        const s = fixtureSession("sec.ent.all", "SecEntAll1!!")
+        const s = fixtureSession("sec.ent.all", "Jasper-ridge-60!")
         return {
             created: s.post("/rest/e1/moqui.security.UserLoginKey", {
                 json: { loginKey: "http-should-not-store", userId: "EX_JOHN_DOE", fromDate: "2026-09-01 12:00:00.000" },
@@ -277,7 +277,7 @@ feature("A01 entity REST does not create or read UserLoginKey", {
 // test_api_rest.py: test_email_server_host_not_writable_without_admin
 feature("A01 an email server host is not writable without ADMIN", {
     when() {
-        const s = fixtureSession("sec.api.all", "SecApiAll1!!")
+        const s = fixtureSession("sec.api.all", "Hazel-ridge-58!")
         return {
             listed: s.get("/rest/s1/moqui/email/servers", { accept: "json" }),
             patched: s.patch("/rest/s1/moqui/email/servers/MOQUI_LOCAL", {

@@ -495,7 +495,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="preview" noun="GroupSignInRules" allow-remote="false">
         <description>The lockout preview of a group's sign-in rules (design-admin §6 GroupSignInRules), nothing written: for
             the factor requirement and allowed addresses proposed, how many current members the group has, how many of them
-            have no confirmed factor (who could not finish a sign-in once a factor is required), whether the actor's own
+            have no confirmed factor (once one is required they take a code by email, and could not finish a sign-in with no
+            address), whether the actor's own
             address is admitted by the proposed addresses, and whether the change keeps an administration path (allowed,
             else ADMINISTRATION_PATH with the reason, or the group refusal store#Group would give); counts only, no member
             is named. Needs ADMIN_ACCESS_VIEW.</description>
@@ -511,6 +512,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="changed" type="Boolean"/>
             <parameter name="memberCount" type="Integer"/>
             <parameter name="membersWithoutFactor" type="Integer"/>
+            <parameter name="membersWithNoWay" type="Integer"><description>Of those, the ones with no email address to send
+                a code to either</description></parameter>
             <parameter name="callerAdmitted" type="Boolean"/>
             <parameter name="pathsBefore" type="Integer"/>
             <parameter name="pathsAfter" type="Integer"/>

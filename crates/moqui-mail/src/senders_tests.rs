@@ -988,7 +988,7 @@ fn password_reset_mails_a_reset_password_that_changes_the_password() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].subject, "Password Reset");
     let reset = after(&sent[0].body, "Your reset password has been set to: ");
-    assert_eq!(reset.len(), 12, "{}", sent[0].body);
+    assert_eq!(reset.len(), 22, "{}", sent[0].body);
     drop(sink);
     // the reset password is mailed and not kept in an EmailMessage body, where it would sign in for 48 hours
     // (SEC-MAIL-65)

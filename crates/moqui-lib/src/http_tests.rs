@@ -13,6 +13,7 @@
  */
 
 use super::*;
+use crate::net::{url_parts, UrlParts};
 
 #[test]
 fn sim_true_and_allow_false_denies_and_does_not_produce_a_send() {
@@ -100,6 +101,38 @@ fn internal_addresses_are_recognized() {
             .expect_err("an internal literal is denied before a socket");
         assert!(err.message().contains("internal address"), "{url}: {err}");
     }
+}
+
+thread_local! {
+    /// The deployer's list as this thread's test has it.
+    static LISTED: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// What a row or a setting that allows the private network allows is an internal address: a link-local or metadata one
+/// stays refused, and so does a host off the deployer's list, on a client and for a connection of its own.
+#[test]
+fn the_private_network_is_allowed_only_to_a_listed_host() {
+    crate::net::install_outbound_hosts(|| LISTED.with(std::cell::Cell::get).to_string());
+    let failure = |client: RestClient, url: &str| {
+        let request = client.get(url).prepare(false).unwrap();
+        client.execute(request).unwrap_err().message().to_string()
+    };
+    let url = "http://127.0.0.1:1/x";
+    let metadata = "http://169.254.169.254/latest";
+    let unlisted = "is not one of the hosts";
+    assert!(failure(RestClient::new().private_network(false), url).contains("internal address"));
+    assert!(failure(RestClient::new().private_network(true), metadata).contains("link-local address"));
+    assert!(crate::net::listed_addresses("127.0.0.1", 1).is_ok());
+    for (list, refused) in [("", false), ("127.0.0.1", false), ("api.example.com", true)] {
+        LISTED.with(|listed| listed.set(list));
+        let asked = failure(RestClient::new().private_network(true), url);
+        assert_eq!(asked.contains(unlisted), refused, "{list}: {asked}");
+        assert_eq!(crate::net::listed_addresses("127.0.0.1", 1).is_err(), refused, "{list}");
+        // the conf's own addresses are not asked about
+        let own = failure(RestClient::new().deny_link_local_addresses(true), url);
+        assert!(!own.contains(unlisted), "{list}: {own}");
+    }
+    LISTED.with(|listed| listed.set(""));
 }
 
 #[test]
@@ -208,6 +241,52 @@ fn a_redirect_to_another_host_is_followed_only_when_asked() {
         .expect("followed");
     assert_eq!(any_host.status(), 200);
     assert_eq!(any_host.body(), "here");
+}
+
+/// ASVS v5.0.0-1.5.3: the host a check reads in a URL is the host the call goes to, for the ways of writing one that
+/// parsers read differently: a backslash for a slash, a host before an `@`, an address as one number or in hexadecimal,
+/// a full-width letter. Each call here reaches this test's own server, where [`url_parts`] says it goes.
+#[test]
+fn the_host_read_from_a_url_is_the_host_the_call_goes_to() {
+    let ok = "HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\nhere";
+    let urls = [
+        "http://127.0.0.1:{port}\\@other.example/x",
+        "http://other.example@127.0.0.1:{port}/x",
+        "http:\\\\127.0.0.1:{port}/x",
+        "HTTP://2130706433:{port}/x",
+        "http://0x7f.1:{port}/x?@other.example",
+        "http://\u{ff11}27.0.0.1:{port}/x#@other.example",
+    ];
+    let port = serve(urls.map(|_| ok.to_string()).to_vec());
+    for url in urls {
+        let url = url.replace("{port}", &port.to_string());
+        let parts = url_parts(&url).unwrap();
+        assert_eq!(
+            (parts.scheme.as_str(), parts.host.as_deref(), parts.port),
+            ("http", Some("127.0.0.1"), Some(port)),
+            "{url}"
+        );
+        assert_eq!(host_and_port(&url), Some(("127.0.0.1".to_string(), port)), "{url}");
+        let answer = RestClient::new().get(&url).send(false).expect(&url);
+        assert_eq!(answer.body(), "here", "{url}");
+    }
+
+    let parts = url_parts("HTTPS://ann:p%40ss@[2001:DB8::1]/a/./b/../c?q=1&r#top").unwrap();
+    assert_eq!(
+        parts,
+        UrlParts {
+            scheme: "https".to_string(),
+            host: Some("2001:db8::1".to_string()),
+            port: Some(443),
+            path: "/a/c".to_string(),
+            query: Some("q=1&r".to_string()),
+            user_info: Some("ann:p%40ss".to_string()),
+        }
+    );
+    assert_eq!(url_parts("mailto:ann@example.com").unwrap().host, None);
+    for text in ["", "/a/b", "example.com/x", "//example.com/x", "http://", "http://a b/"] {
+        assert_eq!(url_parts(text), None, "{text}");
+    }
 }
 
 /// The whole chain of `err`, for an error that comes from inside reqwest.

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 # JUnit reports and component.xml; the version edits are text replacements (src/set_version.rs).
+base64 = { workspace = true }
 quick-xml = { workspace = true }
 regex = { workspace = true }
 semver = { workspace = true }

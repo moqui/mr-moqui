@@ -35,7 +35,7 @@ const INITIAL_ADMIN_NEEDED: &str = "org.moqui.impl.UserServices.get#InitialAdmin
 const SECRET_SETTING: &str = "user-facade/login@initial-admin-secret";
 
 /// The setup secret of one server: the conf's (`initial-admin-secret`), else one made at the first use, an app
-/// password's form, about 99 bits; and whether the conf gave it.
+/// password's form, about 138 bits; and whether the conf gave it.
 struct SetupSecret(String, bool);
 
 fn secret(factory: &ExecutionContextFactory) -> Arc<SetupSecret> {

@@ -49,7 +49,7 @@ const EDGE_TEST: &str = "edge_call::edge_node_process";
 /// How long the edge node's process may take to print its ready line.
 const EDGE_START: Duration = Duration::from_secs(40);
 const CALLEE: &str = "edge.callee";
-const PASSWORD: &str = "Edge-callee-77!";
+const PASSWORD: &str = "Lagoon-quartz-77!";
 /// Each node's own TURN secret: the local node must sign the edge node's TURN credentials with the edge node's.
 const LOCAL_SECRET: &str = "local-node-turn-secret";
 const EDGE_SECRET: &str = "edge-node-turn-secret";

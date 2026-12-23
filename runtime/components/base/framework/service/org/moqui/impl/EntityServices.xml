@@ -302,6 +302,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ==================================================== -->
 
     <service verb="export" noun="EntityDataSnapshot" transaction-timeout="3600">
+        <description>Write a snapshot of entity data to runtime/db/snapshot: every entity when none is named, and every
+            field for a holder of the sealed ADMIN_BACKUP_DOWNLOAD. Without it (or with no user) no restricted entity,
+            password or encrypted field is written and the file's name ends in -partial (Snapshots.js).</description>
         <in-parameters>
             <parameter name="fromDate" type="Timestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
@@ -318,10 +321,8 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 // the zip is runtime/db/snapshot/<baseFilename>.zip: one path segment, as import, download and delete
                 // check, never a path out of that directory (plans/archive/Security-Review-Low.md SEC-TLS-07, SEC-DAT-05)
-                if (baseFilename && !WebUtilities.isSafeSinglePathSegment(String(baseFilename))) {
-                    ec.message.addError(ec.l10n.localize("The snapshot name must be one file name, with no path"))
-                    return
-                }
+                const baseName = ec.resource.script("component://framework/service/org/moqui/impl/Snapshots.js").exportName(baseFilename)
+                if (!baseName) return
                 const edw = ec.entity.makeDataWriter()
 
                 if (fromDate) edw.fromDate(fromDate)
@@ -337,9 +338,6 @@ along with this software (see the LICENSE.md file). If not, see
                 edw.isoDateTime(isoDateTime)
                 edw.tableColumnNames(tableColumnNames)
 
-                let baseName = baseFilename
-                if (!baseName) baseName = `MoquiSnapshot-${ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd-HHmm')}`
-
                 if ("CSV" === fileType) filePerEntity = true
 
                 if (filePerEntity) {
@@ -347,6 +345,8 @@ along with this software (see the LICENSE.md file). If not, see
                 } else {
                     recordsWritten = edw.zipFile(baseName + "." + fileType.toLowerCase(), ec.factory.getRuntimePath() + "/db/snapshot/" + baseName + ".zip")
                 }
+                // the file is there, and a restore of it would lose these values: an error, so the job's run says it
+                if (edw.getLeftOut()) ec.message.addError(edw.getLeftOut())
             ]]></script>
         </actions>
     </service>
@@ -421,8 +421,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="EncryptedFieldStatus" type="rust"
             location="moqui_core::service::tools::get_encrypted_field_status" transaction="ignore">
-        <description>For each entity with an encrypted field: the values still in a format of Moqui Java
-            (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
+        <description>For each entity with an encrypted field: the values not in the current format, so in one
+            of Moqui Java or in plain text (oldFormatCount) and whether it is marked v2 only (plans/archive/Sealed-Secrets.md §3.2), for System. Needs a
             sign-in; it gives counts only, never a value.</description>
         <out-parameters>
             <parameter name="oldFormatTotal" type="Long"/>

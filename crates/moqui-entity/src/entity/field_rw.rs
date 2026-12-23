@@ -24,7 +24,7 @@ use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::{decimal_compare, to_plain_string, Value};
 
-use super::crypto::{blind_index, blind_indexes, decrypt_with_alts, is_v2, open_v2, seal_v2, FieldAd, FieldKeys};
+use super::crypto::{blind_index, blind_indexes, is_v2, open_v2, seal_v2, FieldAd, FieldKeys};
 use super::facade::EntityFacade;
 use super::value::FieldMap;
 
@@ -145,7 +145,8 @@ pub(crate) struct SealedRead {
 
 /// A row as a find reads it, with each `v2` value left as it is stored, to be opened when its field is read
 /// ([`open_sealed`], plans/archive/Sealed-Secrets.md §3.5): so the entity cache holds ciphertext and a find that never reads an
-/// encrypted field decrypts nothing. A value in a format of Moqui Java is decrypted here, as [`after_read`] does.
+/// encrypted field decrypts nothing. A value in a format of Moqui Java is decrypted here, as [`after_read`] does, when
+/// `crypt-read-java` allows it.
 pub(crate) fn seal_read(
     facade: &EntityFacade,
     entity: &EntityDefinition,
@@ -361,7 +362,7 @@ fn open_read(
         }
         return Ok((values, sealed));
     }
-    let crypt = facade.crypt();
+    let encrypts = facade.has_crypt();
     // loaded only for a v2 value, so a read of Java's formats alone never needs the keyring
     let mut keys: Option<Result<Option<Arc<FieldKeys>>, Error>> = None;
     for field in fields {
@@ -434,10 +435,11 @@ fn open_read(
             values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
             continue;
         }
-        let Some((primary, alts)) = crypt.as_ref() else {
+        if !encrypts {
             continue;
-        };
-        match decrypt_with_alts(&stored, primary, alts) {
+        }
+        // refused unless a migration asks for it (crypt-read-java)
+        match facade.java_plain(&stored) {
             Ok(plain) => {
                 let pk = pk_texts(&field.pk_names, &values).unwrap_or_default();
                 if let Err(err) = facade.log_decrypt(field.entity, field.field, &pk, &stored, &plain, None) {
@@ -885,7 +887,7 @@ fn take_string(entity: &EntityDefinition, field: &str, values: &FieldMap) -> Res
     }
 }
 
-fn is_hex_ciphertext(value: &str) -> bool {
+pub(super) fn is_hex_ciphertext(value: &str) -> bool {
     // Same acceptance as crypto::parse_hex, including an empty string.
     let bytes = value.as_bytes();
     bytes.len().is_multiple_of(2) && bytes.iter().all(u8::is_ascii_hexdigit)

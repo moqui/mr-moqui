@@ -1925,6 +1925,8 @@ mod cluster {
 
     // Inline `mod cluster` loads children from embedded/cluster/, not from beside embedded.rs.
     // The rewriter test is its own module: `tests` is Unix-only, and this one runs on every platform.
+    #[cfg(all(test, unix))]
+    mod client_cert_tests;
     #[cfg(test)]
     mod hba_tests;
     #[cfg(all(test, windows))]

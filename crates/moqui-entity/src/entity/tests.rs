@@ -525,6 +525,42 @@ fn a_decrypt_alt_at_the_public_sentinel_is_left_out() {
     assert_eq!(facade.crypt().unwrap().1.len(), 1);
 }
 
+/// The formats of Moqui Java (AES-CBC, and DES-CBC under an MD5 key) are refused unless `crypt-read-java` is on, with
+/// an error naming the setting; the alternates stay installed, since a `v2` value written under the crypt pass before
+/// this one opens by its pass (was `known_gap_des_ciphertext_still_decrypts_through_the_alternates`; ASVS 11.2.3,
+/// 11.4.1). The stored forms are Java 21's.
+#[test]
+fn the_java_formats_open_only_with_crypt_read_java() {
+    const AES: &str = ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=";
+    const DES: &str = ":4aCNeen38Bw6G6CBQ2Dq-v7RQgjSEz_9";
+    let conf = |read_java: &str| {
+        let text = format!(
+            r#"<entity-facade crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="before" crypt-salt="20201202"
+                crypt-iter="10" {read_java}>
+                <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES"/>
+                <decrypt-alt crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128" old="true"/>
+            </entity-facade>"#
+        );
+        MNode::parse_text("conf", &text).unwrap()
+    };
+    let facade = open_fake();
+    for off in ["", "crypt-read-java=\"false\"", "crypt-read-java=\"\""] {
+        facade.crypt_from_conf(&conf(off)).unwrap();
+        for stored in [AES, DES] {
+            let err = facade.java_plain(stored).unwrap_err();
+            assert!(err.message().contains("entity-facade@crypt-read-java"), "{err}");
+        }
+        // the pass before this one still gives its v2 key
+        let (before, _) = crate::entity::crypto::pass_field_key("before").unwrap();
+        let keys = facade.field_keys().unwrap().unwrap();
+        assert!(keys.ids().contains(&before.as_str()), "{keys:?}");
+    }
+    facade.crypt_from_conf(&conf("crypt-read-java=\"true\"")).unwrap();
+    for stored in [AES, DES] {
+        assert_eq!(facade.java_plain(stored).unwrap(), "TestEntityFieldValue");
+    }
+}
+
 #[test]
 fn try_insert_seals_the_password_before_sql() {
     let tape = Arc::new(Mutex::new(Tape {

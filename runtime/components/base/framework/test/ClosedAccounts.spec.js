@@ -5,8 +5,8 @@
 // Run: ./moq test framework --spec ClosedAccounts
 const CLOSED = "CLOSEDACCT_SPEC_CLOSED"
 const LOCKED = "CLOSEDACCT_SPEC_LOCKED"
-const PASSWORD = "Closed-spec-9!"
-const NEW_PASSWORD = "Closed-spec-10!"
+const PASSWORD = "Lagoon-quartz-9!"
+const NEW_PASSWORD = "Lagoon-quartz-10!"
 const USER = "org.moqui.impl.UserServices."
 
 function sys(run) {

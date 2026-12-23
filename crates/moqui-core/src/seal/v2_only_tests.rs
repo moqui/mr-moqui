@@ -13,6 +13,7 @@
  */
 
 use super::*;
+use moqui_lib::object::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -61,4 +62,64 @@ fn the_v2_only_mark_is_kept_in_the_seal_file() {
     assert!(facade.is_v2_only("moqui.test.TestSecret"));
     again.clear_v2_only().unwrap();
     assert!(!facade.is_v2_only("moqui.test.TestSecret"));
+}
+
+/// A start names the first value that is not `v2`, as what it is and with the setting that reads it, and marks a database
+/// that has none, so no later start looks; one that reads Java's formats looks each time, and an import has the next
+/// one look again.
+#[test]
+fn a_start_looks_for_old_values_until_it_finds_none() {
+    const JAVA: &str = "entity-facade@crypt-read-java";
+    let facade = crate::testing::open();
+    let store = |value: Option<&str>| {
+        let entity = "moqui.test.TestSecret";
+        let tx = facade.transactions_for(entity).unwrap();
+        tx.with_reserve(|conn| {
+            conn.execute("DELETE FROM \"test_secret\"", &[])?;
+            match value {
+                Some(value) => conn.execute(
+                    "INSERT INTO \"test_secret\" (\"foo_id\", \"secret_text\") VALUES (?, ?)",
+                    &[Value::string("R1"), Value::string(value)],
+                ),
+                None => Ok(0),
+            }
+        })
+        .unwrap();
+    };
+    let start = || check_old_values(&facade).unwrap();
+    store(Some("00112233445566778899aabbccddeeff"));
+    for _ in 0..2 {
+        let (error, line) = start().unwrap();
+        assert!(error && line.contains("is in a format of Moqui Java"), "{line}");
+        assert!(
+            line.contains("secretText of moqui.test.TestSecret") && line.contains(JAVA),
+            "{line}"
+        );
+    }
+    store(Some("never encrypted"));
+    let (error, line) = start().unwrap();
+    assert!(error && line.contains("is plain text"), "{line}");
+    assert!(
+        line.contains("entity-facade@crypt-read-plain") && !line.contains(JAVA),
+        "{line}"
+    );
+
+    store(None);
+    assert_eq!(start(), None);
+    store(Some("never encrypted"));
+    assert_eq!(start(), None, "the database is marked, so it is not read again");
+    forget_checked(&facade).unwrap();
+    assert!(start().is_some(), "after an import");
+
+    store(None);
+    assert_eq!(start(), None);
+    facade.set_crypt_read_java(true);
+    let (error, line) = start().unwrap();
+    assert!(
+        !error && line.contains("no value is in a format of Moqui Java"),
+        "{line}"
+    );
+    facade.set_crypt_read_java(false);
+    store(Some("00112233445566778899aabbccddeeff"));
+    assert!(start().is_some(), "a start that read Java's formats took the mark away");
 }

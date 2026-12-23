@@ -40,6 +40,10 @@ fn the_listeners_are_off_until_a_port_is_set_and_take_their_hosts() {
         "{none}"
     );
     let s = on(&[("sip-server@port", "5060")]).unwrap().unwrap();
+    // MD5 for the phones and trunks that know nothing else, unless it is turned off
+    assert!(s.md5_digest);
+    let off = on(&[("sip-server@port", "5060"), ("sip-server@md5-digest", "false")]);
+    assert!(!off.unwrap().unwrap().md5_digest);
     assert_eq!(s.listen, Some("127.0.0.1:5060".parse().unwrap()));
     assert_eq!(s.tls, None);
     assert_eq!(s.rtp_ports, "20000-20999");

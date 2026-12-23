@@ -43,7 +43,7 @@ pub(crate) mod fetch_refs;
 pub(crate) mod file_commit;
 pub(crate) mod fork;
 pub(crate) mod fs;
-pub use fs::{deny_internal, pinned_ssh_command, DenyInternal};
+pub use fs::{deny_internal, header_setting, operator_ssh, pinned_ssh_command, unknown_ssh_host, DenyInternal};
 pub mod gc;
 pub(crate) mod hosting;
 pub(crate) mod index;
