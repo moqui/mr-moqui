@@ -58,13 +58,15 @@ pub const ML_MODEL_ADMIN: &str = "ML_MODEL_ADMIN";
 pub const AGENT_ADMIN: &str = "AgentAdmin";
 
 /// The features the framework binds, offered by Bind beside those bound already.
-const FEATURES: [&str; 11] = [
+const FEATURES: [&str; 13] = [
     "embed",
     "classify",
     "transcribe",
     "transcribe-live",
     "speak",
     "image",
+    "image-edit",
+    "video",
     "assist",
     "title",
     "summarize",
@@ -464,6 +466,7 @@ pub fn try_model(
                 ..Tried::default()
             })
         }
+        "video" => try_video(engine, model, input.text.trim(), call),
         "chat" => {
             let message = input.text.trim();
             if message.is_empty() {
@@ -543,6 +546,61 @@ pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     out
 }
 
+/// A Try of a video model: one second of video, its last frame shown.
+fn try_video(engine: &dyn LocalEngine, model: &ModelConf, prompt: &str, call: &Call<'_>) -> Result<Tried, LocalError> {
+    crate::video::check_prompt(prompt).map_err(LocalError::Invalid)?;
+    let options = super::VideoOptions {
+        frames: Some(crate::video::frames_of(1)),
+        ..super::VideoOptions::default()
+    };
+    let started = Instant::now();
+    // timed from the first word of the model, which the load comes before
+    let mut first: Option<Instant> = None;
+    let mut last = Vec::new();
+    let made = engine.generate_video(
+        model,
+        prompt,
+        &options,
+        &mut |part| {
+            first.get_or_insert_with(Instant::now);
+            if let super::VideoPart::Frames {
+                frames,
+                mut rgb,
+                width,
+                height,
+                ..
+            } = part
+            {
+                let frame = width as usize * height as usize * 3;
+                last = rgb.split_off(rgb.len().min(frame * (frames as usize).saturating_sub(1)));
+            }
+            true
+        },
+        call,
+    )?;
+    let made = made.ok_or_else(|| LocalError::Failed("The model stopped before the video was made".to_string()))?;
+    let seconds = |since: Instant| since.elapsed().as_secs_f64().max(0.001);
+    let elapsed = seconds(started);
+    let rate = f64::from(made.frames) / seconds(first.unwrap_or(started));
+    let mark = moqui_ml_api::making::Mark {
+        model: &model.name,
+        seed: made.seed,
+    };
+    let png = moqui_ml_api::making::png(&last, made.width, made.height, &mark).map_err(LocalError::Failed)?;
+    Ok(Tried {
+        summary: format!(
+            "Made a second of video of {} by {} in {elapsed:.1} s ({rate:.1} frames/s, seed {}); this is its last frame",
+            made.width,
+            made.height,
+            made.seed.map_or_else(|| "?".to_string(), |seed| seed.to_string()),
+        ),
+        rate,
+        unit: "frames/s",
+        png: Some(png),
+        ..Tried::default()
+    })
+}
+
 /// The mode of a fake model for Try it: its `api-config` `mode`, else the label after `fake:` when it is a mode
 /// (`fake:embed`), else embed.
 fn fake_mode(model: &ModelConf) -> String {
@@ -556,7 +614,7 @@ fn fake_mode(model: &ModelConf) -> String {
             model
                 .name
                 .strip_prefix("fake:")
-                .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image"].contains(label))
+                .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video"].contains(label))
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "embed".to_string())
@@ -666,7 +724,7 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
     let call = Call::within(ADMIN_CALL);
     let tried = engine_for(&model).and_then(|engine| {
         let work = || try_model(engine, &model, &mode, &input, &call);
-        if mode == "image" {
+        if matches!(mode.as_str(), "image" | "video") {
             super::in_line(&model.name, &call, work)
         } else {
             super::with_permit(&call, work)
@@ -812,7 +870,8 @@ pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
         "classify" => "classify",
         "transcribe" | "transcribe-live" => "stt",
         "speak" => "tts",
-        "image" => "image",
+        "image" | "image-edit" => "image",
+        "video" => "video",
         "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" => "chat",
         _ => return None,
     };

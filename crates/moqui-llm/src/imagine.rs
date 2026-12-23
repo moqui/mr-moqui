@@ -54,12 +54,16 @@ use crate::usage::{CallRecord, CallSource, Usage};
 
 /// The feature an image model is bound to.
 pub const FEATURE: &str = "image";
+/// The feature of a model that changes the images it is given: [`FEATURE`]'s when nothing is bound to it.
+pub const EDIT_FEATURE: &str = "image-edit";
 /// The permission a user needs, wherever they ask from.
 pub const PERMISSION: &str = "ImageGenerate";
 /// How long a call may take when the caller sets no limit: a GPU makes an image in seconds, a CPU in many minutes.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The longest a caller may set.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+const THING: &str = "the image";
 
 /// The most pixels of an endpoint's image: four times what may be asked for, as some give a larger one than asked.
 const MAX_ANSWERED_PIXELS: u64 = 4 * making::MAX_PIXELS;
@@ -373,7 +377,8 @@ pub struct Imagined {
 /// A step of work that reaches entities, run where the caller needs it to run (a script engine lends itself for it).
 pub(crate) type Lend<'a> = &'a mut dyn FnMut(&mut dyn FnMut());
 
-fn error_of(error: &ProviderError) -> SpeechError {
+/// The error of a call for `thing` ("the image"), in words its user may read.
+pub(crate) fn error_of(thing: &str, error: &ProviderError) -> SpeechError {
     // an endpoint's own words may name what a user is not to know, and its code is not this server's: the call's row
     // has them
     if let Some(status) = error.status {
@@ -384,7 +389,7 @@ fn error_of(error: &ProviderError) -> SpeechError {
         };
         return SpeechError::new(
             code,
-            format!("the image was not made: the model's server answered {status}"),
+            format!("{thing} was not made: the model's server answered {status}"),
         );
     }
     let code = match (error.code.as_deref(), error.class) {
@@ -394,12 +399,63 @@ fn error_of(error: &ProviderError) -> SpeechError {
         (_, ErrorClass::Timeout) => "timeout",
         _ => "failed",
     };
-    SpeechError::new(code, format!("the image was not made: {}", error.message))
+    SpeechError::new(code, format!("{thing} was not made: {}", error.message))
+}
+
+/// Who asks a model to make something, for [`admit_user`].
+pub(crate) struct Asker<'a> {
+    /// What is asked for, as a refusal names it: "the image".
+    pub thing: &'a str,
+    pub feature: &'a str,
+    pub permission: &'a str,
+    pub user_id: &'a str,
+    pub kept_to: Option<&'a str>,
+    pub allow_in_transaction: bool,
+}
+
+/// The model bound to the asker's feature, once the user may use it: there is one, theirs is no external account and has
+/// the permission, their words may go to that model, no transaction is in the way, and their quota has room.
+pub(crate) fn admit_user(
+    factory: &ExecutionContextFactory,
+    asker: &Asker<'_>,
+) -> Result<(EntityFacade, Target), SpeechError> {
+    let thing = asker.thing;
+    let refuse = |why: &str| Err(SpeechError::new("refused", format!("{thing} was not made: {why}")));
+    if asker.user_id.is_empty() {
+        return refuse("it is made for a user, and there is none");
+    }
+    if moqui_core::user::is_external_user(asker.user_id)
+        || !moqui_core::user::user_has_permission(asker.user_id, asker.permission).unwrap_or(false)
+    {
+        return refuse(&format!(
+            "this user may not ask for it (the permission {})",
+            asker.permission
+        ));
+    }
+    let target = crate::speech::target(factory, asker.feature)?;
+    let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
+    // the caller's own word, and that of the agent run a service or a script works for
+    let kept = quietly(|| run::wall::kept_by_origin(&facade)).map_err(|error| {
+        tracing::error!("where a prompt may go could not be read: {error}");
+        SpeechError::new(
+            "refused",
+            format!("{thing} was not made: where its prompt may go is not known"),
+        )
+    })?;
+    if !run::wall::may_read(asker.kept_to, &target) || !run::wall::may_read(kept.as_deref(), &target) {
+        return refuse("the conversation has words that may not go to the model's endpoint");
+    }
+    if let Some(refusal) = crate::provider::transaction_refusal(&target.model.id, asker.allow_in_transaction) {
+        return Err(SpeechError::new("refused", refusal));
+    }
+    if let Some(reason) = crate::speech::quota_exceeded(factory, asker.user_id)? {
+        return Err(SpeechError::new("quota", format!("{thing} was not made: {reason}")));
+    }
+    Ok((facade, target))
 }
 
 /// The model an image of `ask` would be made by, with everything about the user and the prompt checked.
 fn admit(factory: &ExecutionContextFactory, ask: &Ask<'_>) -> Result<(EntityFacade, Target), SpeechError> {
-    let refuse = |why: &str| Err(SpeechError::new("refused", format!("the image was not made: {why}")));
     // the images to edit are read later, each made a file that a model takes
     let words = Making {
         images: &[],
@@ -412,34 +468,46 @@ fn admit(factory: &ExecutionContextFactory, ask: &Ask<'_>) -> Result<(EntityFaca
         Ok(())
     });
     checked.map_err(|why| SpeechError::new("invalid", why))?;
-    if ask.user_id.is_empty() {
-        return refuse("an image is made for a user, and there is none");
+    let asker = Asker {
+        thing: THING,
+        feature: if ask.making.images.is_empty() {
+            FEATURE
+        } else {
+            EDIT_FEATURE
+        },
+        permission: PERMISSION,
+        user_id: ask.user_id,
+        kept_to: ask.kept_to,
+        allow_in_transaction: ask.allow_in_transaction,
+    };
+    admit_user(factory, &asker)
+}
+
+/// How a call ended, on its row: `answered` has what was used and whether that is counted here, `None` for one that was
+/// stopped, and `unfinished` what the model used by then when it had begun.
+pub(crate) fn settle(
+    record: &mut CallRecord,
+    answered: Result<Option<(Usage, bool)>, &ProviderError>,
+    unfinished: Option<Usage>,
+) {
+    match answered {
+        Ok(used) => {
+            record.http_status = Some(200);
+            record.finish = Some(if used.is_some() { "stop" } else { "canceled" }.to_string());
+            // one that was stopped used the model too
+            (record.usage, record.usage_estimated) = used.unwrap_or((unfinished.unwrap_or_default(), true));
+        }
+        Err(error) => {
+            record.http_status = error.status;
+            record.finish = Some("error".to_string());
+            record.error_class = Some(error.class.as_str().to_string());
+            record.error_text = Some(error.message.chars().take(500).collect());
+            if let Some(usage) = unfinished {
+                record.usage = usage;
+                record.usage_estimated = true;
+            }
+        }
     }
-    if moqui_core::user::is_external_user(ask.user_id)
-        || !moqui_core::user::user_has_permission(ask.user_id, PERMISSION).unwrap_or(false)
-    {
-        return refuse("this user may not make images");
-    }
-    let target = crate::speech::target(factory, FEATURE)?;
-    let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
-    // the caller's own word, and that of the agent run a service or a script works for
-    let kept = quietly(|| run::wall::kept_by_origin(&facade)).map_err(|error| {
-        tracing::error!("where an image's prompt may go could not be read: {error}");
-        SpeechError::new(
-            "refused",
-            "the image was not made: where its prompt may go is not known",
-        )
-    })?;
-    if !run::wall::may_read(ask.kept_to, &target) || !run::wall::may_read(kept.as_deref(), &target) {
-        return refuse("the conversation has words that may not go to the image model's endpoint");
-    }
-    if let Some(refusal) = crate::provider::transaction_refusal(&target.model.id, ask.allow_in_transaction) {
-        return Err(SpeechError::new("refused", refusal));
-    }
-    if let Some(reason) = crate::speech::quota_exceeded(factory, ask.user_id)? {
-        return Err(SpeechError::new("quota", format!("the image was not made: {reason}")));
-    }
-    Ok((facade, target))
 }
 
 /// The images to edit, each drawn again upright and at most [`making::MAX_SIDE`] on a side: any kind this server reads
@@ -516,27 +584,11 @@ pub(crate) fn imagine_lent(
     }
     record.opened(&opened);
     record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    match &answered {
-        Ok(made) => {
-            record.http_status = Some(200);
-            record.finish = Some(if made.is_some() { "stop" } else { "canceled" }.to_string());
-            // one that was stopped used the model too
-            record.usage = made
-                .as_ref()
-                .map_or_else(|| unfinished(&making, done), |made| made.usage);
-            record.usage_estimated = made.as_ref().is_none_or(|made| made.estimated);
-        }
-        Err(error) => {
-            record.http_status = error.status;
-            record.finish = Some("error".to_string());
-            record.error_class = Some(error.class.as_str().to_string());
-            record.error_text = Some(error.message.chars().take(500).collect());
-            if done.step > 0 {
-                record.usage = unfinished(&making, done);
-                record.usage_estimated = true;
-            }
-        }
-    }
+    let used = answered
+        .as_ref()
+        .map(|made| made.as_ref().map(|made| (made.usage, made.estimated)));
+    let begun = done.step > 0 || matches!(answered, Ok(None));
+    settle(&mut record, used, begun.then(|| unfinished(&making, done)));
     // the built-in engine runs on this server's own hardware: no price, whatever a row says
     let local = crate::local::is_local(&target);
     let prices = if local {
@@ -549,7 +601,7 @@ pub(crate) fn imagine_lent(
             tracing::error!("the image call for {} was not recorded: {error}", ask.purpose);
         }
     });
-    let made = answered.map_err(|error| error_of(&error))?;
+    let made = answered.map_err(|error| error_of(THING, &error))?;
     let provider = crate::speech::provider_of(&target);
     Ok(made.map(|made| Imagined {
         made,
@@ -588,7 +640,7 @@ pub(crate) fn number(parameters: &Parameters, name: &str) -> Result<Option<u32>,
     }
 }
 
-fn refusal(error: &SpeechError) -> Parameters {
+pub(crate) fn refusal(error: &SpeechError) -> Parameters {
     BTreeMap::from([
         ("reasonCode".to_string(), Value::string(error.code)),
         ("errorText".to_string(), Value::string(&error.message)),
@@ -815,31 +867,43 @@ fn stream_into(factory: &ExecutionContextFactory, ask: &Ask<'_>, sender: &SyncSe
     send(&last);
 }
 
-/// `get#ImageProvider`: whether an image can be made now, and by whom.
+/// `get#ImageProvider`: whether an image can be made now, and changed, and by whom.
 fn get_image_provider(_parameters: &Parameters, _facade: &EntityFacade) -> Result<Parameters, Error> {
-    let found = crate::speech::target(&*factory()?, FEATURE).and_then(|target| {
-        let mut images = making::MAX_IMAGES;
-        if crate::local::is_local(&target) {
-            let engine = crate::local::engine_for(&target.model).map_err(|error| error_of(&error.to_provider()))?;
-            images = images.min(engine.edits_at_once(&target.model));
+    let factory = factory()?;
+    let mut out = match crate::speech::target(&factory, FEATURE).and_then(|target| changes(&target).map(|_| target)) {
+        Ok(target) => {
+            let provider = crate::speech::provider_of(&target);
+            BTreeMap::from([
+                ("available".to_string(), Value::Bool(true)),
+                ("providerLabel".to_string(), Value::string(provider.label)),
+                ("local".to_string(), Value::Bool(provider.local)),
+            ])
         }
-        Ok((crate::speech::provider_of(&target), images))
-    });
-    Ok(match found {
-        Ok((provider, images)) => BTreeMap::from([
-            ("maxImages".to_string(), Value::I64(images as i64)),
-            ("available".to_string(), Value::Bool(true)),
-            ("providerLabel".to_string(), Value::string(provider.label)),
-            ("local".to_string(), Value::Bool(provider.local)),
-        ]),
         Err(error) => {
             let mut out = refusal(&error);
             out.insert("available".to_string(), Value::Bool(false));
             out
         }
-    })
+    };
+    let changing = crate::speech::target(&factory, EDIT_FEATURE)
+        .and_then(|target| changes(&target).map(|images| (crate::speech::provider_of(&target).label, images)));
+    let (label, images) = changing.unwrap_or_default();
+    out.insert("maxImages".to_string(), Value::I64(images as i64));
+    if images > 0 {
+        out.insert("editProviderLabel".to_string(), Value::string(label));
+    }
+    Ok(out)
+}
+
+/// How many images the model of `target` changes together; an endpoint says when it is asked, so the most there may be.
+fn changes(target: &Target) -> Result<usize, SpeechError> {
+    if !crate::local::is_local(target) {
+        return Ok(making::MAX_IMAGES);
+    }
+    let engine = crate::local::engine_for(&target.model).map_err(|error| error_of(THING, &error.to_provider()))?;
+    Ok(engine.edits_at_once(&target.model).min(making::MAX_IMAGES))
 }
 
 #[cfg(test)]
 #[path = "imagine_tests.rs"]
-mod tests;
+pub(crate) mod tests;

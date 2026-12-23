@@ -76,6 +76,7 @@ pub mod trigger;
 pub mod turns;
 pub mod ui;
 pub mod usage;
+pub mod video;
 pub mod window;
 
 #[cfg(test)]
@@ -106,6 +107,7 @@ fn register_services(
 ) -> Result<(), String> {
     services::register(map)?;
     imagine::register(map)?;
+    video::register(map)?;
     call_assist::register(map)?;
     call_look::register(map)?;
     mcp::oauth::register_services(map)?;

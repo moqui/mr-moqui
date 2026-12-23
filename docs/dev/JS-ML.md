@@ -42,9 +42,12 @@ resource or network access, and weight files only inside the model's directory. 
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
 | `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep) -> {pixels, width, height, seed}`, `pixels` RGB bytes row by row; `images`, the files' bytes of the images to change, only for a model whose settings have `max_images` (`ml/z_image.js`, `ml/flux2_klein.js`) |
+| `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart) -> {width, height, frames, fps, seed}`; `onPart` gets each step (`{step, steps}`), then the frames in order, as many at a time as the script likes (`{pixels, frames, width, height}`, `pixels` RGB bytes) (`ml/wan_video.js`) |
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
 
-A callback that returns `false` ends a `speak`, `generate` or `generate_image` loop. A script may have `reset(model)`, which gives the
+A callback that returns `false` ends a `speak`, `generate`, `generate_image` or `generate_video` loop. A `generate_video` whose
+callback answered `false` counts as stopped, and its frames are not kept; it says `stopped: false` in its result when its last
+frame was already out. A script may have `reset(model)`, which gives the
 next caller of the session its model (the framework's chat script keeps its conversations' caches there).
 
 A script whose model places itself over the GPUs and the RAM (its settings' `places_itself`) may have three functions more,

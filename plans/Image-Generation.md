@@ -1,14 +1,14 @@
 # Local image generation, and a video spike
 
-Status 2026-12-23: images are built and the video spike is done, on the branch `image-generation`. The built-in engine does embedding, reranking, speech and
-chat; this adds images, on one 8 to 16 GB GPU of a mid-range desktop or laptop, and measures what video would take.
+Status 2026-12-23: images and video are built. The built-in engine did embedding, reranking, speech and chat; this adds
+images and short videos, on one 8 to 16 GB GPU of a mid-range desktop or laptop.
 
 **The user's decisions, 2026-12-22**
 - Images: Z-Image-Turbo first, then FLUX.2 klein 4B.
-- Video: a measured spike, then decide.
+- Video: a measured spike, then decide. Decided 2026-12-23: build it now.
 - The first version reaches users through a service and script API, an Assist tool, the gateway, and a screen.
 
-**Assumed:** this does not hold up 0.1.0.
+**In 0.1.0**, both (the user, 2026-12-23).
 
 ## 1. What candle has
 
@@ -132,14 +132,12 @@ The same day and machine, 1024 by 1024, 4 steps, as the catalog has them, throug
   drew three apples for five in both; Z-Image wrote the sign right in both and drew five once. So Z-Image is recommended for
   new images and klein for changes and speed ([Which model](../docs/ai/Built-In-Models.md#making-images)).
 
-**For the user to decide:** one model is bound to `image`, so a server has either Z-Image's new images or klein's changes. A
-second feature, `image-edit`, used for calls that give images and falling back to `image`, would allow both; each is loaded
-only while it is used.
+A server with one feature had either Z-Image's new images or klein's changes, hence `image-edit` ([below](#the-edits-own-model)).
 
 ### The video spike
 
-FastWan2.2-TI2V-5B at Q8_0 (`crates/moqui-ml/testdata/video/wan.js`, `crates/moqui-ml/tests/video_spike.rs`, both for tests
-alone), its UMT5 encoder at Q4_K_M on the CPU, 3 steps, 24 frames a second, 2026-12-22 and 23, one run each with no memory limit
+FastWan2.2-TI2V-5B at Q8_0 (the spike's script and test are in commit a03d4af67, the whole decoder with them;
+what came of them is `ml/wan_video.js` and `crates/moqui-ml/tests/video_model.rs`), its UMT5 encoder at Q4_K_M on the CPU, 3 steps, 24 frames a second, 2026-12-22 and 23, one run each with no memory limit
 on the session. Seconds, with the models already on disk's cache:
 
 | | 832x480, 81 frames (3.4 s) | 1280x704, 121 frames (5 s) |
@@ -165,20 +163,41 @@ Loading takes 3 to 7 s more. The encoder stays in RAM (3.7 GB).
 - **Looked at**, five clips: a fox in snow, hands pouring milk and a forklift in a warehouse are steady and follow the
   prompt, in strong colours and smooth texture. A kettle asked to turn on the spot tilted and changed its shape, and a worker
   who walks fast smears. Good for a mood or a background, not for showing a real product.
+- **6 bits for 8 GB**: `fastwan2.2-5b-q6_k` makes 832x480, 81 frames in 9.0 s on CUDA and 19 s on Vulkan, with 6.0 and 7.2 GB at
+  most.
 - **Not tried**: a video from a first image, which the model was made for too; sound, which it has none of; 4 bit weights, for
   room on 8 GB; stable-diffusion.cpp's time, whose loader does not take this file of the decoder.
 
-**What a product would need**
-- A mode `video` in the catalog, the protocol and the worker. Frames leave as they are decoded, so neither side holds a clip
-  whole (330 MB of pixels at 1280x704).
-- A job, not a request: half a minute to over a minute on these cards, so a `video` row with its progress, cancel and result, one
-  at a time in the image model's line, and a word to the user when it is done.
-- An AVI writer (JPEG frames, an index) and the media helper, without which there is no video.
-- A mark that a model made it in the WebM, which the helper cannot write yet.
-- The Files drive, its quota and its player for the result, and usage by frames.
+**Decided, 2026-12-23** (the user): build it now, for 0.1.0, from the tools there are; and a model of its own for changing
+images.
 
-**For the user to decide:** whether to build it. It fits a 16 GB card with room, a 12 GB card at 1280x704, and an 8 GB card only just
-at 832x480. Recommended: yes, after images have been in use for a while, with the tiny decoder alone and both sizes.
+### The edit's own model
+
+`image-edit` is a feature beside `image`: a request with images to change goes to its model, and to `image`'s where nothing is
+bound to it. So Z-Image can make images and klein change them. The two are models of their own in the engine's memory, each
+loaded when it is asked for.
+
+### Video
+
+A job kept in a row, made as a call recording's export is (`moqui-host/src/media/drain.rs`, `CallRecordings.js`):
+
+1. `request#Video` checks the permission (`VideoGenerate`), the quotas, the model bound to `video` and the media helper, and
+   keeps an `LlmVideo` row. The drain, woken after the commit, claims one at a time; the users take turns. A server that
+   cannot make it puts it back.
+2. The engine's mode `video` streams steps and then frames, a latent frame's at a time, over protocol 1.6 (unreleased, so
+   no new version). The server writes each as a JPEG into an AVI in the job's directory. The frames that wait for
+   that are in its memory, at most the clip (327 MB for 5 seconds of 1280x704).
+3. `transcode#Media` makes it a WebM (VP9) beside it, with a tag that a model made it, and `upload#Resource` puts that into the
+   user's own Files under "Videos": the quota, the versions, the search index and the recent files are its work.
+   The media helper's protocol 2 has `tags` for that; an older helper makes no video.
+4. The row has the progress; cancel ends the model at its next step. A notification says when it is done, or why not. A row
+   with no progress for 15 minutes is one whose server stopped: it is begun once more, then marked failed.
+
+Asked for from the services, a page beside Images, and Assist's `make_video`, which starts the job and does not wait; as
+it leaves a file in Files it is a write, asked about as other writes are. The page is an administrator's, as all of LLM and Agents: a
+page for others is open, and so is a cancel from Assist. The built-in
+engine only: no endpoint and no gateway route in this version. Sizes 832x480 and 1280x704, either way up, 1 to 5 seconds. No
+first image, no sound. Usage is the tokens the transformer works on, one for each 32 by 32 pixels of four frames.
 
 ## 6. Found on the way
 

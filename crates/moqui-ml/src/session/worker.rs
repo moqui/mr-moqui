@@ -33,8 +33,8 @@ use quickjs_oxide::engine::api::core::{
 };
 
 use super::convert::{
-    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_image, js_to_json, json_to_js, kind_of,
-    set_files, string, texts_to_js, type_error, Scale,
+    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_frames, js_image, js_to_json, json_to_js,
+    kind_of, set_files, string, texts_to_js, type_error, Scale,
 };
 use super::reply::{Reply, Sent};
 use super::{
@@ -899,6 +899,10 @@ fn call(
         let asked = merged(options, own.clone());
         moqui_ml_proto::image::check_making(&start.settings, &asked, images.len()).map_err(ErrorKind::Script)?;
     }
+    if let Request::GenerateVideo { options: own, .. } = &request {
+        let asked = merged(options, own.clone());
+        moqui_ml_proto::image::check_video(&start.settings, &asked).map_err(ErrorKind::Script)?;
+    }
     let mut cx = session.context.clone();
     let contract = |text: String| ErrorKind::Contract(text);
     let model = session.model.clone();
@@ -934,7 +938,10 @@ fn call(
     let mut args = args;
     if matches!(
         request,
-        Request::Speak { .. } | Request::Generate { .. } | Request::GenerateImage { .. }
+        Request::Speak { .. }
+            | Request::Generate { .. }
+            | Request::GenerateImage { .. }
+            | Request::GenerateVideo { .. }
     ) {
         let beside = Beside {
             // the speech call itself holds it: a script may keep the callback
@@ -942,7 +949,7 @@ fn call(
             gives_way: start
                 .gpu
                 .clone()
-                .filter(|_| matches!(request, Request::GenerateImage { .. }))
+                .filter(|_| matches!(request, Request::GenerateImage { .. } | Request::GenerateVideo { .. }))
                 .map(|gpu| (Arc::clone(&start.speech), [gpu])),
         };
         let callback =
@@ -1021,6 +1028,17 @@ fn call(
             stopped: stopped.get(),
             result: js_to_json(&mut cx, &result).map_err(shape)?,
         },
+        Request::GenerateVideo { .. } => {
+            let result = js_to_json(&mut cx, &result).map_err(shape)?;
+            Response::Video {
+                // a script that says `stopped: false` had its last frame out before the stop came
+                stopped: result
+                    .get("stopped")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(stopped.get()),
+                result,
+            }
+        }
         Request::GenerateImage { .. } => {
             let (pixels, width, height, result) = js_image(&mut cx, &result).map_err(shape)?;
             if pixels.is_empty() && !stopped.get() {
@@ -1105,17 +1123,14 @@ fn arguments(
             images,
         } => {
             moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
-            let mut own = merged(options, own.clone());
-            if let Some(own) = own.as_object_mut() {
-                // a script's own, for a test that requires it: no request gives tensors
-                for name in ["noise", "text", "on_tensor", "images"] {
-                    own.remove(name);
-                }
-            }
-            let options = json_to_js(cx, &own)?;
+            let options = json_to_js(cx, &without_tensors(merged(options, own.clone())))?;
             if !images.is_empty() {
                 set_files(cx, &options, "images", images)?;
             }
+            vec![model, string(cx, prompt)?, options]
+        }
+        Request::GenerateVideo { prompt, options: own } => {
+            let options = json_to_js(cx, &without_tensors(merged(options, own.clone())))?;
             vec![model, string(cx, prompt)?, options]
         }
         Request::Labels | Request::Voices | Request::Info => vec![model],
@@ -1123,18 +1138,29 @@ fn arguments(
     })
 }
 
-/// The longest an image waits at a step for the speech on its GPU to end: it goes on, more slowly, beside a long one.
+/// `options` without the ones a script takes from a test that requires it: no request gives tensors, and the images of one
+/// are its files.
+fn without_tensors(mut options: serde_json::Value) -> serde_json::Value {
+    if let Some(options) = options.as_object_mut() {
+        options.retain(|name, _| !["noise", "noises", "text", "on_tensor", "images"].contains(&name.as_str()));
+    }
+    options
+}
+
+/// The longest an image or a video waits at a step for the speech on its GPU to end: it goes on, more slowly, beside a
+/// long one.
 const IMAGE_GIVES_WAY: Duration = Duration::from_secs(5);
 
 /// How a streaming call stands to the speech calls on its GPU.
 struct Beside {
     /// The speech call it is.
     speaking: Option<std::rc::Weak<Speaking>>,
-    /// An image's: the GPU whose speech goes before its next step, each a large part of a second.
+    /// An image's or a video's: the GPU whose speech goes before its next step, each a large part of a second.
     gives_way: Option<(Arc<Speech>, [String; 1])>,
 }
 
-/// `onFrame(pcm24k, timings)`, `onToken(token)` or `onStep(step)`: each call sends a chunk on the request's channel and answers
+/// `onFrame(pcm24k, timings)`, `onToken(token)`, `onStep(step)` or `onPart(part)`: each call sends a chunk on the
+/// request's channel and answers
 /// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned. `onToken()` with no
 /// token sends nothing and answers the same (a script asking whether to go on, as one in a long prompt does).
 fn stream_callback(
@@ -1148,13 +1174,15 @@ fn stream_callback(
 ) -> Result<Value, String> {
     let speak = matches!(request, Request::Speak { .. });
     let image = matches!(request, Request::GenerateImage { .. });
+    let video = matches!(request, Request::GenerateVideo { .. });
     let channel = Rc::clone(channel);
     let count = Rc::clone(count);
     let stopped = Rc::clone(stopped);
     let control = Arc::clone(control);
-    let name = match (speak, image) {
-        (true, _) => "onFrame",
-        (_, true) => "onStep",
+    let name = match request {
+        Request::Speak { .. } => "onFrame",
+        Request::GenerateImage { .. } => "onStep",
+        Request::GenerateVideo { .. } => "onPart",
         _ => "onToken",
     };
     let callback = cx
@@ -1168,24 +1196,33 @@ fn stream_callback(
                     stopped.set(true);
                     return Ok(Value::Bool(false));
                 }
+                let wrong = |scope: &mut Scope<'_>, e: String| type_error(scope, &format!("{name}: {e}"));
                 let chunk = if speak {
-                    let pcm = scope.arg(0);
-                    let timings = scope.arg(1);
-                    let pcm =
-                        js_f32s(scope, &pcm, Scale::Pcm).map_err(|e| type_error(scope, &format!("onFrame: {e}")))?;
-                    let timings =
-                        js_to_json(scope, &timings).map_err(|e| type_error(scope, &format!("onFrame: {e}")))?;
+                    let (pcm, timings) = (scope.arg(0), scope.arg(1));
+                    let pcm = js_f32s(scope, &pcm, Scale::Pcm).map_err(|e| wrong(scope, e))?;
+                    let timings = js_to_json(scope, &timings).map_err(|e| wrong(scope, e))?;
                     Chunk::Frame { pcm, timings }
                 } else {
-                    let token = scope.arg(0);
-                    if matches!(token, Value::Undefined) {
+                    let part = scope.arg(0);
+                    if matches!(part, Value::Undefined) {
                         return Ok(Value::Bool(true));
                     }
-                    let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("{name}: {e}")))?;
-                    if image {
-                        Chunk::Step { step: token }
-                    } else {
-                        Chunk::Token { token }
+                    let frames = if video { js_frames(scope, &part) } else { Ok(None) };
+                    match frames.map_err(|e| wrong(scope, e))? {
+                        Some((pixels, [frames, width, height])) => Chunk::Pictures {
+                            pixels,
+                            frames,
+                            width,
+                            height,
+                        },
+                        None => {
+                            let part = js_to_json(scope, &part).map_err(|e| wrong(scope, e))?;
+                            if image || video {
+                                Chunk::Step { step: part }
+                            } else {
+                                Chunk::Token { token: part }
+                            }
+                        }
                     }
                 };
                 count.set(count.get() + 1);

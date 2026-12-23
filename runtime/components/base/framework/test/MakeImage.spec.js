@@ -3,6 +3,7 @@
 // outputs, the permission, and a script's onStep. The endpoint models, the quota and the refusals by code are
 // crates/moqui-llm imagine_tests.rs, and the page is tools ImagesPage. Run: ./moq test framework --spec MakeImage
 const MODEL = "image-spec-model"
+const EDITOR = "image-spec-editor"
 const USER_ID = "SPEC_IMAGE_NOBODY", USERNAME = "spec.image.nobody"
 
 const sys = (run) => {
@@ -16,8 +17,10 @@ const sys = (run) => {
 const images = (verb, parameters) => sys(() => ec.service.sync().name("org.moqui.agent.ImageServices." + verb)
     .parameters(parameters || {}).call()) || {}
 const removeAll = () => sys(() => {
-    ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "image", modelId: MODEL}).deleteAll()
-    ec.entity.find("moqui.llm.LlmModel").condition("modelId", MODEL).deleteAll()
+    for (const [featureId, modelId] of [["image", MODEL], ["image-edit", EDITOR]]) {
+        ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId, modelId}).deleteAll()
+        ec.entity.find("moqui.llm.LlmModel").condition("modelId", modelId).deleteAll()
+    }
     ec.entity.find("moqui.llm.LlmCall").condition("clientId", "image:spec").deleteAll()
     ec.entity.find("moqui.security.UserAccount").condition("userId", USER_ID).deleteAll()
 })
@@ -115,5 +118,33 @@ feature("ec.llm.generateImage tells its steps, and onStep returning false stops 
         made.image.length > 100
         made.local == true
         stopped == null
+    }
+})
+
+feature("images to change go to the model bound to image-edit, and new ones still to image's", {
+    when() {
+        sys(() => {
+            for (const [entity, fields] of [
+                ["moqui.llm.LlmModel", {modelId: EDITOR, llmEndpointId: "local", providerModel: "fake:image"}],
+                ["moqui.llm.LlmFeatureBinding", {featureId: "image-edit", modelId: EDITOR, reasoningLevel: "none"}],
+            ]) {
+                const row = ec.entity.makeValue(entity)
+                row.setFields(fields, true, null, null)
+                row.create()
+            }
+            ec.entity.find("moqui.llm.LlmCall").condition("clientId", "image:spec").deleteAll()
+        })
+        const parameters = {prompt: "A fox", width: 256, height: 256, purpose: "image:spec"}
+        const first = images("generate#Image", parameters)
+        images("generate#Image", Object.assign({imageList: [first.image]}, parameters))
+        const models = sys(() => Array.from(ec.entity.find("moqui.llm.LlmCall").condition("clientId", "image:spec").list(), call => call.modelId))
+        return {provider: images("get#ImageProvider"), models}
+    },
+    then({provider, models}) {
+        models.length == 2
+        models.includes(MODEL)
+        models.includes(EDITOR)
+        provider.maxImages == 4
+        !!provider.editProviderLabel
     }
 })

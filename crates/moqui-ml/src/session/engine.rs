@@ -1833,12 +1833,12 @@ pub(super) fn batches(spec: &ModelSpec) -> usize {
         .map_or(1, |n| n as usize)
 }
 
-/// The sessions that may hold one loaded model of `spec` at once: [`batches`], and one of an image model, whose next
-/// caller waits for it: a second copy would only take the GPU's memory from the first, and make neither image sooner.
+/// The sessions that may hold one loaded model of `spec` at once: [`batches`], and one of an image or a video model, whose
+/// next caller waits for it: a second copy would only take the GPU's memory from the first, and make neither sooner.
 /// 0 for a model that is loaded again for each caller at once.
 fn places_of(spec: &ModelSpec) -> usize {
     match batches(spec) {
-        0 if spec.mode == Mode::Image => 1,
+        0 if matches!(spec.mode, Mode::Image | Mode::Video) => 1,
         places => places,
     }
 }

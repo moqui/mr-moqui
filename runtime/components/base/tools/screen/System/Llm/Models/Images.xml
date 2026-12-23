@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Making an image with the model bound to the image feature (docs/ai/Built-In-Models.md, "Images"): a prompt, a size and
+<!-- Making an image with the model bound to the image feature, or changing one with image-edit's (docs/ai/Built-In-Models.md, "Images"): a prompt, a size and
     a seed, images to change when the model takes them, the model's steps as they are done, Cancel, and Save to the user's
     own drive. Images.qvue asks ../make, which
     streams the steps and then the image (ImageServices stream#Image), so a page that goes away stops the model; ../save
@@ -28,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
             const found = ec.factory.hasFeature('llm') ? ec.service.sync().name('org.moqui.agent.ImageServices.get#ImageProvider').call() : null
             ec.web.sendJsonResponse({mayMake: ec.user.hasPermission('ImageGenerate'), available: !!found?.available,
                 providerLabel: found?.providerLabel || null, local: !!found?.local, maxImages: found?.maxImages || 0,
+                editProviderLabel: found?.editProviderLabel || null,
                 errorText: found ? found.errorText || null : 'This server was built without the agent runtime'})
         ]]></script></actions>
         <default-response type="none"/>

@@ -136,6 +136,38 @@ pub(super) fn js_image(cx: &mut Context, value: &Value) -> Result<(Vec<u8>, u32,
     Ok((bytes, width, height, rest))
 }
 
+/// RGB pixels of some frames, with how many they are, their width and height.
+pub(super) type Frames = (Vec<u8>, [u32; 3]);
+
+/// The frames of a video from a script, `{pixels, frames, width, height}`: their RGB bytes, how many, and a frame's sides.
+/// `None` where it has no `pixels`: another part.
+pub(super) fn js_frames(js: &mut impl Js, value: &Value) -> Result<Option<Frames>, Text> {
+    let pixels = get(js, value, "pixels")?;
+    if matches!(pixels, Value::Undefined | Value::Null) {
+        return Ok(None);
+    }
+    let bytes = js_bytes(js, &pixels)?;
+    let mut sizes = [0; 3];
+    for (size, name) in sizes.iter_mut().zip(["frames", "width", "height"]) {
+        *size = match get(js, value, name)? {
+            Value::Int(n) => u32::try_from(n).ok(),
+            Value::Float(n) if n.fract() == 0.0 => Some(n as u32),
+            _ => None,
+        }
+        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("no whole {name}"))?;
+    }
+    let expected = sizes.iter().try_fold(3u64, |all, n| all.checked_mul(u64::from(*n)));
+    if expected != Some(bytes.len() as u64) {
+        let [frames, width, height] = sizes;
+        return Err(format!(
+            "{} bytes for {frames} frames of {width} by {height}",
+            bytes.len()
+        ));
+    }
+    Ok(Some((bytes, sizes)))
+}
+
 /// A `Uint8Array`'s bytes.
 fn js_bytes(js: &mut impl Js, value: &Value) -> Result<Vec<u8>, Text> {
     let wrong = "pixels that are no Uint8Array";

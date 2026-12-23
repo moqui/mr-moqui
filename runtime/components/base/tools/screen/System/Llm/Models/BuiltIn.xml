@@ -165,6 +165,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <option key="embed" text="Embeddings"/><option key="classify" text="Classification"/><option key="stt" text="Speech to text"/>
                         <option key="tts" text="Text to speech"/><option key="vad" text="Voice activity"/><option key="chat" text="Chat"/>
                         <option key="image" text="Images"/>
+                        <option key="video" text="Videos"/>
                     </drop-down></default-field></field>
                     <field name="scriptLocation"><default-field title="Component script"><drop-down allow-empty="true">
                         <list-options list="scriptOptions" key="${scriptLocation}" text="${scriptLocation}"/>
@@ -248,7 +249,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <!-- hemp: tools:outline/LocalModels#ephpp -->
                         <form-single name="TryModel_${localModelId}" transition="tryModel">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
-                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : mode === 'image' ? 'What the image shows' : 'Text'}">
+                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : mode === 'image' ? 'What the image shows' : mode === 'video' ? 'What the video shows' : 'Text'}">
                                 <text-area rows="3" cols="60"/></conditional-field><default-field><ignored/></default-field></field>
                             <field name="labels"><conditional-field condition="mode === 'classify'" title="Labels" tooltip="Separated by commas">
                                 <text-line size="50"/></conditional-field><default-field><ignored/></default-field></field>

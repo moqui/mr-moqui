@@ -59,7 +59,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | --- | --- |
 | `format` | 1. A file of another format is refused whole. |
 | `id` | Lower case letters, digits, `.`, `_` and `-`, at most 64: the model's directory in the store. Unique across all catalogs. |
-| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat` or `image`: the contract its script implements (below). |
+| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image` or `video`: the contract its script implements (below). |
 | `name`, `description` | For System; `name` defaults to the id. |
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
@@ -102,6 +102,8 @@ a revision and names the files its script reads.
 | `z-image-turbo-q8_0` | `image` | `z_image.js` | the same at 8 bits, for a GPU of 16 GB |
 | `flux2-klein-4b-q4_k_m` | `image` | `flux2_klein.js` | [FLUX.2 klein 4B](#making-images), which also changes images, for a GPU of 8 GB: Z-Image's settings with 4 `steps`, and `max_images` (2; up to 4), the most images one call may give it |
 | `flux2-klein-4b-q8_0` | `image` | `flux2_klein.js` | the same at 8 bits, for a GPU of 16 GB: `encoder_device` gpu, `vae_tile` 1024, `max_images` 4 |
+| `fastwan2.2-5b-q6_k` | `video` | `wan_video.js` | [FastWan2.2 5B](#making-videos) for a GPU of 8 GB: `width` and `height` (832 by 480) and `frames` (121) of a video that names none, `max_pixels` (832 by 480) and `max_frames` (121: 5 seconds), `encoder_device` (cpu; gpu) and `max_text_tokens` (512) |
+| `fastwan2.2-5b-q8_0` | `video` | `wan_video.js` | the same at 8 bits, for a GPU of 16 GB: up to 1280 by 704 |
 | `muse-glimmer-1.5-30b-int4` | `chat` | `glimmer.js` | [Meta INT4](#muse-glimmer-15-30b) with `max_tokens` 131072, `contexts` 1, `kv_cache` auto and `drafts` 15 |
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
@@ -384,7 +386,8 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
 ## Making images
 
 A model of mode `image` makes an image from a prompt, or changes images it is given, on the built-in engine or on an OpenAI-compatible endpoint, once it
-is bound to the `image` feature (`<bind feature="image" model="..."/>`, or Bind on the Built-in page). The code is
+is bound to the `image` feature (`<bind feature="image" model="..."/>`, or Bind on the Built-in page). A call with images
+to change goes to the model bound to `image-edit`, and to `image`'s where nothing is bound to that. The code is
 `crates/moqui-llm/src/imagine.rs`.
 
 | From | How |
@@ -395,7 +398,8 @@ is bound to the `image` feature (`<bind feature="image" model="..."/>`, or Bind 
 | Assist | the `make_image` tool ([Assist](Assist.md)) |
 | A person | System, LLM and Agents, Models, Images: a prompt, images to change, a size, a seed, the steps, Cancel, and Save to Files |
 
-**Which model.** Both have the Apache-2.0 licence, and one is bound to `image` at a time.
+**Which model.** Both have the Apache-2.0 licence. For both uses, bind Z-Image to `image` and klein to `image-edit`: each is
+loaded when it is asked for, and the engine unloads one for the other where the GPU has no room for both.
 
 | GPU | Mostly new images | Mostly changes to images, or speed first |
 | --- | --- | --- |
@@ -451,6 +455,55 @@ both times. klein takes less than half the time and is the only one of the two t
 - **Room.** The model's parts load one beside another; its text encoder runs on the CPU where the model's settings say so
   (all but `flux2-klein-4b-q8_0`), which costs a fraction of a second an image and saves its size on the GPU. An idle chat model makes room as it
   does for another chat model, and comes back at its next call.
+
+## Making videos
+
+A model of mode `video` makes up to five seconds of silent video from a prompt, once it is bound to the `video` feature. Only the
+built-in engine makes them: no endpoint and no gateway route. It also needs the media helper
+([Media-Helper](../interfaces/Media-Helper.md)), which makes the file. The code is `crates/moqui-llm/src/video/` and
+`org.moqui.agent.VideoServices` (`Videos.js`).
+
+| From | How |
+| --- | --- |
+| A service or a screen's transition | `org.moqui.agent.VideoServices.request#Video`, then `get#Videos` for how far it is and `cancel#Video` |
+| Assist | the `make_video` tool ([Assist](Assist.md#making-a-video)) |
+| An administrator (`AgentAdmin`, as all of LLM and Agents) | System, LLM and Agents, Models, Videos: a prompt, a size, a length, a seed, and their videos with progress, Cancel and Download |
+
+**Which model.** FastWan2.2-TI2V-5B (Apache-2.0) in two sizes. Bind `fastwan2.2-5b-q6_k` on a GPU of 8 GB (832 by 480) and
+`fastwan2.2-5b-q8_0` on one of 16 GB (also 1280 by 704). It is good for a mood, a background or a simple scene. Fast movement
+smears and an object that turns may change its shape, so do not use it to show a real product.
+
+- **It is a job.** A request answers at once. A server makes one video at a time and the users take turns, each one's oldest
+  first. The file goes into the "Videos" folder of the user's own Files, and a notification says so, or why there is none. A
+  user has at most three waiting or being made. Cancel stops the model at its next step, until the file is being saved. The
+  list keeps a video for 30 days; the file stays until the user deletes it.
+- **When it cannot be made now.** A server without the model or the media helper leaves a waiting video to another server, or
+  to itself later, for a day at most. A video cut off by its server's or its model's stop is begun once more: at once, or
+  after a quarter of an hour with no progress when the server went without a word (the job `expire_Videos`, every ten
+  minutes). Cut off again, or while it was being saved, it is marked failed.
+- **From Assist there is no cancel.** The page has it, and only administrators can open the page.
+- **Who may.** A signed-in user with the `VideoGenerate` permission, which ADMIN has, and never an external user. A video
+  counts against the user's `api` quota as a token for each 32 by 32 pixels of four frames (27,280 for five seconds of 1280 by
+  704) and is kept as an `LlmCall`; one stopped part way counts its share.
+- **The size** is 832 by 480 or 1280 by 704, either way up, within what the model makes; **the length** 1 to 5 seconds at 24
+  frames a second. What is left out is the model's largest and longest.
+- **The seed** makes the same video again with the same prompt, size, length, model and device.
+- **The file** is a WebM (VP9), or an MP4 where [`media@web-format`](../interfaces/Media-Helper.md) says so. Its comment says that an AI model
+  made it, with the model, the seed and IPTC's digital source type `trainedAlgorithmicMedia`. The prompt is left out of the file, but
+  its first words are the file's name. A media helper older than protocol 2 cannot put the comment in, so with one no video is made:
+  build or install the helper again.
+- **There is no content filter**, as with images: nothing checks the prompt or the video.
+- **What it needs and takes**, on a server doing nothing else:
+
+  | | GPU memory at most, CUDA and Vulkan | RTX 5070 Ti, CUDA | RTX 5060 Ti, Vulkan |
+  | --- | --- | --- | --- |
+  | `fastwan2.2-5b-q6_k`, 832 by 480, 3.4 s | 6.0 and 7.2 GB | 9.0 s | 19 s |
+  | `fastwan2.2-5b-q8_0`, 1280 by 704, 5 s | 9.3 and 11.4 GB | 30 s | 67 s |
+
+  The file takes the media helper 2 to 5 seconds more, and loading the model 4 to 8. The text encoder runs on the CPU and
+  needs 3.7 GB of memory there. No CPU is meant for the rest.
+- **Beside speech and chat** it behaves as an image does: speech goes first between its steps, which take up to 8 seconds each
+  on CUDA and 20 on Vulkan, and chat on the same card slows down. Where that matters, give it another GPU (its `device`).
 
 ## Performance
 
@@ -682,6 +735,7 @@ has returned. The contracts:
 | `tts` | `voices(model)`; `speak(model, text, {voice, rate}, onFrame)`, `onFrame(pcm24k, timings)` per chunk | each frame streams back (an `Int16Array` frame is made [-1, 1]); `onFrame` answers `false` once the caller stops or goes away |
 | `vad` | `open(model)` → `{push(pcm) → [{speech, start, end}]}` | |
 | `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep)` → `{pixels, width, height, seed, ...}` | `onStep({step, steps, stage})` streams each step; `false` stops, and there are no `pixels` then |
+| `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart)` → `{width, height, frames, fps, seed, ...}` | `onPart` streams each step (`{step, steps, stage}`) and then the frames in order (`{pixels, frames, width, height}`, RGB bytes frame by frame); `false` stops |
 | `chat` | `info(model)` → `{context, template, tool_format}`; `generate(model, messages, opts, onToken)`; for a model that batches, `start(model, messages, opts, onToken)` → job and `step(model, jobs)` → `[result or null]` | each token streams back; `onToken` answers `false` on a stop, and the script ends the call with its answer (a stop the caller asks of a chat interrupts nothing); a batching model's sessions share it, their calls stepped together (docs/dev/JS-ML.md, Model scripts) |
 
 A contract function may be `async`; its promise is settled before the response. A failure stays in its session:

@@ -225,7 +225,7 @@ fn an_endpoint_s_word_is_checked() {
     let (url, _asked) = endpoint(500, body.to_string());
     let remote = target(ProtocolId::ChatCompletions, &url, "m", None);
     let error = make_with(&remote, &making("A fox"), &mut |_, _| true, &NONE).unwrap_err();
-    let told = error_of(&error);
+    let told = error_of(THING, &error);
     assert_eq!(told.code, "failed");
     assert!(
         told.message.contains("500") && !told.message.contains("10.9.9.9"),
@@ -283,7 +283,7 @@ fn test_factory(binding: &str) -> (moqui_core::context::ExecutionContext, Entity
 }
 
 /// A user whose group has `permissions`.
-fn user(facade: &EntityFacade, user_id: &str, permissions: &[&str]) {
+pub(crate) fn user(facade: &EntityFacade, user_id: &str, permissions: &[&str]) {
     let group = format!("{user_id}_GROUP");
     let mut rows = vec![
         (
@@ -472,7 +472,7 @@ fn an_image_of_a_held_conversation_goes_no_further_than_its_endpoint() {
 }
 
 /// Each call of a user by how it ended, with its output tokens.
-fn finishes(facade: &EntityFacade, user_id: &str) -> Vec<(&'static str, u64)> {
+pub(crate) fn finishes(facade: &EntityFacade, user_id: &str) -> Vec<(&'static str, u64)> {
     let calls = facade
         .find("moqui.llm.LlmCall")
         .unwrap()

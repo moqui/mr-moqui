@@ -124,7 +124,8 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Media and machine learning**
 - [Image-Generation.md](Image-Generation.md): images on the built-in engine (Z-Image-Turbo, then FLUX.2 klein 4B) through a
-  service, a script API, Assist, the gateway and a page, and a measured video spike.
+  service, a script API, Assist, the gateway and a page, and short videos (FastWan2.2 5B) as a job, from Assist and a
+  page.
 - [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
   2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's Vulkan;
   Burn out of the packages and the default checks, then out of the code; `glslc` at build time, skipped with a warning;

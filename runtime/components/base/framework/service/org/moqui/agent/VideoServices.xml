@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Videos from a prompt (docs/ai/Built-In-Models.md, "Making videos"): a few silent seconds, by the model of the built-in engine
+    bound to the video feature, for the current user, who needs the VideoGenerate permission, with their api quota checked
+    and the call kept as an LlmCall. A video takes from half a minute to minutes, so it is a job (moqui.llm.LlmVideo):
+    request#Video asks for it, get#Videos tells how far it is, and it ends as a file in the user's own Files. The script is
+    Videos.js, the parts that need the engine crates/moqui-llm src/video. The services are internal: a screen's transition
+    or an agent's tool calls them. Nothing here judges a prompt or a video. In a binary without the agent runtime (the llm
+    feature) those of type rust are not there: ec.factory.hasFeature('llm'). -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="define" noun="VideoAsked" type="interface">
+        <description>What a video is asked for by.</description>
+        <in-parameters>
+            <parameter name="prompt"><description>What it shows, at most 4000 characters</description></parameter>
+            <parameter name="width" type="Integer"><description>With height, one of the sizes of get#VideoProvider; empty is
+                the largest of them that lies</description></parameter>
+            <parameter name="height" type="Integer"/>
+            <parameter name="seconds" type="Integer"><description>From 1; empty is the model's longest, 5 at most</description></parameter>
+            <parameter name="seed" type="Long"><description>0 to 4294967295; the same seed, prompt, size, length and model on
+                the same device make the same video. Empty is a random one, which the row then has</description></parameter>
+        </in-parameters>
+    </service>
+
+    <service verb="request" noun="Video" authenticate="false" allow-remote="false">
+        <description>A video asked for by the current user: answers at once with llmVideoId and video (as get#Videos), its
+            work started after the commit. One not taken is an answer, not a failed service: reasonCode (notConfigured: no
+            built-in model bound to the video feature or not downloaded, notAvailable: no media helper, invalid, refused: no
+            user, no permission or an external user, quota, tooMany: three of theirs are not done) and errorText.</description>
+        <implements service="org.moqui.agent.VideoServices.define#VideoAsked"/>
+        <out-parameters>
+            <parameter name="llmVideoId"/>
+            <parameter name="video" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('request', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="VideoProvider" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Whether a video can be made now (a built-in model is bound to the video feature and there, and the media
+            helper), with providerLabel, sizeList (width and height each) and maxSeconds; else reasonCode and errorText as
+            request#Video. The user's permission is not checked here.</description>
+        <out-parameters>
+            <parameter name="available" type="Boolean"/>
+            <parameter name="providerLabel"/>
+            <parameter name="sizeList" type="List"/>
+            <parameter name="maxSeconds" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('provider', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="Videos" authenticate="false" allow-remote="false">
+        <description>The current user's videos of the last 30 days, newest first (50 at most), or the one of llmVideoId: each
+            with its state (waiting, making, done, failed, canceled), progress (0 to 1), what was asked, the driveId and path of
+            its file once it is done, and reasonCode and errorText of one that failed.</description>
+        <in-parameters><parameter name="llmVideoId"/></in-parameters>
+        <out-parameters><parameter name="videoList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('list', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="VideoFile" authenticate="false" allow-remote="false">
+        <description>Where the file of a done video of the current user is (location, fileName), for a transition that sends
+            it; else reasonCode notFound.</description>
+        <in-parameters><parameter name="llmVideoId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="location"/>
+            <parameter name="fileName"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('file', context))</script></actions>
+    </service>
+
+    <service verb="cancel" noun="Video" authenticate="false" allow-remote="false">
+        <description>A video of the current user not made: one that waits at once, one being made at the model's next step.</description>
+        <in-parameters><parameter name="llmVideoId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="video" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('cancel', context))</script></actions>
+    </service>
+
+    <service verb="delete" noun="Video" authenticate="false" allow-remote="false">
+        <description>An ended video of the current user taken off their list; its file stays in their Files.</description>
+        <in-parameters><parameter name="llmVideoId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('remove', context))</script></actions>
+    </service>
+
+    <!-- ========== The job ========== -->
+
+    <service verb="wake" noun="Video" authenticate="false" allow-remote="false">
+        <description>Internal, after the commit of request#Video as its user: MediaServices drain#Videos woken when their
+            video waits.</description>
+        <in-parameters><parameter name="llmVideoId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('wake', context))</script></actions>
+    </service>
+
+    <service verb="claim" noun="Video" authenticate="false" allow-remote="false">
+        <description>Internal (the videos' drain, moqui-host src/media/drain.rs): the next waiting video, the oldest of the
+            user whose last one was taken up longest ago, locked and marked as being made: llmVideoId and the user's
+            username, or nothing.</description>
+        <out-parameters>
+            <parameter name="llmVideoId"/>
+            <parameter name="username"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('claim', context))</script></actions>
+    </service>
+
+    <service verb="run" noun="Video" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (the videos' drain, on a framework thread of its own as the user): a claimed video made by
+            make#VideoFile, made a WebM by transcode#Media, and put into the Videos folder of the user's personal drive by
+            upload#Resource, under a name no file has. No transaction, so none is held meanwhile. A failure marks the row
+            failed with its reason; the user is told either way (the topic VideoMade). On a server that has no model or media
+            helper now, or whose engine stopped at its first attempt, it waits again and requeue is true.</description>
+        <in-parameters><parameter name="llmVideoId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+            <parameter name="requeue" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('run', context))</script></actions>
+    </service>
+
+    <service verb="note" noun="VideoProgress" authenticate="false" allow-remote="false">
+        <description>Internal (make#VideoFile's progress service): how much of a video's work is done, 0 to 1; answers cancel
+            when it is no longer being made.</description>
+        <in-parameters>
+            <parameter name="llmVideoId" required="true"/>
+            <parameter name="fraction" type="BigDecimal"/>
+        </in-parameters>
+        <out-parameters><parameter name="cancel" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('noteProgress', context))</script></actions>
+    </service>
+
+    <service verb="expire" noun="Videos" authenticate="false" allow-remote="false">
+        <description>Every ten minutes: a video that waited a day is marked failed; one whose progress has not moved for a quarter of
+            an hour (its server stopped) waits again after its first attempt, and is marked failed after its second; the rows of those that ended 30 days ago are deleted (their files stay); and
+            the drain is woken when any waits and this server can make them.</description>
+        <out-parameters>
+            <parameter name="failedCount" type="Integer"/>
+            <parameter name="deletedCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/Videos.js').execute('expire', context))</script></actions>
+    </service>
+
+    <!-- ========== The parts that need the engine ========== -->
+
+    <service verb="check" noun="Video" type="rust" location="moqui_llm::video::check_video"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal: whether the current user may have the video asked for (the prompt, their permission and quota,
+            the model and what it makes): its width, height and seconds with what was left out, and modelName; else
+            reasonCode and errorText.</description>
+        <implements service="org.moqui.agent.VideoServices.define#VideoAsked"/>
+        <out-parameters>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="seconds" type="Integer"/>
+            <parameter name="modelName"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="VideoModel" type="rust" location="moqui_llm::video::get_video_model"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal: get#VideoProvider without the media helper.</description>
+        <out-parameters>
+            <parameter name="available" type="Boolean"/>
+            <parameter name="providerLabel"/>
+            <parameter name="sizeList" type="List"/>
+            <parameter name="maxSeconds" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="make" noun="VideoFile" type="rust" location="moqui_llm::video::make_video_file"
+            authenticate="false" allow-remote="false" transaction="ignore" outside-effect="remote-call">
+        <description>Internal, only with authorization disabled: the video asked for, for the current user, as a Motion JPEG AVI
+            at outputLocation, a file of this server. progressService is called with progressParameters and fraction (0 to 1, of
+            which the file's last 0.05 are transcode#Media's); its cancel true stops the model at its next step
+            (reasonCode canceled). Else as check#Video. No transaction.</description>
+        <implements service="org.moqui.agent.VideoServices.define#VideoAsked"/>
+        <in-parameters>
+            <parameter name="outputLocation" required="true"/>
+            <parameter name="purpose"/>
+            <parameter name="progressService"/>
+            <parameter name="progressParameters" type="Map"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="frames" type="Integer"/>
+            <parameter name="seed" type="Long"/>
+            <parameter name="steps" type="Integer"/>
+            <parameter name="modelName"/>
+            <parameter name="truncated" type="Boolean"><description>The prompt was longer than the model reads</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+</services>

@@ -105,10 +105,11 @@ pub enum Mode {
     Vad,
     Chat,
     Image,
+    Video,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 7] = [
+    pub const ALL: [Mode; 8] = [
         Mode::Embed,
         Mode::Classify,
         Mode::Stt,
@@ -116,6 +117,7 @@ impl Mode {
         Mode::Vad,
         Mode::Chat,
         Mode::Image,
+        Mode::Video,
     ];
 
     pub fn name(self) -> &'static str {
@@ -127,13 +129,14 @@ impl Mode {
             Mode::Vad => "vad",
             Mode::Chat => "chat",
             Mode::Image => "image",
+            Mode::Video => "video",
         }
     }
 
     /// Whether its models are large ones, which step aside or are unloaded for the small (speech, embedding, reranking)
     /// and not the other way.
     pub fn large(self) -> bool {
-        matches!(self, Mode::Chat | Mode::Image)
+        matches!(self, Mode::Chat | Mode::Image | Mode::Video)
     }
 
     pub fn parse(text: &str) -> Option<Mode> {

@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="false" allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal: an image of prompt (at most 4000 characters), or a change to the images of imageList as prompt
             says, made for the current user by the model bound to
-            the image feature, as a PNG that says a model made it, with the model and seed. A side is 256 to 2048 pixels in
+            the image feature (a change by image-edit's, or by image's where none is bound to that), as a PNG that says a model made it, with the model and seed. A side is 256 to 2048 pixels in
             steps of 16; an empty one is the model's own. With a transaction open the call is refused unless
             allowInTransaction (then made with it suspended). A call that does not work is an answer, not a failed service:
             reasonCode (notConfigured: nothing bound or the built-in model not downloaded, invalid, refused: no user, no
@@ -83,13 +83,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="ImageProvider" type="rust" location="moqui_llm::imagine::get_image_provider"
             authenticate="false" allow-remote="false" transaction="ignore">
         <description>Internal: whether an image can be made now (a model is bound to the image feature and there), with
-            providerLabel (the endpoint and model), maxImages (how many images it changes together, 0 for a model that only
-            makes new ones; an endpoint says so when it is asked, so 4) and local (on this deployment's own network, or the built-in engine).
-            Else reasonCode and errorText as generate#Image. The user's permission is not checked here.</description>
+            providerLabel (the endpoint and model) and local (on this deployment's own network, or the built-in engine).
+            Else reasonCode and errorText as generate#Image. maxImages is how many images the model that changes them
+            (image-edit's, else image's) takes together: 0 for one that only makes new ones, 4 for an endpoint, which
+            says so when it is asked; editProviderLabel is that model. The user's permission is not checked here.</description>
         <out-parameters>
             <parameter name="available" type="Boolean"/>
             <parameter name="providerLabel"/>
             <parameter name="maxImages" type="Integer"/>
+            <parameter name="editProviderLabel"/>
             <parameter name="local" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="errorText"/>

@@ -363,6 +363,9 @@ fn transcribe_live_falls_back_to_transcribe_when_unbound() {
     assert_eq!(bound_feature("transcribe-live", batch), Some("transcribe"));
     assert_eq!(bound_feature("transcribe", batch), Some("transcribe"));
     assert_eq!(bound_feature("transcribe-live", none), None);
+    assert_eq!(bound_feature("image-edit", |name| name == "image"), Some("image"));
+    assert_eq!(bound_feature("image-edit", |_| true), Some("image-edit"));
+    assert_eq!(bound_feature("image", |name| name == "image-edit"), None);
     // only the live feature falls back
     assert_eq!(
         bound_feature("transcribe", |name: &str| name == "transcribe-live"),

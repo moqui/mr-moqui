@@ -478,9 +478,10 @@ pub struct BindConf {
 /// only by a site that wants them: a text action falls back to the fast tier, dictation to the browser's speech API when
 /// the admin allows it. `transcribe-live` is speech to text for captions and the call worker, which falls back to
 /// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2), `image` makes images
-/// ([`crate::imagine`]). `auto-approve` judges the
+/// ([`crate::imagine`]) and `image-edit` changes them, by `image`'s model when unbound; `video`
+/// makes videos ([`crate::video`]). `auto-approve` judges the
 /// writes of an agent in Auto-approve ([`crate::approval::auto::judge`]), by the agent's own model when unbound.
-pub const FEATURES: [&str; 12] = [
+pub const FEATURES: [&str; 14] = [
     "assist",
     "title",
     "summarize",
@@ -491,6 +492,8 @@ pub const FEATURES: [&str; 12] = [
     "transcribe-live",
     "speak",
     "image",
+    "image-edit",
+    "video",
     "text-action",
     "auto-approve",
 ];

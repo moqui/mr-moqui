@@ -1886,6 +1886,15 @@ shows in the tool's step and is kept with the conversation, as a file that says 
 `ImageGenerate`, it counts against their `api` quota, and a turn makes four at most. A run that keeps to local models asks
 only a local one, and a conversation held to one endpoint asks that one or a local one.
 
+### Making a video
+
+`make_video` (`crates/moqui-llm/src/tools/make_video.rs`) asks for a few seconds of silent video with the model bound to `video`
+([Built-In-Models, Making videos](Built-In-Models.md#making-videos)): `prompt`, and optional `size`, `seconds` and `seed`. It does
+not wait for the video, which takes from half a minute to minutes: the user gets a notification, and the file is in the Videos
+folder of their Files. An administrator can follow it, or cancel it, on the Videos page; Assist itself cannot cancel one. As it leaves a file there it is a write: it asks for approval, once it is known that the
+video can be made, Auto-approve's classifier judges it, and Plan refuses it. It is
+a lazy tool like `make_image`. The user needs `VideoGenerate`, and it counts against their `api` quota.
+
 ### Acts in the page
 
 `js/WebrootAssistAct.js` does an act, on the lists and forms of ordinary screens: it opens a menu, a dialog or a section, types,

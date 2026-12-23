@@ -169,6 +169,40 @@ pub fn pixels(_bytes: &[u8]) -> Result<Pixels, RenderError> {
     ))
 }
 
+/// The JPEG file of `rgb`, the RGB bytes of an image of `width` by `height` row by row: a frame of a video being made. It
+/// takes no image slot, as nothing of it came from outside.
+///
+/// # Errors
+///
+/// Returns an error for bytes that are not such an image, and in a build without the `image` feature.
+#[cfg(feature = "image")]
+pub fn jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, LibError> {
+    use ::image::ImageEncoder as _;
+    if Some(rgb.len() as u64) != (u64::from(width) * u64::from(height)).checked_mul(3) {
+        return Err(LibError::new(format!(
+            "{} bytes are no image of {width} by {height}",
+            rgb.len()
+        )));
+    }
+    let mut bytes = Vec::new();
+    ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
+        .write_image(rgb, width, height, ::image::ExtendedColorType::Rgb8)
+        .map_err(|err| LibError::new(format!("Could not write a JPEG image: {err}")))?;
+    Ok(bytes)
+}
+
+/// [`jpeg`] in a build with no image encoder: an error.
+///
+/// # Errors
+///
+/// Always.
+#[cfg(not(feature = "image"))]
+pub fn jpeg(_rgb: &[u8], _width: u32, _height: u32, _quality: u8) -> Result<Vec<u8>, LibError> {
+    Err(LibError::new(
+        "no image encoder is built into this server (the image feature)",
+    ))
+}
+
 /// The largest PNG kept: about what a full screen of text takes. A larger one (a photo, a map) is a JPEG.
 #[cfg(feature = "image")]
 const LOSSLESS_MAX: usize = 1024 * 1024;

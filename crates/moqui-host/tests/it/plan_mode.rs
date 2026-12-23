@@ -71,6 +71,10 @@ fn table() -> Vec<(&'static str, Does)> {
             Does::Elsewhere("a picture kept with the conversation's step, and no record: moqui-llm imagine_tests.rs"),
         ),
         (
+            "make_video",
+            Does::Writes(vec![lazy("make_video", json!({"prompt": "A fox runs"}))]),
+        ),
+        (
             "page",
             Does::Elsewhere("it reads, points and goes in the user's own page: moqui-llm run/page_tests.rs"),
         ),

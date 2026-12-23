@@ -1862,3 +1862,69 @@ fn callers_of_an_image_model_wait_for_the_one_loaded() {
     assert_eq!(engine.loaded().len(), 1, "one model, not a copy");
     drop(second);
 }
+
+const VIDEO: &str = r"
+({
+  load(weights, conf) { return {}; },
+  generate_video(model, prompt, opts, onPart) {
+    const {width, height, frames} = opts;
+    // 'on' and 'on silent' go on until they are stopped
+    for (let i = 0; i <= 2 || prompt.startsWith('on'); i++) {
+      if (onPart({step: Math.min(i, 2), steps: 2, stage: 'step'}) === false) return prompt.endsWith('silent') ? {} : {stopped: true};
+    }
+    for (let i = 0; i < frames; i++) {
+      const pixels = new Uint8Array(prompt === 'short' ? 5 : width * height * 3).fill(i);
+      if (onPart({pixels, frames: 1, width, height}) === false) return {stopped: true};
+    }
+    return prompt === 'silent' ? {} : {seed: opts.seed, tensors: opts.noises !== undefined, stopped: false};
+  },
+})
+";
+
+/// A video's steps stream and then its frames, each as they are made; frames of another size than they say are refused, and a
+/// size past the model's own is the caller's mistake.
+#[test]
+fn a_video_streams_its_steps_and_then_its_frames() {
+    let scratch = Scratch::new("video");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "tiny-video", Mode::Video, VIDEO, 1);
+    model.settings = serde_json::json!({"max_pixels": 8, "max_frames": 5});
+    let session = engine.open(&model, "call-1", serde_json::json!({})).expect("opens");
+    let video = |prompt: &str, height: u32| Request::GenerateVideo {
+        prompt: prompt.to_string(),
+        options: serde_json::json!({"width": 2, "height": height, "frames": 3, "seed": 9, "noises": [1]}),
+    };
+    let (mut steps, mut frames) = (0, Vec::new());
+    let mut pending = session.send(video("a fox", 4));
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(Chunk::Step { .. }) => steps += 1,
+            Event::Chunk(Chunk::Pictures {
+                pixels,
+                frames: 1,
+                width: 2,
+                height: 4,
+            }) => frames.push(pixels),
+            Event::Chunk(other) => panic!("{other:?}"),
+            Event::Done(result) => break result,
+        }
+    };
+    assert_eq!((steps, frames), (3, vec![vec![0; 24], vec![1; 24], vec![2; 24]]));
+    let result = serde_json::json!({"seed": 9, "tensors": false, "stopped": false});
+    assert_eq!(done.expect("a video"), Response::Video { stopped: false, result });
+    let mut pending = session.send(video("on", 4));
+    pending.next();
+    pending.stop();
+    assert!(matches!(pending.wait(), Ok(Response::Video { stopped: true, .. })));
+    // a script that does not say whether it was stopped: it was when the caller asked it to
+    let mut pending = session.send(video("on silent", 4));
+    pending.next();
+    pending.stop();
+    assert!(matches!(pending.wait(), Ok(Response::Video { stopped: true, .. })));
+    let done = session.call(video("silent", 4));
+    assert!(matches!(done, Ok(Response::Video { stopped: false, .. })), "{done:?}");
+    let error = session.call(video("short", 4)).expect_err("too few pixels").to_string();
+    assert!(error.contains("5 bytes for 1 frames of 2 by 4"), "{error}");
+    let error = session.call(video("a fox", 5)).expect_err("too large").to_string();
+    assert!(moqui_ml_proto::image::making_refusal(&error).is_some(), "{error}");
+}

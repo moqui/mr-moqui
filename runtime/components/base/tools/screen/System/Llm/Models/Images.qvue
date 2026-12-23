@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
     then the image in base64, read here as they come. Cancel ends the request, which stops the model at its next step. The
     image stays in the page until it is saved to Files (../save) or downloaded. -->
 <template><div class="m-images q-pa-sm">
-    <q-banner v-if="provider && !ready" class="m-tonal text-warning q-mb-sm" rounded id="ImagesNotReady">
+    <q-banner v-if="provider && !ready && !(provider.mayMake && provider.maxImages)" class="m-tonal text-warning q-mb-sm" rounded id="ImagesNotReady">
         {{provider.mayMake ? t('No image can be made now') + ': ' + (provider.errorText || '') : t('Making images needs the ImageGenerate permission')}}
     </q-banner>
     <div class="row q-col-gutter-md">
@@ -33,9 +33,9 @@ along with this software (see the LICENSE.md file). If not, see
             </div>
             <div class="row items-center q-gutter-sm q-mt-sm">
                 <q-btn v-if="!busy" unelevated no-caps color="primary" icon="sym_o_draw" :label="editing ? t('Change image') : t('Make image')" id="ImagesMake"
-                        :disable="!ready || !prompt.trim()" @click="make"></q-btn>
+                        :disable="!able || !prompt.trim()" @click="make"></q-btn>
                 <q-btn v-else flat no-caps icon="sym_o_stop" :label="t('Cancel')" id="ImagesCancel" @click="cancel"></q-btn>
-                <span v-if="provider && provider.providerLabel" class="text-caption m-muted">{{provider.providerLabel}}</span>
+                <span v-if="label" class="text-caption m-muted">{{label}}</span>
             </div>
             <p class="text-caption m-muted q-mt-md">{{t('Neither the prompt nor the image is checked for what it shows. The file says that an AI model made it.')}}</p>
         </div>
@@ -73,6 +73,9 @@ module.exports = {
     computed: {
         base() { return this.mScreen ? this.mScreen.path : this.$root.basePath + '/' + this.$root.currentPathList.join('/'); },
         ready() { return !!this.provider && this.provider.mayMake && this.provider.available; },
+        // the model that changes images may be another one, or the only one
+        able() { return this.editing ? !!this.provider && this.provider.mayMake && this.provider.maxImages > 0 : this.ready; },
+        label() { return this.provider && (this.editing ? this.provider.editProviderLabel : this.provider.providerLabel); },
         editing() { return !!(this.sources && this.sources.length); },
         sizes() {
             const sizes = SIZES.map(([width, height]) => ({ value: width + 'x' + height, label: width + ' × ' + height }));
@@ -106,7 +109,7 @@ module.exports = {
             this.size = '';
         },
         async make() {
-            if (this.busy || !this.ready || !this.prompt.trim()) return;
+            if (this.busy || !this.able || !this.prompt.trim()) return;
             const [width, height] = this.size ? this.size.split('x') : ['', ''];
             const prompt = this.prompt.trim();
             const abort = this.abort = new AbortController();

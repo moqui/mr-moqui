@@ -226,6 +226,30 @@ pub fn check_making(settings: &Value, options: &Value, images: usize) -> Result<
     Ok(())
 }
 
+/// What is asked of a video model, held to its settings: `width` by `height` to `max_pixels`, and `frames` to `max_frames`,
+/// where the model has them.
+///
+/// # Errors
+///
+/// What is past them, as [`making_refusal`] reads it.
+pub fn check_video(settings: &Value, options: &Value) -> Result<(), String> {
+    let most = |name: &str| settings.get(name).and_then(Value::as_u64).unwrap_or(u64::MAX);
+    let asked = |name: &str| options.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let (width, height, frames) = (asked("width"), asked("height"), asked("frames"));
+    let (pixels, length) = (most("max_pixels"), most("max_frames"));
+    if width.saturating_mul(height) > pixels {
+        return Err(format!(
+            "{MAKING_REFUSED}{width} by {height} is more than the {pixels} pixels a frame of this model has"
+        ));
+    }
+    if frames > length {
+        return Err(format!(
+            "{MAKING_REFUSED}{frames} frames are more than this model's {length}"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +326,20 @@ mod tests {
         let script = format!("model 'm' (chat): Error: {REFUSED}image 2: not a PNG\n    at start");
         assert_eq!(refusal(&script), Some("image 2: not a PNG"));
         assert_eq!(refusal("out of memory"), None);
+    }
+
+    #[test]
+    fn a_video_is_held_to_its_models_size_and_length() {
+        let settings = json!({"max_pixels": 832 * 480, "max_frames": 121});
+        let ask = |width: u32, frames: u32| json!({"width": width, "height": 480, "frames": frames});
+        assert_eq!(check_video(&settings, &ask(832, 121)), Ok(()));
+        assert_eq!(check_video(&json!({}), &ask(1280, 500)), Ok(()));
+        for (options, says) in [(ask(864, 81), "864 by 480"), (ask(832, 125), "125 frames")] {
+            let refused = check_video(&settings, &options).unwrap_err();
+            assert!(
+                making_refusal(&refused).is_some_and(|why| why.contains(says)),
+                "{refused}"
+            );
+        }
     }
 }

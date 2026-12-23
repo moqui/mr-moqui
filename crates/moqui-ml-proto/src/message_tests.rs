@@ -189,6 +189,10 @@ fn calls() -> Vec<Body> {
             options: json!({"seed": 7}),
             images: vec![vec![0x89, b'P', 0, 255], vec![7; 3]],
         }),
+        call(Request::GenerateVideo {
+            prompt: "A fox runs".to_string(),
+            options: json!({"frames": 25}),
+        }),
         Body::Chunk(Chunk::Frame {
             pcm: (0..1920).map(|n| (n as f32 * 0.01).sin()).collect(),
             timings: json!({"words": [{"text": "Good", "start": 0.0}]}),
@@ -222,6 +226,16 @@ fn calls() -> Vec<Body> {
         }),
         Body::Chunk(Chunk::Step {
             step: json!({"step": 1, "steps": 8}),
+        }),
+        Body::Chunk(Chunk::Pictures {
+            frames: 2,
+            width: 2,
+            height: 1,
+            pixels: (0..12).collect(),
+        }),
+        Body::Done(Response::Video {
+            stopped: false,
+            result: json!({"seed": 9}),
         }),
         Body::Done(Response::Image {
             pixels: (0..24).collect(),

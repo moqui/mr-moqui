@@ -413,7 +413,9 @@ impl Body {
             }),
             Body::Chunk(Chunk::Frame { pcm, .. }) => Some(Samples::F32(pcm)),
             Body::Done(Response::Embeddings { vectors }) => Some(Samples::Rows(vectors)),
-            Body::Done(Response::Image { pixels, .. }) => Some(Samples::Bytes(pixels)),
+            Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => {
+                Some(Samples::Bytes(pixels))
+            }
             Body::Call {
                 request: Request::Generate { images, .. } | Request::GenerateImage { images, .. },
                 ..
@@ -458,7 +460,7 @@ impl Body {
                 let rows = rows.ok_or("embeddings without their lengths")?;
                 *vectors = split_rows(samples, rows)?;
             }
-            Body::Done(Response::Image { pixels, .. }) => match samples {
+            Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => match samples {
                 Decoded::Bytes(bytes) => *pixels = bytes,
                 Decoded::F32(_) | Decoded::I16(_) => return Err(wrong("an image")),
             },

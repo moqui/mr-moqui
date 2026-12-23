@@ -199,6 +199,22 @@ fn transcodes(fake: &FakeMedia) -> usize {
         .count()
 }
 
+/// A helper from before `tags` would leave them out without a word: it is not given a transcode that has them.
+#[test]
+fn an_older_helper_is_given_no_tags() {
+    let fake = fake(|config| config.protocol = 1);
+    let pool = start(&fake, config());
+    ready(&pool);
+    let mut params = moqui_media::proto::TranscodeParams::default();
+    assert!(super::offered(&pool, &Preset::WebVideo, &params).is_ok());
+    params.tags.insert("comment".to_string(), "Made by a model".to_string());
+    let refused = super::offered(&pool, &Preset::WebVideo, &params);
+    assert!(matches!(refused, Err(JobError::NotAvailable(_))), "{refused:?}");
+    let current = start(&self::fake(|_| {}), config());
+    ready(&current);
+    assert!(super::offered(&current, &Preset::WebVideo, &params).is_ok());
+}
+
 #[test]
 fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_presets() {
     let scratch = Scratch::new("probe");

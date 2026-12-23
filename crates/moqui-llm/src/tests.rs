@@ -1294,9 +1294,13 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::constitution::services::store_reference_origins",
         "moqui_llm::constitution::services::validate_constitution",
         "moqui_llm::gateway::store_api_client",
+        "moqui_host::media::services::get_media_status", // a stand-in of these tests (video/mod.rs)
         "moqui_llm::imagine::generate_image",
         "moqui_llm::imagine::get_image_provider",
         "moqui_llm::imagine::stream_image",
+        "moqui_llm::video::check_video",
+        "moqui_llm::video::get_video_model",
+        "moqui_llm::video::make_video_file",
         "moqui_llm::helpers::get_ml_helpers",
         "moqui_llm::helpers::manage_ml_helper",
         "moqui_llm::helpers::refresh_ml_helpers",

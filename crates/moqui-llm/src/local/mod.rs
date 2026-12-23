@@ -281,6 +281,56 @@ pub struct MadeImage {
     pub truncated: bool,
 }
 
+/// The options of [`LocalEngine::generate_video`]; what is `None` is the model's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoOptions {
+    /// Pixels, a multiple of 32.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// One more than a multiple of four.
+    pub frames: Option<u32>,
+    /// As [`ImageOptions::seed`].
+    pub seed: Option<u32>,
+}
+
+/// What a video model tells as it works: all of its steps, and then the frames, a few at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoPart {
+    /// The steps done, of how many.
+    Step { step: u32, steps: u32 },
+    /// The next `frames` frames: their RGB bytes frame by frame and row by row.
+    Frames {
+        frames: u32,
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+    },
+}
+
+/// A video a model made, whose frames went before it as [`VideoPart::Frames`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MadeVideo {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    /// Frames a second.
+    pub fps: u32,
+    pub seed: Option<u32>,
+    pub steps: Option<u32>,
+    /// The prompt's tokens.
+    pub tokens: u64,
+    /// The prompt was longer than the model reads, and its end was left out.
+    pub truncated: bool,
+}
+
+/// The largest video a model makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoLimits {
+    /// Of one frame.
+    pub max_pixels: u64,
+    pub max_frames: u32,
+}
+
 /// A voice of a text to speech model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Voice {
@@ -547,6 +597,31 @@ pub trait LocalEngine: Send + Sync {
         )))
     }
 
+    /// The largest video `model` makes; `None` when it makes none here.
+    fn video_limits(&self, _model: &ModelConf) -> Option<VideoLimits> {
+        None
+    }
+
+    /// A video of `prompt`, silent: `on_part` gets each step and then the frames, and returns false to stop, which ends the
+    /// call with `None`. Its time is as an image's ([`LocalEngine::generate_image`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says; [`LocalError::Invalid`] from an engine with no videos.
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        _prompt: &str,
+        _options: &VideoOptions,
+        _on_part: &mut dyn FnMut(VideoPart) -> bool,
+        _call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        Err(LocalError::Invalid(format!(
+            "model {} makes no videos on this engine",
+            model.id
+        )))
+    }
+
     /// How chat model `model` writes tool calls here (`hermes`: `<tool_call>` tags; `llama3`: a JSON reply), as its
     /// script's `info(model).tool_format` says, known before its reply streams; `None` when the engine cannot tell.
     /// May load the model (on the session `request`'s affinity would take).
@@ -559,7 +634,7 @@ pub trait LocalEngine: Send + Sync {
     /// passes calls on would keep every model from seeing.
     fn blind(&self, model: &ModelConf) -> Option<String>;
 
-    /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`), when the engine knows it.
+    /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`, `video`), when the engine knows it.
     fn mode(&self, _model: &ModelConf) -> Option<String> {
         None
     }
@@ -751,7 +826,7 @@ impl Drop for InLine<'_> {
     }
 }
 
-/// Run `work`, a call of image model `model`, in turn: the engine makes one image of a model at a time, and callers get
+/// Run `work`, a call of image or video model `model`, in turn: the engine makes one of a model at a time, and callers get
 /// theirs in the order they came. Not one of the [`max_concurrent`] places, which the other built-in calls need while
 /// an image is made: it computes on a GPU, for seconds to minutes.
 ///
@@ -766,7 +841,7 @@ pub fn in_line<T>(model: &str, call: &Call<'_>, work: impl FnOnce() -> Result<T,
     let line = lines.entry(model.to_string()).or_default();
     if line.len() > MOST_WAITING_IMAGES {
         return Err(LocalError::Failed(format!(
-            "{MOST_WAITING_IMAGES} images wait for model {model} already: try again later"
+            "{MOST_WAITING_IMAGES} calls wait for model {model} already: try again later"
         )));
     }
     line.push_back(id);

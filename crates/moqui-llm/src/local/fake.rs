@@ -50,8 +50,9 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
-    Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, ModelStatus,
-    Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, Voice, STT_RATE, TTS_RATE,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, MadeVideo,
+    ModelStatus, Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, VideoLimits,
+    VideoOptions, VideoPart, Voice, STT_RATE, TTS_RATE,
 };
 use crate::conf::ModelConf;
 
@@ -569,21 +570,9 @@ impl LocalEngine for FakeEngine {
         on_step: &mut dyn FnMut(u32, u32) -> bool,
         call: &Call<'_>,
     ) -> Result<Option<MadeImage>, LocalError> {
-        if config(model, "fail").and_then(Json::as_bool) == Some(true) {
-            return Err(LocalError::Failed("the fake engine was set to fail".to_string()));
-        }
         let steps = options.steps.unwrap_or(4);
-        let pause = config(model, "step_ms").and_then(Json::as_u64).unwrap_or(0).min(10_000);
-        for step in 0..=steps {
-            let until = std::time::Instant::now() + std::time::Duration::from_millis(pause);
-            while std::time::Instant::now() < until {
-                call.check()?;
-                std::thread::sleep(std::time::Duration::from_millis(pause.min(10)));
-            }
-            call.check()?;
-            if !on_step(step, steps) {
-                return Ok(None);
-            }
+        if !fake_steps(model, steps, on_step, call)? {
+            return Ok(None);
         }
         let (width, height) = (options.width.unwrap_or(64), options.height.unwrap_or(64));
         let seed = options.seed.unwrap_or(7);
@@ -613,6 +602,54 @@ impl LocalEngine for FakeEngine {
         }))
     }
 
+    /// 832 by 480 and 5 seconds, or `max_pixels` of its api-config.
+    fn video_limits(&self, model: &ModelConf) -> Option<VideoLimits> {
+        Some(VideoLimits {
+            max_pixels: config(model, "max_pixels").and_then(Json::as_u64).unwrap_or(832 * 480),
+            max_frames: 121,
+        })
+    }
+
+    /// Frames of one color each, which turns with the frame and the seed, after 3 steps; `step_ms` as an image's.
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &VideoOptions,
+        on_part: &mut dyn FnMut(VideoPart) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        let steps = 3;
+        let mut on_step = |step: u32, steps: u32| on_part(VideoPart::Step { step, steps });
+        if !fake_steps(model, steps, &mut on_step, call)? {
+            return Ok(None);
+        }
+        let (width, height) = (options.width.unwrap_or(832), options.height.unwrap_or(480));
+        let (frames, seed) = (options.frames.unwrap_or(25), options.seed.unwrap_or(7));
+        for frame in 0..frames {
+            let rgb = [(frame * 8) as u8, 128, seed as u8].repeat((width * height) as usize);
+            let part = VideoPart::Frames {
+                frames: 1,
+                width,
+                height,
+                rgb,
+            };
+            if !on_part(part) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(MadeVideo {
+            width,
+            height,
+            frames,
+            fps: 24,
+            seed: Some(seed),
+            steps: Some(steps),
+            tokens: (prompt.chars().count() as u64).div_ceil(4).max(1),
+            truncated: false,
+        }))
+    }
+
     /// The `tool_format` of its api-config (`llama3`), else Hermes' tags.
     fn tool_format(&self, model: &ModelConf, _request: &ChatRequest, _call: &Call<'_>) -> Option<String> {
         Some(config_text(model, "tool_format").unwrap_or_else(|| "hermes".to_string()))
@@ -623,7 +660,7 @@ impl LocalEngine for FakeEngine {
         model
             .name
             .strip_prefix("fake:")
-            .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image"].contains(label))
+            .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video"].contains(label))
             .map(str::to_string)
     }
 
@@ -634,6 +671,31 @@ impl LocalEngine for FakeEngine {
     fn known_context(&self, model: &ModelConf) -> Option<u64> {
         Some(config(model, "context").and_then(Json::as_u64).unwrap_or(4096))
     }
+}
+
+/// The steps of an image or a video, `step_ms` of the api-config each; false once `on_step` stopped them.
+fn fake_steps(
+    model: &ModelConf,
+    steps: u32,
+    on_step: &mut dyn FnMut(u32, u32) -> bool,
+    call: &Call<'_>,
+) -> Result<bool, LocalError> {
+    if config(model, "fail").and_then(Json::as_bool) == Some(true) {
+        return Err(LocalError::Failed("the fake engine was set to fail".to_string()));
+    }
+    let pause = config(model, "step_ms").and_then(Json::as_u64).unwrap_or(0).min(10_000);
+    for step in 0..=steps {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(pause);
+        while std::time::Instant::now() < until {
+            call.check()?;
+            std::thread::sleep(std::time::Duration::from_millis(pause.min(10)));
+        }
+        call.check()?;
+        if !on_step(step, steps) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The fake chat's kept conversations (their messages) by `cache_whole` namespace.

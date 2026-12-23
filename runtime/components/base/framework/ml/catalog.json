@@ -1261,6 +1261,164 @@
       "working_memory_mb": 6144
     },
     {
+      "id": "fastwan2.2-5b-q6_k",
+      "mode": "video",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FastWan2.2 5B (Q6_K)",
+      "description": "Short silent videos from a prompt, up to 5 seconds of 832 by 480, for a GPU of 8 GB: 3.4 seconds in about 9 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/wan_video.js",
+      "settings": {
+        "transformer_file": "FastWan2.2-TI2V-5B-q6_k.gguf",
+        "encoder_device": "cpu",
+        "width": 832,
+        "height": 480,
+        "max_pixels": 399360,
+        "max_frames": 121,
+        "gpu_working_mb": 3328
+      },
+      "settings_offered": [
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "files": [
+        {
+          "path": "FastWan2.2-TI2V-5B-q6_k.gguf",
+          "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q6_k.gguf",
+          "sha256": "416a87e30f2328dbefd7666ac90b395ead74f443748ff31c83483ac4ac6121cc",
+          "size": 4210247200
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+          "size": 3655145312,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/resolve/3e187042a324f6f5fb68fd22110a78725253de8f/tokenizer/tokenizer.json",
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef",
+          "size": 16837459
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/YiYiXu/taew2_2-diffusers/resolve/2b4de064728e915926a856b26a668147525d0ffb/diffusion_pytorch_model.safetensors",
+          "sha256": "a2104c680fc345cf4c7f486144b55e36663d93158654278fc86c318f7e84f356",
+          "size": 45686592,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "FastWan2.2-TI2V-5B by FastVideo, Hao AI Lab (Apache-2.0), from Wan2.2 by the Wan team, Alibaba (Apache-2.0), as Green-Sky's GGUF, with its UMT5-XXL text encoder by Google (Apache-2.0) as city96's GGUF, and the TAEW2.2 decoder by Ollin Boer Bohan (MIT)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 3328
+    },
+    {
+      "id": "fastwan2.2-5b-q8_0",
+      "mode": "video",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FastWan2.2 5B (Q8_0)",
+      "description": "Short silent videos from a prompt, up to 5 seconds of 1280 by 704, for a GPU of 16 GB: 5 seconds in about 30 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/wan_video.js",
+      "settings": {
+        "transformer_file": "FastWan2.2-TI2V-5B-q8_0.gguf",
+        "encoder_device": "cpu",
+        "width": 1280,
+        "height": 704,
+        "max_pixels": 901120,
+        "max_frames": 121,
+        "gpu_working_mb": 6656
+      },
+      "settings_offered": [
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "files": [
+        {
+          "path": "FastWan2.2-TI2V-5B-q8_0.gguf",
+          "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q8_0.gguf",
+          "sha256": "b62f50ff87c4dfa2910c6883d45015e05b709366581698b302e259e7f25c9208",
+          "size": 5412844128
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+          "size": 3655145312,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/resolve/3e187042a324f6f5fb68fd22110a78725253de8f/tokenizer/tokenizer.json",
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef",
+          "size": 16837459
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/YiYiXu/taew2_2-diffusers/resolve/2b4de064728e915926a856b26a668147525d0ffb/diffusion_pytorch_model.safetensors",
+          "sha256": "a2104c680fc345cf4c7f486144b55e36663d93158654278fc86c318f7e84f356",
+          "size": 45686592,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "FastWan2.2-TI2V-5B by FastVideo, Hao AI Lab (Apache-2.0), from Wan2.2 by the Wan team, Alibaba (Apache-2.0), as Green-Sky's GGUF, with its UMT5-XXL text encoder by Google (Apache-2.0) as city96's GGUF, and the TAEW2.2 decoder by Ollin Boer Bohan (MIT)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 6656
+    },
+    {
       "id": "muse-glimmer-1.5-30b-int4",
       "comparison_group": "muse-glimmer-1.5-30b",
       "mode": "chat",

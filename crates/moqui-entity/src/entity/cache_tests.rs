@@ -913,6 +913,8 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.llm.LlmQuota",
         "moqui.llm.LlmQuotaReservationSummary",
         "moqui.llm.LlmUsageSummary",
+        // a job: one that a preview asks for stays the sim's, and is not made
+        "moqui.llm.LlmVideo",
     ];
     let facade = testing::open();
     let defined: Vec<String> = crate::entity::info::all_entity_names(&facade, "")
