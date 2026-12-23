@@ -900,7 +900,11 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     set_disabled("Y");
     let disabled = moqui_host::edge::block_on(async move { run(&handle, "help").await }).unwrap();
     set_disabled("N");
-    assert_eq!(disabled, Err("channel request refused".to_string()));
+    // the connection of an account that may no longer sign in opens no new channel
+    assert_eq!(
+        disabled,
+        Err("Failed to open channel (AdministrativelyProhibited)".to_string())
+    );
 
     drop(authz);
     drop(_entered);

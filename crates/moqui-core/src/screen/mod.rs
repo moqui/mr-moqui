@@ -386,6 +386,7 @@ fn handle(
     // What the last response saved for this request sits under the request's own parameters.
     let saved = user::session::take_saved_parameters();
     let error_parameters = user::session::take_error_parameters();
+    let own = parameters;
     let merged;
     // the parameter a device's registration fixed (a wall display's playlist) is the request's, whatever was sent
     let fixed = device.as_ref().and_then(|device| device.scope().parameter.clone());
@@ -420,7 +421,7 @@ fn handle(
     // a device's request reads no key, Basic credentials or login parameters: its credential is its only authority
     let (login_error, header_authenticated) = match &device {
         Some(_) => (None, false),
-        None => authenticate(request, parameters)?,
+        None => authenticate(request, own)?,
     };
     // a presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of its web session runs in
     // the read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
@@ -1229,6 +1230,7 @@ fn picture_narrowing(mark: &str) -> Result<user::withhold::WithheldGuard, Error>
 /// authority, so it skips the session-token check as it does in the Java `ScreenRenderImpl`.
 ///
 /// A login the database could not serve is the request's error (a 503), not a failed login answered with 401.
+/// `parameters` are the request's own, without what the last response saved for it.
 fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> Result<(Option<String>, bool), Error> {
     // A key is this request's authority even when the client also keeps a session for attributes: a rejected key
     // never falls back to a signed-in session's user, and a key for another user never takes over its session.
@@ -1273,8 +1275,13 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         }
     }
     if user::current_username()?.is_none() {
-        let username = text_of(parameters.get("authUsername"));
-        let password = text_of(parameters.get("authPassword"));
+        // from the request's body alone: a link signs nobody in, and a password does not stand in a URL
+        let in_body = |name: &str| {
+            let in_query = request.query.iter().any(|(query, _)| query == name);
+            parameters.get(name).filter(|_| !in_query)
+        };
+        let username = text_of(in_body("authUsername"));
+        let password = text_of(in_body("authPassword"));
         if !username.is_empty() && !password.is_empty() {
             match login_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),

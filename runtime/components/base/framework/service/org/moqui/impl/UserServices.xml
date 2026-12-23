@@ -55,9 +55,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="loggedIn" type="Boolean"/>
         </out-parameters>
         <actions>
-            <if condition="ec.web?.sessionAttributes?.moquiPreAuthcUsername"><then>
-                <!-- already pre-auth'ed, verify code below -->
-                <set field="username" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername"/>
+            <set field="waiting" from="ec.user.preAuthenticated('signIn')"/>
+            <if condition="waiting"><then>
+                <!-- the password is checked already, verify code below -->
+                <set field="username" from="waiting.username"/>
             </then><else>
                 <!-- no pre-auth, try logging in (pre-auth if 2nd factor required) -->
                 <set field="loggedIn" from="ec.user.loginUser(username, password)"/>
@@ -212,6 +213,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="newPassword" required="true" allow-html="any"/>
             <parameter name="newPasswordVerify" required="true" allow-html="any"/>
             <parameter name="code"><description>Second factor authentication, required if second factor required for user (via group or authc factors configured)</description></parameter>
+            <parameter name="endCredentials" type="Boolean" default="false"><description>Also end the account's login keys
+                (device keys, access tokens, connected MCP clients) and app passwords, but for the device key the change is
+                made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
+                password makes the change and when an administrator sets another account's password.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="username"/>
@@ -235,7 +240,8 @@ along with this software (see the LICENSE.md file). If not, see
             </else></if>
             <set field="passwordUpdatePublicMsg" value="Password could not be updated with the information provided."/>
             <!-- Every refusal of the old password answers passwordUpdatePublicMsg and takes as long as a wrong password:
-                checkOldPassword with no user burns the same argon2 verify (SEC-WEB-02). -->
+                checkOldPassword with no user burns the same argon2 verify (SEC-WEB-02). It asks the account's ipAllowed too,
+                as a sign-in does. -->
             <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             <set field="userId" from="userAccount.get('userId')"/>
@@ -275,22 +281,25 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorRequired" out-map="context">
                     <field-map field-name="userId"/></service-call>
                 <set field="codeVerified" from="false"/>
+                <!-- what stood for the account's own proof: its password, or a mailed reset password -->
+                <set field="proof" from="null"/>
                 <if condition="secondFactorRequired">
                     <!-- NOTE: don't check for missing code here, do that after oldPassword verify so if it verifies we can pre-auth -->
                     <!-- if pre-auth and code specified check code first, otherwise check after oldPassword -->
                     <!-- Hardening beyond the Java, which took any pre-authenticated or logged-in user here: the code
                         stands in for oldPassword only when that user is the account being changed, so a user
                         pre-authenticated as one account cannot set another's password with that account's code. And only
-                        for a pre-authenticated session (its password checked: the login's, or this service's below with no
-                        code), never for a signed-in one, so a session left signed in cannot change the password with a
-                        code alone (SEC-ADM-03). -->
-                    <set field="codeUsername" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername"/>
-                    <if condition="codeUsername &amp;&amp; codeUsername == username">
+                        for a session that proved the password (the login's, or this service's below with no code) in the
+                        last minutes, while it is still the account's password (ec.user.preAuthenticated), never for a
+                        signed-in one, so a session left signed in cannot change the password with a code alone (SEC-ADM-03). -->
+                    <set field="waiting" from="ec.user.preAuthenticated('passwordChange')"/>
+                    <if condition="waiting?.userId === userId">
                         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode"
                                 in-map="{userId: userId, code: code, countFailure: true}" out-map="validateCodeOut"/>
                         <if condition="!validateCodeOut.verified">
                             <return message="Authentication code not valid" public="true" type="danger"/></if>
                         <set field="codeVerified" from="true"/>
+                        <set field="proof" from="waiting.proof"/>
                     </if>
                 </if>
 
@@ -305,16 +314,15 @@ along with this software (see the LICENSE.md file). If not, see
                         is given, one check of the user runs at a time, a wrong password counts as a failed login and
                         every refusal is noted for the web protection (SEC-WEB-02, SEC-ADM-02). So the second factor's
                         message below answers only a caller who passed the gate with the right password. -->
-                    <if condition="!ec.user.checkOldPassword(userId, oldPassword)">
+                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword)"/>
+                    <if condition="!proof">
                         <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
                     <if condition="secondFactorRequired">
                         <if condition="!code">
-                            <!-- at this point oldPassword verified but no code specified, so pre-auth so they don't have to specify oldPassword again -->
-                            <if condition="ec.web?.sessionAttributes">
-                                <script>ec.web.sessionAttributes.moquiPreAuthcUsername = username</script>
-                                <!-- TODO: consider calling internalLoginUser for other logic like maybe pw change required or pw expired, etc... -->
-                            </if>
+                            <!-- oldPassword verified but no code given: the session keeps the proof, so they don't have to
+                                give oldPassword again. It is for this change alone: no sign-in finishes on it. -->
+                            <if condition="ec.web?.sessionAttributes"><script>ec.user.keepPasswordProof(userId, proof)</script></if>
                             <return message="Authentication code required for user ${username}" public="true" error="true"/>
                         </if>
 
@@ -329,6 +337,13 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="context"
                     in-map="{userId: userId, newPassword: newPassword, newPasswordVerify: newPasswordVerify}"/>
             <if condition="updateSuccessful &amp;&amp; !ec.message.hasError()">
+                <!-- in this change's transaction: when they cannot be ended the password is not changed either -->
+                <if condition="endCredentials || adminPath || proof === 'resetPassword'">
+                    <set field="endedCount" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js')
+                            .endKeysOnPasswordChange(userId, adminPath ? 'Password set by an administrator' :
+                                proof === 'resetPassword' ? 'Password changed with a reset password' : 'Asked for with a password change')"/>
+                    <if condition="endedCount"><message public="true" type="success">Keys, app passwords and connected AI clients ended: ${endedCount}</message></if>
+                </if>
                 <message public="true" type="success">Password updated for user ${userAccount.get('username')}</message></if>
         </actions>
     </service>
@@ -399,7 +414,10 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
             <!-- a reset password reset#Password mailed is good once, to change the password, and never becomes it: it went
                 out in a mail (OWASP ASVS v5.0.0-6.4.1). Always argon2; an empty hash matches nothing. -->
-            <if condition="ec.user.passwordsMatch(newPassword, userAccount.get('resetPassword'), 'argon2', '', false)">
+            <entity-find entity-name="moqui.security.UserResetPassword" list="earlierResetList">
+                <econdition field-name="userId"/></entity-find>
+            <if condition="[userAccount, ...earlierResetList].some(row =&gt;
+                    ec.user.passwordsMatch(newPassword, row.get('resetPassword'), 'argon2', '', false))">
                 <message public="true" type="danger">New password is the reset password that was sent; choose one of your own</message>
                 <set field="passwordIssues" from="true"/>
             </if>
@@ -448,6 +466,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="resetPasswordSetDate" from="null"/>
                 <field-map field-name="disabled" from="disabled"/>
             </service-call>
+            <iterate list="earlierResetList" entry="earlierReset"><entity-delete value-field="earlierReset"/></iterate>
             <!-- a new password ends the account's other sessions, on every server: one that knew or took the old password
                 does not stay signed in (SEC-WEB-06). The session that changed it stays. The password stands if a
                 session will not end; that is logged. -->
@@ -534,6 +553,30 @@ along with this software (see the LICENSE.md file). If not, see
                     <return/>
                 </if>
             </if>
+
+            <!-- The reset passwords mailed before stay good for their own time (email-expire-hours): anyone may ask, and a
+                request by someone else does not end the one the owner has. While three are in date the owner has those,
+                and no more is mailed. -->
+            <set field="maxInDate" from="3"/>
+            <script><![CDATA[
+                const inDate = date => date &&
+                    ec.user.timestampMillis(date) + ec.user.loginRules.emailExpireHours * 3600000 >= ec.user.timestampMillis(ec.user.nowTimestamp)
+                let earlierCount = 0
+                for (const row of ec.entity.find('moqui.security.UserResetPassword').condition('userId', userAccount.userId).list()) {
+                    if (inDate(row.fromDate)) earlierCount++
+                    else row.delete()
+                }
+                keepLast = !!(userAccount.resetPassword && inDate(userAccount.resetPasswordSetDate))
+                enoughInDate = earlierCount + (keepLast ? 1 : 0) >= maxInDate
+            ]]></script>
+            <if condition="enoughInDate">
+                <log level="warn" message="Password reset requested for username [${userAccount.get('username')}], who has ${maxInDate} reset passwords in date"/>
+                <message public="true" type="success">${resetPublicMsg}</message>
+                <return/>
+            </if>
+            <if condition="keepLast"><service-call name="create#moqui.security.UserResetPassword"
+                    in-map="{userId: userAccount.get('userId'), resetPassword: userAccount.get('resetPassword'),
+                        fromDate: userAccount.get('resetPasswordSetDate')}"/></if>
 
             <!-- reset the password to the random value; argon2 whatever the account's passwordHashType, as
                 update#Password (ec.user.checkOldPassword) verifies it. requirePasswordChange is left as it is: a
@@ -695,7 +738,8 @@ along with this software (see the LICENSE.md file). If not, see
             </parameter></parameter>
         </out-parameters>
         <actions>
-            <set field="username" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername || ec.user.username"/>
+            <!-- a code follows what the session proved, for a sign-in or for a password change -->
+            <set field="username" from="ec.user.preAuthenticated('passwordChange')?.username || ec.user.username"/>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">
                 <field-map field-name="username"/></entity-find-one>
             <if condition="userAccount == null"><return error="true" message="No user pre-authenticated"/></if>
@@ -783,6 +827,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="validate" noun="ExternalUserAuthcCode" authenticate="anonymous-all">
+        <description>The code that finishes a sign-in: of the user whose password this session's sign-in checked in the last
+            minutes, while that is still the account's password (ec.user.preAuthenticated). A password change that waits for
+            its code (update#Password) is no sign-in and is not finished here.</description>
         <in-parameters><parameter name="code" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="verified" type="Boolean"/>
@@ -790,7 +837,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="username"/>
         </out-parameters>
         <actions>
-            <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
+            <set field="username" from="ec.user.preAuthenticated('signIn')?.username"/>
             <if condition="!username"><return error="true" message="No user pre-authenticated, cannot send code"/></if>
 
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">
@@ -981,7 +1028,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- this service is for external use, don't return the code: <parameter name="code"/> -->
         </out-parameters>
         <actions>
-            <set field="username" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername || ec.user.username"/>
+            <set field="username" from="ec.user.preAuthenticated('passwordChange')?.username || ec.user.username"/>
             <if condition="!username"><return error="true" message="No user pre-authenticated, cannot send code"/></if>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">
                 <field-map field-name="username"/></entity-find-one>

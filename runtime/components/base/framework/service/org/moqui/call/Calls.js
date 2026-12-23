@@ -2045,13 +2045,30 @@ function active() {
 
 // ---------- call links and guests (W3) ----------
 
-/** The link a token names, when it is not revoked or expired. */
+/** Whether a link's owner still has an open account: the links of one disabled for good or past its end date take no one until it is open again. */
+function linkOwnerOpen(link) {
+  const owner = one('moqui.security.UserAccount', { userId: link.ownerUserId })
+  return !!owner && !!ec.user.accountOpen(owner.username)
+}
+
+/** The link a token names, when it is not revoked or expired and its owner's account is open. */
 function linkByToken(token) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(token || ''))) return null
   const link = find(LINK).condition('tokenHash', ec.user.singleUseCodeHash(String(token))).one()
   if (!link || link.revokedDate) return null
   if (link.expireDate && ms(link.expireDate) <= nowMs()) return null
-  return link
+  return linkOwnerOpen(link) ? link : null
+}
+
+/**
+ * Whether a guest comes into the link's meeting without being let in: by the link's policy, until someone in that meeting
+ * removed a guest or turned one away. A guest is known only by the name they give, so the one sent out is not told from
+ * the next, and from then on every guest of the meeting waits to be let in.
+ */
+function straightIn(link, session) {
+  if (link.policyEnumId !== 'ClpLink') return false
+  return !session || find(PARTICIPANT).condition('callSessionId', session.callSessionId).condition('identityKindEnumId', 'CikGuest')
+    .condition('admissionStatusId', 'in', ['CasRevoked', 'CasDenied']).count() === 0
 }
 
 /** A link to a meeting for people with no account; the token is in the answer only. */
@@ -2104,7 +2121,7 @@ function findLinks() {
   return { linkList }
 }
 
-/** A guest leaves the call: their credential ends and their legs close. Removed (CerRemoved), they cannot come back. */
+/** A guest leaves the call: their credential ends and their legs close. After a removal (CerRemoved) guests of the call wait to be let in (straightIn). */
 function revokeGuest(guest, reason) {
   // Every exit holds the session before changing a guest or their participant.
   // The last member and guest may leave the same call at the same time.
@@ -2168,7 +2185,7 @@ function checkToken(p) {
     .orderBy('-startedDate').limit(1).list())[0]
   return {
     valid: true,
-    routeContext: { name: link.name, ownerName: owner, policy: link.policyEnumId === 'ClpLink' ? 'link' : 'lobby', video: link.video !== 'N',
+    routeContext: { name: link.name, ownerName: owner, policy: straightIn(link, going) ? 'link' : 'lobby', video: link.video !== 'N',
       encrypted: link.e2eeRequired === 'Y', recording: going ? lobbyRecording(going.callSessionId) : null },
   }
 }
@@ -2240,36 +2257,36 @@ function guestJoin(p) {
   if (guests >= MAX_INVITEES) return refuse('callFull', 'The call is full')
   const now = ec.user.nowTimestamp
   const credential = ec.user.randomString(40)
-  const straightIn = link.policyEnumId === 'ClpLink'
+  const admitted = straightIn(link, session)
   const guest = ec.entity.makeValue(GUEST)
   guest.setSequencedIdPrimary()
   guest.setFields({
     callLinkId: link.callLinkId, callSessionId: session.callSessionId, displayName: name,
     credentialHash: ec.user.singleUseCodeHash(credential), credentialExpireDate: new Date(nowMs() + GUEST_HOURS * 3600000),
-    createdDate: now, admittedDate: straightIn ? now : null,
+    createdDate: now, admittedDate: admitted ? now : null,
   }, true, null, null)
   guest.create()
   const participant = ec.entity.makeValue(PARTICIPANT)
   participant.setSequencedIdPrimary()
   participant.setFields({
     callSessionId: session.callSessionId, identityKindEnumId: 'CikGuest', callGuestId: guest.callGuestId, displayName: name,
-    roleEnumId: 'CprGuest', admissionStatusId: straightIn ? 'CasAdmitted' : 'CasWaiting', admittedDate: straightIn ? now : null,
+    roleEnumId: 'CprGuest', admissionStatusId: admitted ? 'CasAdmitted' : 'CasWaiting', admittedDate: admitted ? now : null,
   }, true, null, null)
   participant.create()
-  const leg = makeLeg(session, participant, straightIn ? 'ClsAnswered' : 'ClsOffered', 'CltGuest')
+  const leg = makeLeg(session, participant, admitted ? 'ClsAnswered' : 'ClsOffered', 'CltGuest')
   link.set('lastUsedDate', now)
   link.update()
   bump(session)
   session.update()
-  pushState(session, straightIn ? 'joined' : 'guestWaiting', { guestName: name })
+  pushState(session, admitted ? 'joined' : 'guestWaiting', { guestName: name })
   // the link's owner hears of a guest even when not in the meeting
   if (!participantOf(session.callSessionId, link.ownerUserId)) {
     push([link.ownerUserId], {
-      action: straightIn ? 'joined' : 'guestWaiting', callSessionId: session.callSessionId,
+      action: admitted ? 'joined' : 'guestWaiting', callSessionId: session.callSessionId,
       revision: Number(session.revision || 1), guestName: name, call: view(session, link.ownerUserId),
     })
   }
-  return { credential, callSessionId: session.callSessionId, callLegId: leg.callLegId, admission: straightIn ? 'admitted' : 'waiting' }
+  return { credential, callSessionId: session.callSessionId, callLegId: leg.callLegId, admission: admitted ? 'admitted' : 'waiting' }
 }
 
 /** The guest a credential names, with their participant and link, when it still works. */
@@ -2278,7 +2295,7 @@ function guestOf(credential) {
   const guest = find(GUEST).condition('credentialHash', ec.user.singleUseCodeHash(String(credential))).one()
   if (!guest || guest.revokedDate || ms(guest.credentialExpireDate) <= nowMs()) return null
   const link = one(LINK, { callLinkId: guest.callLinkId })
-  if (!link || link.revokedDate) return null
+  if (!link || link.revokedDate || !linkOwnerOpen(link)) return null
   const participant = one(PARTICIPANT, { callGuestId: guest.callGuestId })
   return participant ? { guest, participant, link } : null
 }
@@ -2360,7 +2377,7 @@ function admitOrDeny(p, admit) {
   return { call: view(session, me) }
 }
 
-/** The host (or the link's owner) removes someone from the call: their legs close and they cannot come back. */
+/** The host (or the link's owner) removes someone from the call: their legs close, a user cannot come back, and a guest only when let in (straightIn). */
 function removeParticipant(p) {
   const me = currentUser()
   const session = me && p.callSessionId ? lockSession(p.callSessionId) : null

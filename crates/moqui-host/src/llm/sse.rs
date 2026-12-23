@@ -20,8 +20,10 @@
 //! catch-up of a client that polls: the stored events after the sequence, as JSON.
 //!
 //! Both authenticate as `/notws` does (the session cookie, else a `login_key` header, with the origin check), and only
-//! the run's owner sees a run: for anyone else it is not found. The stream is written by a thread of its own into the
-//! response body ([`crate::channel_body::ChannelBody`]), so it holds no request worker; at most 256 are open on a node,
+//! the run's owner sees a run, with `AgentUse`: for anyone else it is not found. An open stream asks about its
+//! credential, account and permission again about once a minute, as the sockets do, and ends when they no longer stand.
+//! The stream is written by a thread of its own into the response body ([`crate::channel_body::ChannelBody`]), so it holds no
+//! request worker; at most 256 are open on a node,
 //! and one more is answered 503 with `Retry-After`; at most 16 are one user's, and that user's next one is answered 429
 //! (SEC-AI-06), so one client does not hold every stream of the node. A client that takes nothing for a minute ends its stream. The stream follows the hub with a `Follower`, which fills a gap
 //! in the stored sequence from the database.
@@ -112,19 +114,47 @@ fn busy(full: &Full) -> Response {
         .unwrap_or_else(|_| plain(status, text))
 }
 
-/// The user of the request, as `/notws` finds it; else the response to send.
-async fn user_of(state: &HttpState, headers: &HeaderMap, site: &RequestSite) -> Result<String, Box<Response>> {
+/// What a stream was opened with, asked about again while it is open.
+#[derive(Clone)]
+enum Opened {
+    Session(String),
+    /// The stored hash of a login key.
+    LoginKey(String),
+}
+
+impl Opened {
+    /// Whether it is still `user_id`'s, whose account is open and holds `AgentUse`. Read in the context in place.
+    fn stands(&self, factory: &ExecutionContextFactory, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+        let user = match self {
+            Self::Session(id) => crate::notws::user_of(factory, id)?,
+            Self::LoginKey(hash) => moqui_core::user::login_key_user_by_hash(hash)?,
+        };
+        Ok(user.as_deref() == Some(user_id)
+            && !moqui_core::user::user_account_closed(user_id)?
+            && moqui_core::user::user_has_permission(user_id, "AgentUse")?)
+    }
+}
+
+/// The user of the request, as `/notws` finds it, and what it came with; else the response to send.
+async fn user_of(
+    state: &HttpState,
+    headers: &HeaderMap,
+    site: &RequestSite,
+) -> Result<(String, Opened), Box<Response>> {
     if !origin_allowed(&state.factory, headers, site, "agent run events") {
         return Err(Box::new(plain(403, "origin not allowed")));
     }
     let factory = Arc::clone(&state.factory);
-    let loaded = match session_cookie(headers, site.https()) {
+    let (opened, loaded) = match session_cookie(headers, site.https()) {
         Some(cookie) => {
             let session_id = match verify_session_cookie(&cookie) {
                 Ok(Some(id)) if !id.is_empty() => id,
                 Ok(_) | Err(_) => return Err(Box::new(plain(401, "unauthorized"))),
             };
-            tokio::task::spawn_blocking(move || session_user(factory, session_id).map(|user| (user, false))).await
+            (
+                Opened::Session(session_id.clone()),
+                tokio::task::spawn_blocking(move || session_user(factory, session_id).map(|user| (user, false))).await,
+            )
         }
         None => {
             let Some(key) = headers
@@ -135,8 +165,15 @@ async fn user_of(state: &HttpState, headers: &HeaderMap, site: &RequestSite) -> 
             else {
                 return Err(Box::new(plain(401, "unauthorized")));
             };
+            let hash = match moqui_core::user::hash_login_key(&key) {
+                Ok(hash) => hash,
+                Err(err) => return Err(Box::new(crate::http::internal_error(err.message()))),
+            };
             let client = site.client_text();
-            tokio::task::spawn_blocking(move || key_user(factory, key, client)).await
+            (
+                Opened::LoginKey(hash),
+                tokio::task::spawn_blocking(move || key_user(factory, key, client)).await,
+            )
         }
     };
     let loaded = loaded.map(|result| {
@@ -148,7 +185,7 @@ async fn user_of(state: &HttpState, headers: &HeaderMap, site: &RequestSite) -> 
         })
     });
     match loaded {
-        Ok(Ok(Some(user_id))) => Ok(user_id),
+        Ok(Ok(Some(user_id))) => Ok((user_id, opened)),
         Ok(Ok(None)) => Err(Box::new(plain(401, "unauthorized"))),
         Ok(Err(err)) if err.kind() == ErrorKind::Unavailable => {
             Err(Box::new(state.guard.unavailable("service unavailable")))
@@ -169,7 +206,7 @@ fn after_of(headers: &HeaderMap, query: &HashMap<String, String>) -> i64 {
         .unwrap_or(0)
 }
 
-/// Whether `user_id` owns the run, read in a context of its own.
+/// Whether `user_id` owns the run and holds `AgentUse`, read in a context of its own.
 fn owns(factory: &Arc<ExecutionContextFactory>, run_id: &str, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
     let Some(facade) = factory.entity() else {
         return Err(moqui_lib::error::Error::new("the entity facade is not installed"));
@@ -177,7 +214,8 @@ fn owns(factory: &Arc<ExecutionContextFactory>, run_id: &str, user_id: &str) -> 
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
-    Ok(run::run_owner(&facade, run_id)?.as_deref() == Some(user_id))
+    Ok(run::run_owner(&facade, run_id)?.as_deref() == Some(user_id)
+        && moqui_core::user::user_has_permission(user_id, "AgentUse")?)
 }
 
 async fn owner_checked(
@@ -185,13 +223,13 @@ async fn owner_checked(
     headers: &HeaderMap,
     site: &RequestSite,
     run_id: &str,
-) -> Result<String, Box<Response>> {
-    let user_id = user_of(state, headers, site).await?;
+) -> Result<(String, Opened), Box<Response>> {
+    let (user_id, opened) = user_of(state, headers, site).await?;
     let factory = Arc::clone(&state.factory);
     let run_id = run_id.to_string();
     let owner = user_id.clone();
     match tokio::task::spawn_blocking(move || owns(&factory, &run_id, &owner)).await {
-        Ok(Ok(true)) => Ok(user_id),
+        Ok(Ok(true)) => Ok((user_id, opened)),
         Ok(Ok(false)) => Err(Box::new(plain(404, "not found"))),
         Ok(Err(error)) => Err(Box::new(crate::http::internal_error(error.message()))),
         Err(_) => Err(Box::new(plain(500, "the lookup stopped"))),
@@ -207,8 +245,8 @@ pub(crate) async fn events(
     Closing(closing): Closing,
     site: RequestSite,
 ) -> Response {
-    let user_id = match owner_checked(&state, &headers, &site, &run_id).await {
-        Ok(user_id) => user_id,
+    let (user_id, opened) = match owner_checked(&state, &headers, &site, &run_id).await {
+        Ok(found) => found,
         Err(response) => return *response,
     };
     let after = after_of(&headers, &query);
@@ -223,7 +261,8 @@ pub(crate) async fn events(
         .name("moqui-agent-sse".to_string())
         .spawn(move || {
             let _open = open;
-            stream(&factory, &run_id, after, &tx, &closing);
+            let stands = || opened.stands(&factory, &user_id);
+            stream(&factory, &run_id, after, &tx, &closing, &stands);
         });
     if let Err(error) = spawned {
         return crate::http::internal_error(&format!("the event stream did not start: {error}"));
@@ -247,11 +286,14 @@ fn frame(seq: Option<i64>, event_type: &str, payload: &Json) -> String {
 }
 
 /// The Assist reader of a run's events ([`run::stream::Reader`]): each stored and live event as an SSE frame, a stored
-/// end or pause ending the stream; it stops when the server stops or the client closed, and a pause ends it.
+/// end or pause ending the stream; it stops when the server stops, the client closed or its access ended, and a pause
+/// ends it.
 struct AssistReader<'a> {
     send: &'a dyn Fn(String) -> bool,
     tx: &'a mpsc::Sender<Chunk>,
     shutdown: &'a tokio::sync::watch::Receiver<bool>,
+    stands: &'a dyn Fn() -> Result<bool, moqui_lib::error::Error>,
+    recheck: run::stream::Recheck,
 }
 
 impl run::stream::Reader for AssistReader<'_> {
@@ -278,7 +320,7 @@ impl run::stream::Reader for AssistReader<'_> {
     }
 
     fn stopped(&mut self) -> bool {
-        *self.shutdown.borrow() || self.tx.is_closed()
+        *self.shutdown.borrow() || self.tx.is_closed() || !self.recheck.stands(self.stands)
     }
 
     fn settled(&mut self, facade: &EntityFacade, run_id: &str) -> Result<bool, moqui_lib::error::Error> {
@@ -299,6 +341,7 @@ fn stream(
     after: i64,
     tx: &mpsc::Sender<Chunk>,
     shutdown: &tokio::sync::watch::Receiver<bool>,
+    stands: &dyn Fn() -> Result<bool, moqui_lib::error::Error>,
 ) {
     // a client that takes nothing for SEND_STALL ends the stream and gives back its slot (HL-027)
     let send = |text: String| crate::stall::send_within(tx, Ok(Bytes::from(text)), SEND_STALL).is_ok();
@@ -312,6 +355,8 @@ fn stream(
         send: &send,
         tx,
         shutdown,
+        stands,
+        recheck: run::stream::Recheck::default(),
     };
     if let Err(error) = run::stream::replay_then_follow(factory, run_id, after, &mut reader) {
         tracing::error!("the events of agent run {run_id} could not be read: {error}");

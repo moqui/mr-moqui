@@ -10,8 +10,8 @@
 <section id="login" class="tab-panel" data-initial-tab="${initialTab || "login"}">
 <form method="post" action="${sri.buildUrl("login").url}" class="form-signin" id="login_form">
 <input type="hidden" name="initialTab" value="login">
-<input id="login_form_username" name="username" type="text" value="${username || ""}"<#if username && secondFactorRequired> disabled</#if> required autocomplete="username" placeholder="${ec.l10n.localize("Username")}" aria-label="${ec.l10n.localize("Username")}">
-<#if secondFactorRequired>
+<input id="login_form_username" name="username" type="text" value="${username || ""}"<#if username && secondFactorRequired && signInCode> disabled</#if> required autocomplete="username" placeholder="${ec.l10n.localize("Username")}" aria-label="${ec.l10n.localize("Username")}">
+<#if secondFactorRequired && signInCode>
 <input id="login_form_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required placeholder="${ec.l10n.localize("Authentication Code")}" aria-label="${ec.l10n.localize("Authentication Code")}">
 <#else>
 <input type="password" name="password" required autocomplete="current-password" placeholder="${ec.l10n.localize("Password")}" aria-label="${ec.l10n.localize("Password")}">
@@ -48,12 +48,14 @@
 <input id="change_form_username" name="username" type="text" value="${username || ""}"<#if username && secondFactorRequired> disabled</#if> required placeholder="${ec.l10n.localize("Username")}" aria-label="${ec.l10n.localize("Username")}">
 <#if secondFactorRequired>
 <input type="hidden" name="oldPassword" value="ignored">
+<input type="hidden" name="codeStep" value="true">
 <input id="change_form_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required placeholder="${ec.l10n.localize("Authentication Code")}" aria-label="${ec.l10n.localize("Authentication Code")}">
 <#else>
 <input type="password" name="oldPassword" required autocomplete="current-password" placeholder="${ec.l10n.localize("Old Password")}" aria-label="${ec.l10n.localize("Old Password")}">
 </#if>
 <input type="password" name="newPassword" required autocomplete="new-password" placeholder="${ec.l10n.localize("New Password")}" aria-label="${ec.l10n.localize("New Password")}">
 <input type="password" name="newPasswordVerify" required autocomplete="new-password" placeholder="${ec.l10n.localize("New Password Verify")}" aria-label="${ec.l10n.localize("New Password Verify")}">
+<label class="muted"><input type="checkbox" name="endCredentials" value="true"> ${ec.l10n.localize("Also end my keys, app passwords and connected AI clients")}</label>
 <button data-btn="danger" data-size="lg" type="submit">${ec.l10n.localize("Change Password")}</button>
 <#-- the rule is catalog text: escaped, with only its <strong> marks kept as markup -->
 <#if (minOthers > 0)><#if (minDigits > 1)><#if (minOthers > 1)><#assign passwordRule = ec.resource.expand("Password must be at least ${minLength} characters with at least <strong>${minDigits} numbers</strong> and at least <strong>${minOthers} punctuation characters</strong>", "")><#else><#assign passwordRule = ec.resource.expand("Password must be at least ${minLength} characters with at least <strong>${minDigits} numbers</strong> and at least <strong>${minOthers} punctuation character</strong>", "")></#if><#else><#if (minOthers > 1)><#assign passwordRule = ec.resource.expand("Password must be at least ${minLength} characters with at least <strong>${minDigits} number</strong> and at least <strong>${minOthers} punctuation characters</strong>", "")><#else><#assign passwordRule = ec.resource.expand("Password must be at least ${minLength} characters with at least <strong>${minDigits} number</strong> and at least <strong>${minOthers} punctuation character</strong>", "")></#if></#if><#else><#if (minDigits > 1)><#assign passwordRule = ec.resource.expand("Password must be at least ${minLength} characters with at least <strong>${minDigits} numbers</strong>", "")><#else><#assign passwordRule = ec.resource.expand("Password must be at least ${minLength} characters with at least <strong>${minDigits} number</strong>", "")></#if></#if>

@@ -188,8 +188,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   and reflected to every occupant from its nickname; what the room's people write goes to each occupant from the
   writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
   outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are
-  told (unavailable, status 301) and join again only after a moderator's or owner's invitation from an XMPP app
-  (`invite#RemoteMember`, sent to them by the room; any member may invite someone who was not taken out). Closing the
+  told (unavailable, status 301) and join again only after a moderator's or owner's invitation from an XMPP app or
+  with Invite back under the members in the web chat (`get#Room` `removedList` names who was taken out;
+  `invite#RemoteMember`, sent to them by the room; any member may invite someone who was not taken out). Closing the
   room takes everyone on other servers out (status 322); they may join if it opens again.
 - **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
   contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
@@ -287,6 +288,8 @@ with a second factor signs in with an app password, which is made after it.
   revoked and the account may still sign in; when either fails the session ends (`not-authorized`).
 - **Failures** count against the source address, as the SIP engine counts failed digests (moqui-lib
   `source_guard.rs`): 5 in 10 minutes block the address (an IPv6 /64) for an hour. The account is never locked.
+  A sign-in started and never finished (the client starts another, or the connection ends in the middle) counts apart: 50
+  in 10 minutes block the address as well.
 
 ## Limits
 

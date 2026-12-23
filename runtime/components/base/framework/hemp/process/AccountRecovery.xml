@@ -27,6 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
         that knows the setup secret.</text></step>
     <step id="tb4l5"><text>Make a new account disabled, and send a code or link to the address given, with the same
         answer whether an account has it or not.</text></step>
-    <step id="tw0kq"><text>Take the proof once, before it expires.</text></step>
-    <step id="tyc3l"><text>Open the account with the password chosen, or let its password be set.</text></step>
+    <step id="tw0kq"><text>Take the proof once, before it expires; another request leaves the proofs already sent
+        good.</text></step>
+    <step id="tyc3l"><text>Open the account with the password chosen, or let its password be set; after a mailed password, end
+        the account's keys and app passwords too.</text></step>
 </process-outline>

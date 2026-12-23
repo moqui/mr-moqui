@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="t9a00"><text>Join the call the room already has rather than start a second.</text></step>
     <step id="te2w8"><text>Ring those called on each device, and end the others when one answers.</text></step>
     <step id="tjfe2"><text>Let a guest with a link wait until someone in the call lets them in, unless the link says
-        otherwise.</text></step>
+        otherwise and nobody was sent out of the call.</text></step>
     <step id="t7gzc"><text>Carry sound and picture between those in the call, directly between two users where that
         works, else on a server that carries media.</text></step>
     <step id="txufv"><text>End a leg that lost its connection, and a call that nobody answers or is in.</text></step>

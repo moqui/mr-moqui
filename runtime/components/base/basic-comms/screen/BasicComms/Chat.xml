@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#RoomView').parameters({chatRoomId: chatRoomId || '',
                 aroundSeq: aroundSeq ? Number(aroundSeq) : null, limit: limit ? Number(limit) : 50}).call()
-            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {room: out.room, member: out.member, access: out.access, memberList: out.memberList,
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {room: out.room, member: out.member, access: out.access, memberList: out.memberList, removedList: out.removedList,
                 timeline: out.timeline})
         ]]></script></actions>
         <default-response type="none"/>
@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="chatRoomId"/>
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#RoomView').parameters({chatRoomId: chatRoomId || '', limit: 1}).call()
-            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {room: out.room, member: out.member, access: out.access, memberList: out.memberList})
+            ec.web.sendJsonResponse(ec.message.hasError() ? {} : {room: out.room, member: out.member, access: out.access, memberList: out.memberList, removedList: out.removedList})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -808,6 +808,14 @@ along with this software (see the LICENSE.md file). If not, see
             const ids = userIds ? String(userIds).split(',').map((id) => id.trim()).filter((id) => id) : []
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.add#Member').parameters({chatRoomId: chatRoomId || '', userIdList: ids}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {addedUserIdList: out.addedUserIdList})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- someone of another XMPP server who was taken out may join again; a moderator's or owner's, by the service -->
+    <transition name="inviteBack">
+        <actions><script><![CDATA[
+            ec.service.sync().name('org.moqui.chat.XmppServices.invite#RemoteMember').parameters({chatRoomId: chatRoomId || '', remoteJid: remoteJid || ''}).call()
+            ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

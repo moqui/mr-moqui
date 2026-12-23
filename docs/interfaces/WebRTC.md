@@ -204,12 +204,17 @@ account (`basic-comms` `CallGuest.xml`, the `call` token route). The token is sh
 
 1. The guest gives a name. `join#AsGuest` opens the link's meeting, starting one when none is going. The guest is a
    participant with no login and a guest leg. With a lobby, they wait until someone in the call lets them in (Let in,
-   Turn away); a link set to "straight in" admits them at once.
+   Turn away); a link set to "straight in" admits them at once, until someone in that meeting removes a guest or turns
+   one away: a guest is known only by the name they give, so from then on every new guest of the meeting waits to be let
+   in.
 2. The guest's page gets a credential that lasts 4 hours. It sends the credential in the first frame of its own socket,
    `/callws`, never in a URL. That socket takes only the rtc frames of the guest's own call and leg: no topics, no
    notifications, nothing of the room or its history.
 3. Revoking the link, or removing or denying the guest, ends the credential and closes the guest's legs. The socket
    checks the credential every 30 seconds and closes when it no longer works.
+
+A link takes no one, and its guests' credentials do not work, while its owner's account is disabled or past its end date;
+they work again once the account is open, until the link expires.
 
 The link's owner opens its meeting from Calls (Open) as its host. A meeting nobody is in or waiting for ends after two
 minutes.

@@ -411,3 +411,21 @@ fn a_jingle_legs_way_is_the_federation_or_its_bridges_session() {
     moqui_core::comms::remove_bridge_link("SIP_VIA_TEST", &link);
     assert_eq!(bridge.ours("ann@example.org"), None);
 }
+
+/// The far end answers a proposal from a full JID of the bare one it went to, and goes on from it.
+#[test]
+fn a_jingle_session_is_its_peers_whatever_device_answers() {
+    use super::jingle::{JingleSignal, Via};
+    let signal = JingleSignal {
+        sid: "s1".to_string(),
+        peer: "+15557770003@cheogram.com".to_string(),
+        ours: "+15550100003@moqui.local/moqui".to_string(),
+        via: Via::Federation,
+        answer: None,
+        offer: None,
+        begun: false,
+    };
+    assert!(signal.is_of("s1", "+15557770003@cheogram.com", &Via::Federation));
+    assert!(signal.is_of("s1", "+15557770003@Cheogram.com/sip-7", &Via::Federation));
+    assert!(!signal.is_of("s2", "+15557770003@cheogram.com/sip-7", &Via::Federation));
+}

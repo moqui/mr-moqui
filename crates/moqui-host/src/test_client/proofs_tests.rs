@@ -260,3 +260,152 @@ fn the_summary_joins_the_results_to_the_matrix() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The repository of this checkout; none where the crate is built away from its docs (a source archive of the crate).
+fn repository() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    root.join("docs/security/proofs/README.md").is_file().then_some(root)
+}
+
+/// The chapter files of the framework's matrix, by file name.
+fn chapters(root: &Path) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = std::fs::read_dir(root.join("docs/security/proofs"))
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name()?.to_str()?.to_string();
+            (name.starts_with('V') && name.ends_with(".md")).then(|| (name, std::fs::read_to_string(&path).unwrap()))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The index's table of the chapters counts what the chapter files hold: both are edited by hand, and they had drifted.
+#[test]
+fn the_index_counts_the_rows_of_the_chapter_files() {
+    let Some(root) = repository() else { return };
+    let index = std::fs::read_to_string(root.join("docs/security/proofs/README.md")).unwrap();
+    let statuses = ["Framework", "Configuration", "Application", "Gap", "N/A"];
+    let counts_of = |rows: &[Row]| -> Vec<String> {
+        std::iter::once(rows.len())
+            .chain(
+                statuses
+                    .iter()
+                    .map(|status| rows.iter().filter(|row| row.status == *status).count()),
+            )
+            .map(|count| count.to_string())
+            .collect()
+    };
+    let shown = |start: &str| -> Vec<String> {
+        let line = index
+            .lines()
+            .find(|line| line.starts_with('|') && line.contains(start))
+            .unwrap_or_else(|| panic!("no line of {start} in the index"));
+        cells(line).split_off(1)
+    };
+    let mut all = Vec::new();
+    for (name, text) in chapters(&root) {
+        let rows = matrix_rows(&text);
+        for row in &rows {
+            assert!(
+                statuses.contains(&row.status.as_str()),
+                "{}: status '{}'",
+                row.id,
+                row.status
+            );
+            assert!(
+                ["1", "2", "3"].contains(&row.level.as_str()),
+                "{}: level '{}'",
+                row.id,
+                row.level
+            );
+        }
+        assert_eq!(
+            shown(&format!("({name})")),
+            counts_of(&rows),
+            "the index's counts of {name}"
+        );
+        all.extend(rows);
+    }
+    let mut ids: Vec<&str> = all.iter().map(|row| row.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), all.len(), "a requirement has one row");
+    assert_eq!(shown("**All**"), counts_of(&all), "the index's totals");
+}
+
+/// The framework proof a row names is there: each Rust test (a name of five words or more in backquotes in the Proof
+/// column) and each feature of `test/proofs` (by its id and the words before an ellipsis). Tests of the applications'
+/// repositories, which this one may be without, are not looked for.
+#[test]
+fn the_tests_the_matrix_names_as_proofs_exist() {
+    fn gather(dir: &Path, end: &str, out: &mut String) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() && !["target", "node_modules", "gen"].contains(&name.as_str()) {
+                gather(&path, end, out);
+            } else if kind.is_file() && name.ends_with(end) {
+                out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+                out.push('\n');
+            }
+        }
+    }
+    let Some(root) = repository() else { return };
+    let mut rust = String::new();
+    for dir in ["crates", "runtime/components/base", "runtime/components/dev"] {
+        gather(&root.join(dir), ".rs", &mut rust);
+    }
+    let functions: std::collections::HashSet<&str> = rust
+        .split("fn ")
+        .skip(1)
+        .map(|rest| {
+            rest.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                .next()
+                .unwrap_or("")
+        })
+        .collect();
+    let mut specs = String::new();
+    gather(
+        &root.join("runtime/components/base/framework/test/proofs"),
+        ".spec.js",
+        &mut specs,
+    );
+    let mut missing = Vec::new();
+    for (_, text) in chapters(&root) {
+        for line in text.lines().filter(|line| line.starts_with("| v5.0.0-")) {
+            let cells = cells(line);
+            let (id, proof) = (&cells[0], &cells[5]);
+            for name in proof.split('`').skip(1).step_by(2) {
+                let name = name.rsplit("::").next().unwrap_or(name);
+                let words = name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+                if words && name.split('_').count() >= 5 && !functions.contains(name) {
+                    missing.push(format!("{id}: no test {name}"));
+                }
+            }
+            // a proof of PASS's or BOSS's follows its own word, to the next proof
+            for part in proof
+                .split("; ")
+                .filter(|part| !part.contains("mr-pass") && !part.contains("mr-boss"))
+            {
+                for name in part
+                    .split('"')
+                    .skip(1)
+                    .step_by(2)
+                    .filter(|name| name.starts_with("v5.0.0-"))
+                {
+                    let start = name.split(" ...").next().unwrap_or(name);
+                    if !specs.contains(&format!("feature(\"{start}")) {
+                        missing.push(format!("{id}: no feature {name}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}

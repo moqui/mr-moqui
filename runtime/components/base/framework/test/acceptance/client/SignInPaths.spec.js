@@ -43,8 +43,10 @@ const PATHS = {
         json: { username, password }, accept: "json", csrf: false,
     })),
     "HTTP Basic": (username, password) => session().get(ENTITY, { basic: [username, password], accept: "json" }).status == 200,
-    "the authUsername parameters": (username, password) => session().get(ENTITY, {
-        params: { authUsername: username, authPassword: password }, accept: "json",
+    // in the request's body, never its query
+    "the authUsername parameters": (username, password) => session().post(ENTITY, {
+        json: { authUsername: username, authPassword: password }, headers: { "X-HTTP-Method-Override": "GET" }, accept: "json",
+        csrf: false,
     }).status == 200,
 }
 const KEY_PATHS = {

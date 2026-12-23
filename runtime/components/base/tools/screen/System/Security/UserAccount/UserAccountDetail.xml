@@ -92,6 +92,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="topicSubscriptions"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
         <default-response url="."/></transition>
 
+    <!-- one public file link the account made, or all of them (shareId empty with allLinks) -->
+    <transition name="endFileLinks">
+        <parameter name="shareId"/>
+        <parameter name="allLinks"/>
+        <actions><service-call name="org.moqui.admin.IdentityServices.end#AccountFileLinks"
+                in-map="{userId:userId, shareIdList:(shareId ? [shareId] : []), allLinks:allLinks == 'Y'}"/></actions>
+        <default-response url="."/></transition>
+
     <transition name="releaseTarpitNow">
         <service-call name="update#moqui.security.ArtifactTarpitLock"
                 in-map="{artifactTarpitLockId:artifactTarpitLockId, releaseDateTime:ec.user.nowTimestamp}"/>
@@ -127,6 +135,12 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- a factor by text is offered only when the system has a number to text from -->
         <service-call name="org.moqui.SmsServices.check#SystemSender" out-map="smsSender"/>
         <set field="isSmsActive" from="!!smsSender?.available &amp;&amp; ec.user.loginRules.phoneCodes"/>
+        <set field="mayViewFileLinks" from="ec.user.hasPermission('ADMIN_IDENTITY_VIEW')"/>
+        <if condition="mayViewFileLinks"><service-call name="org.moqui.admin.IdentityServices.find#AccountFileLinks"
+                in-map="{userId:userId}" out-map="fileLinks"/>
+            <script>fileLinkRows = Array.from(fileLinks.fileLinkList || []).map(link => Object.assign({}, link, {createdDate: new Date(link.createdDate),
+                expireDate: link.expireDate ? new Date(link.expireDate) : null}))</script></if>
+        <set field="mayEndFileLinks" from="mayViewFileLinks &amp;&amp; ec.user.hasPermission('ADMIN_IDENTITY_MANAGE')"/>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="nowStamp" from="ec.user.nowTimestamp"/>
         <set field="yearOutStamp" from="String(Number(ec.user.nowTimestamp) + 365 * 86400000)"/>
@@ -350,6 +364,29 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets></section>
                     </box-body></container-box>
                 </widgets></section>
+                <container-box condition="mayViewFileLinks"><box-header title="Open Public File Links"/>
+                    <box-toolbar>
+                        <link url="endFileLinks" text="End All" condition="mayEndFileLinks &amp;&amp; fileLinks.fileLinkCount"
+                                parameter-map="{userId:userId, allLinks:'Y'}"
+                                confirmation="End all ${fileLinks.fileLinkCount} open public file links of this account?"/>
+                    </box-toolbar>
+                    <box-body-nopad>
+                        <!-- hemp: tools:outline/UserAccounts#efl3k -->
+                        <form-list name="AccountFileLinkList" list="fileLinkRows" skip-form="true">
+                            <field name="path"><default-field title="File or Folder">
+                                <display text="${driveName}: ${path || '/'}"/></default-field></field>
+                            <field name="linkLabel"><default-field title="Label"><display/></default-field></field>
+                            <field name="permissionEnumId"><default-field title="Permission">
+                                <display-entity entity-name="moqui.basic.Enumeration" text="${description}"/></default-field></field>
+                            <field name="createdDate"><default-field title="Made"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                            <field name="expireDate"><default-field title="Ends"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                            <field name="openedCount"><default-field title="Opened"><display/></default-field></field>
+                            <field name="endLink"><default-field title=" ">
+                                <link url="endFileLinks" text="End" condition="mayEndFileLinks" parameter-map="{userId:userId, shareId:shareId}"
+                                        confirmation="End this public link? Whoever has it can no longer open the file."/></default-field></field>
+                        </form-list>
+                    </box-body-nopad>
+                </container-box>
                 <container-box><box-header title="Authentication Methods"/>
                     <box-toolbar>
                         <container-dialog id="CreateTotpDialog" button-text="Add Authenticator App">

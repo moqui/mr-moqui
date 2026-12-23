@@ -23,6 +23,7 @@ mod filter;
 mod login;
 mod password;
 pub(crate) mod policy;
+mod pre_authc;
 mod preference;
 mod screen;
 pub mod session;
@@ -64,12 +65,12 @@ pub use login::RENEWED_MARK;
 pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
-    apply_header_keys, change_password, check_old_password, get_device_key, get_login_key, header_login_session,
-    internal_login_queued_user, internal_login_user, internal_login_user_verified, issue_device_key, login_anonymous,
-    login_app_password, login_external_user, login_key_user_by_hash, login_ssh_key_user, login_user, login_user_key,
-    login_verified_app_password, logout, logout_anonymous_only, logout_local, looks_like_app_password,
-    new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
-    with_edge_client_ip,
+    app_password_user, apply_header_keys, change_password, check_old_password, get_device_key, get_login_key,
+    header_login_session, internal_login_queued_user, internal_login_user, internal_login_user_verified,
+    issue_device_key, login_anonymous, login_app_password, login_external_user, login_key_user_by_hash,
+    login_ssh_key_user, login_user, login_user_key, login_verified_app_password, logout, logout_anonymous_only,
+    logout_local, looks_like_app_password, new_app_password, note_header_login, now_value, renew_device_key,
+    revoke_login_key, with_client_ip, with_edge_client_ip,
 };
 pub use login::{
     apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,
@@ -81,10 +82,11 @@ pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
 pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
-pub(crate) use login::{AUTHC_FACTOR_REQUIRED, PRE_AUTHC_USERNAME};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::password_acceptable;
+pub(crate) use pre_authc::{keep_password_proof, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
+pub use pre_authc::{PreAuthenticated, Proof};
 pub use screen::password_refused;
 pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,

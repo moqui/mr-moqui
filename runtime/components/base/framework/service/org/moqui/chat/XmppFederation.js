@@ -438,6 +438,26 @@ function memberOfJid(chatRoomId, jid) {
   return actor ? one(MEMBER, { chatRoomId, chatActorId: actor.chatActorId }) : null
 }
 
+/**
+ * Internal (get#Room, for a moderator or owner): the people of other servers a member took out of the room, whom an
+ * invitation lets join again ({ chatActorId, remoteJid, name }, by name): none in a room not open to other servers, nor
+ * of a blocked domain.
+ */
+function removedMembers(p) {
+  if (!federatedRoom(p.chatRoomId)) return { removedList: [] }
+  const removed = rows(MEMBER, { chatRoomId: p.chatRoomId }).filter((row) => !row.userId && row.leftDate && row.removedByUserId)
+  const actorIds = removed.map((row) => row.chatActorId)
+  const actors = actorIds.length ? Array.from(find('moqui.chat.ChatActor').condition('chatActorId', 'in', actorIds).list()) : []
+  const externalIds = actors.map((actor) => actor.chatExternalUserId).filter((id) => id)
+  const externals = externalIds.length ? Array.from(find(EXTERNAL_USER).condition('chatExternalUserId', 'in', externalIds)
+    .condition('chatBridgeId', FEDERATION).list()) : []
+  const open = {}
+  const isOpen = (domain) => (open[domain] ??= !domainBlocked(domain))
+  return { removedList: externals.filter((row) => isOpen(domainOf(row.externalUserId))).map((row) => ({
+    chatActorId: actors.find((actor) => actor.chatExternalUserId === row.chatExternalUserId).chatActorId,
+    remoteJid: row.externalUserId, name: row.displayName || row.externalUserId })).sort((a, b) => a.name.localeCompare(b.name)) }
+}
+
 /** A room's stanzas to people on other servers once this commits: kind removed, closed or invite (send#RoomNotice). */
 function noticeAfterCommit(kind, chatRoomId, toList, fromJid) {
   // the node of an XMPP server sends them (or its edge queue); with none here they learn it when they next write
@@ -673,7 +693,7 @@ const operations = {
   // made when federation starts, so first conversations do not race to make it
   ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
   createFederationBridge,
-  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, inviteRemoteMember,
+  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, inviteRemoteMember, removedMembers,
   remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
   remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),
 }

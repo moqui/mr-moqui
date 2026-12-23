@@ -861,6 +861,58 @@ feature("a link that lets guests straight in, guests who leave, and a meeting no
     }
 })
 
+feature("after a guest was removed the meeting's guests wait to be let in, also by a link that lets them straight in", {
+    when() {
+        const open = as(A, "create#CallLink", {name: "Guarded door", policy: "link"})
+        const opened = as(A, "open#CallLink", {callLinkId: open.callLinkId})
+        const first = anon("join#AsGuest", {token: open.token, displayName: "First"})
+        const guestNamed = (name, admission) => as(A, "get#Call", {callSessionId: opened.callSessionId}).call.participants
+            .find(p => p.displayName == name && p.admission == admission)
+        as(A, "remove#Participant", {callSessionId: opened.callSessionId, callParticipantId: guestNamed("First", "admitted").callParticipantId})
+        const page = anon("check#CallLinkToken", {token: open.token})
+        const second = anon("join#AsGuest", {token: open.token, displayName: "Second"})
+        as(A, "admit#Guest", {callSessionId: opened.callSessionId, callParticipantId: guestNamed("Second", "waiting").callParticipantId})
+        const state = anon("get#GuestState", {credential: second.credential})
+        as(A, "end#Call", {callSessionId: opened.callSessionId})
+        const next = anon("join#AsGuest", {token: open.token, displayName: "Next meeting"})
+        anon("leave#AsGuest", {credential: next.credential})
+        return {first, page, second, state, next}
+    },
+    then({first, page, second, state, next}) {
+        first.admission == "admitted"
+        page.routeContext.policy == "lobby"
+        second.admission == "waiting"
+        state.admission == "admitted"
+        next.admission == "admitted"
+    }
+})
+
+feature("a call link works while its owner's account is open, and again once it is enabled", {
+    when() {
+        const made = as(B, "create#CallLink", {name: "Owner's link", policy: "link"})
+        const guest = anon("join#AsGuest", {token: made.token, displayName: "Visitor"})
+        const disabled = value => sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", B).one()
+            account.set("disabled", value)
+            account.update()
+        })
+        const works = () => anon("check#CallLinkToken", {token: made.token}).valid
+        const admission = () => anon("get#GuestState", {credential: guest.credential}).admission
+        const open = {works: works(), admission: admission()}
+        disabled("Y")
+        const closed = {works: works(), admission: admission()}
+        disabled("N")
+        const again = {works: works(), admission: admission()}
+        anon("leave#AsGuest", {credential: guest.credential})
+        return {open, closed, again}
+    },
+    then({open, closed, again}) {
+        open.works == true && open.admission == "admitted"
+        closed.works == false && closed.admission == "gone"
+        again.works == true && again.admission == "admitted"
+    }
+})
+
 // SEC-COM-05: 50 guests who joined and left kept a link's meeting full; now a place is an open guest leg, and a link
 // takes calls@guest-joins-per-minute (20) joins a minute whatever the client
 feature("a link's places are held by guests with an open leg, and a link takes only so many joins a minute", {

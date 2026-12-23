@@ -53,7 +53,7 @@ the API and LLM Top 10s entirely, the CWE rows the export does not give, and the
 ## Reading the tables
 
 One row for each pair of an item and a requirement; the item's name and the closing note are on its first row. A
-requirement may answer to several items. The matrix holds levels 1 and 2 only; a level 3 counterpart is named in the
+requirement may answer to several items. These tables join levels 1 and 2; a level 3 counterpart is named in the
 note. A matrix row that answers to no item most directly (most of V10 and V17, among others) is only in its chapter
 file.
 

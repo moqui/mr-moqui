@@ -1051,8 +1051,12 @@ interface MoquiUserFacade {
     getVisitUserId(): string | null;
     /** Whether the login key logged its user in; a key that does not adds an error message. With `scope` (`git`), a key made for that scope logs in too, and a key of another scope does not. */
     loginUserKey(loginKey: string, scope?: string): boolean;
-    /** The old password of a password change, behind the login gate: true when it is the current password or the reset password still in date. A null or unknown userId, a locked or terminated account and a wrong password are all false and take as long; a wrong one counts as a failed login. */
-    checkOldPassword(userId: string | null, oldPassword: string | null): boolean;
+    /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. */
+    checkOldPassword(userId: string | null, oldPassword: string | null): "password" | "resetPassword" | null;
+    /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password. */
+    preAuthenticated(step: "signIn" | "passwordChange"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" } | null;
+    /** Keep in the session what checkOldPassword answered, for the code the password change asks for next. */
+    keepPasswordProof(userId: string, proof: "password" | "resetPassword"): void;
     /** A second factor's code that stands in for a login (validate#UserAuthcFactorCode with countFailure), behind the login gate: the id of the factor it verified, else null. A still disabled account is counted and its code not checked, no more of a user's codes are compared at once than the failures the account has left (one past them is counted and not compared), and a wrong code counts as a failed login. */
     checkCountedCode(userId: string | null, code: string | null): string | null;
     /** Count a failed login of the account as a wrong password is counted: committed at once, and failures counted at once each counted; past the login rules' maxFailures the account locks. */
@@ -1193,6 +1197,10 @@ interface MoquiWebFacade {
     readonly servesFrameworkScreens: boolean;
     /** Rotate the browser session after authentication, preserving its server-side state. */
     rotateSession(): void;
+    /** Start the browser session over, as a logout does: a new session id and token, no user, and none of the session's
+     * attributes, messages or screen history. For a frontend whose sign-in is another server's (a remote PASS
+     * deployment), when its visitor signs out. */
+    renewSession(): void;
     /** Send this response no session: no session or visitor cookie and no session token. A request that came with no
      * session and nobody signed in keeps none and starts no Visit; one that has a session keeps it and is sent nothing
      * new (docs/security/Attack-Surface.md, Pages without a session). */

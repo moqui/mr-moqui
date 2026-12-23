@@ -93,9 +93,10 @@ pub fn check_redirect(uri: &str, hosts: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// A client name as shown: plain characters, one line, at most [`MAX_NAME`].
+/// A client name as shown: what a reader sees of it ([`moqui_lib::visible`]), one line, at most [`MAX_NAME`].
 fn clean_name(name: &str) -> String {
-    let one_line: String = name
+    let (seen, _) = moqui_lib::visible::visible_text(name);
+    let one_line: String = seen
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
@@ -127,7 +128,7 @@ impl Client {
                 .clone()
                 .or_else(|| text_of(row, "mcpOAuthClientId"))
                 .unwrap_or_default(),
-            name: text_of(row, "clientName").unwrap_or_default(),
+            name: clean_name(&text_of(row, "clientName").unwrap_or_default()),
             redirect_uris,
             cimd: url.is_some(),
         }

@@ -330,8 +330,9 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never">
         <description>A link to a meeting, for people with no account (W3): /call/&lt;token&gt;. Only the token's hash is kept
             (the token is shown once, when the link is made). policyEnumId: ClpLobby, a guest waits until someone in the call
-            admits them; ClpLink, a guest comes straight in. Opening the link starts its meeting (a CallSession with this
-            callLinkId) when none is going. A revoked or expired link takes no one, and revoking it removes its guests.</description>
+            admits them; ClpLink, a guest comes straight in (into a meeting no guest was removed from or turned away from). Opening the link starts its meeting (a CallSession with this
+            callLinkId) when none is going. A revoked or expired link takes no one, nor does one whose owner's account is disabled or ended;
+            revoking it removes its guests.</description>
         <field name="callLinkId" type="id" is-pk="true"/>
         <field name="tokenHash" type="text-medium"/>
         <field name="name" type="text-medium"/>

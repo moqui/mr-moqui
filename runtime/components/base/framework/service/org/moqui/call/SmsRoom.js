@@ -22,8 +22,6 @@ const CHAT_BLOCKS = 'component://framework/service/org/moqui/chat/ChatBlocks.js'
 const ROOM = 'moqui.chat.ChatRoom'
 const MEMBER = 'moqui.chat.ChatRoomMember'
 const MAPPING = 'moqui.chat.ChatRoomBridge'
-const EXTERNAL = 'moqui.chat.ChatExternalUser'
-const ACTOR = 'moqui.chat.ChatActor'
 const BRIDGE = 'moqui.chat.ChatBridge'
 const NUMBER = 'moqui.call.PhoneNumber'
 const OPT_OUT = 'moqui.call.SmsOptOut'
@@ -261,26 +259,9 @@ function storeTextMember(p) {
   // Reserve in the new transaction that stores the member. A failed add rolls back its reservation.
   if (!countersApi.sms('roomAdds:' + me, today(), 1, policy().smsRoomAddsPerDay).allowed)
     return refuse('dailyLimit', 'The limit of text members added in a day is reached')
-  const findExternal = () => Array.from(find(EXTERNAL).condition({ chatBridgeId, externalUserId: p.theirNumber }).list())[0]
-  let external = findExternal()
-  if (!external) {
-    find(BRIDGE).condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
-    external = findExternal()
-  }
-  if (!external) {
-    external = ec.entity.makeValue(EXTERNAL)
-    external.setSequencedIdPrimary()
-    // the number, never the adder's name for them: that is the room's (memberName)
-    external.setFields({ chatBridgeId, externalUserId: p.theirNumber, displayName: p.theirNumber, createdDate: now }, true, null, null)
-    external.create()
-  }
-  let actor = Array.from(find(ACTOR).condition('chatExternalUserId', external.chatExternalUserId).list())[0]
-  if (!actor) {
-    actor = ec.entity.makeValue(ACTOR)
-    actor.setSequencedIdPrimary()
-    actor.setFields({ kindEnumId: 'CakExternal', chatExternalUserId: external.chatExternalUserId, createdDate: now }, true, null, null)
-    actor.create()
-  }
+  // the number, never the adder's name for them: that is the room's (memberName)
+  const actor = ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js')
+    .execute('externalActor', { chatBridgeId, externalUserId: p.theirNumber, newName: p.theirNumber })
   let member = one(MEMBER, { chatRoomId: room.chatRoomId, chatActorId: actor.chatActorId })
   if (member && !member.leftDate) return refuse('alreadyMember', 'This number is a text member of the room already')
   if (member) {

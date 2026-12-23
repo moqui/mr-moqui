@@ -37,7 +37,13 @@ with a `ChatExternalUser`). Exactly one identity is set, unique within its kind.
   way; nothing on the bridge changes.
 - Agents stay local service-user actors. An external actor's message reaches a room's agents only when the room's
   `agentsReadExternal` is Y. The framework's own agents (`AgentServices.handle#ChatMessage`) never run for one: a run is
-  always its local sender's, and they do not act in a room an external actor is in.
+  always its local sender's, and they do not act in a room with people from outside.
+- **A room has people from outside** (`ChatServices.find#OutsideRooms`, the one rule agents keep out by) when an outside
+  user or an external actor is a member, and from the moment it is linked to a room, group or conversation of another
+  network (`ChatRoomBridge` with no `thruDate`), whichever way the link goes and before anyone there writes: they get what
+  is said meanwhile. Every connector's link counts, also a person's own bridge (SMS, SIM, iMessage, GroupMe, JMP), as no
+  bridge marks a conversation that holds only its owner. Two links do not count by themselves, only by their members: one
+  member's own (`memberChatActorId`: a text member, a radio that follows the room) and a federated room's own address.
 
 ## The adapter contract
 

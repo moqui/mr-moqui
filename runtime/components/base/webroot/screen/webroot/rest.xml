@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <!-- Check before the service-call: a service error (no pre-auth) otherwise stops remaining
                  actions and default-response type="none" returns 200 with an empty body. -->
-            <if condition="!ec.web.sessionAttributes.moquiPreAuthcUsername">
+            <if condition="!ec.user.preAuthenticated('signIn')">
                 <script>ec.web.sendJsonError(401, "No user pre-authenticated, cannot send code", null)</script>
                 <return/>
             </if>

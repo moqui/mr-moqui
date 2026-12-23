@@ -673,6 +673,7 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.call.CallLink",
         "moqui.basic.DataSource",
         "moqui.security.UserPasswordHistory",
+        "moqui.security.UserResetPassword",
     ] {
         assert!(guarded_write(entity), "{entity}");
     }
