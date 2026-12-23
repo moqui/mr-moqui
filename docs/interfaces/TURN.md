@@ -52,7 +52,9 @@ join from then on are offered it, and those already in a call keep what they wer
 The TCP and TLS connections to TURN are bounded: 512 at once and 16 from one source (an IPv4 address or an IPv6 /64);
 one must send a whole message, its TLS handshake included, within 10 seconds, and one with nothing either way for 10
 minutes is closed, as is one that does not read what it is sent (512 messages waiting). ICE-TCP takes 1,000 connections,
-64 from one source, and closes one that sends nothing for 30 seconds.
+64 from one source, and closes one that sends nothing for 30 seconds or 100 datagrams in a row that are no call's. A
+connection is read at up to 3,000 datagrams a second, and the node takes them a few at a time between the UDP media and
+the signaling, so one connection does not hold up the others' calls.
 
 Open these ports on the firewall:
 

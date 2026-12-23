@@ -144,17 +144,13 @@ pub(crate) enum Command {
     Keyframes {
         room: String,
     },
-    /// A datagram from a browser's ICE-TCP connection.
-    TcpIn {
-        from: SocketAddr,
-        data: Vec<u8>,
-    },
     /// ICE-TCP opened (`Shared::open_missing`, at the start or by a later pass, plans/archive/Runtime-Config.md RC11-c): the
-    /// legs that join from now on are offered `addr`, and the driver takes the datagrams of its connections, whose
-    /// writing halves are `streams`.
+    /// legs that join from now on are offered `addr`, and the driver takes the datagrams of its connections
+    /// (`frames`), whose writing halves are `streams`.
     Tcp {
         addr: SocketAddr,
         streams: tcp::Streams,
+        frames: std::sync::mpsc::Receiver<tcp::Frame>,
     },
     /// A consumer attaching or an injected leg (`media.rs`).
     Media(media::MediaCommand),
@@ -532,18 +528,14 @@ impl Shared {
         };
         let local = listener.local_addr().map_or(port, |at| at.port());
         let stop = Arc::new(AtomicBool::new(false));
-        let accept = match tcp::start(
-            listener,
-            Arc::clone(&self.streams),
-            self.commands.clone(),
-            Arc::clone(&stop),
-        ) {
-            Ok(accept) => accept,
+        let (accept, frames) = match tcp::start(listener, Arc::clone(&self.streams), Arc::clone(&stop)) {
+            Ok(started) => started,
             Err(err) => return Some(format!("ICE-TCP did not start: {err}")),
         };
         let told = Command::Tcp {
             addr: SocketAddr::new(self.public.ip(), local),
             streams: Arc::clone(&self.streams),
+            frames,
         };
         // with the threads held: the driver drains its queue without them, and ends only once a stop that took them has
         // begun (or it is gone, and the send fails at once), so this waits only while its queue is full

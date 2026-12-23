@@ -46,7 +46,7 @@ use moqui_rtc::{Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, S
 use serde_json::{json, Value as Json};
 
 use super::media::Media;
-use super::tcp::{self, Streams};
+use super::tcp::{self, Frame, Streams};
 use super::{Command, NoticeKind};
 
 /// Revokes a leg's TURN credential (the embedded TURN server, when there is one).
@@ -56,6 +56,10 @@ pub(super) type Revoke = Box<dyn Fn(&str) + Send>;
 const MAX_WAIT: Duration = Duration::from_millis(5);
 /// The largest datagram read.
 const DATAGRAM: usize = 2_048;
+/// The commands, and the datagrams of ICE-TCP connections, taken in one turn at most: each turn then runs the media,
+/// sends what is due and takes a UDP datagram.
+const COMMANDS_A_TURN: usize = 64;
+const TCP_A_TURN: usize = 4;
 /// SDP larger than this is refused.
 const MAX_SDP: usize = 64 * 1024;
 /// The `mute`, `hand`, `reaction` and `unpublish` frames a leg may send at once, and how many a second it gets back
@@ -141,7 +145,7 @@ struct Driver<'a> {
     sfu: Sfu,
     routes: HashMap<LegKey, LegRoute>,
     /// The ICE-TCP address browsers are told, and the connections' streams.
-    tcp: Option<(SocketAddr, Streams)>,
+    tcp: Option<(SocketAddr, Streams, Receiver<Frame>)>,
     revoke: Option<Revoke>,
     /// The consumers' taps and the injected legs.
     media: Media,
@@ -273,20 +277,36 @@ pub(super) fn run(
             copied = Instant::now();
         }
         let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            while let Ok(command) = commands.try_recv() {
+            // a bounded part of what waits, so that media goes on whatever comes in
+            let mut more = true;
+            for _ in 0..COMMANDS_A_TURN {
+                let Ok(command) = commands.try_recv() else {
+                    more = false;
+                    break;
+                };
                 if matches!(command, Command::Stop) {
                     return false;
                 }
                 driver.command(command);
             }
+            more |= driver.tcp_frames();
             driver.media.turn(&mut driver.sfu, Instant::now());
             let next = driver.flush(&socket);
             let next = driver.media.next_due().map_or(next, |due| due.min(next));
             let wait = next
                 .saturating_duration_since(Instant::now())
                 .clamp(Duration::from_millis(1), MAX_WAIT);
-            let _ = socket.set_read_timeout(Some(wait));
-            match socket.recv_from(&mut buf) {
+            // with more waiting, only a UDP datagram already here is taken
+            if more {
+                let _ = socket.set_nonblocking(true);
+            } else {
+                let _ = socket.set_read_timeout(Some(wait));
+            }
+            let received = socket.recv_from(&mut buf);
+            if more {
+                let _ = socket.set_nonblocking(false);
+            }
+            match received {
                 Ok((n, source)) => {
                     let now = Instant::now();
                     driver.sfu.handle_receive(now, Proto::Udp, source, public, &buf[..n]);
@@ -316,13 +336,30 @@ pub(super) fn run(
 }
 
 impl Driver<'_> {
+    /// Hands the SFU the next [`TCP_A_TURN`] datagrams of the ICE-TCP connections: whether more may wait.
+    fn tcp_frames(&mut self) -> bool {
+        for _ in 0..TCP_A_TURN {
+            let Some((addr, _, frames)) = &self.tcp else {
+                return false;
+            };
+            let (addr, Ok(frame)) = (*addr, frames.try_recv()) else {
+                return false;
+            };
+            let taken = self
+                .sfu
+                .handle_receive(Instant::now(), Proto::Tcp, frame.conn.from, addr, &frame.data);
+            frame.done(taken);
+        }
+        true
+    }
+
     /// Sends the SFU's datagrams and handles its events; the time of its next timeout.
     fn flush(&mut self, socket: &UdpSocket) -> Instant {
         loop {
             match self.sfu.poll_output() {
                 SfuOutput::Transmit(t) => {
                     if t.proto == Proto::Tcp {
-                        if let Some((_, streams)) = &self.tcp {
+                        if let Some((_, streams, _)) = &self.tcp {
                             tcp::send(streams, t.destination, &t.contents);
                         }
                     } else if let Err(e) = socket.send_to(&t.contents, t.destination) {
@@ -459,15 +496,9 @@ impl Driver<'_> {
                 self.note_participant(&room, &frame);
                 self.spread(&room, except.as_deref(), frame, notice, Some(&from));
             }
-            Command::TcpIn { from, data } => {
-                if let Some((addr, _)) = &self.tcp {
-                    let addr = *addr;
-                    self.sfu.handle_receive(Instant::now(), Proto::Tcp, from, addr, &data);
-                }
-            }
-            Command::Tcp { addr, streams } => {
+            Command::Tcp { addr, streams, frames } => {
                 self.sfu.set_tcp_candidates(vec![addr]);
-                self.tcp = Some((addr, streams));
+                self.tcp = Some((addr, streams, frames));
             }
             Command::CloseLeg { room, leg } => {
                 if let Some(revoke) = &self.revoke {
