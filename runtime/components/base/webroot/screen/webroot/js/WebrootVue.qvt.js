@@ -2787,7 +2787,8 @@
     // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
     // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
     // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
-    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved). The editor
+    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved); the page of
+    // the answer's screenUrl is shown, for a save that changes more of the page than the text. The editor
     // is open until the answer is there, and stays open, or opens again, with what was typed when the save is refused: it then
     // starts from what is saved now, so that a second save writes over a change that the first was refused for.
     component("m-editable", {
@@ -2879,6 +2880,7 @@
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params } }));
+                    if (answer.screenUrl) this.$root.setUrl(answer.screenUrl);
                 }, (err) => {
                     this.saving = false;
                     this.refused = true;

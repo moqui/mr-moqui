@@ -25,7 +25,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 const sent=init?Object.fromEntries(new URLSearchParams(init.body)):{};
                 if(String(url)==='/staff'){requests.push(sent);return answer({messageInfos:['Requested']});}
                 if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
-                if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)'});}
+                if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)',screenUrl:'/again'});}
                 if(String(url)==='/loadTitle')return answer({value:window.savedTitle||'Old title'});
                 if(String(url)==='/title'){
                     requests.push(sent);
@@ -37,7 +37,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 return realFetch(url,init);
             };
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
-                methods:{getCsrfToken(){},addNotify(){}}});
+                methods:{getCsrfToken(){},addNotify(){},setUrl(url){window.shownUrl=url;}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-drop-down','m-editable'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -60,7 +60,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.locator('.q-menu').getByText('2 (high)', {exact: true}).click()
         page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
         page.waitFor(() => document.getElementById('priority').textContent === 'High (2)')
-        assert.deepEqual(page.evaluate(() => [requests[1].field, requests[1].currentValue, requests[1].value]), ['priority', '4', '2'])
+        assert.deepEqual(page.evaluate(() => [requests[1].field, requests[1].currentValue, requests[1].value, shownUrl]), ['priority', '4', '2', '/again'])
 
         page.allowProblems(/^notification: warning Bob set Bob title at/)
         const field = '.q-popup-edit input'
