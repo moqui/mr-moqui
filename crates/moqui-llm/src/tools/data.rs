@@ -47,6 +47,7 @@ use super::suggest;
 use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::run::context::TurnContext;
 use moqui_core::entity::Condition;
+use moqui_db::json_field::JSON_TYPE;
 
 /// Rows when neither the call nor the model says.
 pub const DEFAULT_LIMIT: usize = 25;
@@ -719,6 +720,17 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         )
         .did_you_mean(suggest::nearest(field, names.iter().copied(), 3))
     };
+    // a record's custom fields as a whole take no test and no order, which would tell of the ones the user does not see
+    let refuse_whole = |field: &str| {
+        let whole = |(name, _, kind): &(String, bool, String)| name == field && kind == JSON_TYPE;
+        if !all_fields.iter().any(whole) {
+            return Ok(());
+        }
+        Err(ToolError::new(
+            "unknown_field",
+            format!("{field} is a map of values: a test and an order name another field."),
+        ))
+    };
     let now = user_now(ctx);
     let (tests, resolved) = tests_of(read.filters, &now);
     let mut conditions = Vec::new();
@@ -726,6 +738,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         if !names.contains(&field.as_str()) {
             return Err(unknown(field));
         }
+        refuse_whole(field)?;
         let value = Value::string;
         conditions.push(match test {
             Test::Equals(text) => Condition::equals(field.as_str(), value(text)),
@@ -754,6 +767,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
             if !names.contains(&field) {
                 return Err(unknown(field));
             }
+            refuse_whole(field)?;
             order.push((field.to_string(), descending));
         }
     }

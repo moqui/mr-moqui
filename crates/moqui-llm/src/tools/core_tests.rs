@@ -476,9 +476,10 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
 
 #[test]
 fn data_reads_basic_entities_directly_and_refuses_the_rest() {
+    use moqui_core::testing::json_fields;
     let bed = bed("entity");
     let _entered = bed._ctx.enter();
-    moqui_core::testing::json_fields::limited_record(&bed.facade);
+    json_fields::limited_record(&bed.facade);
     let (_, results) = run_turn(
         &bed,
         request("Read types"),
@@ -521,6 +522,16 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
                     "e10",
                     "data",
                     json!({"entity": "moqui.test.TestCustom", "where": {"customFields.shut": "x"}}),
+                ),
+                tool(
+                    "e11",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "where": {"customFields": null}}),
+                ),
+                tool(
+                    "e12",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "order": "-customFields"}),
                 ),
             ]),
             fake::Reply::text("Done."),
@@ -568,9 +579,37 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
         "{}",
         results[7]
     );
-    for refused in &results[8..10] {
-        assert!(refused.starts_with("{\"error\":"), "{refused}");
+    for refused in &results[8..12] {
+        assert!(refused.starts_with("{\"error\":\"unknown_field\""), "{refused}");
     }
+
+    // an administrator of the custom fields sees each, though no filter takes them all
+    {
+        let _authz = bed._ctx.disable_authz();
+        json_fields::join(&bed.facade, USER, json_fields::ADMINISTRATORS);
+    }
+    let custom = |id: &str, more: Json| {
+        let mut arguments = json!({"entity": "moqui.test.TestCustom", "fields": ["customFields"]});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().cloned().unwrap());
+        tool(id, "data", arguments)
+    };
+    let (_, results) = run_turn(
+        &bed,
+        request("Read it again"),
+        vec![
+            calls(vec![
+                custom("a1", json!({})),
+                custom("a2", json!({"where": {"customFields": "%few%"}})),
+            ]),
+            fake::Reply::text("Done."),
+        ],
+        RunState::Completed,
+    );
+    assert!(results[0].contains(json_fields::SHUT_VALUE), "{}", results[0]);
+    assert!(results[1].starts_with("{\"error\":\"unknown_field\""), "{}", results[1]);
 }
 
 #[test]

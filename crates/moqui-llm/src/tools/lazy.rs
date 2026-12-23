@@ -41,7 +41,8 @@ use crate::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, Targ
 use crate::run::context::TurnContext;
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{fence, EntityFacade};
-use moqui_core::service::call::ToolService;
+use moqui_core::service::call::{CallOptions, ToolService};
+use moqui_db::json_field::CUSTOM_FIELDS;
 
 const FIND: &str = "find_tools";
 const TOOL_CALL: &str = "moqui.agent.AgentToolCall";
@@ -867,7 +868,17 @@ fn check_service(
 ) -> Result<Checked, ToolError> {
     let mut checked = check_call(ctx, entry, exposure, parameters)?;
     // Check permission before the row lookup, so a refused tool is not an existence oracle.
-    checked.record = entity_target(&facade()?, &checked.service, &entry.name, &checked.cleaned)?;
+    let facade = facade()?;
+    if let Some(entity) = checked.service.entity_noun() {
+        let verb = checked.service.verb();
+        if let Some(why) = moqui_core::service::call::custom_field_refusal(&facade, verb, &entity, &checked.cleaned) {
+            return Err(ToolError::new(
+                "not_allowed",
+                format!("{} was not asked: {why}. Leave it out, or tell the user.", entry.name),
+            ));
+        }
+    }
+    checked.record = entity_target(&facade, &checked.service, &entry.name, &checked.cleaned)?;
     Ok(checked)
 }
 
@@ -1401,7 +1412,7 @@ fn execute(
         call_service(&service, &cleaned)
     };
     let result = match &ran {
-        Ok(result) => json!({"ok": true, "result": strip_nulls(&result_json(result))}),
+        Ok(result) => json!({"ok": true, "result": result_json(result)}),
         Err(error) => json!({"ok": false, "error": error}),
     };
     approval::finish(ctx, &grant.approval_id, ran.is_ok(), &result);
@@ -1462,11 +1473,7 @@ pub(super) fn refuse_approved(
 /// Run the service now, as the user, with what it reports as errors an error.
 fn call_service(service: &ToolService, cleaned: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, String> {
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
-    let ran = moqui_core::service::call::sync_checked(
-        service.name(),
-        cleaned,
-        &moqui_core::service::call::CallOptions::default(),
-    );
+    let ran = moqui_core::service::call::sync_checked(service.name(), cleaned, &of_the_agent());
     // the errors are the result's; the run's later calls do not see them
     if let Some(mark) = mark {
         ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark));
@@ -1474,13 +1481,38 @@ fn call_service(service: &ToolService, cleaned: &BTreeMap<String, Value>) -> Res
     ran.map_err(|error| error.message().to_string())
 }
 
-fn result_json(result: &BTreeMap<String, Value>) -> Json {
-    Json::Object(
-        result
-            .iter()
-            .map(|(name, value)| (name.clone(), plain_json(value, 0)))
-            .collect(),
-    )
+/// The options of a call whose service or parameters an agent chose, for its user: of a record's custom fields it writes
+/// only those the user may change.
+pub(crate) fn of_the_agent() -> CallOptions {
+    CallOptions {
+        on_behalf: true,
+        ..CallOptions::default()
+    }
+}
+
+/// What the model reads of a value: [`plain_json`] with its nulls left out, and every `customFields` map, as Service
+/// REST leaves it out: a map no longer says of which entity it is, so whose limits apply.
+pub(super) fn shown_json(value: &Value) -> Json {
+    strip_nulls(&without_custom_fields(plain_json(value, 0)))
+}
+
+/// [`shown_json`] of a service's result.
+pub(super) fn result_json(result: &BTreeMap<String, Value>) -> Json {
+    let result = result.iter().map(|(name, value)| (name.clone(), plain_json(value, 0)));
+    strip_nulls(&without_custom_fields(Json::Object(result.collect())))
+}
+
+fn without_custom_fields(value: Json) -> Json {
+    match value {
+        Json::Object(map) => Json::Object(
+            map.into_iter()
+                .filter(|(name, item)| !(name == CUSTOM_FIELDS && item.is_object()))
+                .map(|(name, item)| (name, without_custom_fields(item)))
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.into_iter().map(without_custom_fields).collect()),
+        other => other,
+    }
 }
 
 /// A result value as JSON, the entity values and lists a service hands back as script objects read as maps and lists.
@@ -1513,7 +1545,7 @@ pub(super) fn plain_json(value: &Value, depth: usize) -> Json {
 }
 
 /// A JSON value with its nulls (and the maps and lists they empty) left out.
-pub(super) fn strip_nulls(value: &Json) -> Json {
+fn strip_nulls(value: &Json) -> Json {
     match value {
         Json::Object(map) => Json::Object(
             map.iter()
@@ -1539,7 +1571,7 @@ fn answer(
     body.insert("tool".to_string(), json!(entry.name));
     match &ran {
         Ok(result) => {
-            body.insert("result".to_string(), strip_nulls(&result_json(result)));
+            body.insert("result".to_string(), result_json(result));
         }
         Err(error) => {
             body.insert("error".to_string(), json!(super::format::cut(error, 1200)));
