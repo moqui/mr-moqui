@@ -214,7 +214,8 @@ pub fn parse_postgres_url(url: &str) -> Result<PostgresUrl, Error> {
     let sslmode = param("sslmode");
     if param("sslcert").is_empty() != param("sslkey").is_empty() {
         return Err(Error::new(format!(
-            "search postgres url {url} has one of sslcert and sslkey: a client certificate needs both"
+            "the search url of database {database} at {host} has one of sslcert and sslkey: a client certificate \
+             needs both"
         )));
     }
     Ok(PostgresUrl {
