@@ -302,7 +302,10 @@ feature("a package is cut from what its owner may see, its manifest lists every 
         ec.artifactExecution.disableAuthz()
         const second = packageRow(out.created.packageId) || {}
         out.second = {statusId: second.statusId, revision: second.revision, location: second.location}
-        out.firstAfter = row.location ? ec.resource.getLocationReference(row.location).getExists() : null
+        // the build removes the first's file just after its row says ready
+        const firstExists = () => (row.location ? ec.resource.getLocationReference(row.location).getExists() : null)
+        while (Date.now() < again && firstExists()) sleep(20)
+        out.firstAfter = firstExists()
         out.firstUrl = download(OWNER, out.created.packageId, 1, "bytes=0-99")
         // deleted by its owner: its file goes
         out.deleted = as(OWNER, () => invoke(S + "delete#Package", {packageId: out.created.packageId}))
