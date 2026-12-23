@@ -45,7 +45,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="create" noun="LinkCode">
         <description>A new one-time code (8 digits, good once for 15 minutes) for the current user to send from their radio
             to the server's radio, which makes the radio's key their address (link#Address). It replaces their earlier
-            unused codes. The code is answered only here: it is kept as its SHA-256.</description>
+            unused codes. The code is answered only here: it is kept as its SHA-256. A linked radio acts for the user until
+            it is unlinked, so it asks a sign-in in the last five minutes, as an app password does
+            (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode reauthRequired and the X-Moqui-Reauth
+            header, which a browser form answers by asking and sending again).</description>
         <out-parameters>
             <parameter name="linkCode"/>
             <parameter name="codeExpireDate" type="Long"/>
@@ -56,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="unlink" noun="Address">
         <description>Unlink an address of the current user (or any, for ChatBridgeAdmin), at once: its later messages are
-            a stranger's, and its follows end.</description>
+            a stranger's, and its follows and its command key end.</description>
         <in-parameters><parameter name="chatAddressId" required="true"/></in-parameters>
         <out-parameters><parameter name="endedCount" type="Integer"/><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('unlinkMine', context))</script></actions>

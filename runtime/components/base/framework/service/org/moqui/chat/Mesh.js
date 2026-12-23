@@ -262,9 +262,22 @@ function getMine() {
     return out
 }
 
+/** Whether the caller signed in or confirmed who they are in the last five minutes (require#RecentAuth: refused, it adds its
+ *  error and the X-Moqui-Reauth header, so a form asks and sends again). A caller that had authorization off itself passes,
+ *  as there: this file's operations run with it off, so it is asked with the caller's own (execute). */
+function recentSignIn() {
+    if (!callerAuthzOff) ec.artifactExecution.enableAuthz()
+    try {
+        return ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent === true
+    } finally {
+        if (!callerAuthzOff) ec.artifactExecution.disableAuthz()
+    }
+}
+
 function createCode() {
     const userId = ec.user.userId
     if (!userId) return refuse("notSignedIn", "Sign in first")
+    if (!recentSignIn()) return {reasonCode: "reauthRequired"}
     const now = ec.user.nowTimestamp
     // a new code replaces the earlier ones not yet used
     find(CODE).condition({userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
@@ -298,7 +311,12 @@ function unlinkMine(p) {
     const address = one(ADDRESS, {chatAddressId: p.chatAddressId})
     if (!address || address.thruDate || (address.userId !== ec.user.userId && !ec.user.hasPermission("ChatBridgeAdmin")))
         return refuse("notFound", "No such address")
-    address.set("thruDate", ec.user.nowTimestamp)
+    return {endedCount: endAddress(address)}
+}
+
+/** End an address, at once: its radio is a stranger's again, its follows and its command key end. The follows ended. */
+function endAddress(address) {
+    address.setFields({thruDate: ec.user.nowTimestamp, commandKey: null, commandLoginKey: null}, true, null, null)
     address.update()
     let ended = 0
     for (const row of Array.from(
@@ -307,7 +325,22 @@ function unlinkMine(p) {
         endFollowRow(row)
         ended++
     }
-    return {endedCount: ended}
+    return ended
+}
+
+/** Internal (admin/Identity.js, where an account's access ends): unlink the radios of userId, or the one chatAddressId, and
+ *  with them all the link code not used yet. The addresses ended. Who may do it is the caller's to check. */
+function revokeUserAddresses(p) {
+    if (!p.userId) throw new Error("userId is required")
+    let addresses = find(ADDRESS).condition("userId", p.userId).condition("thruDate", null)
+    if (p.chatAddressId) addresses = addresses.condition("chatAddressId", p.chatAddressId)
+    else {
+        const now = ec.user.nowTimestamp
+        find(CODE).condition({userId: p.userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
+    }
+    const rows = Array.from(addresses.list())
+    for (const address of rows) endAddress(address)
+    return {revokedCount: rows.length}
 }
 
 function endMyFollow(p) {
@@ -1585,6 +1618,7 @@ const operations = {
     getMine,
     createCode,
     unlinkMine,
+    revokeUserAddresses,
     endMyFollow,
     findSender,
     linkAddress,
@@ -1603,11 +1637,15 @@ const operations = {
     fileDirect
 }
 
+/** Whether the caller of the operation had authorization off itself (execute). */
+let callerAuthzOff = false
+
 function execute(op, parameters) {
     if (!operations[op]) throw new Error("Unknown mesh operation " + op)
     // each operation checks who may do it itself (the current user's own, an administrator's, or an internal caller's);
     // its rows are written with authorization off, and it is back on after, however the operation ends
     const authzWasDisabled = ec.artifactExecution.disableAuthz()
+    callerAuthzOff = authzWasDisabled
     try {
         return operations[op](parameters) || {}
     } finally {

@@ -1351,6 +1351,9 @@ screen does not edit this seed job's schedule.
   together with `pg_combinebackup`: the full, then each incremental in order up to the one restored (each names its
   parent in `moqui-backup.txt`). An encrypted archive is decrypted first: `age -d -i key.txt <name>.age > <name>`, or for a directory
   `mkdir <name> && age -d -i key.txt <name>.tar.gz.age | tar xz -C <name>` (`tar xz` alone for a plain `.tar.gz`).
+  A restore brings back what was revoked since the backup (sessions, keys, app passwords, links, disabled accounts): after
+  one, run `revoke#AllAccess` before the server is opened, with a `kindList` without `jobs` and `agents` when there was no
+  incident ([Incident-Response](security/Incident-Response.md#during-an-incident)), and disable again the accounts closed since.
 - **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an

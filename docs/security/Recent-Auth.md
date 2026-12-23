@@ -3,7 +3,7 @@
 Some actions need the user to have signed in a moment ago, not just to hold a signed-in session: resetting their chat
 identity, starting or deleting a key backup (or its keys, or giving it another public key), removing a device that
 holds encryption keys, issuing single use codes, adding or ending a second factor, making an SSH key, an access token
-or an app password, and changing the account's own email address (where a password reset is mailed) or its provider
+or an app password, getting a code that links a mesh radio, and changing the account's own email address (where a password reset is mailed) or its provider
 link (`externalUserId`). An administrator's actions on another account need it too: setting its password, issuing its
 codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. A
 stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any
@@ -44,12 +44,13 @@ The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../inter
 services go through `org.moqui.impl.UserServices.check#AccountAction` with `recentAuth`: the factor and code services
 on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress` or `externalUserId`
 (a cleared value counts); `user_keys.rs` calls `require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken`
-and `create#UserAppPassword`.
+and `create#UserAppPassword`; `MeshServices.create#LinkCode` calls `require#RecentAuth`, and an app's request for a code
+(`/qapps/meshLinkCode`) is checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that
 account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`), issuing its codes, adding
 or ending its factors, changing its email address or provider link (`update#UserAccount`), revoking its keys, tokens,
-app passwords, SSH keys, phones and sessions (`revoke#AccountAccess`, every kind; `revoke#Sessions` for another
+app passwords, SSH keys, phones, mesh radios, links and sessions (`revoke#AccountAccess`, every kind; `revoke#Sessions` for another
 account's sessions), and Login as (Tools `UserAccountDetail.xml` and mr-boss Admin's `UserDetail.xml` `loginAs`, which
 log in only when it is recent). Ending the user's own other sessions is not guarded. `reset#Password` is not either:
 anyone may ask it, and it only mails the account's own address. A caller with authorization disabled (a job, a setup

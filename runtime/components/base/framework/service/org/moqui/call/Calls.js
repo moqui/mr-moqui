@@ -2161,12 +2161,30 @@ function revokeLink(p) {
   const link = me && p.callLinkId ? find(LINK).condition('callLinkId', p.callLinkId).forUpdate(true).one() : null
   if (!link || link.ownerUserId !== me) return refuse('notFound', 'Call link not found')
   if (link.revokedDate) return { revoked: true, repeated: true }
+  endLink(link)
+  return { revoked: true }
+}
+
+function endLink(link) {
   link.set('revokedDate', ec.user.nowTimestamp)
   link.update()
   for (const guest of rows(GUEST, { callLinkId: link.callLinkId })) {
     if (!guest.revokedDate) revokeGuest(guest, 'CerRemoved')
   }
-  return { revoked: true }
+}
+
+/** Internal (admin/Identity.js, where an account's access ends): every open link of userId ends as its owner ends one. */
+function revokeUserLinks(p) {
+  if (!p.userId) throw new Error('userId is required')
+  const ids = rows(LINK, { ownerUserId: p.userId }).filter(link => !link.revokedDate).map(link => link.callLinkId)
+  let revokedCount = 0
+  for (const callLinkId of ids) {
+    const link = find(LINK).condition('callLinkId', callLinkId).forUpdate(true).one()
+    if (!link || link.revokedDate) continue
+    endLink(link)
+    revokedCount++
+  }
+  return { revokedCount }
 }
 
 /**
@@ -3359,7 +3377,7 @@ const operations = {
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
   joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
-  registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
+  registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, revokeUserLinks, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),
   removeParticipant, leaveRoom, iceServers, guestIceServers, registerDevice, setRoomEncryption, deviceRevoked, edgeAllowed,
 }

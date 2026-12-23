@@ -236,7 +236,27 @@ fn an_apps_message_goes_by_its_mesh_radio_and_is_one_message_once_ip_returns() {
         .filter(|root| root.as_str() != moqui_client::offline::DEFAULT_COMMS_ROOT)
         .unwrap_or_else(|| "/apps/BasicComms".to_string());
 
-    // linked by the code sent from the radio
+    // the user confirms who they are, as the shell asks before linking; then linked by the code sent from the radio
+    let confirmed = client
+        .proxy()
+        .send(
+            &base,
+            Some(&key),
+            moqui_client::SHELL_ORIGIN,
+            moqui_client::proxy::Request {
+                method: "POST".to_string(),
+                path: "/ReAuth/password".to_string(),
+                headers: vec![(
+                    "Content-Type".to_string(),
+                    "application/x-www-form-urlencoded".to_string(),
+                )],
+                body: b"password=moqui".to_vec(),
+            },
+        )
+        .unwrap()
+        .body()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&confirmed).contains("errors"), "confirmed");
     let linked = moqui_client::mesh::link(&client, host.as_ref(), ACCOUNT).unwrap();
     assert!(
         !linked["chatAddressId"].as_str().unwrap_or_default().is_empty(),

@@ -68,6 +68,8 @@ feature("john.doe's radio is linked through it and follows his room", {
             ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", KEY).condition("thruDate", null).one()
         )
         if (linked == null) {
+            // a code is made after the user confirmed who they are
+            call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: "moqui"})
             const code = call(MESH + ".create#LinkCode", {})
             call(MESH + ".link#Address", {
                 chatBridgeId: BRIDGE,

@@ -106,6 +106,13 @@ fn login(user_id: &str) {
     moqui_core::user::internal_login_user(user_id).unwrap();
 }
 
+/// A new code to link a radio, for the signed-in user. A caller with authorization off answers for the recent sign-in the
+/// service asks of a person.
+fn link_code() -> String {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode")
+}
+
 fn options() -> ConnectOptions {
     ConnectOptions {
         command_timeout: Duration::from_secs(1),
@@ -419,7 +426,7 @@ impl Bed {
     /// alice's code, sent from Ann's radio: Ann's radio is alice's address.
     fn link(&self) {
         login("alice");
-        let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+        let code = link_code();
         self.say(&code);
         let heard = self.heard();
         assert!(
@@ -541,7 +548,7 @@ fn a_radio_is_linked_with_a_one_time_code_and_unlinked_at_once() {
     );
 
     login("alice");
-    let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+    let code = link_code();
     assert_eq!(code.len(), 8);
     // a wrong code is answered; the right one links
     let wrong = if code == "00000000" { "11111111" } else { "00000000" };

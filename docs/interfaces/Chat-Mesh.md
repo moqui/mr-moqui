@@ -73,7 +73,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
 
 ## A person's radio
 
-- **Linking.** Settings › Chat › Mesh, Get a code: an 8-digit code, good once for 15 minutes, shown that once. The
+- **Linking.** Settings › Chat › Mesh, Get a code (asks to confirm who you are when you did not sign in within five
+  minutes, as for an app password): an 8-digit code, good once for 15 minutes, shown that once. The
   server keeps only its SHA-256, which keeps the code from being shown again, nothing more: 8 digits are found from
   their hash within the 15 minutes by anyone who reads the database. The person sends it from
   their radio as a direct message to the server's radio (`12345678`, or `link 12345678`); the key becomes a registered
@@ -87,7 +88,11 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   account's lines are refused, and nothing more goes out to its radio: before each send the follow's address must still
   be linked to an open account, and its user still in the room, or the follow ends.
 - **Unlinking** (Settings › Chat › Mesh, Unlink; or an administrator) is at once: the key's next message is a
-  stranger's, and its follows end.
+  stranger's, and its follows and its command key end. A link has no end date, so it ends too with the account's other
+  lasting credentials: at "Sign out everywhere and end my keys and app passwords" (`revoke#OwnAccess`), at an
+  administrator's `revoke#AccountAccess` or `revoke#AllAccess`, and at a password change that ends the keys and app
+  passwords (chosen there; always after a mailed reset password or an administrator's change). An ordinary sign-out or
+  password change leaves the radio linked.
 - **A radio linked to no one** may be put into a room by an administrator (the Mesh section, Put a radio it hears into
   a room: `add#ExternalMember`): it is then an external member of that room, unverified, and has the line for the
   rooms it was added to (no `to` and no `!`).
@@ -410,7 +415,9 @@ in forms a person does not type.
   tag names its room), the people of the user's direct rooms whose registered keys allow radio to radio (`allowPeer`) (`peers`: `chatRoomId`,
   `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms), `directMax` (160) and `refLength` (10). A
   command key is `/qapps/meshCommandKey` (`create#CommandKey`, with a strong sign-in in the last hour, else
-  `reasonCode` `reauthRequired`).
+  `reasonCode` `reauthRequired`), and a link code `/qapps/meshLinkCode` (a sign-in in the last five minutes, else the
+  same). The command key ends with the device whose app made it: when the app signs out or the device is revoked, the
+  key goes and admin commands are off for the radio until its user turns them on again.
 - **Two apps and no server.** With no IP and no answer from the server's radio, an app writes a direct room's message
   to the other person's key, radio to radio (`~<ref> text`, the ref of its `clientRef`), and both keep it. Only to a
   radio whose owner allowed it: the client config gives a peer's keys only for the addresses whose user turned on

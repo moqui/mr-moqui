@@ -1468,6 +1468,9 @@ along with this software (see the LICENSE.md file). If not, see
             (the backoff of failureCount)</description></field>
         <field name="commandKey" type="text-medium" encrypt="true"><description>An app's command key, 32 random bytes in
             base64url (create#CommandKey, over IP): each command line from it ends with ~(counter).(MAC)</description></field>
+        <field name="commandLoginKey" type="text-medium"><description>The stored hash (UserLoginKey.loginKey) of the device
+            key that made the command key: revoking the device ends the command key and turns admin off, renewing the key
+            moves it (service/mesh_admin.rs)</description></field>
         <field name="lastCounter" type="number-integer"><description>The last command counter accepted under the key</description></field>
     </extend-entity>
     <extend-entity entity-name="ChatCommand" package="moqui.chat">

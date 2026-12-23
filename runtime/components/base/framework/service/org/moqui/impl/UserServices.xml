@@ -215,8 +215,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="newPasswordVerify" required="true"/>
             <parameter name="code"><description>Second factor authentication, required if second factor required for user (via group or authc factors configured)</description></parameter>
             <parameter name="endCredentials" type="Boolean" default="false"><description>Also end the account's login keys
-                (device keys, access tokens, connected MCP clients) and app passwords, but for the device key the change is
-                made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
+                (device keys, access tokens, connected MCP clients), app passwords and linked mesh radios, but for the device
+                key the change is made with; SSH keys and phones are left, as revoke#OwnAccess leaves them. They always end when a mailed reset
                 password makes the change and when an administrator sets another account's password.</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -343,7 +343,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="endedCount" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js')
                             .endKeysOnPasswordChange(userId, adminPath ? 'Password set by an administrator' :
                                 proof === 'resetPassword' ? 'Password changed with a reset password' : 'Asked for with a password change')"/>
-                    <if condition="endedCount"><message public="true" type="success">Keys, app passwords and connected AI clients ended: ${endedCount}</message></if>
+                    <if condition="endedCount"><message public="true" type="success">Keys, app passwords, connected AI clients and mesh radios ended: ${endedCount}</message></if>
                 </if>
                 <message public="true" type="success">Password updated for user ${userAccount.get('username')}</message></if>
         </actions>
