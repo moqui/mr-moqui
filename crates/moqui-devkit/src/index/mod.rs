@@ -696,23 +696,30 @@ impl MemoryIndex {
             resolver.add(artifact);
         }
         self.artifacts.extend(derived);
-        // what the services and forms declare to be filled in: in their files, from the artifacts known now
+        // what the services and forms declare to be filled in: in their files, from the artifacts known now. The places of
+        // each id are kept, so a set of many files does not go through all artifacts for each one
+        let mut places: HashMap<String, Vec<usize>> = HashMap::with_capacity(self.artifacts.len());
+        for (at, artifact) in self.artifacts.iter().enumerate() {
+            places.entry(artifact.id.clone()).or_default().push(at);
+        }
         for owner in resolver.expandable() {
             let expansion = resolver.expand(&owner);
             let Some(path) = resolver.owner_path(&owner) else {
                 continue;
             };
             for (id, summary) in &expansion.summaries {
-                for artifact in self
-                    .artifacts
-                    .iter_mut()
-                    .filter(|artifact| artifact.id == *id && artifact.path == path)
-                {
-                    artifact.summary.clone_from(summary);
+                for &at in places.get(id).into_iter().flatten() {
+                    if self.artifacts[at].path == path {
+                        self.artifacts[at].summary.clone_from(summary);
+                    }
                 }
             }
-            for artifact in &expansion.artifacts {
+            for (added, artifact) in expansion.artifacts.iter().enumerate() {
                 resolver.add(artifact);
+                places
+                    .entry(artifact.id.clone())
+                    .or_default()
+                    .push(self.artifacts.len() + added);
             }
             self.artifacts.extend(expansion.artifacts);
             self.bindings
