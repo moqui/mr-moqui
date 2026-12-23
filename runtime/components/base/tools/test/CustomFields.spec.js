@@ -32,7 +32,7 @@ function attempt(name, parameters) {
     try {
         const out = sys(() => ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).call()) || {}
         const fields = Object.fromEntries(ec.message.validationErrors.map(error => [error.field, error.message]))
-        return Object.assign({errors: ec.message.errors.join(" | "), fields}, out)
+        return Object.assign({errors: ec.message.errors.join(" | "), fields, said: Array.from(ec.message.messages).pop()}, out)
     } catch (error) {
         return {errors: String(error.message ?? error), fields: {}}
     } finally {
@@ -121,7 +121,8 @@ spec({
 feature("an administrator defines a field of each kind, and a definition that cannot be is refused by field", {
     when() {
         make("weight", {label: "Weight", fieldTypeEnumId: "CftDecimal", minValue: "0.5", maxValue: "100", isRequired: "Y", sequenceNum: 1})
-        make("severity", {label: "How severe?", fieldTypeEnumId: "CftChoice", sequenceNum: 2, defaultValue: "low",
+        // a default is a value or a label of an option
+        make("severity", {label: "How severe?", fieldTypeEnumId: "CftChoice", sequenceNum: 2, defaultValue: "Low",
             options: [{label: "Low"}, {label: "High"}, {optionValue: "V.H", label: "Very high"}]})
         make("tags", {label: "Tags", fieldTypeEnumId: "CftChoices", sequenceNum: 3, options: [{label: "Red"}, {label: "Blue"}]})
         make("seen", {label: "Seen", fieldTypeEnumId: "CftDateTime", sequenceNum: 4})
@@ -134,13 +135,18 @@ feature("an administrator defines a field of each kind, and a definition that ca
         make("shared", {label: "Everywhere", fieldTypeEnumId: "CftInteger", screens: [], sequenceNum: 10})
         const wrong = {label: "Weight ${ec}", fieldKey: "Bad", fieldTypeEnumId: "CftInteger", minValue: "9", maxValue: "2", defaultValue: "x",
             limitToGroups: "Y", typeFieldName: "testMedium", recordTypes: ["CftText"]}
-        return {wrong: define(wrong).fields, again: define({label: "Weight", fieldTypeEnumId: "CftText"}).fields,
+        const nameless = [define({fieldTypeEnumId: "CftText"}).fields, define({label: "重量", fieldTypeEnumId: "CftText"}).fields]
+        return {wrong: define(wrong).fields, again: define({label: "Weight", fieldTypeEnumId: "CftText"}).fields, nameless,
+            untyped: define({label: "Untyped", fieldTypeEnumId: "CftText", typeFieldName: "testTypeEnumId"}).fields,
             list: define({label: "List", fieldTypeEnumId: "CftChoice", options: [{optionValue: "a b", label: "A"}]}).fields,
             entity: define({entityName: "moqui.basic.Enumeration", label: "X", fieldTypeEnumId: "CftText"}).fields,
             severity: stored(ids.severity), weight: stored(ids.weight)}
     },
-    then({wrong, again, list, entity, severity, weight}) {
+    then({wrong, again, nameless, untyped, list, entity, severity, weight}) {
         Object.keys(wrong).sort().join() == "defaultValue,fieldKey,label,maxValue,typeFieldName,userGroups"
+        wrong.maxValue == "The maximum is below the minimum"
+        Object.keys(nameless[0]).join() == "label" && nameless[1].fieldKey.startsWith("Give a key")
+        untyped.recordTypes == "Choose the types"
         again.fieldKey.includes("another key")
         "options" in list
         "entityName" in entity
@@ -309,23 +315,45 @@ feature("with values, the type stays, an option left out ends, and an ended fiel
 feature("a manager of one app defines fields of its screens alone, and limits one to a group the app offers", {
     when() {
         const limited = {label: "Private", fieldTypeEnumId: "CftText", limitToGroups: "Y", userGroups: [{userGroupId: "CUSTOM_FIELD_TEST", mayChange: "Y"}], sequenceNum: 11}
+        // the limits that a general administrator set, to a group of the app and to another
+        const [ours, theirs] = [["ours", "CUSTOM_FIELD_TEST"], ["theirs", "ADMIN"]].map(([label, userGroupId], at) => define({label, fieldTypeEnumId: "CftText",
+            limitToGroups: "Y", userGroups: [{userGroupId, mayChange: "Y"}], isRequired: "Y", defaultValue: label, sequenceNum: 20 + at}).customFieldId)
+        const wide = define({label: "Two apps", fieldTypeEnumId: "CftText", screens: [HERE, "other/Screen"], sequenceNum: 22}).customFieldId
         const manager = asUser("cf.manager", () => {
             const found = attempt(SERVICES + "find#CustomField", {})
             make("private", limited)
-            return {found, shared: define({label: "All", fieldTypeEnumId: "CftText", screens: []}).fields,
+            const lifts = [ours, theirs].flatMap(customFieldId => [{limitToGroups: "N"}, {userGroups: [{userGroupId: "ADMIN"}, {userGroupId: "CUSTOM_FIELD_TEST"}]}]
+                .map(change => define(Object.assign({customFieldId}, change)).fields.limitToGroups))
+            const renamed = [ours, theirs].map(customFieldId => define({customFieldId, label: "Renamed"}).errors)
+            const own = [define({customFieldId: ids.private, limitToGroups: "N"}).errors, define({customFieldId: ids.private, limitToGroups: "Y", userGroups: limited.userGroups}).errors]
+            return {found, lifts, renamed, own, wide: define({customFieldId: wide, label: "Mine"}).errors, shared: define({label: "All", fieldTypeEnumId: "CftText", screens: []}).fields,
                 taken: define({customFieldId: ids.elsewhere, screens: [HERE]}).errors, sharedChange: define({customFieldId: ids.shared, label: "Mine"}).errors,
                 away: define({customFieldId: ids.link, screens: [HERE, "other/Screen"]}).errors,
                 group: define(Object.assign({}, limited, {label: "Other", userGroups: [{userGroupId: "ADMIN"}]})).fields,
                 ended: attempt(SERVICES + "end#CustomField", {customFieldId: ids.elsewhere}).errors,
                 set: save("CF1", {"customFields.private": "mine"}).errors, sees: shown("CF1").some(field => field.key == "private")}
         })
-        const other = asUser("cf.other", () => ({found: attempt(SERVICES + "find#CustomField", {}).fieldList.length,
-            make: define({label: "Mine", fieldTypeEnumId: "CftText"}).errors}))
-        // an administrator defines the field and sees no value of it
-        return {manager, other, admin: {sees: shown("CF1").some(field => field.key == "private"), set: save("CF1", {"customFields.private": "x"}).fields,
-            defined: attempt(SERVICES + "find#CustomField", {customFieldId: ids.private}).fieldList[0]}}
+        const other = asUser("cf.other", () => {
+            sys(() => ec.entity.makeValue(ENTITY).setAll({testId: "CF3"}).createOrUpdate())
+            const made = save("CF3", {"customFields.weight": 1}, {isCreate: true})
+            return {found: attempt(SERVICES + "find#CustomField", {}).fieldList.length, make: define({label: "Mine", fieldTypeEnumId: "CftText"}).errors,
+                made, sees: shown("CF3").filter(field => ["ours", "theirs", "private"].includes(field.key)).length}
+        })
+        // a general administrator sees every value, and changes one only as a member of a group that may
+        return {manager, other, set: record("CF3").customFields, admin: {sees: shown("CF1").find(field => field.key == "private"),
+            set: save("CF1", {"customFields.private": "x"}).fields, defined: attempt(SERVICES + "find#CustomField", {customFieldId: ids.private}).fieldList[0]},
+            limits: [ours, theirs, ids.private].map(id => stored(id)).map(field => field.limitToGroups + field.isAdminLimit)}
     },
-    then({manager, other, admin}) {
+    then({manager, other, set, admin, limits}) {
+        manager.lifts.length == 4 && manager.lifts.every(error => error == "Only a general administrator changes the groups of this field")
+        manager.renamed.join() == "," && manager.own.join() == "," && limits.join() == "YY,YY,YN"
+        manager.found.fieldList.filter(field => field.mayEdit && !field.mayLimit).map(field => field.fieldKey).join() == "ours,theirs"
+        // one that is on another app's screen too is listed, and is not theirs to change
+        manager.found.fieldList.find(field => field.fieldKey == "twoApps").mayEdit == false && manager.wide != ""
+        manager.found.entityList.map(entity => entity.label).join() == "Specimen" && manager.found.screenList.length == 1
+        // what the user does not see is not asked for, and gets its default without telling
+        other.made.errors == "" && other.made.changedNames.sort().join() == "customFields.howSevere,customFields.weight" && other.sees == 0
+        set.ours == "ours" && set.theirs == "theirs"
         manager.found.fieldList.find(field => field.fieldKey == "everywhere").mayEdit == false
         manager.found.fieldList.find(field => field.fieldKey == "tags").mayEdit == true
         !manager.found.fieldList.some(field => field.fieldKey == "elsewhere") && !manager.found.mayShare
@@ -334,8 +362,8 @@ feature("a manager of one app defines fields of its screens alone, and limits on
         "userGroups" in manager.group
         manager.set == "" && manager.sees
         other.found == 0 && other.make != ""
-        !admin.sees && "customFields.private" in admin.set
-        admin.defined.groupsText == "Testers" && admin.defined.mayEdit
+        admin.sees.value == "mine" && !admin.sees.mayChange && "customFields.private" in admin.set
+        admin.defined.groupsText == "Testers" && admin.defined.mayEdit && admin.defined.mayLimit
         record("CF1").customFields.private == "mine"
     }
 })
@@ -379,14 +407,20 @@ feature("the dialog of the Custom fields screen stores options by line and group
         const field = () => attempt(SERVICES + "find#CustomField", {customFieldId: ids.severity}).fieldList[0]
         const dialog = ec.screen.makeTest().baseScreenPath("apps/system/Settings/CustomFields/EditField")
         const {revision} = field()
-        const post = label => dialog.render("storeField", {customFieldId: ids.severity, revision, label, fieldTypeEnumId: "CftChoice", defaultValue: "low",
-            optionText: "low = Low\r\nMiddling\r\n", screens: HERE, limitToGroups: "Y", seeGroups: "ADMIN", changeGroups: "CUSTOM_FIELD_TEST"}, "post").errorMessages.join()
-        const saves = [post("Severity"), post("Late")]
+        const post = (label, more) => dialog.render("storeField", Object.assign({customFieldId: ids.severity, revision, label, fieldTypeEnumId: "CftChoice", defaultValue: "low",
+            optionText: "low = Low\r\nMiddling\r\n", screens: HERE, limitToGroups: "Y", seeGroups: "ADMIN", changeGroups: "CUSTOM_FIELD_TEST"}, more), "post").errorMessages.join()
+        const saves = [post("Severity", {optionText: "a b = A"}), post("Severity"), post("Late")]
+        // the form of a user who may not change the limit posts nothing of it
+        const kept = dialog.render("storeField", {customFieldId: ids.severity, label: "Severity", fieldTypeEnumId: "CftChoice", optionText: "low = Low\nmiddling = Middling",
+            screens: HERE}, "post").errorMessages.join()
+        const ended = [false, true].map(restore => attempt(SERVICES + "end#CustomField", {customFieldId: ids.severity, restore}).said)
         const choices = dialog.render("choices", {customFieldId: ids.severity, entityName: ENTITY, choice: "screens"}, null).output
-        return {saves, now: field(), choices: JSON.parse(choices)}
+        return {saves, kept, ended, now: field(), choices: JSON.parse(choices)}
     },
-    then({saves, now, choices}) {
-        saves[0] == "" && saves[1].includes("changed this field")
+    then({saves, kept, ended, now, choices}) {
+        saves[0].startsWith("The value a b has more than") && !saves[0].includes("service")
+        saves[1] == "" && saves[2].includes("changed this field") && kept == ""
+        ended.join() == "The field Severity has ended,The field Severity is back"
         now.label == "Severity" && now.isRequired == "N"
         now.options.filter(option => !option.ended).map(option => `${option.optionValue}=${option.label}`).join() == "low=Low,middling=Middling"
         now.userGroups.map(group => group.userGroupId + group.mayChange).sort().join() == "ADMINN,CUSTOM_FIELD_TESTY"

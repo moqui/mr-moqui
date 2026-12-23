@@ -37,9 +37,24 @@ function parameters(posted) {
     const given = {}
     for (const name of ["customFieldId", "revision", "entityName", "fieldKey", "label", "help", "fieldTypeEnumId", "defaultValue", "minValue",
         "maxValue", "maxLength", "sequenceNum", "typeFieldName"]) given[name] = posted[name] === "" ? null : posted[name] ?? null
-    for (const name of ["isRequired", "showInList", "isFilter", "isIndexed", "limitToGroups"]) given[name] = yes(name)
-    return Object.assign(given, {options: optionsOf(posted.optionText), screens: list(posted.screens), recordTypes: list(posted.recordTypes),
-        userGroups: [...new Set([...list(posted.seeGroups), ...change])].map(userGroupId => ({userGroupId, mayChange: change.includes(userGroupId) ? "Y" : "N"}))})
+    for (const name of ["isRequired", "showInList", "isFilter", "isIndexed"]) given[name] = yes(name)
+    // a limit the user may not change is text in the form, which posts nothing of it
+    if (posted.limitToGroups != null) {
+        given.limitToGroups = yes("limitToGroups")
+        given.userGroups = [...new Set([...list(posted.seeGroups), ...change])].map(userGroupId => ({userGroupId, mayChange: change.includes(userGroupId) ? "Y" : "N"}))
+    }
+    return Object.assign(given, {options: optionsOf(posted.optionText), screens: list(posted.screens), recordTypes: list(posted.recordTypes)})
 }
 
-;({values, parameters, withHeld})
+// The errors of store#CustomField, each on the form's field for what the service names.
+const FIELDS = {options: "optionText", userGroups: "seeGroups"}
+function showErrors() {
+    const wrong = Array.from(ec.message.validationErrors)
+    if (!wrong.some(error => FIELDS[error.field])) return
+    const others = Array.from(ec.message.errors).filter(message => !wrong.some(error => error.message === message))
+    ec.message.clearErrors()
+    others.forEach(message => ec.message.addError(message))
+    for (const error of wrong) ec.message.addValidationError(null, FIELDS[error.field] || error.field, null, error.message)
+}
+
+;({values, parameters, withHeld, showErrors})

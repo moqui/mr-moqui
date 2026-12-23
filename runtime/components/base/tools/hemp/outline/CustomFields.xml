@@ -33,7 +33,9 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="s2mfb" title="New field and Change">
         <element id="e4hzn" kind="form" label="Custom field">
-            <shows>what the field is, what its values may be, where it is shown and who sees and changes it</shows>
+            <shows>what the field is, what its values may be, where it is shown and who sees and changes it: a limit to groups
+                says that general administrators always see it, and is only shown to a manager of an app when a general
+                administrator set it</shows>
             <interaction>the record, the type and the label chosen; for a list its options written, one on each
                 line</interaction>
             <response>the field is on its screens at once; what records already hold keeps the type as it is, and an

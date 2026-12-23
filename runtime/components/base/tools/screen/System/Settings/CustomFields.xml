@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
                 shownOn: row.screensText || say('Every screen of the record'),
                 endedText: row.ended ? ec.resource.expand('Ended ${when}', null, {when: ec.l10n.format(row.thruDate, null)}) : '',
                 shownFor: row.recordTypesText || say('All'),
-                seenBy: row.limitToGroups === 'Y' ? (row.groupsText || say('Nobody')) : say('Everyone'),
+                seenBy: row.limitToGroups === 'Y' ? (row.groupsText || say('General administrators')) : say('Everyone'),
                 marks: [['isRequired', 'Required'], ['showInList', 'In lists'], ['isFilter', 'In find options'], ['isIndexed', 'Indexed']]
                     .filter(([name]) => row[name] === 'Y').map(([, label]) => say(label)).join(', ')}))
             noFields = fields.length ? '' : say(recordName || screenPath || text ? 'No custom field matches.' : 'There are no custom fields yet.')
@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="screenPath"><default-field title="Screen"><drop-down allow-empty="true">
                 <list-options list="screenOptions" key="${screenPath}" text="${label}"/></drop-down></default-field></field>
             <field name="text"><default-field title="Label"><text-line size="24"/></default-field></field>
-            <field name="includeEnded"><default-field title="Show"><drop-down allow-empty="true"><option key="Y" text="Ended ones too"/></drop-down></default-field></field>
+            <field name="includeEnded"><default-field title=""><check><option key="Y" text="Show ended fields"/></check></default-field></field>
             <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="recordName"/><field-ref name="screenPath"/><field-ref name="text"/>
                 <field-ref name="includeEnded"/><field-ref name="submitButton"/></field-row-big></field-layout>
@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="shownOn"><default-field title="Shown on"><display/></default-field></field>
                 <field name="shownFor"><default-field title="Types of record"><display/></default-field></field>
                 <field name="seenBy"><default-field title="Seen by"><display/></default-field></field>
-                <field name="marks"><default-field title="Use"><display/></default-field></field>
+                <field name="marks"><default-field title="Options"><display/></default-field></field>
                 <field name="actions"><default-field title="">
                     <dynamic-dialog id="EditCustomField_${customFieldId}" button-text="Change" icon="sym_o_edit" title="${label}" transition="EditField"
                             parameter-map="{customFieldId:customFieldId}" width="900" condition="mayEdit &amp;&amp; !ended"/>

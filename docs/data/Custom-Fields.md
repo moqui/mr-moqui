@@ -243,8 +243,9 @@ A row of `moqui.entity.CustomField` defines one key of one entity:
 | `isRequired`, `defaultValue`, `minValue`, `maxValue`, `maxLength` | What a value must be |
 | `showInList`, `isFilter`, `isIndexed` | A column of the entity's lists, in their find options, an index of its own |
 | `typeFieldName` | The entity's field that the values of `CustomFieldRecordType` are of |
-| `limitToGroups` | `Y` limits the field to the groups of `CustomFieldUserGroup` |
-| `thruDate` | When the field ended: forms and lists leave it out, and the values stay |
+| `limitToGroups` | `Y` limits the field to the groups of `CustomFieldUserGroup`. General administrators always see it |
+| `isAdminLimit` | `Y` when a general administrator set that limit, which [no other changes](#who-defines-a-field) |
+| `thruDate` | When the field ended: forms, lists and the input of a search form leave it out, and the values stay |
 
 | Entity | Its rows |
 |---|---|
@@ -301,12 +302,17 @@ that name, as another system's JSON may have, stays.
 | `store#CustomField` | Makes a field, or changes one. What is wrong is an error of its field |
 | `end#CustomField` | Ends a field, or brings one back with `restore`. Nothing is deleted |
 
-- **`CUSTOM_FIELD_ADMIN`** (granted to `ADMIN`) defines any field, and is needed for one that is on every screen. It shows
-  no value of a field limited to groups the holder is not in: being in the group does, and a change of a group's members is
-  audited.
-- **A manager of an app's screens** defines the fields that are on those screens alone. An app says which they are with a
-  provider in its root screen, whose service implements `get#ManagedScreens`: it checks that the user manages the app's
-  settings, and answers the screens they may open and the groups a field may be limited to.
+- **`CUSTOM_FIELD_ADMIN`** (granted to `ADMIN`), a general administrator, defines any field, and is needed for one that is on
+  every screen. They [see the values of every field](#who-sees-a-field).
+- **A manager of an app's screens** defines the fields that are on those screens alone, and may limit one to groups the app
+  offers. They see its values only as a member of one. The limit that a general administrator set (`isAdminLimit`) stays,
+  and so does one to a group the app does not offer: the manager changes the rest of such a field. A field that is also on
+  another app's screen is in the list of both, and only a general administrator changes it.
+
+  An app says which its screens are with a provider in its root screen, whose service implements `get#ManagedScreens`: it
+  checks that the user manages the app's settings, and answers the screens they may open, the groups a field may be limited
+  to, and in `recordLabels` what the app calls a record (`{'mantle.work.effort.WorkEffort': 'Task'}`; without it, the name
+  of the entity). A path that is of no screen is left out with an error in the log.
 
   ```xml
   <shell-providers><custom-field-screens name="shop.fields" service="shop.SettingServices.get#ManagedScreens"/></shell-providers>

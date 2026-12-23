@@ -81,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
             lower-case letter, then letters and digits, at most 60. Never changed, and not used again when the field
             ends.</description></field>
         <field name="label" type="text-medium" enable-audit-log="true"/>
-        <field name="help" type="text-medium" enable-audit-log="true"/>
+        <field name="help" type="text-long" enable-audit-log="true"/>
         <field name="fieldTypeEnumId" type="id" enable-audit-log="true"><description>Fixed once a record has a
             value.</description></field>
         <field name="isRequired" type="text-indicator" enable-audit-log="true"/>
@@ -102,9 +102,11 @@ along with this software (see the LICENSE.md file). If not, see
             ranges and order.</description></field>
         <field name="typeFieldName" type="text-medium" enable-audit-log="true"><description>The entity's field that the values
             in CustomFieldRecordType are of, such as purposeEnumId.</description></field>
-        <field name="limitToGroups" type="text-indicator" enable-audit-log="true"><description>Y: only the groups in
-            CustomFieldUserGroup see the field, and nobody when there are none. Otherwise whoever reads the record sees and
-            changes it.</description></field>
+        <field name="limitToGroups" type="text-indicator" enable-audit-log="true"><description>Y: the groups in
+            CustomFieldUserGroup see the field, and general administrators (CUSTOM_FIELD_ADMIN); only the groups with
+            mayChange Y change it. Otherwise whoever reads the record sees and changes it.</description></field>
+        <field name="isAdminLimit" type="text-indicator" enable-audit-log="true"><description>Y: a general administrator set
+            the limit to groups, so only one of them changes it.</description></field>
         <field name="thruDate" type="date-time" enable-audit-log="true"><description>When the field ended. Its values
             stay.</description></field>
         <relationship type="one" title="CustomFieldType" related="moqui.basic.Enumeration" short-alias="fieldTypeEnum">

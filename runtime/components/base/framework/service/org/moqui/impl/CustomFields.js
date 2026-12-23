@@ -37,17 +37,27 @@ const signed = () => !!ec.user.userId
 // Whether the user defines any field, on any screen or on all of them.
 const definesAll = () => ec.user.hasPermission("CUSTOM_FIELD_ADMIN")
 
-// The screens whose fields the user manages and the groups their apps offer: what the custom-field-screens providers of
-// the apps the user may open answer. A provider that fails is logged by call#Providers and manages nothing.
+// The screens whose fields the user manages, the groups their apps offer and what the apps call their records: what the
+// custom-field-screens providers of the apps the user may open answer. A provider that fails is logged by call#Providers
+// and manages nothing; so does a path that leads to no screen, which would show its fields nowhere.
 function managedScreens(appPath) {
     const answer = call("org.moqui.ui.ShellServices.call#Providers", {hook: "custom-field-screens"})
     const under = path => !appPath || path === appPath || path.startsWith(appPath + "/")
     const screens = new Map()
     const groups = new Map()
+    const recordLabels = new Map()
     for (const found of list(answer?.results)) {
+        for (const [name, label] of Object.entries(found.recordLabels || {})) {
+            const entityName = blank(label) ? null : entityOf(name)?.fullEntityName
+            if (entityName && !recordLabels.has(entityName)) recordLabels.set(entityName, localize(String(label)))
+        }
         for (const screen of list(found.screenList)) {
             const path = textOrNull(screen.screenPath)
             if (!path || !under(path)) continue
+            if (!isScreen(path)) {
+                ec.logger.error(`No custom fields on ${path}: a custom-field-screens provider names it, and it is no screen under the apps root`)
+                continue
+            }
             const entityNames = unique(list(screen.entityNames).concat(screens.get(path)?.entityNames || []))
             screens.set(path, {screenPath: path, label: screen.label || path, entityNames})
         }
@@ -57,17 +67,27 @@ function managedScreens(appPath) {
             }
         }
     }
-    return {screens, groups}
+    return {screens, groups, recordLabels}
+}
+
+// Whether a path under the apps root is of a screen.
+const isScreen = path => {
+    try { return ec.screen.pathTarget("", "apps/" + path) === "screen" } catch (error) { return false }
 }
 
 // Whether the user may limit a field to these groups: a manager of an app's screens to the ones the app offers.
 const mayLimitTo = (groupIds, managed) => definesAll() || groupIds.every(id => managed.groups.has(id))
 
+// Whether the user may change whom a field is limited to: a manager of an app's screens does not lift or widen the limit
+// that a general administrator set, nor one to a group that the app does not offer, or to none.
+const mayChangeLimit = (field, groupIds, managed) => definesAll() || field?.limitToGroups !== "Y"
+    || (field.isAdminLimit !== "Y" && groupIds.length > 0 && mayLimitTo(groupIds, managed))
+
 // Why the user may not define a field of the entity on these screens; null when they may. A field on every screen, and
 // one on a screen of another app, is only for CUSTOM_FIELD_ADMIN.
 function screenRefusal(entityName, screenPaths, managed) {
     if (definesAll()) return null
-    if (!screenPaths.length) return localize("Choose a screen: only an administrator of all custom fields makes one for every screen")
+    if (!screenPaths.length) return localize("Choose a screen: only a general administrator makes one for every screen")
     const other = screenPaths.find(path => !managed.screens.get(path)?.entityNames.includes(entityName))
     return other ? say("You do not manage the custom fields of ${screen}", {screen: other}) : null
 }
@@ -107,7 +127,9 @@ function typeValues(typeField) {
         .sort((a, b) => a.label.localeCompare(b.label))
 }
 
-const entityLabel = definition => localize(String(definition.prettyName || definition.entityName))
+// What people call a record of the entity: the name an app gives it, else the entity's without the model's own word.
+const entityLabel = (definition, managed) => managed.recordLabels.get(definition.fullEntityName)
+    || localize(String(definition.prettyName || definition.entityName).replace(/ Header$/, ""))
 
 // ===== find#CustomField =====
 
@@ -148,7 +170,7 @@ function findDefinitions(p) {
     const labelOf = entityName => {
         if (!labels.has(entityName)) {
             const definition = entityOf(entityName)
-            labels.set(entityName, definition ? {text: entityLabel(definition), typeFields: typeFields(definition)} : {text: entityName, typeFields: []})
+            labels.set(entityName, definition ? {text: entityLabel(definition, managed), typeFields: typeFields(definition)} : {text: entityName, typeFields: []})
         }
         return labels.get(entityName)
     }
@@ -167,8 +189,7 @@ function findDefinitions(p) {
         const id = field.customFieldId
         const screens = screensOf(id).map(row => row.screenPath).sort()
         const mayEdit = !screenRefusal(field.entityName, screens, managed)
-        const shared = !screens.length && entities.has(field.entityName)
-        if (!mayEdit && !shared) continue
+        if (!mayEdit && !isListed(field.entityName, screens, managed)) continue
         const ended = field.thruDate != null && toMillis(field.thruDate) <= now
         if (ended && !p.includeEnded && blank(p.customFieldId)) continue
         if (!blank(p.screenPath) && screens.length && !screens.includes(p.screenPath)) continue
@@ -178,8 +199,9 @@ function findDefinitions(p) {
         const recordTypes = typesOf(id).map(row => row.typeValue)
         const userGroups = groupsOf(id).map(row => ({userGroupId: row.userGroupId, mayChange: row.mayChange === "Y" ? "Y" : "N",
             label: groupLabels.get(row.userGroupId) || row.userGroupId}))
+        const mayLimit = mayEdit && mayChangeLimit(field, userGroups.map(group => group.userGroupId), managed)
         fieldList.push(Object.assign(field.getMap(), {
-            options, screens, recordTypes, userGroups, ended, mayEdit, revision: revisionOf(field, childrenOf(id)),
+            options, screens, recordTypes, userGroups, ended, mayEdit, mayLimit, revision: revisionOf(field, childrenOf(id)),
             typeText: localize(typeLabels.get(field.fieldTypeEnumId) || field.fieldTypeEnumId),
             entityLabel: labelOf(field.entityName).text,
             screensText: screens.map(path => managed.screens.get(path)?.label || path).join(", "),
@@ -199,6 +221,12 @@ function findDefinitions(p) {
     return {fieldList, entityList, typeFieldList, groupList, mayShare: all,
         screenList: [...managed.screens.values()].sort((a, b) => a.label.localeCompare(b.label))}
 }
+
+// Whether a manager who may not change a field sees it in the list: one on every screen, or on a screen of theirs and
+// another app's.
+const isListed = (entityName, screenPaths, managed) => (screenPaths.length
+    ? screenPaths.some(path => managed.screens.get(path)?.entityNames.includes(entityName))
+    : [...managed.screens.values()].some(screen => screen.entityNames.includes(entityName)))
 
 // Changes when the field or one of its rows does: what a save says it started from.
 const revisionOf = (field, children) =>
@@ -274,6 +302,11 @@ function storeDefinition(p) {
     const next = Object.assign(stored ? stored.getMap() : {entityName}, pickGiven(p))
     const recordTypes = p.recordTypes == null ? now.recordTypes : unique(list(p.recordTypes).map(textOrNull))
     const userGroups = p.userGroups == null ? now.userGroups : groupRows(p.userGroups)
+    const newLimit = stored?.limitToGroups !== "Y" || !isYes(next.limitToGroups) || groupsText(userGroups) !== groupsText(now.userGroups)
+    if (newLimit && !mayChangeLimit(stored, now.userGroups.map(group => group.userGroupId), managed)) {
+        return refuse(localize("Only a general administrator changes the groups of this field"), "limitToGroups")
+    }
+    if (!recordTypes.length && !blank(p.typeFieldName)) refuse(localize("Choose the types"), "recordTypes")
     const options = optionList(p, stored, next.fieldTypeEnumId)
     const fields = {
         label: definitionText(next.label, "label", LABEL_MAX), help: definitionText(next.help, "help", 1000),
@@ -283,7 +316,8 @@ function storeDefinition(p) {
     }
     if (fields.label == null) refuse(localize("Give the field a label"), "label")
     if (fields.maxLength != null && !(fields.maxLength >= 1 && fields.maxLength <= 100000)) refuse(localize("Give a length of 1 to 100,000"), "maxLength")
-    for (const name of FLAGS) fields[name] = next[name] === "Y" || next[name] === true ? "Y" : "N"
+    for (const name of FLAGS) fields[name] = isYes(next[name]) ? "Y" : "N"
+    if (newLimit) fields.isAdminLimit = fields.limitToGroups === "Y" && definesAll() ? "Y" : "N"
     Object.assign(fields, checkedLimits(next, options))
     if (fields.limitToGroups === "Y") checkGroups(entityName, fields.fieldKey, userGroups, now, stored?.limitToGroups === "Y", managed)
     if (ec.message.hasError()) return {}
@@ -304,14 +338,17 @@ function storeDefinition(p) {
     return {customFieldId}
 }
 
-// The field for a change, which the user may make; null with an error when not. One on screens they do not manage is not
-// found, as find#CustomField does not list it.
+// The field for a change, which the user may make; null with an error when not. One that find#CustomField does not list to
+// them is not found.
 function changeable(customFieldId) {
     const field = signed() ? find(FIELD, {customFieldId}).forUpdate(true).one() : null
     const screens = field ? rowsOf(customFieldId).screens : []
-    const refusal = field && screenRefusal(field.entityName, screens, managedScreens(null))
+    const managed = managedScreens(null)
+    const refusal = field && screenRefusal(field.entityName, screens, managed)
     if (field && !refusal) return field
-    refuse(field && !screens.length ? refusal : say("Custom field ${id} not found", {id: customFieldId}))
+    refuse(!field || !isListed(field.entityName, screens, managed) ? say("Custom field ${id} not found", {id: customFieldId})
+        : screens.length ? refusal
+            : localize("This field is on every screen: only a general administrator changes it"))
     return null
 }
 
@@ -321,9 +358,12 @@ function rowsOf(customFieldId) {
         userGroups: groupRows(userGroups), children: [...options, ...screens, ...recordTypes, ...userGroups]}
 }
 
+const isYes = value => value === "Y" || value === true
+
 // Each group once, with whether it may change the field.
 const groupRows = groups => [...new Map(list(groups).filter(group => !blank(group.userGroupId)).map(group =>
-    [group.userGroupId, {userGroupId: group.userGroupId, mayChange: group.mayChange === "Y" || group.mayChange === true ? "Y" : "N"}])).values()]
+    [group.userGroupId, {userGroupId: group.userGroupId, mayChange: isYes(group.mayChange) ? "Y" : "N"}])).values()]
+const groupsText = groups => groups.map(group => group.userGroupId + " " + group.mayChange).sort().join()
 
 const FLAGS = ["isRequired", "showInList", "isFilter", "isIndexed", "limitToGroups"]
 const GIVEN = [...FLAGS, "label", "help", "fieldTypeEnumId", "defaultValue", "minValue", "maxValue", "maxLength", "sequenceNum", "typeFieldName"]
@@ -336,7 +376,10 @@ function checkedKey(p, stored, entityName) {
         return stored.fieldKey
     }
     const key = textOrNull(p.fieldKey) || keyOfLabel(p.label)
-    if (!/^[a-z][A-Za-z0-9]{0,59}$/.test(key)) refuse(localize("A key is a lower-case letter, then letters and digits, at most 60"), "fieldKey")
+    if (!key) {
+        // with no label either, that is what is missing
+        if (!blank(p.label)) refuse(localize("Give a key, such as weight: the label has no letters from a to z to make one of"), "fieldKey")
+    } else if (!/^[a-z][A-Za-z0-9]{0,59}$/.test(key)) refuse(localize("A key is a lower-case letter, then letters and digits, at most 60"), "fieldKey")
     else if (find(FIELD, {entityName, fieldKey: key}).one()) {
         refuse(say("There is a field with the key ${key}, or was one: choose another key", {key}), "fieldKey")
     }
@@ -351,20 +394,34 @@ function checkedType({fieldTypeEnumId}, stored) {
     return fieldTypeEnumId
 }
 
-// The least and the greatest value and the default, each a value of the field as it is stored.
+// The minimum, the maximum and the default, each a value of the field as it is stored.
 function checkedLimits(next, options) {
     const type = next.fieldTypeEnumId
-    const field = {type, options, maxLength: next.maxLength, minValue: null, maxValue: null, defaultValue: null}
+    const found = {minValue: null, maxValue: null, defaultValue: null}
     const ranged = NUMBERS.includes(type) || DATES.includes(type)
-    for (const name of ["minValue", "maxValue", "defaultValue"]) {
-        const given = next[name]
-        if (blank(given) || !TYPES.includes(type) || (name !== "defaultValue" && !ranged)) continue
+    const check = (name, field, given) => {
+        if (blank(given) || !TYPES.includes(type)) return
         definitionText(String(given), name, LABEL_MAX)
-        const checked = checkValue(field, given)
+        const checked = checkValue(Object.assign({type, options, maxLength: next.maxLength}, field), given)
         if (checked.error) refuse(checked.error, name)
-        else field[name] = Array.isArray(checked.value) ? checked.value.join(",") : String(checked.value)
+        else found[name] = Array.isArray(checked.value) ? checked.value.join(",") : String(checked.value)
     }
-    return {minValue: field.minValue, maxValue: field.maxValue, defaultValue: field.defaultValue}
+    if (ranged) {
+        check("minValue", {}, next.minValue)
+        check("maxValue", {}, next.maxValue)
+        if (found.minValue != null && found.maxValue != null && compareValues(type, found.maxValue, found.minValue) < 0) {
+            refuse(localize("The maximum is below the minimum"), "maxValue")
+        }
+    }
+    check("defaultValue", ranged ? {minValue: found.minValue, maxValue: found.maxValue} : {}, LISTS.includes(type) ? optionValues(options, type, next.defaultValue) : next.defaultValue)
+    return found
+}
+
+// The default of a list, whose options may be named by their labels.
+function optionValues(options, type, given) {
+    const valueOf = text => (options.find(option => option.value === text) || options.find(option => option.label.toLowerCase() === text.toLowerCase()))?.value ?? text
+    const text = String(given ?? "").trim()
+    return type === "CftChoices" ? text.split(",").map(one => valueOf(one.trim())).join(",") : valueOf(text)
 }
 
 function checkedTypeField(definition, name, recordTypes) {
@@ -432,6 +489,7 @@ function endDefinition(p) {
     // one that is as asked stays
     if (!field || (field.thruDate != null) !== !!p.restore) return {}
     field.set("thruDate", p.restore ? null : ec.user.nowTimestamp).update()
+    ec.message.addMessage(say(p.restore ? "The field ${label} is back" : "The field ${label} has ended", {label: field.label}), "success")
     if (field.isIndexed === "Y") indexOnCommit(field.customFieldId, null)
     return {}
 }

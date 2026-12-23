@@ -21,8 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="CustomField">
         <description>The custom fields the user may define, and what a new one may be made of. A holder of CUSTOM_FIELD_ADMIN
             gets every field. Anyone else gets the fields on the screens they manage (get#ManagedScreens of their apps), to
-            change, and those of the same entities that are on every screen, to read; nothing when they manage
-            none.</description>
+            change when every screen of the field is one, and those of the same entities that are on every screen, to read;
+            nothing when they manage none.</description>
         <in-parameters>
             <parameter name="customFieldId"/>
             <parameter name="entityName"><description>The full name of an entity.</description></parameter>
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="fieldList" type="List"><description>The fields of CustomField, each with options, screens,
                 recordTypes and userGroups, their texts (typeText, entityLabel, screensText, recordTypesText, groupsText),
-                ended, mayEdit and revision.</description></parameter>
+                ended, mayEdit, mayLimit (whether they may change its groups) and revision.</description></parameter>
             <parameter name="entityList" type="List"><description>The entities a field may be of: entityName and
                 label.</description></parameter>
             <parameter name="typeFieldList" type="List"><description>For the entityName, or the entity of the customFieldId: its
@@ -55,7 +55,9 @@ along with this software (see the LICENSE.md file). If not, see
             anyone else only a field whose screens, those it has and those it is given, are all screens they manage. The
             entity and the key never change, the type and an option's value not once a record has one. A list left out stays
             as it is, and one given replaces what there is: an option left out of it ends when a record has it, and goes
-            when none does. A field a data document has cannot be limited to groups.</description>
+            when none does. A field a data document has cannot be limited to groups. A limit that a holder of
+            CUSTOM_FIELD_ADMIN set, or to a group that the user's apps do not offer, is changed only by a holder of
+            it.</description>
         <in-parameters>
             <parameter name="customFieldId"/>
             <parameter name="revision"><description>The one find#CustomField gave: the save is refused when the field changed
@@ -92,6 +94,9 @@ along with this software (see the LICENSE.md file). If not, see
                 apps root, and the entities whose custom fields the screen shows.</description></parameter>
             <parameter name="groupList" type="List"><description>Each {userGroupId, label}: the groups the app offers a field
                 to be limited to.</description></parameter>
+            <parameter name="recordLabels" type="Map"><description>What the app calls a record of an entity, by the entity's
+                full name, such as Task for mantle.work.effort.WorkEffort. Without one it is the name of the
+                entity.</description></parameter>
         </out-parameters>
     </service>
     <service verb="index" noun="CustomField" authenticate="anonymous-all" transaction="ignore">

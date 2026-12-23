@@ -38,11 +38,11 @@ const NOT_AREA_SCREENS = {
 }
 const RAW_CONDITION =
     "<condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>"
-// Services outside org.moqui.admin that check the delegated permission themselves, as those do, with why.
+// Services that check the delegated permission themselves, with why: a package's by its prefix, and one by its whole name.
 const DELEGATED = {
     "org.moqui.admin.": "the delegated administration services",
-    "org.moqui.impl.CustomFieldServices.":
-        "each checks CUSTOM_FIELD_ADMIN, or that the user manages the field's screens and groups (CustomFields.js)"
+    ...Object.fromEntries(["find", "store", "end"].map(verb => ["org.moqui.impl.CustomFieldServices." + verb + "#CustomField",
+        "checks CUSTOM_FIELD_ADMIN, or that the user manages the field's screens and groups (CustomFields.js)"]))
 }
 // A transition that is deliberately neither delegated nor raw, as "<file under screen/System>#<transition>", with why.
 const UNGUARDED = {
@@ -381,7 +381,7 @@ feature("every acting transition of an area's screens calls only delegated servi
                 for (const {name, body} of actingTransitions(location)) {
                     const services = Array.from(body.matchAll(/<service-call\s+name="([^"]+)"/g)).map(match => match[1])
                     if (body.includes(RAW_CONDITION)) raw++
-                    else if (services.length > 0 && services.every(service => Object.keys(DELEGATED).some(prefix => service.startsWith(prefix)))) delegated++
+                    else if (services.length > 0 && services.every(service => Object.keys(DELEGATED).some(name => name.endsWith(".") ? service.startsWith(name) : service === name))) delegated++
                     else if (!Object.hasOwn(UNGUARDED, file + "#" + name)) problems.push(file + "#" + name)
                 }
             }
