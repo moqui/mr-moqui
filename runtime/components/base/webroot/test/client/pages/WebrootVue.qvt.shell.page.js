@@ -891,6 +891,53 @@ test("shell indicators: set, update, a note, remove, plain text only, and every 
     indicators.clear();
 });
 
+test("a sign-out removes the unsent text once the server answered, and none when it did not", async () => {
+    const savedScope = moqui.storageScope, request = moqui.request;
+    delete globalThis.moquiDesktop;
+    const vm = makeRoot({}, { userId: "U1" });
+    const told = [], went = [];
+    vm.leaveTo = (url) => went.push(url);
+    vm.$q = { notify: (note) => told.push(note.type) };
+    vm.shell = Object.assign({}, vm.shell, { logoutUrl: "/Login/logout" });
+    const draft = () => moqui.drafts.get("boss.chat.draft.R1");
+    try {
+        moqui.storageScope = "s6";
+        moqui.drafts.cache = null; moqui.drafts.loading = null;
+        await moqui.drafts.put("boss.chat.draft.R1", "unsent");
+        // no answer, a refusal of the server, and a sign-out that failed there: still signed in, and all as it was
+        for (const status of [0, 503, 400]) {
+            moqui.request = () => Promise.reject({ ok: false, status });
+            await vm.signOutNow();
+            assert.equal(draft(), "unsent", "status " + status);
+            assert.equal(await moqui.drafts.put("boss.chat.draft.R2", "written after " + status), true, "a later draft is kept too");
+            assert.equal(moqui.unsentCount(), 2);
+            assert.deepEqual(went, [], "the page stays");
+        }
+        assert.deepEqual(told, ["negative", "negative", "negative"]);
+        // it answers
+        const asked = [];
+        moqui.request = (url) => { asked.push(url, moqui.unsentCount()); return Promise.resolve({ status: 200, json: { redirectUrl: "https://id.example.com/end" } }); };
+        await vm.signOutNow();
+        assert.deepEqual(asked, ["/Login/logout", 2], "nothing was removed before the answer");
+        assert.equal(moqui.unsentCount(), 0);
+        assert.deepEqual(went, ["https://id.example.com/end"]);
+        // a session that had ended by itself is signed out as well
+        moqui.unsentForgotten = false;
+        await moqui.drafts.put("boss.chat.draft.R1", "unsent");
+        moqui.request = () => Promise.reject({ ok: false, status: 401 });
+        await vm.signOutNow();
+        assert.equal(moqui.unsentCount(), 0);
+        assert.equal(went[1], "/");
+    } finally {
+        moqui.request = request;
+        moqui.unsentForgotten = false;
+        moqui.removeUnsent();
+        await moqui.draftSeal.forget();
+        localStorage.removeItem("s6:moqui.drafts.turn");
+        moqui.storageScope = savedScope;
+    }
+});
+
 test("the server's indicators: set from /shellIndicators, one no longer answered taken off, and read again on a push they name", async () => {
     const indicators = moqui.shellIndicators;
     indicators.clear();

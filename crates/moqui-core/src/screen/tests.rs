@@ -510,6 +510,25 @@ fn a_refused_sign_in_is_one_line_of_the_log() {
     }
 }
 
+/// A page that asks to sign out for JSON is told that the session ended and where to go, with no redirect to follow: what
+/// the shell waits for before it removes the user's drafts.
+#[test]
+fn a_sign_out_asked_for_json_says_where_to_go() {
+    let world = World::open(authz_conf());
+    let root = webroot().to_string_lossy().into_owned();
+    let mut out = request("GET", "/Login/logout");
+    out.set_header("accept", "application/json");
+    let response = serve_at(&world.factory, out, &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert!(
+        header_value(&response, "Content-Type").is_some_and(|kind| kind.starts_with("application/json")),
+        "{:?}",
+        response.headers
+    );
+    let answer: serde_json::Value = serde_json::from_str(&response.body_text()).unwrap();
+    assert_eq!(answer["screenUrl"], "/", "{answer}");
+}
+
 /// `authUsername` and `authPassword` sign in the request whose body carries them, a form's or a JSON one.
 #[test]
 fn a_request_signs_in_by_the_credentials_of_its_body() {

@@ -1629,9 +1629,11 @@ the client shows it as a native notification instead and does not start Web Push
 - The logout link also runs `moqui.beforeLogoutHooks` (a `Set` of functions, each called once and its promise waited on,
   a failing one passed over): what a screen forgets of the user in this browser, such as Maps › Browse's list of the live
   location shares the tab sends. Among them the shell's own clears every shell indicator (below).
-- Last it removes the drafts and unsent chat messages this browser keeps (`moqui.forgetUnsent`), after
-  asking when there are some (`moqui.unsentCount`). After a session that ended without it they wait for the same user;
-  a sign-in as another user removes them (`moqui.claimUnsent`). The chat keys stay.
+- Then it asks the server to sign out, for JSON, and only once the server answered removes the drafts and unsent chat
+  messages this browser keeps (`moqui.forgetUnsent`), after asking first when there are some (`moqui.unsentCount`), and
+  goes to the answer's address. With no answer, or an error, it says so and keeps them; the push subscription and what the
+  hooks forgot are gone by then. After a session that ended without it they wait for the same user; a sign-in as another
+  user removes them (`moqui.claimUnsent`). The chat keys stay.
 
 **Shell indicators** (`moqui.shellIndicators`, `WebrootVue.qvt.js`): status chips in the app bar, after its title and
 before Search, on every screen and at every density. The shell keeps them, so they stay across in-app navigation while
