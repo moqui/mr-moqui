@@ -98,6 +98,28 @@ fn an_ipv6_client_is_its_64_bits() {
     assert_eq!(super::client_of("::ffff:192.0.2.9"), super::client_of("192.0.2.9"));
 }
 
+/// A program's key used with each request, from addresses of one /64: one client, so one line a minute.
+#[test]
+fn a_programs_sign_ins_from_one_network_are_one_line() {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(crate::testing::LogSubscriber(lines.clone()), || {
+        for address in ["2001:db8:77:1::1", "2001:db8:77:1:aaaa::2", "2001:db8:77:2::1"] {
+            note_sign_in(&SignIn {
+                result: SignInResult::SignedIn,
+                method: "login key",
+                factor: "none",
+                username: "robot",
+                user_id: "NETWORK_ROBOT",
+                address,
+                each_request: true,
+            });
+        }
+    });
+    let lines = lines.lock().unwrap();
+    let count = lines.iter().filter(|line| line.contains("user NETWORK_ROBOT")).count();
+    assert_eq!(count, 2, "one for each network: {lines:?}");
+}
+
 /// Only the refusal is left to the attempt's line: a sign-in that failed for another reason is still an error of the log.
 #[test]
 fn a_sign_in_that_failed_is_still_an_error_line() {

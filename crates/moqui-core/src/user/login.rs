@@ -906,6 +906,15 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
         }
         let factor = if second_factor_verified { "code" } else { "asked" };
         log_sign_in_result(&result, credential, factor, username, "");
+    } else if result.as_ref().is_err_and(|err| err.message() == INVALID_LOGIN) {
+        // an unknown, closed or display account: the refusal's text alone is in no log
+        log_sign_in(
+            SignInResult::Refused,
+            credential,
+            "none",
+            username,
+            user_id.as_deref().unwrap_or_default(),
+        );
     }
     result?;
     if finishes_factor {
@@ -1072,7 +1081,13 @@ fn recorded_login(username: &str, person: bool, credential: Credential) -> Resul
     } else {
         "none"
     };
-    log_sign_in_result(&result, credential, factor, username, user_id.as_deref().unwrap_or_default());
+    log_sign_in_result(
+        &result,
+        credential,
+        factor,
+        username,
+        user_id.as_deref().unwrap_or_default(),
+    );
     if let Some(user_id) = user_id {
         save_history(&user_id, result.is_ok());
     }
@@ -2328,8 +2343,8 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     let (known, result) = internal_login(&username, false, false, Address::Required, Credential::Key);
     if let Some(user_id) = known {
         save_history_as(&user_id, result.is_ok(), Some(made_for));
-        log_sign_in_result(&result, Credential::Key, "none", &username, &user_id);
     }
+    log_sign_in_result(&result, Credential::Key, "none", &username, &user_id);
     result?;
     session::set_presenter_mark(&mark);
     Ok(mark)

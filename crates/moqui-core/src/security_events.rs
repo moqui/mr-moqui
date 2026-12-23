@@ -129,7 +129,7 @@ pub struct SignIn<'a> {
     pub user_id: &'a str,
     /// The client's address, empty with none.
     pub address: &'a str,
-    /// A credential a program sends with each request: a success of the same user, method and address is one line a
+    /// A credential a program sends with each request: a success of the same user, method and client is one line a
     /// minute.
     pub each_request: bool,
 }
@@ -148,7 +148,7 @@ pub fn note_sign_in(attempt: &SignIn<'_>) {
     let now = std::time::Instant::now();
     let left_out = match attempt.result {
         SignInResult::SignedIn if attempt.each_request => {
-            let key = format!("{}|{}|{}", attempt.method, attempt.user_id, attempt.address);
+            let key = format!("{}|{}|{}", attempt.method, attempt.user_id, client_of(attempt.address));
             limiter(&SIGN_INS).take(&key, 1, now)
         }
         SignInResult::Refused => {
