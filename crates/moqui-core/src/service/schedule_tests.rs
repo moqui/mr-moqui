@@ -1489,7 +1489,7 @@ fn the_runs_of_one_job_leave_a_worker_for_the_others() {
     });
     let _entered = world.ctx.enter();
     let _authz = world.ctx.disable_authz();
-    add_job(&world, "ASKED", "block#Job", "", &[]);
+    add_job(&world, "ASKED", "block#Job", "", &[("errorHistoryOnly", "Y")]);
     add_job(&world, "DUE", "echo#Note", "* * * * * *", &[]);
     let pools = world.ctx.factory().service_pools();
     let shared = pools.shared_handle();
@@ -1502,7 +1502,15 @@ fn the_runs_of_one_job_leave_a_worker_for_the_others() {
     for _ in 1..asked {
         ask().expect("asked for by name");
     }
+    let counted = || lock_row(&world, "ASKED").map(|lock| text(&lock, "runCount"));
+    assert_eq!(counted(), Some(asked.to_string()));
     assert!(ask().is_err(), "every place of the runs held back is taken");
+    assert_eq!(
+        counted(),
+        Some(asked.to_string()),
+        "a run that does not start does not count"
+    );
+    assert_eq!(runs(&world, "ASKED").len(), asked);
     let count = |job: &str| {
         let found = runs(&world, job);
         found.iter().filter(|run| text(run, "hasError") == "N").count()
@@ -1517,7 +1525,9 @@ fn the_runs_of_one_job_leave_a_worker_for_the_others() {
         "the second run waits"
     );
     hold.open();
-    wait_for("the runs asked for to end", || count("ASKED") == asked);
+    wait_for("the runs asked for to end", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == asked && runs(&world, "ASKED").is_empty()
+    });
 }
 
 /// A due job whose own runs, started by hand, are all the workers take of one job stays due: a pass does not claim its

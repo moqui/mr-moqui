@@ -1122,7 +1122,8 @@ impl Shared {
 
     /// Whether the job queue takes one more: a run of `job_name`, or tx rules with none. What a worker will take
     /// (as [`Shared::job_slots`] counts it) and the runs held back for others of their own job have as many places each,
-    /// so a job started many times takes no other's.
+    /// so a job started many times takes no place of a job that a worker would take. The places of the runs held back are
+    /// one number for all jobs.
     pub(crate) fn job_room(&self, state: &State, job_name: Option<&str>) -> bool {
         let most = self.runs_of_a_job();
         let startable = state.startable_jobs(most);
