@@ -60,12 +60,12 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         options::private_file(&options.journal)?;
     }
     let password = options::password()?;
-    let mut db_conf = entity_db::transactional_conf(&factory)?;
-    entity_db::embedded_password(&factory, &mut db_conf, &cluster)?;
+    let db_conf = entity_db::transactional_conf(&factory)?;
+    let passwords = entity_db::embedded_passwords(&factory, &db_conf, &cluster)?;
     let pool = crate::load_pool(&db_conf.pool);
     let install = embedded::shared_install_dir(&runtime, &cluster);
     let connections = pool.max + entity_facade::embedded_group_pool_max(&factory);
-    let db = entity_db::open(db_conf, &cluster, &install, connections)?;
+    let db = entity_db::open(db_conf, &cluster, passwords, &install, connections)?;
     let result = (|| {
         let target = target_id(&db)?;
         let facade = entity_facade::open_entity_facade_for_db(&factory, &db, pool)?;

@@ -211,7 +211,7 @@ fn store(
         ("host", Value::string(host)),
         ("port", Value::string(port.to_string())),
         ("databaseName", Value::string("ext_spec")),
-        ("userName", Value::string("postgres")),
+        ("userName", Value::string("ext_user")),
         ("readOnly", Value::Bool(read_only)),
     ];
     if let Some(password) = password {
@@ -260,12 +260,20 @@ fn sql_runs_on_a_second_database_through_a_connection_row_and_production_refuses
         "true",
     );
 
-    // a second database of the embedded cluster with a row, reached over TCP through a relay to its socket
+    // a second database of the embedded cluster with a row, and a role of its own, as an external server's
+    // administrator makes them (the server's own role may not), reached over TCP through a relay to its socket
     let data = std::fs::canonicalize(gate.cluster_dir.join("data")).unwrap();
-    let password = std::fs::read_to_string(gate.cluster_dir.join("pgpass")).unwrap();
-    let password = password.trim().to_string();
-    moqui_core::entity::info::run_sql(&facade, "transactional", "CREATE DATABASE ext_spec", 0).unwrap();
-    let mut conn = PostgresDriver::unix_socket("postgres", "ext_spec", &data)
+    let admin_password = std::fs::read_to_string(gate.cluster_dir.join("pgpass")).unwrap();
+    let mut admin = PostgresDriver::unix_socket("postgres", "postgres", &data)
+        .password(admin_password.trim())
+        .connect_postgres()
+        .unwrap();
+    let password = "the-external-users-password".to_string();
+    admin
+        .execute(&format!("CREATE ROLE ext_user LOGIN PASSWORD '{password}'"), &[])
+        .unwrap();
+    admin.execute("CREATE DATABASE ext_spec OWNER ext_user", &[]).unwrap();
+    let mut conn = PostgresDriver::unix_socket("ext_user", "ext_spec", &data)
         .password(&password)
         .connect_postgres()
         .unwrap();
@@ -278,7 +286,8 @@ fn sql_runs_on_a_second_database_through_a_connection_row_and_production_refuses
     let hba = data.join("pg_hba.conf");
     let rules = std::fs::read_to_string(&hba).unwrap();
     std::fs::write(&hba, format!("local ext_spec all scram-sha-256\n{rules}")).unwrap();
-    moqui_core::entity::info::run_sql(&facade, "transactional", "SELECT pg_reload_conf()", 0).unwrap();
+    admin.query_once("SELECT pg_reload_conf()", &[]).unwrap();
+    drop(admin);
     let port = tcp_relay(Path::new(&data).join(".s.PGSQL.5432"));
 
     // a socket host is refused: only TCP

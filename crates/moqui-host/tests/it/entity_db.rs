@@ -57,7 +57,7 @@ fn an_external_postgres_from_the_conf_is_loaded_and_no_postmaster_starts() {
     std::fs::create_dir_all(&runtime).unwrap();
     std::fs::create_dir_all(&server_dir).unwrap();
     let (server, driver) = EmbeddedCluster::start(&server_dir, 20).unwrap();
-    let password = std::fs::read_to_string(server_dir.join("pgpass")).unwrap();
+    let (user, password) = server.app_login();
 
     for (name, value) in [
         (
@@ -69,7 +69,10 @@ fn an_external_postgres_from_the_conf_is_loaded_and_no_postmaster_starts() {
             server.data_dir().to_str().unwrap(),
         ),
         ("moqui_conf__entity_facade__datasource__TRANSACTIONAL__port", "5432"),
-        ("moqui_conf__entity_facade__datasource__TRANSACTIONAL__user", "postgres"),
+        (
+            "moqui_conf__entity_facade__datasource__TRANSACTIONAL__user",
+            user.as_str(),
+        ),
         (
             "moqui_conf__entity_facade__datasource__TRANSACTIONAL__password",
             password.trim(),

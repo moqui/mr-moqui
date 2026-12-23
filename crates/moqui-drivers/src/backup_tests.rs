@@ -69,8 +69,10 @@ fn a_backup_directory_inside_the_data_directory_is_refused() {
     let target = ToolTarget {
         prefix: "moqui".to_string(),
         bin_dir: base.join("bin"),
-        username: "postgres".to_string(),
+        username: "moqui_app".to_string(),
         password: "secret".to_string(),
+        replication_username: "moqui_replication".to_string(),
+        replication_password: "secret".to_string(),
         port: 5432,
         host: data.display().to_string(),
         database: "moqui".to_string(),
@@ -103,8 +105,10 @@ fn a_backup_while_another_holds_the_directory_fails_and_leaves_its_partial() {
     let target = ToolTarget {
         prefix: "moqui".to_string(),
         bin_dir: base.join("bin"),
-        username: "postgres".to_string(),
+        username: "moqui_app".to_string(),
         password: "secret".to_string(),
+        replication_username: "moqui_replication".to_string(),
+        replication_password: "secret".to_string(),
         port: 5432,
         host: data.display().to_string(),
         database: "moqui".to_string(),

@@ -18,9 +18,10 @@ use moqui_core::driver::{DbConnection, DbDriver};
 use moqui_lib::object::{basic_convert, Value};
 
 use super::super::super::postgres::PostgresConn;
+use super::super::{APP_PASSWORD_FILE, REPLICATION_PASSWORD_FILE};
 use super::*;
 
-struct DirGuard(PathBuf);
+pub(super) struct DirGuard(pub(super) PathBuf);
 
 impl Drop for DirGuard {
     fn drop(&mut self) {
@@ -109,7 +110,7 @@ fn a_datasource_with_pg_stat_statements_has_the_extension_loaded() {
     let conf = moqui_core::entity::datasource::datasource_conf(&conf, "transactional").unwrap();
     assert!(conf.pg_stat_statements && conf.preload_pg_stat_statements);
     std::fs::create_dir_all(&dir).unwrap();
-    let db = crate::entity_db::open(conf, &dir, &dir.join("install"), 10).unwrap();
+    let db = crate::entity_db::open(conf, &dir, ClusterPasswords::default(), &dir.join("install"), 10).unwrap();
     let mut conn = db.driver.connect().unwrap();
     let rows = conn
         .query_once(
@@ -123,6 +124,9 @@ fn a_datasource_with_pg_stat_statements_has_the_extension_loaded() {
         .unwrap();
     assert_eq!(rows[0].get("io"), Some(&Value::string("on")));
     conn.query_once("SELECT count(*) FROM pg_stat_statements", &[]).unwrap();
+    // the extension is the superuser's; the application's role reads it and resets its counts (Tools, Queries)
+    conn.query_once("SELECT pg_stat_statements_reset() AS reset", &[])
+        .unwrap();
     drop(conn);
     drop(db);
 }
@@ -499,14 +503,19 @@ fn same_version_restart_keeps_the_row() {
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
 }
 
-/// S4 (plans/archive/Sealed-Secrets.md §3.1): with the superuser password given (from `seal.json`), no file under the cluster
-/// holds it, a cold start with it serves the data, and one with another password is refused.
+/// S4 (plans/archive/Sealed-Secrets.md §3.1): with the roles' passwords given (from `seal.json`), no file under the
+/// cluster holds one, a cold start with them serves the data, and one with another superuser's password is refused.
 #[test]
-fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_opens_with_it() {
+fn a_cluster_with_its_passwords_given_keeps_no_password_file_and_a_cold_start_opens_with_them() {
     let dir = temp_cluster_dir();
     let _guard = DirGuard(dir.clone());
+    let (app, replication) = ("the-sealed-app-password-91c2", "the-sealed-replication-password-e05b");
     let with = |password: &str| StartOptions {
-        password: Some(SuperuserPassword(password.to_string())),
+        passwords: ClusterPasswords {
+            superuser: Some(password.to_string()),
+            app: Some(app.to_string()),
+            replication: Some(replication.to_string()),
+        },
         ..StartOptions::new(20)
     };
     // its tools put the password into a URL as it is: base64's / and + are refused before anything starts
@@ -540,16 +549,20 @@ fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_ope
             }
         }
     }
-    assert!(!dir.join("pgpass").exists());
+    for file in ["pgpass", APP_PASSWORD_FILE, REPLICATION_PASSWORD_FILE] {
+        assert!(!dir.join(file).exists(), "{file}");
+    }
     for file in &files {
         let bytes = std::fs::read(file).unwrap();
-        assert!(
-            !bytes
-                .windows(password.len())
-                .any(|window| window == password.as_bytes()),
-            "{} holds the password",
-            file.display()
-        );
+        for password in [password, app, replication] {
+            assert!(
+                !bytes
+                    .windows(password.len())
+                    .any(|window| window == password.as_bytes()),
+                "{} holds {password}",
+                file.display()
+            );
+        }
     }
     // a cold start: another password is refused, the given one serves the row
     let refused = EmbeddedCluster::start_with(&dir, &with("not-the-password"))
@@ -583,11 +596,11 @@ fn a_closed_seal_falls_back_to_pgpass_only_when_the_cluster_has_one() {
         })
         .unwrap();
     keeper.seal();
-    let err = sealed_password(&runtime, &dir).unwrap_err();
+    let err = sealed_passwords(&runtime, &dir).unwrap_err();
     assert!(err.to_string().contains("no pgpass"), "{err}");
     assert!(!dir.join("pgpass").exists());
     std::fs::write(dir.join("pgpass"), "a-cluster-made-before-s4").unwrap();
-    assert!(sealed_password(&runtime, &dir).unwrap().is_none());
+    assert!(sealed_passwords(&runtime, &dir).unwrap().superuser.is_none());
 }
 
 static RELATIVE_CLUSTER_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1596,7 +1609,7 @@ fn kind(text: &str, java_type: &str) -> Value {
     converted.value
 }
 
-fn temp_cluster_dir() -> PathBuf {
+pub(super) fn temp_cluster_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

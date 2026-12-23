@@ -56,7 +56,7 @@ pub const FEATURES: &[&str] = &[
 /// The kind of server behind a database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// The cluster this process runs (the app connects as its bootstrap superuser).
+    /// The cluster this process runs (the app connects as the role that owns its databases, no superuser).
     EmbeddedPostgres,
     Postgres,
     Mysql,
@@ -259,7 +259,8 @@ pub(crate) fn probe_postgres(db: String, embedded: bool, run: Probe<'_>) -> Capa
     let roles = run("roles", catalog::postgres::ROLES);
     let role = |name: &str| superuser || column_flag(first(&roles), name);
     let read_all_stats = role("pg_read_all_stats") || role("pg_monitor");
-    let signal = role("pg_signal_backend");
+    // on the embedded cluster every session and every table of the database is the application's own role's
+    let signal = embedded || role("pg_signal_backend");
 
     let extensions = run("extensions", catalog::postgres::EXTENSIONS);
     let extension = |name: &str| -> (bool, bool) {
@@ -334,7 +335,7 @@ pub(crate) fn probe_postgres(db: String, embedded: bool, run: Probe<'_>) -> Capa
     caps.features.insert("fkLightLock", Feature::yes());
     caps.features.insert(
         "maintenance",
-        if superuser {
+        if superuser || embedded {
             Feature::yes()
         } else {
             Feature::limited("only the tables this role owns")

@@ -44,19 +44,18 @@ fn reads_go_to_the_replica_and_fresh_reads_wait_or_use_the_primary() {
     std::fs::create_dir_all(&primary_dir).unwrap();
     std::fs::create_dir_all(&standby_dir).unwrap();
     let (cluster, driver) = EmbeddedCluster::start(&primary_dir, 20).unwrap();
-    let password = std::fs::read_to_string(primary_dir.join("pgpass"))
-        .unwrap()
-        .trim()
-        .to_string();
+    // the standby streams as the replication role; it is read as the application's, and paused as the superuser, which
+    // no pool is
+    let target = cluster.tool_connect("moqui");
     let bin = install_bin(&primary_dir);
     let standby_data = standby_dir.join("data");
-    let standby = Standby::start(&bin, cluster.data_dir(), &standby_data, &password);
+    let standby = Standby::start(&bin, &cluster, &standby_data);
 
     let driver: Arc<dyn DbDriver> = Arc::new(driver);
     let primary_tx = TransactionManager::new(Arc::clone(&driver), pool()).unwrap();
-    let read_driver = PostgresDriver::unix_socket("postgres", "moqui", &standby_data)
+    let read_driver = PostgresDriver::unix_socket(&target.username, "moqui", &standby_data)
         .port(STANDBY_PORT)
-        .password(&password)
+        .password(&target.password)
         .options("-c default_transaction_read_only=on -c statement_timeout=30000");
     let read_tx = TransactionManager::new(Arc::new(read_driver), pool()).unwrap();
     let backend = PostgresBackend::open(primary_tx, None)
@@ -208,10 +207,13 @@ struct Standby {
 }
 
 impl Standby {
-    fn start(bin: &Path, primary_socket: &Path, data: &Path, password: &str) -> Self {
+    fn start(bin: &Path, primary: &EmbeddedCluster, data: &Path) -> Self {
+        let target = primary.tool_connect("moqui");
         let conninfo = format!(
-            "host={} port=5432 user=postgres password={password}",
-            primary_socket.display()
+            "host={} port=5432 user={} password={}",
+            primary.data_dir().display(),
+            target.replication_username,
+            target.replication_password
         );
         let output = Command::new(bin.join("pg_basebackup"))
             .args(["-d", &conninfo, "-D"])
@@ -257,7 +259,7 @@ impl Standby {
         Self {
             bin: bin.to_path_buf(),
             data: data.to_path_buf(),
-            password: password.to_string(),
+            password: primary.superuser().1,
         }
     }
 

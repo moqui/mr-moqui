@@ -366,9 +366,9 @@ fn a_busy_cluster_port_at_the_start_is_a_failed_row_and_the_server_starts() {
 /// A connection of the test's own to the gate's embedded database, as the shared database is reached by any member.
 fn raw_connection(gate: &crate::common::Gate) -> PostgresConn {
     let data = std::fs::canonicalize(gate.cluster_dir.join("data")).unwrap();
-    let password = std::fs::read_to_string(gate.cluster_dir.join("pgpass")).unwrap();
-    PostgresDriver::unix_socket("postgres", "moqui", data)
-        .password(password.trim())
+    let (user, password) = crate::common::app_login(gate);
+    PostgresDriver::unix_socket(user, "moqui", data)
+        .password(password)
         .connect_postgres()
         .unwrap()
 }
