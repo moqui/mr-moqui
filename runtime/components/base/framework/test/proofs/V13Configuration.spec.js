@@ -55,7 +55,7 @@ feature("v5.0.0-13.4.5: the entity REST schema is served only with REST_SCHEMA: 
 })
 
 // /status, /health and /metrics answer only loopback and webapp-list/webapp[webroot]@status-ips (127.0.0.1 by default;
-// http.rs status_allowed). The project's test server takes its clients as loopback, which is allowed, so this is a
+// moqui-core web/status.rs). The project's test server takes its clients as loopback, which is allowed, so this is a
 // deployment's proof, run from an address that is not one of its monitors', and by ./moq test-limits. That loopback is
 // answered is test/client SecurityAccess "A01 /status from loopback is JSON ...".
 // Does not prove: what a proxy in front answers itself, nor a deployment that lists the address the run comes from.
@@ -74,8 +74,8 @@ feature("v5.0.0-13.4.5: the status pages tell an address off the status list not
     then({ page, answers }) {
         // the control: the server serves its pages to this client
         page.status == 200
-        // /health and /metrics are not found, and /status, a transition, answers with no content
-        answers.every(({ res }) => res.status >= 400 || res.text == "")
+        // each is refused, as not found
+        answers.every(({ res }) => res.status >= 400)
     },
 })
 
