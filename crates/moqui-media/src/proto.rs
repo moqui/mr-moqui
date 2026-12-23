@@ -42,8 +42,10 @@ pub use moqui_helper::proto::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-/// The protocol version this module speaks; the hello agrees on one both sides know.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// The protocol version this module speaks; the hello agrees on one both sides know. 2 has `tags` ([`TAGS_VERSION`]).
+pub const PROTOCOL_VERSION: u32 = 2;
+/// The version from which a helper puts `tags` ([`TranscodeParams`]) into its output; one of an older passes them over.
+pub const TAGS_VERSION: u32 = 2;
 /// The oldest version this module still speaks.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 /// The most bytes of a name: a helper's name or version, a container, a preset, a hardware acceleration, a stream's
@@ -379,6 +381,10 @@ pub struct Thumbnail {
     pub output: String,
 }
 
+/// The most tags a caller gives an output, and the most characters of one.
+pub const MAX_OUTPUT_TAGS: usize = 8;
+pub const MAX_OUTPUT_TAG: usize = 500;
+
 /// The few typed parameters of a transcode; each left out takes the preset's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscodeParams {
@@ -405,6 +411,10 @@ pub struct TranscodeParams {
     /// Loudness made even (EBU R128), for phone audio.
     #[serde(default, skip_serializing_if = "is_false")]
     pub loudness: bool,
+    /// Words of the caller's for the output's own metadata, by name (`comment`, `title`), beside none of the input's: a
+    /// container keeps those it knows. A helper from before them passes them over.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -682,6 +692,11 @@ pub struct HelperHello {
 }
 
 impl HelperHello {
+    /// Whether it puts a transcode's `tags` into its output.
+    pub fn takes_tags(&self) -> bool {
+        self.protocol >= TAGS_VERSION
+    }
+
     /// The version the helper says it agreed on, when it is one this module speaks; a hello with another is refused
     /// and the link ended.
     pub fn agreed(&self) -> Option<u32> {
@@ -1144,6 +1159,17 @@ impl Check for TranscodeParams {
         if let (Some(start), Some(end)) = (self.start_ms, self.end_ms) {
             if end <= start {
                 return Err("a trim ends before it starts");
+            }
+        }
+        if self.tags.len() > MAX_OUTPUT_TAGS {
+            return Err("more tags than an output takes");
+        }
+        for (name, value) in &self.tags {
+            if name.is_empty() || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                return Err("a tag's name is not lower case letters");
+            }
+            if value.chars().count() > MAX_OUTPUT_TAG || value.chars().any(char::is_control) {
+                return Err("a tag is too long or has a control character");
             }
         }
         match self.sample_rate {

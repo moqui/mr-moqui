@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use moqui_ml_proto::message::{Configure, DeviceInfo};
 use moqui_ml_proto::types::{DeviceKind, EngineConfig, Mode, ModelSpec};
 use serde_json::{json, Value as Json};
@@ -77,6 +78,21 @@ const RERANK: &str = r"
     if (!opts.instruction || !opts.task) throw new Error('no instruction or task');
     const p = Math.min(1, text.length / 20);
     return {label: p >= 0.5 ? 'yes' : 'no', scores: {yes: p, no: 1 - p}};
+  },
+})
+";
+
+/// An image model: the prompt's length as its tokens, the size asked, and the seed in its pixels, which for an
+/// edit, of two images at most, is their bytes.
+const IMAGE: &str = r"
+;({
+  load() { return {}; },
+  generate_image(model, prompt, opts, onStep) {
+    const {width, height, seed: own} = Object.assign({width: 256, height: 256, seed: 5}, opts);
+    const seed = opts.images ? opts.images.reduce((sum, image) => sum + image.length, 0) : own;
+    onStep({step: 1, steps: 1});
+    const pixels = new Uint8Array(width * height * 3).fill(seed);
+    return {width, height, pixels, seed, steps: 1, tokens: prompt.length};
   },
 })
 ";
@@ -154,8 +170,12 @@ fn serve_with(
         spec(&dir, "stt", Mode::Stt, STT),
         spec(&dir, "tts", Mode::Tts, TTS),
         spec(&dir, "rerank", Mode::Classify, RERANK),
+        spec(&dir, "image", Mode::Image, IMAGE),
         spec(&dir, "slow-load", Mode::Chat, SLOW_LOAD),
     ];
+    for model in models.iter_mut().filter(|model| model.id == "image") {
+        model.settings = json!({"max_images": 2});
+    }
     models.extend(more(&dir));
     let mut config = EngineConfig {
         models_location: dir.clone(),
@@ -331,7 +351,7 @@ fn every_route_answers_on_loopback() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["chat", "embed", "stt", "tts", "rerank", "slow-load"]);
+    assert_eq!(ids, ["chat", "embed", "stt", "tts", "rerank", "image", "slow-load"]);
     assert_eq!(served.get("/v1/models/embed").json()["id"], "embed");
     let missing = served.get("/v1/models/nope");
     assert_eq!(missing.status, 404);
@@ -475,6 +495,57 @@ fn every_route_answers_on_loopback() {
         &json!({"model": "tts", "input": "3", "response_format": "mp3"}),
     );
     assert_eq!(mp3.status, 400);
+
+    // an image: one PNG in base64, with the seed that makes it again
+    let asked = json!({"model": "image", "prompt": "A fox", "size": "320x256", "seed": 9});
+    let made = served.post("/v1/images/generations", &asked);
+    assert_eq!(made.status, 200, "{}", made.text());
+    let made = made.json();
+    assert_eq!(
+        (&made["size"], &made["data"][0]["seed"]),
+        (&json!("320x256"), &json!(9))
+    );
+    assert_eq!(made["usage"]["input_tokens"], 5);
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(made["data"][0]["b64_json"].as_str().unwrap())
+        .unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    let bad = served.post(
+        "/v1/images/generations",
+        &json!({"model": "image", "prompt": "a", "size": "9x9"}),
+    );
+    assert_eq!((bad.status, &bad.json()["error"]["param"]), (400, &json!("size")));
+    let chat = served.post("/v1/images/generations", &json!({"model": "chat", "prompt": "a"}));
+    assert_eq!(chat.json()["error"]["code"], "unsupported_model");
+
+    // an edit: a form with the images
+    let edit = |images: usize| {
+        let mut form = String::new();
+        for (name, value) in [("model", "image"), ("prompt", "Snow"), ("size", "256x256")] {
+            form.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            ));
+        }
+        for _ in 0..images {
+            form.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"image[]\"; filename=\"a.gif\"\r\n\r\nGIF89a\r\n"
+            ));
+        }
+        form.push_str(&format!("--{boundary}--\r\n"));
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        served.send("POST", "/v1/images/edits", None, &content_type, form.as_bytes())
+    };
+    let made = edit(2);
+    assert_eq!(made.status, 200, "{}", made.text());
+    assert_eq!(made.json()["data"][0]["seed"], 12, "two files of 6 bytes");
+    for (images, says) in [(0, "image to edit"), (3, "at most 2 images")] {
+        let refused = edit(images);
+        assert_eq!(
+            (refused.status, &refused.json()["error"]["param"]),
+            (400, &json!("image"))
+        );
+        assert!(refused.text().contains(says), "{}", refused.text());
+    }
 
     // rerank: best first, the documents returned when asked
     let ranked = served.post(

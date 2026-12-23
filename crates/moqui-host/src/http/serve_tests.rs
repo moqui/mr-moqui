@@ -295,6 +295,16 @@ async fn an_idle_connection_is_closed_after_the_header_timeout() {
     listener.stop().await;
 }
 
+/// Says on each answer that the security headers were asked for, as the host's own closure gives them.
+fn marks_answers() -> super::SecurityHeaders {
+    Arc::new(|https, host, path, response| {
+        let value = format!("{https} {host} {path}");
+        response.headers_mut().append("x-added", value.parse().unwrap());
+    })
+}
+
+const MARKED: &str = "true localhost /moqui.test.v1.Nothing/Call";
+
 #[tokio::test]
 async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
     let listener = listen(
@@ -302,6 +312,7 @@ async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
         |app, limits| {
             let mut web = plain_app(app, limits);
             web.grpc = Some(tonic::service::Routes::default());
+            web.security_headers = Some(marks_answers());
             web
         },
         true,
@@ -325,6 +336,7 @@ async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
             .and_then(|value| value.to_str().ok()),
         Some("12")
     );
+    assert_eq!(response.headers()["x-added"], MARKED);
     send.ready().await.unwrap();
     let response = send.send_request(get_request("https://localhost/")).await.unwrap();
     assert_eq!(text(response).await, "host=localhost tls=true uri=/");
@@ -365,7 +377,8 @@ async fn a_grpc_call_to_a_refusing_host_goes_to_the_app() {
 
 /// While none of the listener's gRPC services is on (OTLP over gRPC switched off, no PASS authority), a gRPC call is an
 /// ordinary request (plans/archive/Runtime-Config.md §3.8): the web protection counts it, as its rate limit shows, and the app
-/// answers it 404 with no gRPC status; once a service is on the call goes to the services, past the web protection.
+/// answers it 404 with no gRPC status; once a service is on the web protection still counts the call, and its refusal
+/// is a gRPC status.
 #[tokio::test]
 async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -381,6 +394,7 @@ async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
             let mut web = WebApp::new(app, limits, guard);
             web.grpc = Some(tonic::service::Routes::default());
             web.grpc_serves = Some(Arc::new(move || serves.load(Ordering::Acquire)));
+            web.security_headers = Some(marks_answers());
             web
         },
         true,
@@ -402,8 +416,8 @@ async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
     send.ready().await.unwrap();
     let second = send.send_request(call()).await.unwrap();
     assert_eq!(second.status(), 429, "the web protection counted the first");
-    // a service on: the call goes to the services, which answer an unknown one as a gRPC status (on a new connection:
-    // the refusal may have closed the first)
+    // a service on: the same limit, answered as RESOURCE_EXHAUSTED (on a new connection: the refusal may have closed
+    // the first)
     serving.store(true, Ordering::Release);
     let mut send = listener.h2().await;
     send.ready().await.unwrap();
@@ -413,8 +427,10 @@ async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
             .headers()
             .get("grpc-status")
             .and_then(|value| value.to_str().ok()),
-        Some("12")
+        Some("8")
     );
+    assert!(served.headers().contains_key("retry-after"));
+    assert_eq!(served.headers()["x-added"], MARKED);
     listener.stop().await;
 }
 

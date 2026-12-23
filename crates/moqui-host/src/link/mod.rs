@@ -19,6 +19,7 @@
 //! dialed again with a [`Backoff`].
 //!
 //! - [`answer`]: the answer to the role byte, a code and a short message.
+//! - [`attempts`]: the calls and refusals an accepting end counts by source.
 //! - [`backoff`]: the waits between dials, with jitter.
 //! - [`hello`]: the ClientHello read before the HTTPS listener picks a link's TLS settings or its own.
 //! - [`identity`]: a link key, the self-signed certificate made from it, and its fingerprint; the LAN path
@@ -29,6 +30,7 @@
 #![cfg_attr(not(any(feature = "edge", feature = "instances")), allow(dead_code, unused_imports))]
 
 pub(crate) mod answer;
+pub(crate) mod attempts;
 pub(crate) mod backoff;
 pub(crate) mod hello;
 pub(crate) mod identity;

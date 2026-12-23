@@ -74,6 +74,7 @@ pub fn http_url_port(raw: &str) -> String {
 pub mod address;
 pub mod endpoint;
 pub mod error_info;
+pub mod made;
 #[cfg(test)]
 mod misconfig;
 pub mod multipart;
@@ -82,6 +83,7 @@ pub mod protection_view;
 pub mod reached;
 pub mod reserved;
 pub mod servlet;
+pub mod status;
 pub mod stream;
 pub(crate) mod upstream;
 pub mod vault_policy;

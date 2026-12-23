@@ -583,6 +583,33 @@ pub fn sync_with_owned(
     sync_input(name, std::borrow::Cow::Owned(parameters), options, Dispatch::Ordinary)
 }
 
+/// [`sync_with_owned`] beside work that goes on whatever it answers (a job's word on how far it is): the errors the
+/// service leaves in the message facade are the `Err`, and none of them stays there to fail the calls after it.
+///
+/// # Errors
+///
+/// Returns the errors of [`sync`], and those the service left as messages.
+pub fn sync_apart(
+    name: &str,
+    parameters: BTreeMap<String, Value>,
+    options: &CallOptions,
+) -> Result<BTreeMap<String, Value>, Error> {
+    let aside = ErrorsAside::push();
+    let answer = sync_with_owned(name, parameters, options);
+    let left = ExecutionContext::with_current(|ctx| {
+        let mut messages = ctx.message();
+        let left = messages.errors_string();
+        messages.clear_errors();
+        left
+    })
+    .unwrap_or_default();
+    drop(aside);
+    match answer {
+        Ok(_) if !left.is_empty() => Err(Error::new(left)),
+        other => other,
+    }
+}
+
 enum Dispatch<'a> {
     Ordinary,
     Queued(&'a Proof),

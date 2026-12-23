@@ -256,7 +256,7 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   `localhost` or a loopback address (any port), and an `Origin`, when it has one, the same (`null` is refused), each
   given once, else 403 `host_not_allowed`, `origin_not_allowed` or `duplicate_header` and the connection closed; so neither a blind cross-site request nor
   a name a page rebinds to 127.0.0.1 reaches it.
-- **Types**: every route but the transcription's takes `application/json` alone (415 `unsupported_media_type`), keys
+- **Types**: every route but the transcription's and the image edit's takes `application/json` alone (415 `unsupported_media_type`), keys
   or not, so a cross-site "simple" request (a form, `text/plain`) reaches none without a preflight.
 - **TLS** (`--tls-cert`, `--tls-key`, PEM, the chain's leaf first): rustls on aws-lc, TLS 1.2 and 1.3, HTTP/1.1.
   Without them off loopback the log says to put a reverse proxy that terminates TLS in front of it.
@@ -270,6 +270,8 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   | `POST /v1/embeddings` | embed | text input, `float` or `base64`, `dimensions` only the model's own |
   | `POST /v1/audio/transcriptions` | stt | a `multipart/form-data` form, WAV or Ogg Opus, at most 10 minutes |
   | `POST /v1/audio/speech` | tts | `wav` (the default) and `opus` whole, `pcm` streamed as it is spoken |
+  | `POST /v1/images/generations` | image | the gateway's body ([Gateway](../ai/Gateway.md#images)); a size over the model's own is 400 |
+  | `POST /v1/images/edits` | image | the gateway's `multipart/form-data` form ([Gateway](../ai/Gateway.md#images)), for a model that takes images; more than its `max_images` is 400 |
   | `POST /v1/rerank` | classify | llama.cpp's and vLLM's shape; each document's score is the model's P(yes) to the query (a boolean classify with the query as its instruction, and the reranker's retrieval task unless the model's settings name one) |
 
 - **Calls** run each on a thread of their own through the engine's sessions, as the stdin mode's do: the engine's

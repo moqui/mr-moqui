@@ -56,6 +56,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, compose_recording)?;
     moqui_core::rust_service!(map, remove_media_variants)?;
     moqui_core::rust_service!(map, drain_recording_exports)?;
+    moqui_core::rust_service!(map, drain_videos)?;
     Ok(())
 }
 
@@ -214,6 +215,7 @@ fn media_params(parameters: &Parameters) -> Result<MediaParams, String> {
         end_ms: number(parameters, "endMs")?,
         sample_rate: small(parameters, "sampleRate")?,
         loudness: flag(parameters, "loudness"),
+        tags: BTreeMap::new(),
     })
 }
 
@@ -294,10 +296,16 @@ fn transcode_media(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             "An output location is taken only from a caller that checked where the file may go (authorization disabled)",
         );
     }
-    let params = match media_params(parameters) {
+    let mut params = match media_params(parameters) {
         Ok(params) => params,
         Err(why) => return refuse("badRequest", &why),
     };
+    if let Some(Value::Map(tags)) = parameters.get("tags") {
+        params.tags = tags
+            .iter()
+            .map(|(name, value)| (name.clone(), moqui_lib::object::to_plain_string(value)))
+            .collect();
+    }
     match super::transcode(
         &*factory()?,
         &source,
@@ -425,6 +433,7 @@ fn status_value(status: &MediaStatus) -> Value {
     ] {
         map.insert(key.to_string(), strings(value));
     }
+    map.insert("tags".to_string(), Value::Bool(pool.tags));
     for (key, value) in [
         ("workers", pool.workers),
         ("readyWorkers", pool.ready_workers),
@@ -815,7 +824,7 @@ fn compose_recording(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 let mut told = progress_parameters.clone();
                 let heard = f32::from_bits(fraction.load(std::sync::atomic::Ordering::Relaxed));
                 told.insert("fraction".to_string(), Value::F64(f64::from(heard)));
-                match moqui_core::service::call::sync_with_owned(
+                match moqui_core::service::call::sync_apart(
                     &progress_service,
                     told,
                     &moqui_core::service::call::CallOptions::default(),
@@ -894,6 +903,19 @@ fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out
         "removedCount".to_string(),
         Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),
     )]))
+}
+
+/// `drain#Videos`: wakes the drain that makes the videos asked of a model ([`super::drain`]), as
+/// [`drain_recording_exports`] does the exports'. Only for a caller with authorization disabled (VideoServices).
+fn drain_videos(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        return refuse(
+            "notAllowed",
+            "The videos' drain is woken only by the video services (authorization disabled)",
+        );
+    }
+    super::drain::wake_videos(&factory()?);
+    Ok(BTreeMap::new())
 }
 
 /// `drain#RecordingExports`: wakes the drain that runs the call recordings' exports ([`super::drain`]), started on a

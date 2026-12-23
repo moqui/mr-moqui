@@ -35,7 +35,8 @@
 //! **Bounds.** Every engine call has a [`Call`]: a deadline and a cancel token, which the engine checks between its
 //! steps (a frame, a push) and answers [`LocalError::Timeout`] or [`LocalError::Canceled`] past. The facade's calls run
 //! under [`with_permit`], a process-wide count of engine calls at once (half the available parallelism, at least
-//! one), so a burst of requests queues instead of holding every decoded recording at once. A recording is decoded to
+//! one), so a burst of requests queues instead of holding every decoded recording at once; images have a line of their
+//! own for each model ([`in_line`]). A recording is decoded to
 //! 16 kHz floats once ([`pcm16k`]), Ogg Opus at 16 kHz directly, at most the seconds its caller allows. A model's name
 //! is an id ([`valid_name`]), never a path.
 //!
@@ -58,6 +59,8 @@ pub mod rows;
 #[cfg(test)]
 mod tests;
 
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -248,6 +251,84 @@ pub struct SpeakOptions {
     pub rate: Option<f32>,
     /// An ISO 639-1 code; `None` lets the model tell (given to the script as its session's `language`).
     pub language: Option<String>,
+}
+
+/// The options of [`LocalEngine::generate_image`]; what is `None` is the model's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageOptions {
+    /// Pixels, a multiple of 16.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub steps: Option<u32>,
+    /// The same seed gives the same image on the same device; `None` is one of the model's choosing, told in
+    /// [`MadeImage::seed`].
+    pub seed: Option<u32>,
+    /// The files of the images to edit; none makes a new image.
+    pub images: Vec<Vec<u8>>,
+}
+
+/// An image a model made: its RGB bytes, row by row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MadeImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+    pub seed: Option<u32>,
+    pub steps: Option<u32>,
+    /// The prompt's tokens.
+    pub tokens: u64,
+    /// The prompt was longer than the model reads, and its end was left out.
+    pub truncated: bool,
+}
+
+/// The options of [`LocalEngine::generate_video`]; what is `None` is the model's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoOptions {
+    /// Pixels, a multiple of 32.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// One more than a multiple of four.
+    pub frames: Option<u32>,
+    /// As [`ImageOptions::seed`].
+    pub seed: Option<u32>,
+}
+
+/// What a video model tells as it works: all of its steps, and then the frames, a few at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoPart {
+    /// The steps done, of how many.
+    Step { step: u32, steps: u32 },
+    /// The next `frames` frames: their RGB bytes frame by frame and row by row.
+    Frames {
+        frames: u32,
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+    },
+}
+
+/// A video a model made, whose frames went before it as [`VideoPart::Frames`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MadeVideo {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    /// Frames a second.
+    pub fps: u32,
+    pub seed: Option<u32>,
+    pub steps: Option<u32>,
+    /// The prompt's tokens.
+    pub tokens: u64,
+    /// The prompt was longer than the model reads, and its end was left out.
+    pub truncated: bool,
+}
+
+/// The largest video a model makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoLimits {
+    /// Of one frame.
+    pub max_pixels: u64,
+    pub max_frames: u32,
 }
 
 /// A voice of a text to speech model.
@@ -490,6 +571,57 @@ pub trait LocalEngine: Send + Sync {
         )))
     }
 
+    /// How many images `model` edits together ([`ImageOptions::images`]): 0 when it only makes new ones.
+    fn edits_at_once(&self, _model: &ModelConf) -> usize {
+        0
+    }
+
+    /// An image of `prompt`: `on_step` gets the steps done and their number, and returns false to stop, which ends the call
+    /// with `None`. A GPU makes one in seconds and a CPU in many minutes, so the call has its own time
+    /// ([`moqui_ml_proto::IMAGE_TIMEOUT`]) within `call`'s deadline.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says; [`LocalError::Invalid`] from an engine with no images.
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        _prompt: &str,
+        _options: &ImageOptions,
+        _on_step: &mut dyn FnMut(u32, u32) -> bool,
+        _call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        Err(LocalError::Invalid(format!(
+            "model {} makes no images on this engine",
+            model.id
+        )))
+    }
+
+    /// The largest video `model` makes; `None` when it makes none here.
+    fn video_limits(&self, _model: &ModelConf) -> Option<VideoLimits> {
+        None
+    }
+
+    /// A video of `prompt`, silent: `on_part` gets each step and then the frames, and returns false to stop, which ends the
+    /// call with `None`. Its time is as an image's ([`LocalEngine::generate_image`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says; [`LocalError::Invalid`] from an engine with no videos.
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        _prompt: &str,
+        _options: &VideoOptions,
+        _on_part: &mut dyn FnMut(VideoPart) -> bool,
+        _call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        Err(LocalError::Invalid(format!(
+            "model {} makes no videos on this engine",
+            model.id
+        )))
+    }
+
     /// How chat model `model` writes tool calls here (`hermes`: `<tool_call>` tags; `llama3`: a JSON reply), as its
     /// script's `info(model).tool_format` says, known before its reply streams; `None` when the engine cannot tell.
     /// May load the model (on the session `request`'s affinity would take).
@@ -502,7 +634,7 @@ pub trait LocalEngine: Send + Sync {
     /// passes calls on would keep every model from seeing.
     fn blind(&self, model: &ModelConf) -> Option<String>;
 
-    /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`), when the engine knows it.
+    /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`, `video`), when the engine knows it.
     fn mode(&self, _model: &ModelConf) -> Option<String> {
         None
     }
@@ -666,6 +798,71 @@ pub fn permit(call: &Call<'_>) -> Result<Permit, LocalError> {
     }
     *running += 1;
     Ok(Permit(()))
+}
+
+/// The calls that wait at once for one image model: more are refused.
+const MOST_WAITING_IMAGES: usize = 16;
+/// The calls of each image model: the first runs, and the others wait in the order they came.
+static IMAGE_LINES: Mutex<BTreeMap<String, VecDeque<u64>>> = Mutex::new(BTreeMap::new());
+static IMAGE_DONE: Condvar = Condvar::new();
+
+/// A call's place in the line of an image model.
+struct InLine<'a> {
+    model: &'a str,
+    id: u64,
+}
+
+impl Drop for InLine<'_> {
+    fn drop(&mut self) {
+        let mut lines = lock(&IMAGE_LINES);
+        if let Some(line) = lines.get_mut(self.model) {
+            line.retain(|id| *id != self.id);
+            if line.is_empty() {
+                lines.remove(self.model);
+            }
+        }
+        drop(lines);
+        IMAGE_DONE.notify_all();
+    }
+}
+
+/// Run `work`, a call of image or video model `model`, in turn: the engine makes one of a model at a time, and callers get
+/// theirs in the order they came. Not one of the [`max_concurrent`] places, which the other built-in calls need while
+/// an image is made: it computes on a GPU, for seconds to minutes.
+///
+/// # Errors
+///
+/// [`LocalError::Failed`] with too many waiting, [`LocalError::Timeout`] or [`LocalError::Canceled`] when the call's
+/// bound comes first, else `work`'s error.
+pub fn in_line<T>(model: &str, call: &Call<'_>, work: impl FnOnce() -> Result<T, LocalError>) -> Result<T, LocalError> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut lines = lock(&IMAGE_LINES);
+    let line = lines.entry(model.to_string()).or_default();
+    if line.len() > MOST_WAITING_IMAGES {
+        return Err(LocalError::Failed(format!(
+            "{MOST_WAITING_IMAGES} calls wait for model {model} already: try again later"
+        )));
+    }
+    line.push_back(id);
+    let first = |lines: &BTreeMap<String, VecDeque<u64>>| lines.get(model).and_then(VecDeque::front) == Some(&id);
+    let mut bound = Ok(());
+    while !first(&lines) {
+        bound = call.check();
+        if bound.is_err() {
+            break;
+        }
+        let wait = call.deadline.map_or(CANCEL_POLL, |deadline| {
+            deadline.saturating_duration_since(Instant::now()).min(CANCEL_POLL)
+        });
+        lines = wait_timeout(&IMAGE_DONE, lines, wait).0;
+    }
+    // its drop takes the lock
+    drop(lines);
+    let _place = InLine { model, id };
+    bound?;
+    call.check()?;
+    work()
 }
 
 /// Run `work` (a decode and an engine call) when one of the [`max_concurrent`] places is free, waiting within `call`'s

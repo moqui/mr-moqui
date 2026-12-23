@@ -87,12 +87,22 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/><error-response url="."/>
     </transition>
     <!-- what the caller's last Try of a text to speech model said: try#LocalModel keeps one file per user, named by the
-        first 32 hex digits of the SHA-256 of the user id (crates/moqui-llm/src/local/admin.rs try_audio_path) -->
+        first 32 hex digits of the SHA-256 of the user id (crates/moqui-llm/src/local/admin.rs try_file_path) -->
     <transition name="tryAudio" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             const location = 'runtime://tmp/ml-try/' + user + '.wav'
             if (!user || !ec.resource.getLocationReference(location).exists) ec.web.sendJsonError(404, 'Nothing spoken yet')
+            else ec.web.sendResourceResponse(location)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- and what the caller's last Try of an image model made, kept the same way -->
+    <transition name="tryImage" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
+            const location = 'runtime://tmp/ml-try/' + user + '.png'
+            if (!user || !ec.resource.getLocationReference(location).exists) ec.web.sendJsonError(404, 'No image made yet')
             else ec.web.sendResourceResponse(location)
         ]]></script></actions>
         <default-response type="none"/>
@@ -131,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
             deviceOptions = Array.from(deviceList || [])
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             lastSpoken = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.wav').exists
+            lastMade = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.png').exists
         ]]></script>
     </actions>
     <widgets>
@@ -153,6 +164,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="mode"><default-field><drop-down>
                         <option key="embed" text="Embeddings"/><option key="classify" text="Classification"/><option key="stt" text="Speech to text"/>
                         <option key="tts" text="Text to speech"/><option key="vad" text="Voice activity"/><option key="chat" text="Chat"/>
+                        <option key="image" text="Images"/>
+                        <option key="video" text="Videos"/>
                     </drop-down></default-field></field>
                     <field name="scriptLocation"><default-field title="Component script"><drop-down allow-empty="true">
                         <list-options list="scriptOptions" key="${scriptLocation}" text="${scriptLocation}"/>
@@ -196,6 +209,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The last Try of a text to speech model plays in the browser")})}]]></text>
                 </render-mode>
             </widgets></section>
+            <section name="MadeSection" condition="lastMade"><widgets>
+                <link url="tryImage" text="Last image made" icon="sym_o_image" link-type="anchor-button" style="m-btn-flat" target-window="_blank"/>
+            </widgets></section>
             <section name="SpeakSection"><widgets>
                 <render-mode>
                     <text type="qvt"><![CDATA[<form class="row items-center q-gutter-sm q-mb-sm" method="post" action="speakStream" target="_blank"><input type="hidden" name="moquiSessionToken" value="${ec.web.sessionToken || ''}"><span class="m-muted">${ec.l10n.localize('Hear the speak binding')}</span><input name="text" maxlength="500" size="40" class="q-pa-xs" placeholder="${ec.l10n.localize('A sentence to speak')}"><input name="voice" maxlength="64" size="10" class="q-pa-xs" placeholder="${ec.l10n.localize('Voice')}"><button type="submit" class="q-btn q-btn--flat q-px-sm">${ec.l10n.localize('Speak')}</button></form>]]></text>
@@ -233,7 +249,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <!-- hemp: tools:outline/LocalModels#ephpp -->
                         <form-single name="TryModel_${localModelId}" transition="tryModel">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
-                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : 'Text'}">
+                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : mode === 'image' ? 'What the image shows' : mode === 'video' ? 'What the video shows' : 'Text'}">
                                 <text-area rows="3" cols="60"/></conditional-field><default-field><ignored/></default-field></field>
                             <field name="labels"><conditional-field condition="mode === 'classify'" title="Labels" tooltip="Separated by commas">
                                 <text-line size="50"/></conditional-field><default-field><ignored/></default-field></field>

@@ -1202,3 +1202,43 @@ fn native_screen_bitrate_follows_the_highest_viewer_request() {
     assert_eq!(net.client("S").remb_bps, None, "the cap is no longer refreshed");
     assert_eq!(net.client("A").remb_bps, None, "camera publishers get no cap");
 }
+
+/// A leg's candidates past those kept of it change nothing: its media goes on, through a renegotiation too.
+#[test]
+fn a_leg_whose_candidates_are_all_taken_keeps_its_media() {
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("B", false);
+    net.run(secs(1));
+    let key = LegKey::new(ROOM, "A");
+    let id = net.sfu.peer_id(&key, 1).expect("A's peer");
+    let peer = net.sfu.peers.get_mut(&id).expect("A's peer");
+    peer.take_candidates(usize::MAX);
+    assert_eq!(peer.take_candidates(1), 0);
+    let candidate = "candidate:9 1 udp 2130706431 10.0.9.9 5000 typ host";
+    assert_eq!(net.sfu.add_candidate(&key, 1, candidate), Ok(()));
+    let offer = net.client_offer("A");
+    let answer = net.sfu.handle_offer(net.now, &key, 1, &offer).expect("A's offer");
+    net.client_accept_answer("A", &answer);
+    let before = net.received("B", "A", MediaKind::Audio);
+    net.run(secs(1));
+    assert!(net.received("B", "A", MediaKind::Audio) > before + 10);
+}
+
+/// The layer a leg chose of a publisher it receives is kept whatever number of publishers came and went.
+#[test]
+fn a_layer_choice_of_a_present_publisher_is_kept() {
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("B", false);
+    net.run(secs(1));
+    let key = LegKey::new(ROOM, "A");
+    let id = net.sfu.peer_id(&key, 1).expect("A's peer");
+    let peer = net.sfu.peers.get_mut(&id).expect("A's peer");
+    peer.set_wanted("B", Some(Layer::Low));
+    for gone in 0..600 {
+        peer.set_wanted(&format!("gone{gone}"), None);
+    }
+    assert_eq!(peer.wanted_of("B"), Some(Layer::Low));
+    assert_eq!(peer.wanted_of("gone599"), None);
+}

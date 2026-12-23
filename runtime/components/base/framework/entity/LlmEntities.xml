@@ -161,7 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:data-statement/Model#djxqy -->
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
         <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
-            transcribe-live, speak, text-action, or a component's own),
+            transcribe-live, speak, image, image-edit, video, text-action, or a component's own),
             the model to fall back to when that one is disabled or not configured, the reasoning level, and whether the
             feature's calls keep to endpoints marked local (LlmEndpoint.isLocal).</description>
         <field name="featureId" type="id" is-pk="true"/>
@@ -459,6 +459,47 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="LC" name="cost" function="sum"/>
         <alias entity-alias="LC" name="currencyUomId" function="min"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Model#dvq7m -->
+    <entity entity-name="LlmVideo" package="moqui.llm" use="transactional" cache="never">
+        <description>A video asked of the model bound to the video feature (org.moqui.agent.VideoServices; docs/ai/Built-In-Models.md,
+            "Making videos"), a job of the videos' drain: statusId LvdWaiting, LvdMaking (progress 0 to 1), LvdSaving (made, on
+            its way into the user's Files: too late to cancel), LvdDone (the file in the user's personal drive at driveId and
+            path when it was saved: they may move or delete it), LvdFailed (reasonCode, errorText) or LvdCanceled. The row goes 30 days after it ended, the file stays.</description>
+        <field name="llmVideoId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="prompt" type="text-long"/>
+        <field name="width" type="number-integer"/>
+        <field name="height" type="number-integer"/>
+        <field name="seconds" type="number-integer"/>
+        <field name="seed" type="number-integer"><description>The one asked for, then the one the model took</description></field>
+        <field name="modelName" type="text-medium"/>
+        <field name="statusId" type="id"/>
+        <field name="progress" type="number-float"/>
+        <field name="attemptCount" type="number-integer"><description>How often a server began it: one cut off by its server's
+            stop is made once more</description></field>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-medium"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="errorText" type="text-long"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <relationship type="one" title="LlmVideo" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.resource.ResourceDrive"/>
+        <index name="LLM_VIDEO_USER"><index-field name="userId"/><index-field name="requestedDate"/></index>
+        <index name="LLM_VIDEO_STATUS"><index-field name="statusId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType description="Video Made by a Model" statusTypeId="LlmVideo"/>
+            <moqui.basic.StatusItem statusId="LvdWaiting" statusTypeId="LlmVideo" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="LvdMaking" statusTypeId="LlmVideo" sequenceNum="2" description="Making"/>
+            <moqui.basic.StatusItem statusId="LvdSaving" statusTypeId="LlmVideo" sequenceNum="3" description="Saving"/>
+            <moqui.basic.StatusItem statusId="LvdDone" statusTypeId="LlmVideo" sequenceNum="4" description="Done"/>
+            <moqui.basic.StatusItem statusId="LvdFailed" statusTypeId="LlmVideo" sequenceNum="5" description="Failed"/>
+            <moqui.basic.StatusItem statusId="LvdCanceled" statusTypeId="LlmVideo" sequenceNum="6" description="Canceled"/>
+        </seed-data>
+    </entity>
+
     <view-entity entity-name="LlmQuotaReservationSummary" package="moqui.llm">
         <description>LlmQuotaReservation summed for the quota checks: a find that selects only tokens and cost reads one
             row of the reservations its conditions match (on userId, clientId, source, expireDate).</description>

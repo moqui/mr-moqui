@@ -110,8 +110,9 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="XmppRemoteDomain" package="moqui.xmpp" use="configuration" cache="never">
-        <description>A remote XMPP domain an administrator blocked (federation): nothing from it reaches a user, and no
-            conversation with it starts here. blockedDate empty: listed, not blocked.</description>
+        <description>A remote XMPP domain an administrator blocked (federation), its subdomains with it: nothing from it
+            reaches a user or a room, nothing goes to it, its people leave the rooms, and its streams and calls end
+            (docs/interfaces/XMPP.md#federation). blockedDate empty: listed, not blocked.</description>
         <field name="remoteDomain" type="text-medium" is-pk="true"><description>In lower case</description></field>
         <field name="blockedDate" type="date-time"/>
         <field name="comments" type="text-medium"/>

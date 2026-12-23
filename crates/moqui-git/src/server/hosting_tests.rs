@@ -617,6 +617,8 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
             ("base", s("main")),
             ("head", s("feature")),
             ("withFiles", Value::Bool(false)),
+            // as a page asks for a visitor: the same answer
+            ("forVisitor", Value::Bool(true)),
         ],
     );
     assert_eq!(text_of(counted.get("aheadBy").unwrap()), "1");

@@ -19,6 +19,8 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 # Embeddings as base64 of their little-endian floats (encoding_format base64).
 base64 = { workspace = true }
+# The file of a made image, with the text chunks that say so (the image crate writes none); that crate brings it.
+png = { workspace = true }
 
 [lints]
 workspace = true

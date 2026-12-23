@@ -31,7 +31,7 @@
 //! - **The helper's own.** [`Body::Status`] (asked or not), [`Body::Log`] records, [`Body::Error`] for a message it
 //!   could not read or serve (with the call, when the header named one).
 //! - **Samples.** A body's samples (a request's PCM, a speech frame, embeddings) are the frame's payload, described in
-//!   the header (`blob`: f32 or i16, how many, the vectors' lengths). A chat request's images cross the same way, their
+//!   the header (`blob`: f32 or i16, how many, the vectors' lengths). The images of a chat or of an image request cross the same way, their
 //!   files one after another (`bytes`, with each one's length), within [`crate::image`]'s limits, which both the sender
 //!   and the receiver check. Samples past [`MAX_PAYLOAD`] cross as a file in
 //!   a directory under the runtime that the sender writes (a new file, never through a link) and the receiver reads,
@@ -285,6 +285,11 @@ pub fn takes_images(protocol: u32) -> bool {
     protocol >= crate::IMAGES
 }
 
+/// Whether a helper welcomed to `protocol` makes images ([`crate::MAKES_IMAGES`]).
+pub fn makes_images(protocol: u32) -> bool {
+    protocol >= crate::MAKES_IMAGES
+}
+
 /// Whether a helper welcomed to `protocol` says its status, unasked, once its engine is ready after the configure
 /// ([`crate::READY_STATUS`]); one before it does not, and the server takes it as ready once the configure is sent.
 pub fn says_ready_status(protocol: u32) -> bool {
@@ -392,6 +397,7 @@ enum Samples<'a> {
     I16(&'a [i16]),
     Rows(&'a [Vec<f32>]),
     Files(&'a [Vec<u8>]),
+    Bytes(&'a [u8]),
 }
 
 impl Body {
@@ -407,8 +413,11 @@ impl Body {
             }),
             Body::Chunk(Chunk::Frame { pcm, .. }) => Some(Samples::F32(pcm)),
             Body::Done(Response::Embeddings { vectors }) => Some(Samples::Rows(vectors)),
+            Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => {
+                Some(Samples::Bytes(pixels))
+            }
             Body::Call {
-                request: Request::Generate { images, .. },
+                request: Request::Generate { images, .. } | Request::GenerateImage { images, .. },
                 ..
             } if !images.is_empty() => Some(Samples::Files(images)),
             _ => None,
@@ -430,11 +439,11 @@ impl Body {
                 };
             }
             Body::Call {
-                request: Request::Generate { images, .. },
+                request: Request::Generate { images, .. } | Request::GenerateImage { images, .. },
                 ..
             } => {
                 let Decoded::Bytes(files) = samples else {
-                    return Err(wrong("a chat's images"));
+                    return Err(wrong("a request's images"));
                 };
                 let sizes = rows.ok_or("images without their lengths")?;
                 image::check(sizes.iter().map(|n| usize::try_from(*n).unwrap_or(usize::MAX)))?;
@@ -451,6 +460,10 @@ impl Body {
                 let rows = rows.ok_or("embeddings without their lengths")?;
                 *vectors = split_rows(samples, rows)?;
             }
+            Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => match samples {
+                Decoded::Bytes(bytes) => *pixels = bytes,
+                Decoded::F32(_) | Decoded::I16(_) => return Err(wrong("an image")),
+            },
             _ => return Err("a body with no samples has a payload".to_string()),
         }
         Ok(())
@@ -499,6 +512,7 @@ fn encode_samples(samples: &Samples<'_>) -> (SampleKind, u64, Option<Vec<u64>>, 
             let sizes: Vec<u64> = files.iter().map(|f| f.len() as u64).collect();
             (SampleKind::Bytes, sizes.iter().sum(), Some(sizes), files.concat())
         }
+        Samples::Bytes(bytes) => (SampleKind::Bytes, bytes.len() as u64, None, bytes.to_vec()),
     }
 }
 

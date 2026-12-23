@@ -912,12 +912,12 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&s
 
 /// The line that names the images of a result, which this server does not send yet.
 fn unsent(images: &[crate::images::ToolImage]) -> String {
-    use crate::images::ToolImage::{Stored, Taken};
+    use crate::images::ToolImage::{Made, Stored, Taken};
     images
         .iter()
         .map(|image| match image {
             Stored(image) => &image.name,
-            Taken { name, .. } => name,
+            Taken { name, .. } | Made { name, .. } => name,
         })
         .map(|name| format!("\n[image {name}, not shown]"))
         .collect()

@@ -418,6 +418,8 @@ zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG. rayon itself comes in with candle
 # for moqui-ml (plans/archive/Machine-Learning.md §2.1), not through image.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+# The writer the image crate has, used directly for the text chunks of a made image (moqui-ml-api `making`).
+png = "0.18"
 # HEIC and HEIF read by the image module (plans/archive/Media.md §2.1, M0a): heifer's container and its own HEVC decoder, all
 # forbid(unsafe_code), MIT OR Apache-2.0. Pinned, since it releases often: review an upgrade. No encoder, no AVIF.
 # heifer-isobmff is named for the item properties (irot, imir), to know when the EXIF orientation applies.
@@ -632,8 +634,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # file, not copied (QStorage::from_mapped, Content::from_mmap; upstream's #4061 and #3785, ported,
 # plans/Candle-Upstream.md B), and fused ops for Gated DeltaNet, hyper-connections, decoder steps and gated attention
 # (candle_nn::gated_delta_net, hyper_connection, fused). candle-nn comes from the same workspace.
-candle-core = { git = "https://github.com/moqui/candle", rev = "a907b157a160487e18bbb47833143f5be6eb4307" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "a907b157a160487e18bbb47833143f5be6eb4307" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "1690ee89cc2bc1f741436139ff55a6aefbc6d792" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

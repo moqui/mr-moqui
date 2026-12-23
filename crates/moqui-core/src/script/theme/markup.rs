@@ -158,7 +158,7 @@ const DENIED_SVG: &[&str] = &[
 ];
 
 /// Attributes of SVG drawing that take a CSS `url()` reference, which is checked as CSS is.
-const URL_ATTRIBUTES: &[&str] = &[
+pub(crate) const URL_ATTRIBUTES: &[&str] = &[
     "fill",
     "stroke",
     "filter",
@@ -563,7 +563,7 @@ impl Sink<'_> {
             ));
             return;
         }
-        if name == "style" || (URL_ATTRIBUTES.contains(&name) && value.to_ascii_lowercase().contains("url")) {
+        if name == "style" || URL_ATTRIBUTES.contains(&name) {
             for found in check_css(value, self.policy, None) {
                 state.problems.push(problem(
                     line,
@@ -893,6 +893,16 @@ pub(crate) fn check_css(css: &str, policy: &Policy<'_>, resolve: Option<&dyn Fn(
         }
     }
     found
+}
+
+/// Whether a `url()` of the CSS `value`, read as [`check_css`] reads it, names anything but a `#id` of its own
+/// document.
+pub(crate) fn url_outside(value: &str) -> bool {
+    let text = decode_css(value).map_or_else(|_| value.to_string(), |(text, _)| text);
+    text.to_ascii_lowercase()
+        .split("url(")
+        .skip(1)
+        .any(|rest| !rest.trim_start().trim_start_matches(['"', '\'']).starts_with('#'))
 }
 
 /// CSS with its comments removed and its escapes decoded, with the line of each byte of the result. As the CSS

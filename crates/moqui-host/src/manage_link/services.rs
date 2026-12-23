@@ -431,8 +431,8 @@ pub(in crate::manage_link) mod manager {
     pub(super) fn confirm_instance_link_address(params: &Params, facade: &EntityFacade) -> Out {
         let instance_id = required(params, "appInstanceId")?;
         checked(facade, &instance_id)?;
-        let factory = factory()?;
-        server(&factory)?.confirm_move(&instance_id);
+        moqui_instance::link::allow_move(facade, &instance_id, true)?;
+        tracing::warn!("Manager link: an operator let AppInstance {instance_id} link from a new address");
         Ok(BTreeMap::new())
     }
 
@@ -511,7 +511,7 @@ pub(in crate::manage_link) mod manager {
         moqui_instance::link::revoke(facade, &instance_id)?;
         let factory = factory()?;
         if let Some(server) = super::super::accept::server_of(&factory) {
-            server.revoked(&instance_id);
+            server.close(&instance_id);
         }
         Ok(BTreeMap::new())
     }

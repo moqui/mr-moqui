@@ -43,7 +43,8 @@ const BLOCKED_EXTENSIONS: [&str; 9] = [
 const LONG_CACHE: &str = "public, max-age=31536000, immutable";
 
 /// Whether every name of a path under a screen is a plain file or directory name: not empty, not a
-/// dot name or hidden file, and without a separator or control character, also when percent-decoded.
+/// dot name or hidden file, without a separator or control character, and not ending in a dot or a space (which
+/// Windows drops, so the name would open another file; refused on every platform), also when percent-decoded.
 pub fn safe_segments(segments: &[String]) -> bool {
     !segments.is_empty()
         && segments.iter().all(|segment| {
@@ -51,6 +52,7 @@ pub fn safe_segments(segments: &[String]) -> bool {
             let plain = |name: &str| {
                 !name.is_empty()
                     && !name.starts_with('.')
+                    && !name.ends_with(['.', ' '])
                     && !name.contains(['/', '\\', '\0', ':'])
                     && !name.chars().any(char::is_control)
             };

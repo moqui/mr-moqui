@@ -345,8 +345,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="apply" noun="RoomPresence" authenticate="false" allow-remote="false">
         <description>Internal (receive#RemoteStanza, in a transaction of its own): a presence of a user of another server to a
             federated room: a join (outcome joined, with the occupants and the room's subject) when the room is open to
-            other servers, nobody took them out and the nickname is free (refused notFederated, removed, badNick, nickTaken),
-            or a leave (left). One who joins is an outside member of the room (ChatRoomMember) from then on.</description>
+            other servers and has room, nobody took them out and the nickname is free and not like a member's name (refused
+            notFederated, removed, badNick, nickTaken, roomFull), or a leave (left). One who joins is an outside member of the room (ChatRoomMember) from then on.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/><parameter name="roomJid" required="true"/>
             <parameter name="nick"/><parameter name="from" required="true"/><parameter name="type"/>

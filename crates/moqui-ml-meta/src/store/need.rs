@@ -27,7 +27,8 @@
 //! On a GPU (plans/archive/ML-Helper.md H-6) a file counts at the dtype its script loads it at there ([`LoadOn`]): the
 //! model's dtype through the file's rules (`FileLoad::dtype_for`: Qwen3-TTS's f16 at f32), else the file's own, or f32
 //! for a bf16 file on a GPU that does not compute in bf16 (NVIDIA's Vulkan). A GGUF counts at its size, which is what
-//! candle's CUDA holds.
+//! candle's CUDA holds. A file whose `device_setting` names a setting that says `cpu` (an image model's text encoder)
+//! takes nothing of the GPU.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -308,6 +309,9 @@ impl Store {
         };
         let quantize = entry.settings.get("quantize").is_some_and(|q| q.is_string());
         for file in entry.weight_files() {
+            if !on.held.is_cpu() && file.load.on_cpu(&entry.settings) {
+                continue;
+            }
             let measured = self
                 .file_path(&entry.id, &file.path)
                 .ok()

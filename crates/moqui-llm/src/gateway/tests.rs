@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use base64::Engine as _;
+
 use super::*;
 
 fn refused(kind: Kind, body: Json) -> (u16, Json) {
@@ -603,6 +605,7 @@ fn the_audio_routes_and_what_each_model_takes() {
             media_type: media_type.map(str::to_string),
             declared: String::new(),
         }),
+        images: Vec::new(),
     };
     assert!(check_audio(&audio(Some("audio/ogg")), &local, "stt").is_ok());
     let refusal = check_audio(&audio(Some("audio/mpeg")), &local, "stt").unwrap_err();
@@ -637,11 +640,14 @@ fn the_audio_routes_and_what_each_model_takes() {
     );
     assert_eq!(crate::embed::embeddings_url(&routed), "http://h/openai/v2/embeddings");
     // the form sent upstream reads back as it was made, a prompt with line breaks and dashes kept in its part
-    let (content_type, body) = multipart_form(
+    let (content_type, body) = crate::embed::multipart_form(
         &[("model", "m".to_string()), ("prompt", "a\r\n--b\r\n".to_string())],
-        b"RIFF--x",
-        "audio.wav",
-        "audio/wav",
+        &[crate::embed::FormFile {
+            field: "file",
+            name: "audio.wav",
+            media_type: "audio/wav",
+            bytes: b"RIFF--x",
+        }],
     );
     let read = moqui_core::web::multipart::parse(&content_type, &body).unwrap();
     assert_eq!(read.fields[1], ("prompt".to_string(), "a\r\n--b\r\n".to_string()));
@@ -747,12 +753,12 @@ fn audio_endpoint_of(
     (url, rx)
 }
 
-/// The gateway's audio routes end to end through [`serve`], on a test database: a key of a user with
+/// The gateway's audio and image routes end to end through [`serve`], on a test database: a key of a user with
 /// `LlmGatewayUse`, a fake speech to text and text to speech model on the built-in engine, and a loopback endpoint
 /// for each API. Each call is one `LlmCall` of source `gateway` with its use estimated; a model on an endpoint that has
 /// no audio API (Anthropic Messages) is `unsupported_model`; the token quota counts the audio.
 #[test]
-fn the_audio_routes_answer_through_the_gateway() {
+fn the_audio_and_image_routes_answer_through_the_gateway() {
     // an HTTP sender installed for the process (the provider's fixture test) sends a whole request and reads a whole
     // answer: the form's audio would go as text and a cut answer would fail its open, so not while one is installed
     let _sender = moqui_core::user::session::cookie_property_lock();
@@ -764,6 +770,19 @@ fn the_audio_routes_answer_through_the_gateway() {
     );
     let upstream_wav = moqui_audio::wav::write(&[0_i16; 2400], 24_000);
     let (tts_url, tts_seen) = audio_endpoint(200, "audio/wav", upstream_wav.clone());
+    let mark = moqui_ml_api::making::Mark {
+        model: "theirs",
+        seed: None,
+    };
+    let theirs = moqui_ml_api::making::png(&[9; 32 * 16 * 3], 32, 16, &mark).unwrap();
+    let theirs = base64::engine::general_purpose::STANDARD.encode(theirs);
+    let (images_url, images_seen) = audio_endpoint(
+        200,
+        "application/json",
+        json!({"created": 1, "data": [{"b64_json": theirs}]})
+            .to_string()
+            .into_bytes(),
+    );
     let refusal = br#"{"error": {"message": "model at http://10.9.9.9 is not loaded"}}"#.to_vec();
     let (stt_bad, _) = audio_endpoint(500, "application/json", refusal.clone());
     let (tts_bad, _) = audio_endpoint(503, "application/json", refusal.clone());
@@ -775,6 +794,7 @@ fn the_audio_routes_answer_through_the_gateway() {
     <endpoint id="local" protocol="local" local="true"/>
     <endpoint id="up-stt" protocol="chat-completions" url="{stt_url}" api-key="sk-central"/>
     <endpoint id="up-tts" protocol="chat-completions" url="{tts_url}"/>
+    <endpoint id="up-image" protocol="chat-completions" url="{images_url}"/>
     <endpoint id="claude" protocol="anthropic-messages" url="http://127.0.0.1:9"/>
     <endpoint id="stt-bad" protocol="chat-completions" url="{stt_bad}"/>
     <endpoint id="tts-bad" protocol="chat-completions" url="{tts_bad}"/>
@@ -784,11 +804,14 @@ fn the_audio_routes_answer_through_the_gateway() {
     <model id="tts-json" endpoint="tts-json" name="x"/><model id="tts-cut" endpoint="tts-cut" name="x"/>
     <model id="here-stt" endpoint="local" name="fake:stt"/>
     <model id="here-tts" endpoint="local" name="fake:tts"/>
+    <model id="here-image" endpoint="local" name="fake:image"/>
+    <model id="there-image" endpoint="up-image" name="image-up"/>
     <model id="there-stt" endpoint="up-stt" name="whisper-up"/>
     <model id="there-tts" endpoint="up-tts" name="tts-up"><api-config>{{"voice": "ryan"}}</api-config></model>
     <model id="claude" endpoint="claude" name="claude-x"/>
     <gateway enabled="true" require-client="false">
         <alias name="stt" model="here-stt"/><alias name="tts" model="here-tts"/>
+        <alias name="image" model="here-image"/><alias name="up-image" model="there-image"/>
         <alias name="up-stt" model="there-stt"/><alias name="up-tts" model="there-tts"/>
         <alias name="claude" model="claude"/>
         <alias name="stt-bad" model="stt-bad"/><alias name="tts-bad" model="tts-bad"/>
@@ -820,6 +843,15 @@ fn the_audio_routes_answer_through_the_gateway() {
         (
             "moqui.security.UserGroupPermission",
             &[("userGroupId", "GA_USERS"), ("userPermissionId", "LlmGatewayUse")][..],
+        ),
+        ("moqui.security.UserGroup", &[("userGroupId", "GA_IMAGE")][..]),
+        (
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", "GA_IMAGE"), ("userId", "GA_ANN")][..],
+        ),
+        (
+            "moqui.security.UserGroupPermission",
+            &[("userGroupId", "GA_IMAGE"), ("userPermissionId", "ImageGenerate")][..],
         ),
         (
             "moqui.llm.LlmQuota",
@@ -1172,6 +1204,92 @@ fn the_audio_routes_answer_through_the_gateway() {
     );
     assert_eq!(text(&row, "finishReason"), "error");
     assert!(!kept.bytes.is_empty() && kept.bytes.len() <= upstream_wav.len());
+
+    // an image, by the engine and by an endpoint, marked by this server and counted by its size
+    let image = |key: &str, body: Json| {
+        let body = body.to_string().into_bytes();
+        json_of(&call(key, "/images/generations", "application/json", body))
+    };
+    let png_of = |body: &Json| {
+        base64::engine::general_purpose::STANDARD
+            .decode(body["data"][0]["b64_json"].as_str().unwrap_or_default())
+            .unwrap()
+    };
+    let (status, body) = image(
+        &ann,
+        json!({"model": "image", "prompt": "A fox", "size": "512x256", "seed": 7}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(png_of(&body).starts_with(b"\x89PNG"));
+    assert_eq!(body["usage"]["output_tokens"], 512, "{body}");
+    let row = calls().last().cloned().unwrap();
+    assert_eq!(
+        (text(&row, "outputTokens"), text(&row, "finishReason")),
+        ("512".to_string(), "stop".to_string())
+    );
+    // an edit, of one image in a form
+    let picture = moqui_ml_api::making::png(
+        &[90; 32 * 16 * 3],
+        32,
+        16,
+        &moqui_ml_api::making::Mark { model: "m", seed: None },
+    )
+    .unwrap();
+    let edit_of = |key: &str, model: &str, picture: &[u8]| {
+        let fields = [
+            ("model", model.to_string()),
+            ("prompt", "Snow".to_string()),
+            ("size", "256x256".to_string()),
+        ];
+        let file = crate::embed::FormFile {
+            field: "image",
+            name: "a.png",
+            media_type: "image/png",
+            bytes: picture,
+        };
+        let (content_type, body) = crate::embed::multipart_form(&fields, &[file]);
+        json_of(&call(key, "/images/edits", &content_type, body))
+    };
+    let edit = |key: &str, model: &str| edit_of(key, model, &picture);
+    let (status, body) = edit(&ann, "image");
+    assert_eq!(status, 200, "{body}");
+    let edited = moqui_core::service::model_image::pixels(&png_of(&body)).unwrap();
+    assert_eq!((edited.width, edited.rgb[0]), (256, 90));
+    assert_eq!(edit(&bob, "image").0, 403);
+    // one the model cannot read names the field, and a body of the images' size is let through to be read
+    let (status, body) = edit_of(&ann, "image", &picture[..40]);
+    assert_eq!((status, &body["error"]["param"]), (400, &json!("image")), "{body}");
+    assert!(max_body("/images/edits").unwrap() > moqui_ml_api::making::MAX_IMAGES_BYTES);
+    assert_eq!(max_body("/images/generations"), None);
+    let (status, body) = image(&ann, json!({"model": "up-image", "prompt": "A fox"}));
+    assert_eq!(status, 200, "{body}");
+    let file = png_of(&body);
+    assert!(String::from_utf8_lossy(&file).contains("image-up") && !String::from_utf8_lossy(&file).contains("theirs"));
+    let sent = String::from_utf8(images_seen.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+    assert!(
+        sent.starts_with("POST /v1/images/generations ") && sent.contains("A fox"),
+        "{sent}"
+    );
+    // a user without the permission, a side out of range, and a model that makes no images
+    for (key, asked, expected) in [
+        (
+            &bob,
+            json!({"model": "image", "prompt": "A fox"}),
+            (403, "permission_denied"),
+        ),
+        (
+            &ann,
+            json!({"model": "image", "prompt": "A fox", "size": "100x100"}),
+            (400, "size"),
+        ),
+        (&ann, json!({"model": "claude", "prompt": "A fox"}), (400, "model")),
+    ] {
+        let (status, body) = image(key, asked);
+        assert!(
+            status == expected.0 && body["error"].to_string().contains(expected.1),
+            "{status} {body}"
+        );
+    }
 
     // the user's token quota counts the audio: 5 tokens do not take a second of WAV
     let kept = call(

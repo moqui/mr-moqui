@@ -43,6 +43,8 @@ pub(crate) mod documents;
 pub mod format;
 pub mod lazy;
 pub mod live;
+pub mod make_image;
+pub mod make_video;
 pub mod mcp_client;
 pub mod page;
 pub mod page_looks;

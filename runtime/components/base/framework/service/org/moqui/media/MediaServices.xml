@@ -126,6 +126,9 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.media.MediaServices.define#MediaParameters"/>
         <in-parameters>
             <parameter name="outputLocation" required="true"/>
+            <parameter name="tags" type="Map"><description>Words of the caller's for the file's own metadata, by name (comment,
+                title): up to eight, of 500 characters each. A container keeps those it knows (WebM any), and an older helper
+                none</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="outputLocation"/>
@@ -194,7 +197,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="MediaStatus" type="rust" location="moqui_host::media::services::get_media_status">
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
-            name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, the workers
+            name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, whether it
+            puts tags into a file (tags), the workers
             (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
             failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
             waited for a few seconds.</description>
@@ -278,6 +282,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="drain" noun="Videos" type="rust" location="moqui_host::media::services::drain_videos" outside-effect="resource">
+        <description>Wake the drain of the videos a model makes (org.moqui.agent.VideoServices), as drain#RecordingExports
+            does the exports': it claims the waiting ones oldest first (claim#Video) and runs each as its user (run#Video), one
+            at a time. Answers at once. Only for a caller with authorization disabled (wake#Video, expire#Videos).</description>
+    </service>
     <service verb="drain" noun="RecordingExports" type="rust" location="moqui_host::media::services::drain_recording_exports" outside-effect="resource">
         <description>Wake the call recordings' exports drain (moqui-host src/media/drain.rs), started on a thread of its
             own when it is not running: it claims the waiting exports oldest first (CallRecordingServices

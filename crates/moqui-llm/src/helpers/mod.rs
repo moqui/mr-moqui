@@ -347,7 +347,7 @@ fn discover(f: &EntityFacade, id: &str, status: &Json) -> Result<(), Error> {
         };
         let mid = model_id(name);
         let mode = model["mode"].as_str().unwrap_or("chat");
-        if !matches!(mode, "chat" | "embed" | "stt" | "tts") {
+        if !matches!(mode, "chat" | "embed" | "stt" | "tts" | "image") {
             continue;
         }
         let result = (|| -> Result<(), Error> {

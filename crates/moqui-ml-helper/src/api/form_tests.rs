@@ -13,6 +13,7 @@
  */
 
 use super::read;
+use moqui_ml_api::audio::FORM;
 
 const TYPE: &str = "multipart/form-data; boundary=\"b-1\"";
 
@@ -26,7 +27,7 @@ fn a_form_is_read_into_its_fields_and_files() {
         "preamble\r\n{}--b-1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a \\\"b\\\".wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF--b-\r\n--b-1--\r\n",
         part("model", "stt")
     );
-    let form = read(TYPE, body.as_bytes()).unwrap();
+    let form = read(TYPE, body.as_bytes(), FORM).unwrap();
     assert_eq!(form.fields, vec![("model".to_string(), "stt".to_string())]);
     assert_eq!(form.files.len(), 1);
     assert_eq!(form.files[0].field_name, "file");
@@ -38,19 +39,19 @@ fn a_form_is_read_into_its_fields_and_files() {
 fn a_form_past_its_bounds_or_its_boundary_is_refused() {
     let many: String = (0..20).map(|n| part(&format!("f{n}"), "x")).collect::<String>() + "--b-1--\r\n";
     assert_eq!(
-        read(TYPE, many.as_bytes()).unwrap_err().code.as_deref(),
+        read(TYPE, many.as_bytes(), FORM).unwrap_err().code.as_deref(),
         Some("invalid_value")
     );
     let long = part("prompt", &"x".repeat(5000)) + "--b-1--\r\n";
-    let refused = read(TYPE, long.as_bytes()).unwrap_err();
+    let refused = read(TYPE, long.as_bytes(), FORM).unwrap_err();
     assert_eq!(refused.param.as_deref(), Some("prompt"));
     let unended = part("model", "stt");
     assert_eq!(
-        read(TYPE, unended.as_bytes()).unwrap_err().code.as_deref(),
+        read(TYPE, unended.as_bytes(), FORM).unwrap_err().code.as_deref(),
         Some("invalid_multipart")
     );
     assert_eq!(
-        read("multipart/form-data", b"").unwrap_err().code.as_deref(),
+        read("multipart/form-data", b"", FORM).unwrap_err().code.as_deref(),
         Some("invalid_multipart")
     );
 }

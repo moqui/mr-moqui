@@ -31,6 +31,8 @@
 //! | `POST /v1/embeddings` | embed |
 //! | `POST /v1/audio/transcriptions` (multipart) | stt |
 //! | `POST /v1/audio/speech` | tts |
+//! | `POST /v1/images/generations` | image |
+//! | `POST /v1/images/edits` (multipart) | image |
 //! | `POST /v1/rerank` | classify |
 
 use std::net::IpAddr;
@@ -198,6 +200,8 @@ fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
         "/v1/embeddings" => (Route::Call(Some(Kind::Embeddings)), Method::POST),
         "/v1/audio/transcriptions" => (Route::Call(Some(Kind::Transcriptions)), Method::POST),
         "/v1/audio/speech" => (Route::Call(Some(Kind::Speech)), Method::POST),
+        "/v1/images/generations" => (Route::Call(Some(Kind::Images)), Method::POST),
+        "/v1/images/edits" => (Route::Call(Some(Kind::ImageEdits)), Method::POST),
         "/v1/rerank" => (Route::Call(None), Method::POST),
         _ => match path.strip_prefix("/v1/models/").filter(|id| !id.is_empty()) {
             Some(id) => (Route::Model(id.to_string()), Method::GET),
@@ -210,7 +214,8 @@ fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
                     None,
                     &format!(
                         "the helper has no {shown:?}; it serves /v1/models, /v1/chat/completions, /v1/responses, \
-                         /v1/embeddings, /v1/audio/transcriptions, /v1/audio/speech and /v1/rerank"
+                         /v1/embeddings, /v1/audio/transcriptions, /v1/audio/speech, /v1/images/generations, \
+                         /v1/images/edits and /v1/rerank"
                     ),
                 ))));
             }
@@ -343,6 +348,7 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
         Some(Kind::Transcriptions) => usize::try_from(state.limits.audio_bytes)
             .unwrap_or(usize::MAX)
             .saturating_add(FORM_OVERHEAD),
+        Some(Kind::ImageEdits) => moqui_ml_api::making::MAX_IMAGES_BYTES + FORM_OVERHEAD,
         _ if !is_json(content_type.as_deref()) => {
             return refusal(&ApiError::new(
                 415,

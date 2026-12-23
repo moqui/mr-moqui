@@ -41,9 +41,13 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
+| `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep) -> {pixels, width, height, seed}`, `pixels` RGB bytes row by row; `images`, the files' bytes of the images to change, only for a model whose settings have `max_images` (`ml/z_image.js`, `ml/flux2_klein.js`) |
+| `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart) -> {width, height, frames, fps, seed}`; `onPart` gets each step (`{step, steps}`), then the frames in order, as many at a time as the script likes (`{pixels, frames, width, height}`, `pixels` RGB bytes) (`ml/wan_video.js`) |
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
 
-A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
+A callback that returns `false` ends a `speak`, `generate`, `generate_image` or `generate_video` loop. A `generate_video` whose
+callback answered `false` counts as stopped, and its frames are not kept; it says `stopped: false` in its result when its last
+frame was already out. A script may have `reset(model)`, which gives the
 next caller of the session its model (the framework's chat script keeps its conversations' caches there).
 
 A script whose model places itself over the GPUs and the RAM (its settings' `places_itself`) may have three functions more,
@@ -159,11 +163,12 @@ int64 as `BigInt64Array`; `x.int().to_array()` for an `Int32Array`). `item()` gi
 | `layer_norm(x, shape, w, b, eps)`, `rms_norm(x, shape, w, eps)`, `group_norm(x, groups, w, b, eps)` | |
 | `batch_norm(x, mean, var, w, b, training=false, momentum, eps)` | inference only: `training` true is refused |
 | `embedding(ids, weight)` | |
+| `silu_mul(gate, up)` | `silu(gate) * up`, in one step on a GPU |
 | `gelu(x, {approximate})`, `silu`, `relu`, `sigmoid`, `tanh`, `elu(x, alpha)`, `leaky_relu(x, slope)`, `glu(x, dim)` | gelu exact unless `'tanh'` |
 | `softmax(x, dim)`, `log_softmax`, `normalize(x, p, dim, eps)`, `dropout(x)` | dropout is the identity |
 | `pad(x, pads, mode, value)` | constant (negative pads crop), reflect, replicate, circular |
 | `interpolate(x, {size, scale_factor, mode, align_corners})` | nearest, linear, bilinear, trilinear |
-| `scaled_dot_product_attention(q, k, v, attn_mask, {is_causal, causal, scale})` | fused; grouped-query heads; a float or boolean mask; `causal: 'bottom_right'` for a step over a cache; a fully masked row stays finite |
+| `scaled_dot_product_attention(q, k, v, attn_mask, {is_causal, causal, scale, half})` | fused; grouped-query heads; a float or boolean mask; `causal: 'bottom_right'` for a step over a cache; a fully masked row stays finite; `half: true` says that keys, values and scaled queries stay under 65504, which lets CUDA take the products in f16 on its tensor cores, several times as fast for thousands of queries |
 | `rope(x, cos, sin, {style, layout})` | ours: `'half'` (Qwen3, Llama in transformers) or `'interleaved'`; cos and sin per pair or Hugging Face's full width (told by width) |
 | `rope_cos_sin(positions, rot, {theta, offset})` | ours: `[cos, sin]`, `(positions, rot / 2)` |
 | `snake_beta(x, alpha, beta, {logscale, eps})` | ours: a vocoder's SnakeBeta, `x + sin(x * exp(alpha))^2 / (exp(beta) + eps)` per channel (dim 1); `logscale: false` takes `alpha` and `beta` as they are; `eps` 1e-9 |
@@ -427,6 +432,12 @@ script makes them ordinary text in untrusted messages (`ml/chat.js`).
 `ec.ml.read_text(file)` gives a UTF-8 text file of the model's directory, and `ec.ml.read_json(file)` a JSON file
 parsed (a checkpoint's `config.json`), each at most 16 MiB. A file is named as `load` names one: relative to the
 model's directory, or absolute inside it.
+
+`ec.ml.read_image(bytes, {max_area, multiple, dtype, device})` is the pixels of an image a call came with, a PNG, JPEG,
+GIF or WebP file, as a tensor `(1, 3, height, width)` of -1 to 1. It is brought to at most `max_area` pixels with its
+proportions kept (one within them keeps its size), then cut at its middle to sides that are whole multiples of
+`multiple` (1), upright, on white where it is transparent. A file past the limits of a chat's images, or
+that does not decode, is refused as the caller's mistake.
 
 ## Libraries
 

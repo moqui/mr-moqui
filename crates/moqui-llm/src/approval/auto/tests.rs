@@ -82,6 +82,7 @@ fn some_acts_always_ask() {
             json!({"files": [{"file": "a:x.md", "delete": true}]}),
             true,
         ),
+        ("make_video", Tool, "make_video", json!({"prompt": "A fox"}), false),
         ("some_new_tool", Tool, "x", json!({}), false),
         (
             "some_new_tool",

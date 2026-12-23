@@ -458,7 +458,8 @@ commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here
 - **Translated captions.**
 - **The iOS app's speech**, when the iOS app is built.
 - **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
-- **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
+- **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine. Making
+  images is [Image-Generation](Image-Generation.md).
 - **Training and fine-tuning: left to specialists, by strategy** (the user, 2026-12-13). `ec.ml` has no autograd, and
   none is planned.
   - *Context before weights.* Assist's answers come from careful context construction: skills, memories, the screens

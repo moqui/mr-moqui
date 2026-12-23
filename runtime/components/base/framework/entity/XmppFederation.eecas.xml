@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Federation (docs/interfaces/XMPP.md#federation): a domain an administrator blocks (blockedDate set, on any write of the row) has
+    its people out of the rooms open to other servers at once; the nodes' streams and calls follow within seconds
+    (moqui-host xmpp/blocks.rs). -->
+<eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
+    <eeca id="XmppRemoteDomainBlocked" entity="moqui.xmpp.XmppRemoteDomain" on-create="true" on-update="true"
+            get-entire-entity="true" get-original-value="true">
+        <condition><expression>blockedDate &amp;&amp; !originalValue?.blockedDate</expression></condition>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('domainBlockedNow', {remoteDomain})</script></actions>
+    </eeca>
+</eecas>

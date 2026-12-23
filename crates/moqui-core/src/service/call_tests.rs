@@ -550,6 +550,42 @@ fn message_errors_roll_back_but_return_the_results() {
     assert_eq!(rows.len(), 0, "the create was rolled back with the message error");
 }
 
+/// A call beside work that goes on: what the service left as an error message is the call's error, and the messages that
+/// were there stay as they were.
+#[test]
+fn a_call_apart_answers_its_errors_and_leaves_none_behind() {
+    let path = write_fixture(
+        "apart",
+        r#"<services>
+                <service verb="say" noun="Apart">
+                    <in-parameters><parameter name="how"/></in-parameters>
+                    <out-parameters><parameter name="note"/></out-parameters>
+                    <actions><script>
+                        if (how === "throw") throw new Error("late boom")
+                        if (how === "message") ec.message.addError("boom")
+                        note = "said"
+                    </script></actions>
+                </service>
+            </services>"#,
+    );
+    let (_facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let _authz = ctx.disable_authz();
+    ctx.message().add_error("from before");
+    let say = |how: &str| {
+        let parameters = BTreeMap::from([("how".to_string(), Value::string(how))]);
+        super::sync_apart("say#Apart", parameters, &super::CallOptions::default())
+    };
+    let thrown = say("throw").unwrap_err().to_string();
+    assert!(thrown.contains("late boom"), "{thrown}");
+    let left = say("message").unwrap_err().to_string();
+    assert!(left.contains("boom") && !left.contains("from before"), "{left}");
+    let said = say("well").unwrap();
+    assert_eq!(said.get("note").and_then(Value::as_str), Some("said"));
+    assert_eq!(ctx.message().errors(), ["from before"]);
+}
+
 /// Java's `ServiceCallback`, recording what it hears.
 struct Heard(Mutex<Vec<String>>);
 

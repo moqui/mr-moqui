@@ -46,7 +46,7 @@ pub mod softmax;
 pub use attention::{scaled_dot_product_attention, Causal, SdpaOptions};
 pub use batch_norm::{batch_norm, weight_norm};
 pub use conv::conv1d;
-pub use decoder::{Activation, DecoderLayer, Step};
+pub use decoder::{silu_mul, Activation, DecoderLayer, Step};
 pub use einsum::einsum;
 pub use interpolate::{interpolate, InterpolateMode};
 pub use kv_cache::KVCache;

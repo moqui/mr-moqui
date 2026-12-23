@@ -247,6 +247,16 @@ impl From<Request> for w::Request {
                 options,
                 images,
             },
+            Request::GenerateVideo { prompt, options } => w::Request::GenerateVideo { prompt, options },
+            Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            } => w::Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            },
         }
     }
 }
@@ -284,6 +294,16 @@ impl From<w::Request> for Request {
                 options,
                 images,
             },
+            w::Request::GenerateVideo { prompt, options } => Request::GenerateVideo { prompt, options },
+            w::Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            } => Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            },
         }
     }
 }
@@ -293,6 +313,18 @@ impl From<Chunk> for w::Chunk {
         match chunk {
             Chunk::Frame { pcm, timings } => w::Chunk::Frame { pcm, timings },
             Chunk::Token { token } => w::Chunk::Token { token },
+            Chunk::Step { step } => w::Chunk::Step { step },
+            Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            } => w::Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            },
         }
     }
 }
@@ -302,6 +334,18 @@ impl From<w::Chunk> for Chunk {
         match chunk {
             w::Chunk::Frame { pcm, timings } => Chunk::Frame { pcm, timings },
             w::Chunk::Token { token } => Chunk::Token { token },
+            w::Chunk::Step { step } => Chunk::Step { step },
+            w::Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            } => Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            },
         }
     }
 }
@@ -411,6 +455,20 @@ impl From<Response> for w::Response {
                 stopped,
                 result,
             },
+            Response::Video { stopped, result } => w::Response::Video { stopped, result },
+            Response::Image {
+                pixels,
+                width,
+                height,
+                stopped,
+                result,
+            } => w::Response::Image {
+                pixels,
+                width,
+                height,
+                stopped,
+                result,
+            },
         }
     }
 }
@@ -435,6 +493,20 @@ impl From<w::Response> for Response {
                 result,
             } => Response::Generated {
                 tokens,
+                stopped,
+                result,
+            },
+            w::Response::Video { stopped, result } => Response::Video { stopped, result },
+            w::Response::Image {
+                pixels,
+                width,
+                height,
+                stopped,
+                result,
+            } => Response::Image {
+                pixels,
+                width,
+                height,
                 stopped,
                 result,
             },

@@ -26,6 +26,9 @@
 //! ec.llm.classify(text, labels, {allowInTransaction}) -> label
 //! ec.llm.extract(text, fields, {file, pages, allowInTransaction}) -> {name: value}    fields: {name: description}
 //!     file: {driveId, path} of Files, as the current user; an uploaded file; or bytes. An image or a PDF
+//! ec.llm.generateImage({prompt, width, height, seed, images, purpose, timeoutSeconds, allowInTransaction}, onStep)
+//!     -> {image, mediaType, width, height, seed, steps, modelName, providerLabel, local, truncated}; onStep(step, steps)
+//!     runs as the model goes, and returning false stops it: then null
 //! ec.llm.startRun(agentId, text) -> runId                  a background run as the current user (job surface; AgentAdmin)
 //! ```
 //!
@@ -41,7 +44,7 @@
 //! a model of `tier`. A call that ends without an answer throws.
 
 use moqui_core::host_method;
-use moqui_core::script::host::{with_ec, Call, HostClass, HostError, Path, Ret};
+use moqui_core::script::host::{with_ec, Arg, Call, HostClass, HostError, Path, Ret};
 use moqui_lib::object::Value;
 
 use crate::conf::{ReasoningLevel, Tier};
@@ -61,6 +64,14 @@ static LLM: HostClass = HostClass {
         host_method!("ec.llm", "summarize", [Text, OptValue], None, summarize),
         host_method!("ec.llm", "classify", [Text, Value, OptValue], None, classify),
         host_method!("ec.llm", "extract", [NullableText, Value, OptValue], None, extract),
+        host_method!(
+            "ec.llm",
+            "generateImage",
+            [Value, OptCallback],
+            None,
+            leaf,
+            generate_image
+        ),
         host_method!("ec.llm", "startRun", [Text, Text], None, start_run),
     ],
     getters: &[],
@@ -276,6 +287,81 @@ fn stream(call: &mut Call<'_>) -> Result<Ret, HostError> {
         return Err(error);
     }
     Ok(Ret::Value(completion_value(completion.map_err(HostError::Lib)?)))
+}
+
+/// `ec.llm.generateImage(options, onStep)`: an image for the current user ([`crate::imagine::imagine`]). A leaf, as
+/// [`stream`] is: its work on entities runs with the engine lent, and `onStep` is called between.
+fn generate_image(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let Value::Map(map) = call.value_or_null(0) else {
+        return Err(HostError::message("ec.llm.generateImage takes an options map"));
+    };
+    let told = matches!(call.arg(1), Arg::Callback(_));
+    let number = |name: &str| -> Result<Option<u32>, HostError> {
+        text_option(&map, name)
+            .map(|text| {
+                text.parse()
+                    .map_err(|_| HostError::message(format!("{name} {text} is not a whole number")))
+            })
+            .transpose()
+    };
+    let prompt = text_option(&map, "prompt").unwrap_or_default();
+    let purpose = text_option(&map, "purpose").unwrap_or_else(|| "ec.llm.generateImage".to_string());
+    let images =
+        crate::imagine::images_of(map.get("images")).map_err(|error| HostError::message(error.message.clone()))?;
+    let factory = factory()?;
+    let user_id = moqui_core::user::session::current_user_id()
+        .map_err(HostError::Context)?
+        .unwrap_or_default();
+    let ask = crate::imagine::Ask {
+        making: moqui_ml_api::making::Making {
+            prompt: &prompt,
+            width: number("width")?,
+            height: number("height")?,
+            seed: number("seed")?,
+            images: &images,
+        },
+        user_id: &user_id,
+        purpose: &purpose,
+        timeout: number("timeoutSeconds")?
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| std::time::Duration::from_secs(u64::from(seconds))),
+        allow_in_transaction: matches!(text_option(&map, "allowInTransaction").as_deref(), Some("true" | "Y")),
+        kept_to: None,
+        cancel: None,
+    };
+    let mut failed = None;
+    let mut lend_failed = None;
+    let ops = std::cell::RefCell::new(&mut *call.ops);
+    let mut on_step = |step: u32, steps: u32| {
+        if !told {
+            return true;
+        }
+        let args = vec![Value::I64(i64::from(step)), Value::I64(i64::from(steps))];
+        match ops.borrow_mut().call_back(0, args) {
+            Ok(Value::Bool(false)) => false,
+            Ok(_) => true,
+            Err(error) => {
+                failed = Some(error);
+                false
+            }
+        }
+    };
+    let mut lend = |step: &mut dyn FnMut()| {
+        if let Err(error) = ops.borrow_mut().lend(step) {
+            lend_failed.get_or_insert(error);
+        }
+    };
+    let made = crate::imagine::imagine_lent(&factory, &ask, &mut on_step, &mut lend);
+    if let Some(error) = failed.or(lend_failed) {
+        return Err(error);
+    }
+    let Some(imagined) = made.map_err(|error| HostError::message(error.to_string()))? else {
+        return Ok(Ret::Value(Value::Null));
+    };
+    let values = crate::imagine::values(imagined).into_iter();
+    Ok(Ret::Value(Value::Map(
+        values.map(|(name, value)| (name.to_string(), value)).collect(),
+    )))
 }
 
 /// The [`crate::CompleteRequest`] of `ec.llm.complete`'s (or `stream`'s) options map.

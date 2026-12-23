@@ -20,7 +20,10 @@
 //! no faster than [`RATE`] datagrams a second and with at most [`WAITING`] of its own in the queue (past either its
 //! sender waits, as TCP has it), and closed once [`REFUSED`] of its datagrams in a row were no leg's. At most [`MAX_CONNECTIONS`] connections, [`PER_SOURCE`] of
 //! them from one source (an IPv6 /64 is one), and one that sends nothing for [`IDLE`] is closed (a browser's ICE
-//! consent checks come every few seconds) (plans/archive/High-Level-Review.md HL-032).
+//! consent checks come every few seconds) (plans/archive/High-Level-Review.md HL-032). Until a leg has taken one of its
+//! datagrams, which the ICE check that proves the leg's password is the first of, a connection holds one of the
+//! [`MAX_WAITING`] places of those waiting for that, [`WAITING_PER_SOURCE`] of them from one source, and is closed
+//! [`PROVE_WITHIN`] after it opened.
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
@@ -30,13 +33,18 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use moqui_lib::source_guard::SourceSlots;
+use moqui_lib::source_guard::{SourceSlot, SourceSlots};
 use moqui_lib::sync::lock;
 
 /// The most ICE-TCP connections at once.
 const MAX_CONNECTIONS: usize = 1_000;
 /// Of [`MAX_CONNECTIONS`], those one source may hold (an office's browsers behind one address among them).
 const PER_SOURCE: usize = 64;
+/// Of [`MAX_CONNECTIONS`], those no leg has taken a datagram of yet, and those of them one source may hold.
+const MAX_WAITING: usize = 500;
+const WAITING_PER_SOURCE: usize = 16;
+/// How long a connection may be open before a leg takes a datagram of it: a browser's checks start as it opens.
+const PROVE_WITHIN: Duration = Duration::from_secs(15);
 /// A connection that sends nothing for this long is closed.
 const IDLE: Duration = Duration::from_secs(30);
 /// The largest datagram in a frame.
@@ -58,6 +66,22 @@ pub(crate) struct Conn {
     waiting: AtomicUsize,
     /// Its datagrams no leg took since the last one that was.
     refused: AtomicUsize,
+    /// Its place among those no leg has taken a datagram of ([`MAX_WAITING`]), until one does.
+    unproven: Mutex<Option<SourceSlot>>,
+    /// A leg took a datagram of it.
+    proven: AtomicBool,
+}
+
+impl Conn {
+    fn new(from: SocketAddr, unproven: Option<SourceSlot>) -> Self {
+        Conn {
+            from,
+            waiting: AtomicUsize::new(0),
+            refused: AtomicUsize::new(0),
+            unproven: Mutex::new(unproven),
+            proven: AtomicBool::new(false),
+        }
+    }
 }
 
 /// A datagram of a connection, on its way to the driver.
@@ -69,18 +93,21 @@ pub(crate) struct Frame {
 impl Frame {
     #[cfg(test)]
     pub(crate) fn for_test(from: SocketAddr, data: Vec<u8>) -> Self {
-        let conn = Arc::new(Conn {
-            from,
-            waiting: AtomicUsize::new(1),
-            refused: AtomicUsize::new(0),
-        });
-        Frame { conn, data }
+        let conn = Conn::new(from, None);
+        conn.waiting.store(1, Ordering::Relaxed);
+        Frame {
+            conn: Arc::new(conn),
+            data,
+        }
     }
 
     /// The driver handled it: `taken` when a leg took it.
     pub(crate) fn done(self, taken: bool) {
         if taken {
             self.conn.refused.store(0, Ordering::Relaxed);
+            if !self.conn.proven.swap(true, Ordering::AcqRel) {
+                lock(&self.conn.unproven).take();
+            }
         } else {
             self.conn.refused.fetch_add(1, Ordering::Relaxed);
         }
@@ -110,16 +137,26 @@ pub(crate) fn start(
     streams: Streams,
     stop: Arc<AtomicBool>,
 ) -> std::io::Result<(std::thread::JoinHandle<()>, Receiver<Frame>)> {
+    start_within(listener, streams, stop, PROVE_WITHIN)
+}
+
+fn start_within(
+    listener: TcpListener,
+    streams: Streams,
+    stop: Arc<AtomicBool>,
+    prove_within: Duration,
+) -> std::io::Result<(std::thread::JoinHandle<()>, Receiver<Frame>)> {
     listener.set_nonblocking(true)?;
     let (frames, received) = sync_channel(QUEUE);
     let slots = SourceSlots::new(MAX_CONNECTIONS, PER_SOURCE);
+    let waiting = SourceSlots::new(MAX_WAITING, WAITING_PER_SOURCE);
     let accept = std::thread::Builder::new()
         .name("moqui-rtc-tcp".to_string())
         .spawn(move || {
             while !stop.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, peer)) => {
-                        let Ok(slot) = slots.take(peer.ip()) else {
+                        let (Ok(slot), Ok(unproven)) = (slots.take(peer.ip()), waiting.take(peer.ip())) else {
                             tracing::debug!("ICE-TCP connection from {peer} refused: too many from there or in all");
                             continue;
                         };
@@ -133,7 +170,10 @@ pub(crate) fn start(
                         let spawned = std::thread::Builder::new()
                             .name("moqui-rtc-tcp-conn".to_string())
                             .spawn(move || {
-                                read_frames(stream, peer, &conn_frames, &conn_stop);
+                                let conn = Arc::new(Conn::new(peer, Some(unproven)));
+                                read_frames(stream, &conn, &conn_frames, &conn_stop, prove_within);
+                                // a datagram of it may still wait for the driver: its place does not
+                                lock(&conn.unproven).take();
                                 lock(&conn_streams).remove(&peer);
                                 drop(slot);
                             });
@@ -175,18 +215,25 @@ impl Pace {
     }
 }
 
-fn read_frames(mut stream: TcpStream, peer: SocketAddr, frames: &SyncSender<Frame>, stop: &AtomicBool) {
-    let conn = Arc::new(Conn {
-        from: peer,
-        waiting: AtomicUsize::new(0),
-        refused: AtomicUsize::new(0),
-    });
+fn read_frames(
+    mut stream: TcpStream,
+    conn: &Arc<Conn>,
+    frames: &SyncSender<Frame>,
+    stop: &AtomicBool,
+    prove_within: Duration,
+) {
+    let peer = conn.from;
+    let opened = Instant::now();
     let mut pace = Pace::new(Instant::now());
     let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
     let mut buf: Vec<u8> = Vec::with_capacity(4_096);
     let mut chunk = [0u8; 4_096];
     let mut heard = Instant::now();
     while !stop.load(Ordering::Acquire) {
+        if !conn.proven.load(Ordering::Acquire) && opened.elapsed() >= prove_within {
+            tracing::debug!("ICE-TCP connection from {peer} closed: no call took what it sent within {prove_within:?}");
+            return;
+        }
         match stream.read(&mut chunk) {
             Ok(0) => return,
             Ok(n) => {
@@ -233,7 +280,7 @@ fn read_frames(mut stream: TcpStream, peer: SocketAddr, frames: &SyncSender<Fram
                 return;
             }
             conn.waiting.fetch_add(1, Ordering::AcqRel);
-            let conn = Arc::clone(&conn);
+            let conn = Arc::clone(conn);
             if let Err(TrySendError::Full(frame) | TrySendError::Disconnected(frame)) =
                 frames.try_send(Frame { conn, data })
             {
@@ -251,7 +298,27 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::{start, Pace, Streams, RATE};
+    use super::{start, start_within, Pace, Streams, RATE};
+
+    /// A connection whose datagram a leg took stays open past the time it had for that.
+    #[test]
+    fn a_connection_a_leg_took_stays_open() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let within = Duration::from_millis(300);
+        let (accept, frames) = start_within(listener, Streams::default(), Arc::clone(&stop), within).unwrap();
+        let mut browser = TcpStream::connect(addr).unwrap();
+        browser.write_all(&[0, 2, 22, 1]).unwrap();
+        frames.recv_timeout(Duration::from_secs(5)).unwrap().done(true);
+        std::thread::sleep(within * 2);
+        browser.write_all(&[0, 2, 22, 2]).unwrap();
+        let frame = frames.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(frame.data, [22, 2]);
+        frame.done(true);
+        stop.store(true, Ordering::Release);
+        accept.join().unwrap();
+    }
 
     #[test]
     fn a_connection_is_read_at_its_rate_after_a_burst() {
