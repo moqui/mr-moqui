@@ -329,7 +329,8 @@ but its members (and a single-secret vault's owner), writes need the write or ma
 role and an entry signed by the caller's own unlocked personal key, a deletion the manage role and a recent sign-in, an
 operational vault `VAULT_ADMIN` to make or delete; a delivery is listed and filed only by its recipient. A member whose
 account is closed cannot sign in and so gets nothing more; they stay in the member list until a manager removes them,
-which makes a new vault key, as for anyone who leaves. Ids are made by the client (the vault crate binds them into what it seals);
+which makes a new vault key, as for anyone who leaves. After a restore, look at the members again
+([Credentials](Credentials.md#what-holds-for-every-row)). Ids are made by the client (the vault crate binds them into what it seals);
 an id that is taken, or that a deleted record had (its events stay), is refused in the same words, so a deleted
 vault's events never show under a new vault. The server checks what it can (each key version follows the latest and is signed by a manager of it, with
 the caller's active key; each wrap by a manager of its version; each key check and delivery by its maker's active

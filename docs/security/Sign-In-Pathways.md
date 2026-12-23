@@ -2,7 +2,8 @@
 
 Every way a request, a connection or a job gets an identity in MR Moqui and its applications, with what it proves, whether
 the account's second factor is asked, what limits tries, and what turns it on (OWASP ASVS 5.0.0, 6.1.3). Change it with the
-code: a new pathway gets a row here in the same commit.
+code: a new pathway gets a row here in the same commit. How long each credential lives and how it is ended is in
+[Credentials](Credentials.md).
 
 What each must hold:
 

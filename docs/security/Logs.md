@@ -3,7 +3,8 @@
 Every log the server writes and every table that records who did what: what is in it, its format, where it is kept, who
 can read it and for how long. What each application adds is in its own documents. How a line is written, and what is
 kept out of it, is [Logs and spans](Attack-Surface-Data.md#logs-and-spans); how to use them after a breach is
-[Incident response](Incident-Response.md). All times are UTC.
+[Incident response](Incident-Response.md). What each credential is, and who ends it, is in
+[Credentials](Credentials.md). All times are UTC.
 
 ## Where log lines go
 

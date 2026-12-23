@@ -3,7 +3,8 @@
 How the server makes, keeps, uses, replaces and ends each kind of key, and the inventory of its keys, algorithms and
 certificates with what each may and may not be used for. Where each secret is kept, by setting, is the
 [secret inventory](Attack-Surface-Data.md#secret-inventory); how the seal works is
-[Sealed start](../Run-Deploy.md#sealed-start); what to do after a breach is [Incident response](Incident-Response.md).
+[Sealed start](../Run-Deploy.md#sealed-start); what to do after a breach is [Incident response](Incident-Response.md). The
+credentials of people, links and machines are in [Credentials](Credentials.md).
 
 The phases are those of NIST SP 800-57 part 1: a key is made, is active, only opens or verifies what it made before,
 and is then useless or destroyed. What the server does in each phase is below, and what it leaves to the deployer is
