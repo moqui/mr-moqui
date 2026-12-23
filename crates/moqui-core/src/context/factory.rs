@@ -662,6 +662,13 @@ impl ExecutionContextFactory {
         self.components.store(Arc::new(components));
     }
 
+    /// Resolve the locations asked with no execution context entered in this factory's components, as those of the last
+    /// full boot do ([`super::locate`]): for a command whose process reads this one project, booted
+    /// [`BootOptions::artifacts_only`].
+    pub fn resolve_locations(&self) {
+        super::locate::remember(&self.framework_dir, &self.components());
+    }
+
     /// Whether the conf merge takes each component's `test/MoquiConf.xml` (a `moqui test` run).
     pub fn test_confs(&self) -> bool {
         self.test_confs
@@ -779,9 +786,16 @@ impl ExecutionContextFactory {
         self.native_tools.names()
     }
 
-    /// The tool factories that give a TypeScript type for their instance, as (name, type), for `moqui types`.
+    /// The conf's tool factories that give a TypeScript type for their instance, as (name, type), for `moqui types`:
+    /// from the factories linked into this binary, none of them started.
     pub fn tool_type_declarations(&self) -> Vec<(String, &'static str)> {
-        self.native_tools.type_declarations()
+        MNode::parse_shared("moqui-conf", &self.conf_text())
+            .map_err(Error::from)
+            .and_then(|conf| self.native.tool_type_declarations(&conf))
+            .unwrap_or_else(|err| {
+                tracing::error!("The types of the tools were not read from the conf: {err}");
+                Vec::new()
+            })
     }
 
     /// Bind a `type="rust"` service location to a closure for this factory, beside the linked catalogue's functions. For

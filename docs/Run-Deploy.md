@@ -1800,6 +1800,8 @@ the listeners) act on a running server and say that they need one. When a server
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
 refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
+Work on the files opens that runtime: the seal's method, and the command or the address it uses, are those its
+`seal.json` and conf name. Do it only in a runtime you trust, not in a copy that somebody else gave you.
 
 **At a terminal**, a `moqui` whose standard input and error are a terminal asks there for what the seal needs instead
 of stopping: `moqui load` and the other commands that boot a runtime ask for the passphrase or the recovery shares,

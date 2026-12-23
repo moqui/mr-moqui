@@ -659,35 +659,21 @@ fn mr_framework_for(configured: Option<PathBuf>, exe: Option<&Path>) -> Option<P
         .find(|dir| is_framework(dir))
 }
 
-/// A factory booted on the runtime with an entity facade of the framework's and the components' entities that opens no
-/// database, as `moqui types` boots. `project` names another Moqui project to read instead ([`model_dirs`]).
+/// A factory of the runtime, or of the Moqui project that `project` names ([`model_dirs`]), for a command that reads its
+/// files ([`model_only_in`]).
 pub(crate) fn model_only(project: Option<&ProjectArg>) -> Result<Arc<ExecutionContextFactory>, Error> {
-    model_only_in(model_dirs(project)?)
+    model_only_in(&model_dirs(project)?)
 }
 
-/// [`model_only`] on `dirs`.
-fn model_only_in(dirs: ModelDirs) -> Result<Arc<ExecutionContextFactory>, Error> {
-    let options = moqui_core::context::BootOptions {
-        framework_component: dirs.framework_component,
-        ..moqui_core::context::BootOptions::default()
-    };
-    let factory = ExecutionContextFactory::boot_with_options(&dirs.runtime, &dirs.framework, options)
-        .map_err(|err| Error::new(err.to_string()))?;
-    let pool = moqui_core::transaction::PoolConfig {
-        min: 0,
-        max: 1,
-        reserve: 0,
-        acquire_timeout: std::time::Duration::from_millis(10),
-        ..Default::default()
-    };
-    let facade = crate::db::entity_facade::open_entity_facade_for_factory(
-        &factory,
-        Arc::new(crate::qvt_report::ModelOnly),
-        pool,
-        "postgres",
-    )?;
-    facade.set_model_only();
-    crate::db::entity_facade::attach(&factory, facade);
+/// A factory of `dirs` booted for its artifacts only, with the entity model over no database
+/// ([`moqui_devkit::project::boot`]), as a server reads another project. The conf of what is read chooses nothing that
+/// runs: no seal is opened or made, no secret, tool factory, datasource, scheduled work or hook of an extension starts.
+/// The runtime this process stands in is booted no further: it is as often a checkout somebody else wrote (a clone, a
+/// build server's), and the definitions, the native implementations linked into this binary among them, are all that
+/// reading its files asks for.
+pub(crate) fn model_only_in(dirs: &ModelDirs) -> Result<Arc<ExecutionContextFactory>, Error> {
+    let factory = moqui_devkit::project::boot(dirs)?;
+    factory.resolve_locations();
     Ok(factory)
 }
 
