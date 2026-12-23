@@ -20,7 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
             every screen and so loads each definition: about two seconds the first time in a process and a few
             milliseconds after. So this answers the count kept in the cache tools.home.counts (null when there is none
             yet), and when there is none or it is ten minutes old it calls count#Screens on a worker, once: counting is
-            true from then until that count is kept.</description>
+            true while there is no count or a new one is asked for. A user who may not call count#Screens gets neither a
+            count nor counting, and no error.</description>
         <out-parameters>
             <parameter name="screenCount" type="Integer"/>
             <parameter name="counting" type="Boolean"/>
@@ -30,19 +31,23 @@ along with this software (see the LICENSE.md file). If not, see
             const counts = ec.cache.getCache('tools.home.counts')
             let kept = null
             try { kept = JSON.parse(counts.get('screens') || 'null') } catch (error) { kept = null }
-            screenCount = kept && kept.count != null ? Number(kept.count) : null
-            counting = !kept || Date.now() - Number(kept.time || 0) > STALE
-            if (counting) {
+            // the user's own grant, asked without a refusal on record (isPermitted writes an ArtifactAuthzFailure)
+            const allowed = ec.artifactExecution.isPermittedOwn('moqui.tools.ToolsHomeServices.count#Screens', 'AT_SERVICE', 'AUTHZA_VIEW')
+            screenCount = allowed && kept && kept.count != null ? Number(kept.count) : null
+            const ask = allowed && (!kept || Date.now() - Number(kept.time || 0) > STALE)
+            counting = allowed && (ask || screenCount == null)
+            if (ask) {
                 // the time is now, so the renders of the next ten minutes do not ask again
                 counts.put('screens', JSON.stringify({count: screenCount, time: Date.now()}))
                 ec.service.async().name('moqui.tools.ToolsHomeServices.count#Screens').call()
             }
         ]]></script></actions>
     </service>
-    <service verb="count" noun="Screens" transaction="ignore">
+    <service verb="count" noun="Screens" authz-action="view" transaction="ignore">
         <description>Count the screens under the root screens of the webapps, each root with every screen below it,
             and keep the count for get#ScreenCount (the cache tools.home.counts, key screens, the JSON text of {count,
-            time}). A root that does not load is logged as an error and left out.</description>
+            time}). A root that does not load is logged as an error and left out. It reads the screens and writes no
+            record, so a grant to view is enough.</description>
         <out-parameters><parameter name="screenCount" type="Integer"/></out-parameters>
         <actions><script><![CDATA[
             let count = 0
