@@ -78,8 +78,8 @@ feature("A01 a static path with .. does not serve screen XML", {
 
 // test_a01_more.py: test_none_user_cannot_open_tools
 feature("A01 a user with no authorization cannot open Tools", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
-    when() { return { res: formSession("sec.none.only", "SecNone1!!").get("/apps/tools/Home") } },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
+    when() { return { res: formSession("sec.none.only", "Thistle-ridge-70!").get("/apps/tools/Home") } },
     then({ res }) {
         res.status == 403
         !res.text.toLowerCase().includes("auto screens")
@@ -174,9 +174,9 @@ feature("A01 /search without a login is 401", {
 
 // test_a01_more.py: test_elastic_proxy_logged_in_without_permission_is_denied
 feature("A01 a logged-in user without SearchRemote is denied /search", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
     when() {
-        const s = formSession("sec.none.only", "SecNone1!!")
+        const s = formSession("sec.none.only", "Thistle-ridge-70!")
         return {
             probe: s.get("/apps/getPreferences", { params: { keyRegexp: "x" } }),
             res: s.get("/search/"),
@@ -201,8 +201,8 @@ feature("A01 /dashboard without a login is 401", {
 // test_a01_more.py: test_elastic_proxy_basic_auth_without_permission_is_403
 // AuthFilter takes Basic credentials from the request, not only a session cookie.
 feature("A01 Basic auth without SearchRemote is 403 on /search", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
-    when() { return { res: session().get("/search/", { basic: ["sec.none.only", "SecNone1!!"] }) } },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
+    when() { return { res: session().get("/search/", { basic: ["sec.none.only", "Thistle-ridge-70!"] }) } },
     then({ res }) {
         res.status == 403
     },
@@ -210,7 +210,7 @@ feature("A01 Basic auth without SearchRemote is 403 on /search", {
 
 // test_a01_more.py: test_elastic_proxy_bad_basic_auth_is_401
 feature("A01 bad Basic auth on /search is 401", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
     when() { return { res: session().get("/search/", { basic: ["sec.none.only", "definitely-wrong-password"] }) } },
     then({ res }) {
         res.status == 401

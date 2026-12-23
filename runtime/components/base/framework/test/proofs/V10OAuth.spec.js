@@ -19,7 +19,7 @@ const PROTOCOL = "2026-07-28"
 const account = () => {
     if (params.user) return { username: params.user, password: params.password ?? "" }
     needsFixtures("an account that may use the MCP server (or --param user=NAME and MOQUI_TEST_PASSWORD)")
-    return { username: "sec.mcp.oauth", password: "SecMcpOAuth1!!" }
+    return { username: "sec.mcp.oauth", password: "Pewter-ridge-66!" }
 }
 // Skip unless the server serves OAuth for its MCP server.
 const needsOAuth = () => {

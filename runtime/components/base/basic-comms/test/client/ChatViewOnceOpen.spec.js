@@ -4,7 +4,7 @@
 // NEW-4); each download is counted (3 at most), so it is a POST, and a GET another site could start is refused. The
 // services are covered by framework's ChatViewOnce spec. Run: ./moq test-client basic-comms --serve --spec ChatViewOnceOpen
 const base = "/apps/BasicComms/Chat/"
-const password = "CallsClient1!!"
+const password = "Meadow-quartz-43!"
 // a 1x1 PNG
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 

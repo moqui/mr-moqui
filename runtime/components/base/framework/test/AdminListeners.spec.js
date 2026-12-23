@@ -12,7 +12,7 @@
 // spec changes is put back by the testkit when it ends.
 // Run: ./moq test framework --spec AdminListeners
 const S = "org.moqui.admin.ListenerServices."
-const PASSWORD = "Listener-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 // in ADMIN and ADMIN_ADV, which holds LISTENER_CONTROL
 const HOLDER = "LISTENER_SPEC_HOLDER"
 // in ADMIN alone

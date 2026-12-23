@@ -8,7 +8,7 @@
 // with the rtc feature (the suite's --serve server sets media-server@port). Then an encrypted voice call (phase 4 of
 // plans/archive/Comms-Messaging.md): audio only, and video turned on in the call, under the same keys, as a prompt on the other side.
 // Run: ./moq accept basic-comms --spec EncryptedCallFlow
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 let caller = null
 let callee = null
 let third = null

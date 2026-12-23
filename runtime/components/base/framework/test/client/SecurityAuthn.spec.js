@@ -92,9 +92,9 @@ feature("A07 Basic on /rest/e1: #who", {
 const RESET_TEXT = "if an account exists for that username or email, a reset password was sent"
 const LOGIN_KEY = "sec-test-login-key-fixed-40-chars-value"
 const LOCK_USER = "sec.lock.test"
-const LOCK_PASSWORD = "SecLock1!!"
+const LOCK_PASSWORD = "Ochre-ridge-65!"
 const MFA_USER = "sec.mfa.totp"
-const MFA_PASSWORD = "SecMfaTotp1!!"
+const MFA_PASSWORD = "Saffron-ridge-69!"
 const MFA_CODE = "87654321"
 const SERVICE_RUN = "/apps/tools/Service/ServiceRun/run"
 const GEO_SERVICE = "org.moqui.impl.BasicServices.get#GeoRegionsForDropDown"
@@ -202,7 +202,7 @@ feature("A07 a Service Run POST with the session token is not a session-token er
 
 // test_a07_authn.py: test_api_key_header_from_getLoginKey_authenticates
 feature("A07 an api_key header of the fixture login key authenticates", {
-    given() { requireFixture("sec.key.http", "SecKeyHttp1!!") },
+    given() { requireFixture("sec.key.http", "Nectar-ridge-64!") },
     when() { return { res: session().get("/rest/e1/moqui.basic.Enumeration", { apiKey: LOGIN_KEY, accept: "json" }) } },
     then({ res }) {
         res.status == 200
@@ -211,7 +211,7 @@ feature("A07 an api_key header of the fixture login key authenticates", {
 
 // test_a07_authn.py: test_login_key_header_authenticates
 feature("A07 a login_key header of the fixture login key authenticates", {
-    given() { requireFixture("sec.key.http", "SecKeyHttp1!!") },
+    given() { requireFixture("sec.key.http", "Nectar-ridge-64!") },
     when() { return { res: session().get("/rest/e1/moqui.basic.Enumeration", { loginKey: LOGIN_KEY, accept: "json" }) } },
     then({ res }) {
         res.status == 200
@@ -307,9 +307,9 @@ feature("A07 an MFA login with the single-use code succeeds", {
 
 // test_a07_more.py: test_login_json_response_omits_password_parameters
 feature("A07 a login JSON response omits password parameters", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
     when() {
-        const password = "SecNone1!!"
+        const password = "Thistle-ridge-70!"
         return { res: screenLogin("sec.none.only", password), secrets: [password, ...Object.values(EXTRA_SECRETS)] }
     },
     then({ res, secrets }) {
@@ -396,12 +396,12 @@ feature("A07 a password reset for an unknown and an existing user share the publ
 // A forwarded address does not make this client that address, or loopback for an account that is not allowed it.
 // check_ip_allowed's 401 names the user and the client address. Java's public sentence is the shared invalid-login text.
 feature("A07 a user restricted to another address cannot log in from here", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
     when() {
         return {
-            res: restLogin("sec.ip.v4", "SecIpV41!!"),
-            spoofed: restLogin("sec.ip.v4", "SecIpV41!!", { "X-Forwarded-For": "10.99.99.99" }),
-            v6: restLogin("sec.ip.v4", "SecIpV41!!", { "X-Forwarded-For": "::1" }),
+            res: restLogin("sec.ip.v4", "Maple-ridge-63!"),
+            spoofed: restLogin("sec.ip.v4", "Maple-ridge-63!", { "X-Forwarded-For": "10.99.99.99" }),
+            v6: restLogin("sec.ip.v4", "Maple-ridge-63!", { "X-Forwarded-For": "::1" }),
         }
     },
     then({ res, spoofed, v6 }) {
@@ -417,8 +417,8 @@ feature("A07 a user restricted to another address cannot log in from here", {
 // test_a07_more.py: test_loopback_ip_allowed_user_can_login
 // sec.none.only is the loaded-fixture probe. A 401 for sec.ip.loop is then a refused address, not a skip.
 feature("A07 a user allowed from loopback can log in", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
-    when() { return { res: restLogin("sec.ip.loop", "SecIpLoop1!!") } },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
+    when() { return { res: restLogin("sec.ip.loop", "Lilac-ridge-62!") } },
     then({ res }) {
         loggedIn(res)
     },
@@ -434,7 +434,7 @@ feature("A07 failed logins lock the dedicated user", {
             return { after: restLogin(LOCK_USER, LOCK_PASSWORD) }
         }
         // Already locked, or the fixtures are not loaded. sec.none.only tells those apart.
-        requireFixture("sec.none.only", "SecNone1!!")
+        requireFixture("sec.none.only", "Thistle-ridge-70!")
         return { after: first }
     },
     then({ after }) {
@@ -445,7 +445,7 @@ feature("A07 failed logins lock the dedicated user", {
 
 // sec.mfa.proof: two single-use codes, which ClientFixtures makes again, with the account unlocked, on every run.
 const CODE_USER = "sec.mfa.proof"
-const CODE_PW = "SecMfaProof1!!"
+const CODE_PW = "Russet-ridge-68!"
 const codeSignIn = (s) => s.post("/rest/login", { json: { username: CODE_USER, password: CODE_PW }, accept: "json", csrf: false })
 const verifyCode = (s, code) => s.post("/rest/verifyOtp", { form: { code }, accept: "json" })
 const factorAsked = (res) => res.status == 200 && res.json().secondFactorRequired == true

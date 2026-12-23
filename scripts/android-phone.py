@@ -66,7 +66,7 @@ phone.port = opts.devtools
 browser.port = opts.devtools + 1  # a4.phone on "the desktop"
 desktop = browser
 
-PASSWORD = "A4Phone1!!"
+PASSWORD = "Cinder-quartz-46!"
 PHONE_USER = "a4.phone"
 SERVER = f"http://localhost:{opts.server}"
 HOST = f"http://127.0.0.1:{opts.server}"

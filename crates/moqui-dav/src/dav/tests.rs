@@ -150,7 +150,7 @@ fn an_app_password_logs_a_device_in_and_the_web_password_does_not() {
     user(&facade, "alice");
     user(&facade, "bob");
     let (id, password) = app_password("alice", "Phone");
-    assert_eq!(password.len(), 24, "{password}");
+    assert_eq!(password.len(), 34, "28 in groups of four: {password}");
     assert!(moqui_core::user::looks_like_app_password(&password));
     let factory = context.factory();
     let anonymous = Client {
@@ -833,7 +833,7 @@ fn the_head_is_answered_before_the_body_and_a_put_takes_its_spooled_file() {
     let good = head("PUT", Some(basic("alice", &password)));
     assert!(super::answer_before_body(factory, &good).is_none());
     assert!(super::credentials_hold(factory, &good).is_ok());
-    let wrong = head("PUT", Some(basic("alice", "abcd-efgh-jkmn-pqrs-tuvw")));
+    let wrong = head("PUT", Some(basic("alice", "abcd-efgh-jkmn-pqrs-tuvw-xyz2-3456")));
     assert_eq!(super::credentials_hold(factory, &wrong).unwrap_err().status, 401);
     let web = head("PUT", Some(basic("alice", "web-Password-1")));
     assert_eq!(
