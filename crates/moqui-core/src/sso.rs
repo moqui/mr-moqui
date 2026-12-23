@@ -37,6 +37,9 @@ pub struct OidcConfig {
     pub client_id: String,
     pub secret: String,
     pub discovery_uri: String,
+    /// Who the provider must be: the `issuer` of its discovery document and the `iss` of its ID tokens. Empty: the
+    /// address of the discovery document without its `/.well-known/openid-configuration`.
+    pub issuer: String,
     /// Keycloak: with `base_uri`, the discovery URI when `discovery_uri` is empty.
     pub realm: String,
     pub base_uri: String,
@@ -71,6 +74,7 @@ impl fmt::Debug for OidcConfig {
             .field("client_id", &self.client_id)
             .field("secret", &redacted(&self.secret))
             .field("discovery_uri", &self.discovery_uri)
+            .field("issuer", &self.issuer)
             .field("realm", &self.realm)
             .field("base_uri", &self.base_uri)
             .field("preferred_jws_algorithm", &self.preferred_jws_algorithm)

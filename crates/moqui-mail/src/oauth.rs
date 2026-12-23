@@ -103,6 +103,8 @@ pub(super) struct Provider {
     auth_params: String,
     refresh_params: String,
     issuer: String,
+    /// Where the provider publishes the keys its ID tokens are signed with (its `jwks_uri`).
+    keys_url: String,
     address_claims: Vec<String>,
     pub(super) address_domains: Vec<String>,
     pub(super) host_suffixes: Vec<String>,
@@ -222,6 +224,7 @@ impl Provider {
             token_url: endpoint("tokenUrl"),
             revoke_url: endpoint("revokeUrl"),
             user_info_url: endpoint("userInfoUrl"),
+            keys_url: endpoint("keysUrl"),
             name: if name.is_empty() { id.clone() } else { name },
             id,
             scope: field_text(row, "scope"),
@@ -265,7 +268,7 @@ impl Provider {
             && !self.client_secret.is_empty()
             && !self.authorize_url.is_empty()
             && !self.token_url.is_empty()
-            && !redirect_uri().is_empty()
+            && !redirect_base().is_empty()
     }
 
     fn has_revocation(&self) -> bool {
@@ -336,9 +339,20 @@ pub(super) fn load_providers(facade: &EntityFacade) -> Result<Vec<Provider>, Lib
         .collect())
 }
 
-/// The redirect URI registered at the providers: the conf's `email-client` `oauth-redirect-uri`, else the webroot
+/// The redirect URI registered at the provider `id`: [`redirect_base`] and the provider's id, so an answer says which
+/// provider it is of ([`finish_pending`]). Empty when there is no address to come back to.
+pub(super) fn redirect_uri(id: &str) -> String {
+    let base = redirect_base();
+    if base.is_empty() {
+        base
+    } else {
+        format!("{}/{}", base.trim_end_matches('/'), encode(id))
+    }
+}
+
+/// The address the providers' redirect URIs start with: the conf's `email-client` `oauth-redirect-uri`, else the webroot
 /// webapp's URL from the conf with `/emailOAuth/callback`. Never from a request.
-pub(super) fn redirect_uri() -> String {
+fn redirect_base() -> String {
     let configured = moqui_core::context::conf_env::setting("email-client@oauth-redirect-uri");
     if !configured.is_empty() {
         return configured.trim().to_string();
@@ -1283,7 +1297,7 @@ pub(super) fn start_sign_in(
     let mut query = vec![
         ("response_type".to_string(), "code".to_string()),
         ("client_id".to_string(), provider.client_id.clone()),
-        ("redirect_uri".to_string(), redirect_uri()),
+        ("redirect_uri".to_string(), redirect_uri(&provider.id)),
         ("scope".to_string(), scope.clone()),
         ("state".to_string(), pending.state.clone()),
         ("code_challenge".to_string(), challenge(&pending.verifier)),
@@ -1418,6 +1432,14 @@ fn finish_pending(parameters: &BTreeMap<String, Value>, facade: &EntityFacade, p
     if now_millis() > pending.expires {
         return failed("expired", "The sign-in took too long. Start it again.");
     }
+    // the browser was sent to one provider, and each answers at an address of its own: a provider that sent it on to
+    // another one is not given that one's code (ASVS 10.2.2)
+    if param_text(parameters, "oauthProviderEnumId") != pending.provider {
+        return failed(
+            "otherProvider",
+            "The answer came to the address of another provider than the one you were signing in with. Start the sign-in again.",
+        );
+    }
     let provider_error = param_text(parameters, "error");
     if !provider_error.is_empty() {
         if provider_error == "access_denied" {
@@ -1451,6 +1473,16 @@ fn finish_pending(parameters: &BTreeMap<String, Value>, facade: &EntityFacade, p
         }
         Err(err) => return failed("failed", format!("The provider could not be read: {err}")),
     };
+    let answered = param_text(parameters, "issuer");
+    if !answered.is_empty() && !issuer_matches(&provider.issuer, &answered) {
+        return failed(
+            "otherProvider",
+            format!(
+                "The answer says that it is not from {}. Start the sign-in again.",
+                provider.name
+            ),
+        );
+    }
     let tokens = match exchange(&provider, &code, &pending.verifier, pending.pop) {
         Ok(tokens) => tokens,
         Err(outcome) => return *outcome,
@@ -1515,7 +1547,7 @@ fn exchange(provider: &Provider, code: &str, verifier: &str, pop: bool) -> Resul
     let pairs = vec![
         ("grant_type".to_string(), "authorization_code".to_string()),
         ("code".to_string(), code.to_string()),
-        ("redirect_uri".to_string(), redirect_uri()),
+        ("redirect_uri".to_string(), redirect_uri(&provider.id)),
         ("client_id".to_string(), provider.client_id.clone()),
         ("client_secret".to_string(), provider.client_secret.clone()),
         ("code_verifier".to_string(), verifier.to_string()),
@@ -1599,20 +1631,134 @@ fn scope_granted(granted: &str, wanted: &str) -> bool {
         .any(|scope| scope.eq_ignore_ascii_case(wanted) || (!tail(wanted).is_empty() && tail(scope) == tail(wanted)))
 }
 
-/// The claims of a JWT's payload, not verified.
-pub(super) fn jwt_claims(token: &str) -> Option<serde_json::Map<String, Json>> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
-    match serde_json::from_slice(&bytes).ok()? {
-        Json::Object(map) => Some(map),
-        _ => None,
+/// The keys a provider publishes ([`Provider::keys_url`]), and when they were read.
+struct Keys {
+    read: i64,
+    keys: Vec<Json>,
+}
+
+/// How long a provider's keys are used before they are read again.
+const KEYS_MILLIS: i64 = 60 * 60 * 1000;
+/// The keys are read again for a key id they do not have, at most this often.
+const KEYS_AGAIN_MILLIS: i64 = 60 * 1000;
+
+/// The keys at `url` that may be the one `kid` names (every one when a token names none), read again when they are old
+/// or have no such key: a provider changes its keys.
+fn provider_keys(url: &str, kid: &str) -> Result<Vec<Json>, String> {
+    static KEYS: OnceLock<Mutex<HashMap<String, Keys>>> = OnceLock::new();
+    let kept = KEYS.get_or_init(Mutex::default);
+    let named = |keys: &[Json]| -> Vec<Json> {
+        keys.iter()
+            .filter(|key| kid.is_empty() || json_text(key.get("kid")) == kid)
+            .cloned()
+            .collect()
+    };
+    let now = now_millis();
+    let mut fresh_enough = false;
+    if let Some(found) = lock(kept).get(url) {
+        let age = now - found.read;
+        let named = named(&found.keys);
+        if !named.is_empty() && (0..KEYS_MILLIS).contains(&age) {
+            return Ok(named);
+        }
+        fresh_enough = (0..KEYS_AGAIN_MILLIS).contains(&age);
+    }
+    if fresh_enough {
+        return Ok(Vec::new());
+    }
+    let request = http()
+        .get(url)
+        .header("Accept", "application/json")
+        .timeout(HTTP_TIMEOUT);
+    let response = traced_send("GET", url, request)?;
+    if response.status() != 200 {
+        return Err(format!("its keys could not be read: HTTP {}", response.status()));
+    }
+    let read: Json = serde_json::from_slice(response.bytes()).unwrap_or(Json::Null);
+    let keys = read.get("keys").and_then(Json::as_array).cloned().unwrap_or_default();
+    let named = named(&keys);
+    lock(kept).insert(url.to_string(), Keys { read: now, keys });
+    Ok(named)
+}
+
+/// Whether `key` (a JWK) signed `message` with `alg`: RS256 or ES256, and no other algorithm, whatever the token or the
+/// key says.
+fn signed_by(key: &Json, alg: &str, message: &[u8], signature: &[u8]) -> bool {
+    use aws_lc_rs::signature;
+    let part = |name: &str| {
+        URL_SAFE_NO_PAD
+            .decode(json_text(key.get(name)).trim_end_matches('='))
+            .unwrap_or_default()
+    };
+    let says = |name: &str, value: &str| {
+        let said = json_text(key.get(name));
+        said.is_empty() || said == value
+    };
+    if !says("alg", alg) || !says("use", "sig") {
+        return false;
+    }
+    match (alg, json_text(key.get("kty")).as_str()) {
+        ("RS256", "RSA") => signature::RsaPublicKeyComponents {
+            n: part("n"),
+            e: part("e"),
+        }
+        .verify(&signature::RSA_PKCS1_2048_8192_SHA256, message, signature)
+        .is_ok(),
+        ("ES256", "EC") if json_text(key.get("crv")) == "P-256" => {
+            let point = [&[4_u8][..], &part("x"), &part("y")].concat();
+            signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, point)
+                .verify(message, signature)
+                .is_ok()
+        }
+        _ => false,
     }
 }
 
-/// `actual` is the issuer `pattern`: the same with or without `https://`, `{tenantid}` standing for one path part.
+/// The claims of a provider's ID token, once one of the keys the provider publishes signed it (ASVS 6.8.2). Whose they
+/// are, for whom and until when is [`check_id_token`]'s.
+fn verified_claims(provider: &Provider, token: &str) -> Result<serde_json::Map<String, Json>, String> {
+    let unreadable = || "the ID token is not readable".to_string();
+    let decode = |part: &str| URL_SAFE_NO_PAD.decode(part.trim_end_matches('=')).ok();
+    let object = |part: &str| match serde_json::from_slice(&decode(part)?).ok()? {
+        Json::Object(map) => Some(map),
+        _ => None,
+    };
+    let (signed, signature) = token.rsplit_once('.').ok_or_else(unreadable)?;
+    let (header, payload) = signed.split_once('.').ok_or_else(unreadable)?;
+    let (header, claims) = (
+        object(header).ok_or_else(unreadable)?,
+        object(payload).ok_or_else(unreadable)?,
+    );
+    let signature = decode(signature).ok_or_else(unreadable)?;
+    if provider.keys_url.is_empty() {
+        return Err("the provider has no address of its keys here (EmailOAuthProvider keysUrl)".to_string());
+    }
+    let alg = json_text(header.get("alg"));
+    if !matches!(alg.as_str(), "RS256" | "ES256") {
+        return Err("the ID token is not signed with RS256 or ES256".to_string());
+    }
+    let keys = provider_keys(&provider.keys_url, &json_text(header.get("kid")))?;
+    // Microsoft's keys say whose tokens they sign: one tenant's, or every tenant's
+    let from = json_text(claims.get("iss"));
+    let signs_for = |key: &Json| {
+        let issuer = json_text(key.get("issuer"));
+        issuer.is_empty() || issuer_matches(&issuer, &from)
+    };
+    if keys
+        .iter()
+        .any(|key| signs_for(key) && signed_by(key, &alg, signed.as_bytes(), &signature))
+    {
+        Ok(claims)
+    } else {
+        Err("the ID token is not signed with a key of the provider".to_string())
+    }
+}
+
+/// `actual` is the issuer `pattern`: the same with or without `https://`, `{tenantid}` standing for one path part. A
+/// provider with no issuer is nobody's.
 fn issuer_matches(pattern: &str, actual: &str) -> bool {
-    if pattern.is_empty() {
-        return true;
+    if pattern.trim().is_empty() {
+        return false;
     }
     let bare = |text: &str| {
         text.trim()
@@ -1675,20 +1821,37 @@ fn claim_address(claims: &serde_json::Map<String, Json>, provider: &Provider) ->
 }
 
 fn signed_in_address(provider: &Provider, tokens: &Tokens, nonce: &str) -> Result<String, Refused> {
-    if !tokens.id_token.is_empty() {
-        let claims = jwt_claims(&tokens.id_token)
-            .ok_or_else(|| refused("exchangeFailed", "The provider's ID token is not readable."))?;
+    let mut subject = String::new();
+    if tokens.id_token.is_empty() {
+        // a sign-in that asks for an ID token is not taken without one: its nonce ties the answer to this browser
+        if provider.scope.split_whitespace().any(|scope| scope == "openid") {
+            return Err(refused(
+                "exchangeFailed",
+                format!("{} sent no ID token.", provider.name),
+            ));
+        }
+    } else {
+        let claims = verified_claims(provider, &tokens.id_token)
+            .map_err(|text| refused("exchangeFailed", format!("Refused: {text}.")))?;
         check_id_token(&claims, provider, nonce)
             .map_err(|text| refused("exchangeFailed", format!("Refused: {text}.")))?;
         if let Some(address) = claim_address(&claims, provider)? {
             return Ok(address);
         }
+        subject = json_text(claims.get("sub"));
     }
     if !provider.user_info_url.is_empty() {
         let answer = get_bearer(&provider.user_info_url, &tokens.access)
             .map_err(|err| refused("noAddress", format!("The account's address could not be read: {err}")))?;
         if answer.ok() {
             if let Json::Object(claims) = &answer.json {
+                // the user info of the one the ID token is of (OpenID Connect Core 5.3.2)
+                if !subject.is_empty() && json_text(claims.get("sub")) != subject {
+                    return Err(refused(
+                        "noAddress",
+                        format!("{} answered for another account than the one signed in.", provider.name),
+                    ));
+                }
                 if let Some(address) = claim_address(claims, provider)? {
                     return Ok(address);
                 }
@@ -2141,6 +2304,7 @@ pub(super) fn providers_service(
             map.insert("oauthProviderEnumId".to_string(), Value::string(&provider.id));
             map.insert("description".to_string(), Value::string(&provider.name));
             map.insert("configured".to_string(), Value::Bool(provider.configured()));
+            map.insert("redirectUri".to_string(), Value::string(redirect_uri(&provider.id)));
             map.insert("addressDomainList".to_string(), text_list(&provider.address_domains));
             map.insert("hostSuffixList".to_string(), text_list(&provider.host_suffixes));
             map.insert("mxSuffixList".to_string(), text_list(&provider.mx_suffixes));
@@ -2162,7 +2326,6 @@ pub(super) fn providers_service(
         .collect();
     let mut out = BTreeMap::new();
     out.insert("providerList".into(), Value::List(list));
-    out.insert("redirectUri".into(), Value::string(redirect_uri()));
     Ok(out)
 }
 
@@ -2505,6 +2668,10 @@ mod tests {
     #[test]
     fn issuers_scopes_and_the_page_script() {
         assert!(issuer_matches("https://accounts.google.com", "accounts.google.com"));
+        assert!(
+            !issuer_matches("", "https://accounts.google.com"),
+            "no issuer is nobody's"
+        );
         assert!(issuer_matches(
             "https://accounts.google.com",
             "https://accounts.google.com"

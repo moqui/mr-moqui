@@ -337,7 +337,7 @@ feature(
             out.secretKept == true
             out.plainHttp.error.includes("must be https")
             out.tested.passed == true
-            out.tested.callbackUrl.endsWith("/sso/callback")
+            out.tested.callbackUrl.endsWith("/sso/callback/" + liveFlowId)
             out.tested.grantPreview.length == 2
             out.tested.enabled == false
             out.enableBeyond.reasonCode == "HELD_BEYOND"

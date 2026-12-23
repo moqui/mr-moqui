@@ -96,10 +96,13 @@ pub(super) fn login_user_for_app(
 }
 
 fn handle_callback(
-    _parameters: &BTreeMap<String, Value>,
+    parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    finish("org.moqui.sso.AuthServices.handle#Callback", callback(facade))
+    finish(
+        "org.moqui.sso.AuthServices.handle#Callback",
+        callback(parameters, facade),
+    )
 }
 
 fn logout_user(
@@ -153,6 +156,16 @@ fn base() -> String {
         .unwrap_or_default()
         .trim_end_matches('/')
         .to_string()
+}
+
+/// The address the provider of a flow sends the browser back to, registered there: one for each provider, so an answer
+/// says which one it is of ([`callback`]).
+fn callback_uri(auth_flow_id: &str) -> String {
+    format!(
+        "{}/sso/callback/{}",
+        base(),
+        crate::screen::encode_path_name(auth_flow_id)
+    )
 }
 
 fn field(row: &EntityValue, name: &str) -> String {
@@ -217,6 +230,7 @@ fn load_flow_as(
                 client_id: field(&row, "clientId"),
                 secret: field(&row, "secret"),
                 discovery_uri: field(&row, "discoveryUri"),
+                issuer: field(&row, "issuer"),
                 realm: field(&row, "realm"),
                 base_uri: field(&row, "baseUri"),
                 preferred_jws_algorithm,
@@ -285,7 +299,7 @@ fn check_flow(
         )));
     }
     let auth_flow_id = param_text(parameters, "authFlowId");
-    let redirect_uri = format!("{}/sso/callback", base());
+    let redirect_uri = callback_uri(&auth_flow_id);
     let started = load_flow_as(facade, &auth_flow_id, true)
         .and_then(|(_, flow)| crate::sso::client()?.start(&flow, &redirect_uri));
     let mut out = BTreeMap::new();
@@ -317,7 +331,7 @@ fn login(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<
         Some(url) => set_session_attribute(RETURN_TO, Some(&url)),
         None => set_session_attribute(RETURN_TO, None),
     }
-    let redirect_uri = format!("{}/sso/callback", base());
+    let redirect_uri = callback_uri(&auth_flow_id);
     let started = crate::sso::client()?.start(&flow, &redirect_uri)?;
     // A re-authentication (check#RecentAuth) asks an OpenID provider to sign the user in again rather than answer from
     // its own session (OIDC `prompt=login`, and `max_age=0`, with which the ID token must carry `auth_time`); the
@@ -337,7 +351,11 @@ fn login(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<
 }
 
 /// `handle#Callback`: complete the flow the session started, sync the account, log in.
-fn callback(facade: &EntityFacade) -> Result<(), LibError> {
+///
+/// The session says which provider the browser was sent to, and the address the answer came to whose it is
+/// (`authFlowId`, [`callback_uri`]). An answer at another provider's address is refused before its code goes anywhere:
+/// a provider that sent the browser on to another one would else be given that one's code (ASVS 10.2.2).
+fn callback(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<(), LibError> {
     let stored = session_attribute(PENDING).ok_or_else(|| LibError::new("no SSO login is in progress"))?;
     // One callback per login: the state cannot be replayed.
     set_session_attribute(PENDING, None);
@@ -353,6 +371,15 @@ fn callback(facade: &EntityFacade) -> Result<(), LibError> {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("")
         .to_string();
+    let answered = param_text(parameters, "authFlowId");
+    if answered != auth_flow_id {
+        return Err(LibError::new(format!(
+            "the browser was sent to the provider of AuthFlow {auth_flow_id} and came back at the address of another one \
+             ({}): register {} at the provider",
+            if answered.is_empty() { "none" } else { &answered },
+            callback_uri(&auth_flow_id)
+        )));
+    }
     let (flow_row, flow) = load_flow(facade, &auth_flow_id)?;
     // The OIDC and OAuth parameters only. `RelayState`, which Java takes as the return URL ahead of the session's, is
     // SAML's (not in this port), so a return URL is never taken from the callback's query.

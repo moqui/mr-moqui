@@ -292,12 +292,17 @@ fn provider(client_type: &str) -> Option<Provider> {
     })
 }
 
+/// Where a provider's discovery document is, after its issuer (OpenID Connect Discovery 4).
+const WELL_KNOWN: &str = "/.well-known/openid-configuration";
+/// What Microsoft writes for the tenant in the issuer of a document that is for the accounts of several.
+const TENANT: &str = "{tenantid}";
+
 /// The OIDC discovery document location of a flow.
 fn discovery_uri(config: &OidcConfig) -> Result<String, Error> {
     if !config.discovery_uri.is_empty() {
         return Ok(config.discovery_uri.clone());
     }
-    let well_known = "/.well-known/openid-configuration";
+    let well_known = WELL_KNOWN;
     match config.client_type.as_str() {
         "OctGoogle" => Ok(format!("https://accounts.google.com{well_known}")),
         "OctApple" => Ok(format!("https://appleid.apple.com{well_known}")),
@@ -308,6 +313,66 @@ fn discovery_uri(config: &OidcConfig) -> Result<String, Error> {
             config.realm
         )),
         _ => Err(Error::new("the OidcFlow has no discoveryUri")),
+    }
+}
+
+/// The issuer the ID tokens of a flow must name: the one its discovery document names, once that is the one the flow
+/// expects, its `issuer`, else the address the document was read at without [`WELL_KNOWN`] (OpenID Connect Discovery
+/// 4.3). So a document that speaks for another provider signs nobody in. A document of Microsoft's for several tenants
+/// names [`TENANT`]: the flow's `issuer` must say the one it signs in, and the tokens must name that.
+fn expected_issuer(config: &OidcConfig, discovery: &str, named: &str) -> Result<String, Error> {
+    let bare = |issuer: &str| issuer.trim().trim_end_matches('/').to_string();
+    if let Some((before, after)) = named.split_once(TENANT) {
+        let tenant = config
+            .issuer
+            .trim()
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(after))
+            .is_some_and(|tenant| !tenant.is_empty() && !tenant.contains(['/', '{', '?', '#']));
+        if tenant {
+            return Ok(config.issuer.trim().to_string());
+        }
+        return Err(Error::new(format!(
+            "{discovery} is for the accounts of every tenant: set the flow's issuer to the one that signs in here, as \
+             {before}<tenant id>{after}"
+        )));
+    }
+    let expected = if config.issuer.trim().is_empty() {
+        let address = discovery.split(['?', '#']).next().unwrap_or(discovery);
+        bare(address.strip_suffix(WELL_KNOWN).ok_or_else(|| {
+            Error::new(format!(
+                "{discovery} does not end in {WELL_KNOWN}, so it does not say the provider's issuer: set the flow's issuer"
+            ))
+        })?)
+    } else {
+        bare(&config.issuer)
+    };
+    if named.trim().is_empty() || bare(named) != expected {
+        // what it names goes to the log alone: a test of the provider (`check#Flow`) shows this message
+        tracing::warn!(
+            "the discovery document {discovery} names the issuer {named:?}, and the flow expects {expected}"
+        );
+        return Err(Error::new(format!(
+            "{discovery} is not the document of {expected}: it names another issuer (the server's log has it). If that \
+             one is right, set the flow's issuer to it"
+        )));
+    }
+    // the tokens name it letter for letter as the document does
+    Ok(named.to_string())
+}
+
+/// Refuse an authorization answer that says it is of another issuer (RFC 9207), whether or not the provider's document
+/// says that its answers name it; the grant itself refuses one with none where the document says so.
+fn same_issuer(
+    auth_flow_id: &str,
+    metadata: Option<&AuthorizationServerMetadata>,
+    answered: Option<&String>,
+) -> Result<(), Error> {
+    match (metadata, answered) {
+        (Some(metadata), Some(answered)) if *answered != metadata.issuer => Err(Error::new(format!(
+            "SSO flow {auth_flow_id}: the answer is of another issuer than the provider the browser was sent to"
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -465,6 +530,7 @@ impl Inner {
                             err.column()
                         ))
                     })?;
+                metadata.issuer = expected_issuer(config, &discovery, &metadata.issuer)?;
                 if !config.preferred_jws_algorithm.is_empty() && config.preferred_jws_algorithm == "ES512" {
                     return Err(Error::new(
                         "ES512 ID tokens are not supported; choose ES256, ES384, RS*, PS* or EdDSA",
@@ -610,6 +676,7 @@ impl Inner {
         callback: BTreeMap<String, String>,
     ) -> Result<SsoProfile, Error> {
         let built = self.built(&flow, &redirect_uri).await?;
+        same_issuer(&flow.auth_flow_id, built.metadata.as_deref(), callback.get("iss"))?;
         let pending: PendingState =
             serde_json::from_str(&pending).map_err(|err| Error::new(format!("SSO state is not readable: {err}")))?;
         let query: String = form_urlencoded::Serializer::new(String::new())

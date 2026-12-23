@@ -244,6 +244,9 @@ fn sso_login(server: SocketAddr, return_to: &str, tamper: bool) -> (String, u16,
     sso_login_with(server, "/sso/login", return_to, tamper, "")
 }
 
+/// An `extra` of [`sso_login_with`] whose answer comes to another provider's address.
+const ANSWERS_ELSEWHERE: &str = "&answers=elsewhere";
+
 /// [`sso_login`] at `path` (`/sso/reauth` for a re-authentication) with more form parameters (`extra`, as
 /// `&name=value`).
 fn sso_login_with(
@@ -279,8 +282,12 @@ fn sso_login_with(
     );
     assert_eq!(status, 303, "{headers:?}");
     let mut callback = location(&headers);
+    assert!(callback.contains("/sso/callback/MOCK?"), "{callback}");
     if tamper {
         callback = callback.replace("state=", "state=x");
+    }
+    if extra == ANSWERS_ELSEWHERE {
+        callback = callback.replace("/callback/MOCK", "/callback/PARTNER");
     }
     let callback_path = callback.split_once("://").unwrap().1.split_once('/').unwrap().1;
     let (status, headers, text) = exchange(
@@ -416,6 +423,17 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
     let (_, status, headers, _) = sso_login(server, "/qapps", true);
     assert_eq!(status, 302);
     assert!(location(&headers).ends_with("/Login"), "{headers:?}");
+
+    // Nor is an answer that comes to another provider's address, and its code is not sent on (ASVS 10.2.2).
+    let codes = provider.lock().unwrap().codes.len();
+    let (_, status, headers, _) = sso_login_with(server, "/sso/login", "/qapps", false, ANSWERS_ELSEWHERE);
+    assert_eq!(status, 302);
+    assert!(location(&headers).ends_with("/Login"), "{headers:?}");
+    assert_eq!(
+        provider.lock().unwrap().codes.len(),
+        codes + 1,
+        "the code was not redeemed"
+    );
 
     // An off-site returnTo is not followed.
     let (cookie, status, headers, _) = sso_login(server, "https://evil.example/steal", false);

@@ -196,14 +196,14 @@ listed under both.
 |  | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
-|  | [v5.0.0-6.8.2](V6-Authentication.md) | Gap | part: `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`) |  |
+|  | [v5.0.0-6.8.2](V6-Authentication.md) | Framework | `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`), `a_mail_id_token_is_taken_only_with_a_signature_of_the_providers_key` (`moqui-mail`) |  |
 |  | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.2.4](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
-| A08:2025 Software or Data Integrity Failures | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | Stored ciphertext is not authenticated (11.3.3). `/rest/sm` takes any message type on one remote's check (9.2.2, SEC-RTE-86). The mail client reads its ID token unsigned (SEC-MAIL-98). |
+| A08:2025 Software or Data Integrity Failures | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | Stored ciphertext is not authenticated (11.3.3). `/rest/sm` takes any message type on one remote's check (9.2.2, SEC-RTE-86). |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.1.2](V9-Self-contained-Tokens.md) | Framework | `an_id_token_is_taken_only_signed_with_an_algorithm_of_the_allowlist_never_none` (`sso_tests.rs`) |  |
@@ -284,11 +284,11 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API9:2023 Improper Inventory Management | [v5.0.0-13.1.1](V13-Configuration.md) | Framework | document | The inventory is the routes map ([Attack-Surface-Routes](../Attack-Surface-Routes.md)). `/rest/v1` is still served as a deprecated alias of `/rest/e1`. REST schemas need `REST_SCHEMA`. |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-15.2.3](V15-Secure-Coding-and-Architecture.md) | Configuration | `V15SecureCoding` |  |
-| API10:2023 Unsafe Consumption of APIs | [v5.0.0-12.3.2](V12-Secure-Communication.md) | Configuration | `the_outbound_http_client_checks_the_servers_certificate_and_name` (`tls_tests.rs`) | Remote A2A agents and MCP servers are rows an `AgentAdmin` writes; their answers reach the model wrapped as untrusted (LLM01 below). The OIDC client trusts the discovery document's own issuer (10.5.3). The mail client reads its ID token unsigned (SEC-MAIL-98). MX STARTTLS takes any certificate by default (12.3.2). |
+| API10:2023 Unsafe Consumption of APIs | [v5.0.0-12.3.2](V12-Secure-Communication.md) | Configuration | `the_outbound_http_client_checks_the_servers_certificate_and_name` (`tls_tests.rs`) | Remote A2A agents and MCP servers are rows an `AgentAdmin` writes; their answers reach the model wrapped as untrusted (LLM01 below). MX STARTTLS takes any certificate by default (12.3.2). |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
 |  | [v5.0.0-16.5.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_call_to_a_service_that_stops_answering_fails_at_its_timeout` (`moqui-lib` `http_tests.rs`) |  |
 |  | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) |  |
-|  | [v5.0.0-10.5.3](V10-OAuth-and-OIDC.md) | Gap | none |  |
+|  | [v5.0.0-10.5.3](V10-OAuth-and-OIDC.md) | Framework | `a_provider_is_taken_only_as_the_issuer_the_flow_expects` (`sso_tests.rs`) |  |
 
 ## OWASP Top 10 for LLM Applications (2025)
 

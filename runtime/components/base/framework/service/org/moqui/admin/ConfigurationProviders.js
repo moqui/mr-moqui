@@ -54,11 +54,11 @@ const types = {
     AftOidc: {
         entity: "moqui.security.sso.OidcFlow",
         label: "OpenID Connect",
-        endpoint: ["clientTypeEnumId", "clientId", "discoveryUri", "realm", "baseUri", "appleTeamId", "appleKeyId"],
+        endpoint: ["clientTypeEnumId", "clientId", "discoveryUri", "issuer", "realm", "baseUri", "appleTeamId", "appleKeyId"],
         other: ["preferredJwsAlgorithmEnumId", "useNonce"],
         retest: ["preferredJwsAlgorithmEnumId", "useNonce"],
         secrets: ["secret"],
-        urls: ["discoveryUri", "baseUri"],
+        urls: ["discoveryUri", "issuer", "baseUri"],
         flags: ["useNonce"],
         enums: {clientTypeEnumId: "OidcClientType", preferredJwsAlgorithmEnumId: "OidcJwsAlgorithm"}
     },
@@ -187,7 +187,8 @@ function described(flow, context) {
         inbound: flow.inbound === "Y",
         readiness: state,
         readinessText: readinessTexts[state],
-        callbackUrl: flow.inbound === "Y" ? "" : context.root ? context.root + "/sso/callback" : "/sso/callback",
+        // each provider has its own (service/sso.rs callback_uri)
+        callbackUrl: flow.inbound === "Y" ? "" : (context.root || "") + "/sso/callback/" + encodeURIComponent(flow.authFlowId),
         // whether the server may reach the provider at an internal address (an instance administrator's choice)
         // (Y, or not N on an instance that is not production: the sign-in's rule, outbound::deny_private_network)
         privateNetwork:
@@ -447,6 +448,7 @@ const auditedFields = [
     "defaultUserGroupId",
     "clientId",
     "discoveryUri",
+    "issuer",
     "realm",
     "baseUri",
     "authorizeUrl",

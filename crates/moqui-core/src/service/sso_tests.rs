@@ -468,6 +468,51 @@ fn an_sso_sign_in_counts_from_its_auth_time() {
     assert_eq!(sign_in_time(&prompting, &none, false, started, now), None);
 }
 
+/// ASVS 10.2.2: the session says which provider the browser was sent to, and each provider answers at an address of its
+/// own. An answer at another one's, or at none's, is refused before any code is sent, and the sign-in is over.
+#[test]
+fn an_answer_at_another_providers_address_is_refused() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for flow in ["HOME", "PARTNER"] {
+        let id = ("authFlowId", Value::string(flow));
+        seed(
+            &facade,
+            "moqui.security.sso.AuthFlow",
+            &[id.clone(), ("authFlowTypeEnumId", Value::string("AftOauth"))],
+        );
+        seed(
+            &facade,
+            "moqui.security.sso.OauthFlow",
+            &[id, ("clientId", Value::string("c"))],
+        );
+    }
+    let answer = |at: Option<&str>| {
+        set_session_attribute(
+            super::PENDING,
+            Some(&serde_json::json!({"authFlowId": "HOME", "pending": "{}"}).to_string()),
+        );
+        let parameters = at
+            .map(|flow| ("authFlowId".to_string(), Value::string(flow)))
+            .into_iter()
+            .collect();
+        let refused = super::callback(&parameters, &facade).unwrap_err().message().to_string();
+        assert_eq!(session_attribute(super::PENDING), None, "one answer for each sign-in");
+        refused
+    };
+    for at in [Some("PARTNER"), Some("home"), None] {
+        let refused = answer(at);
+        assert!(
+            refused.contains("came back at the address of another one"),
+            "{at:?}: {refused}"
+        );
+        assert!(refused.contains("/sso/callback/HOME"), "{at:?}: {refused}");
+    }
+    // the control: at its own address the answer goes on to the provider's client, which core's tests have none of
+    assert_eq!(answer(Some("HOME")), crate::sso::SSO_UNAVAILABLE);
+}
+
 fn groups_of(facade: &EntityFacade, user_id: &str) -> Vec<String> {
     let mut groups: Vec<String> = active_members(facade, user_id)
         .unwrap()

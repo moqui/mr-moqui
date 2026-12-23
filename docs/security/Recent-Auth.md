@@ -15,7 +15,7 @@ The session keeps the time of its user's last sign-in that proved who they are (
 
 - a password login: the login form, an SSH or terminal password, Basic credentials;
 - the code that finishes a second factor;
-- an SSO login (`/sso/callback`) at the time the provider says the user signed in: an OpenID Connect ID token's
+- an SSO login (`/sso/callback/{authFlowId}`) at the time the provider says the user signed in: an OpenID Connect ID token's
   `auth_time` (none without one, so a login the provider answered from an old session of its own is not recent); an
   OAuth provider proves no time, so only a re-authentication the user asked for counts, taken at its word;
 - a re-authentication (`reauthenticate#User`).
