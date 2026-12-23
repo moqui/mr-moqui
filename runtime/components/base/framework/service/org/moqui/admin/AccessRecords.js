@@ -9,12 +9,11 @@
 //
 // The days are the job's. A person who runs the service cannot give others: the days are changed in the job, which the audit log
 // records (ServiceJobParameter.parameterValue).
-const {find, text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {find, toMillis: ms} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const JOB = "purge_AccessRecords_daily"
 const SIGN_IN = "moqui.security.UserLoginHistory"
 const DAY = 86400000
 const PAGE = 1000
-const ms = value => (value == null ? null : value instanceof Date ? value.getTime() : Number(value) || Date.parse(String(value)))
 const TABLES = [
     {parameter: "signInDays", entityName: SIGN_IN},
     {parameter: "refusalDays", entityName: "moqui.security.ArtifactAuthzFailure", dateField: "failureDate"},
