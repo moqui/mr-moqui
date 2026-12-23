@@ -1922,6 +1922,11 @@
             <entity name="moqui.chat.ChatRoom" fields="federationEnabled"/>
             <entity name="moqui.call.PhoneNumber" fields="messagingBridgeId"/>
         </replicate>
+        <!-- the servers this node's administrator blocks (System, Mail and protocols, XMPP servers), which the edge
+            node's streams refuse for this node's domains alone -->
+        <replicate set="xmppBlocks">
+            <entity name="moqui.xmpp.XmppRemoteDomain" fields="blockedDate"/>
+        </replicate>
         <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link

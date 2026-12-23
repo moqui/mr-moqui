@@ -117,7 +117,8 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   routes). **Integrations** (`System/Integrations/`): Connections and a connection (ConnectionDetail: a
   gateway, a remote system, a mail sign-in provider, a printer), Message types and a type (MessageTypeDetail), System
   messages and a message (SystemMessageDetail). **Mail and protocols** (`System/Protocols/`): what each protocol is doing
-  (Home), Mail relays and a relay (MailRelayDetail), the Mail queue and the Server configuration. The connection screens
+  (Home), Mail relays and a relay (MailRelayDetail), the Mail queue, the Server configuration and the XMPP servers that
+  are blocked (XmppServers). The connection screens
   share `template/ConnectionParts.xml`. A screen's part for the instance administrator (a group's, a job's, a remote's,
   a message type's or a message's record changed directly, a group of any id and type created, a run or a message as it
   is stored, every produced message sent now, the visits by user, the stored translation rows changed directly, the

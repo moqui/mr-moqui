@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- XmppServers: the other XMPP servers this one is not to speak with, over org.moqui.admin.ConfigurationServices
+    find#XmppBlocks and store#XmppBlock (docs/interfaces/XMPP.md, Federation). BlockServer blocks one by its domain, its
+    subdomains with it, with a comment; the same form on one that is listed replaces its comment. ServerList shows each with its
+    state; Lift ends a block and keeps the server listed, Block puts it back. Reading needs ADMIN_CONNECTION_VIEW and a change
+    ADMIN_CONNECTION_MANAGE, checked by the services. -->
+<!-- hemp: tools:outline/MailAndProtocols -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="XMPP servers" default-menu-index="5" menu-image="sym_o_block" menu-image-type="icon">
+
+    <transition name="storeBlock">
+        <actions>
+            <service-call name="org.moqui.admin.ConfigurationServices.store#XmppBlock" out-map="stored"
+                    in-map="{remoteDomain:remoteDomain, blocked:(lift !== 'Y'), comments:comments}"/>
+            <if condition="!ec.message.hasError()">
+                <script>ec.message.addMessage(!stored.applied ? stored.reason : stored.blocked ? ec.l10n.localize('Server blocked') : ec.l10n.localize('Block lifted'),
+                    stored.applied ? 'success' : 'warning')</script>
+            </if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.admin.ConfigurationServices.find#XmppBlocks" out-map="found" transaction="force-new" ignore-error="true"/>
+        <!-- ignore-error clears a refusal's message -->
+        <set field="available" from="!!found?.serverList"/>
+        <set field="servers" from="(found?.serverList || []).map(row =&gt; Object.assign({}, row, {
+                stateText: row.blocked ? ec.l10n.localize('Blocked') : ec.l10n.localize('Not blocked'), stateColor: row.blocked ? 'negative' : 'grey-7',
+                sinceText: row.blockedDate ? ec.l10n.format(Date.parse(row.blockedDate), 'yyyy-MM-dd HH:mm') : ''}))"/>
+    </actions>
+    <widgets>
+        <container style="row items-center q-col-gutter-sm q-mb-sm">
+            <container style="col">
+                <label text="XMPP servers" type="h5"/>
+                <label text="The other chat servers this one does not speak with. Nothing from a blocked server reaches a person or a room here, nothing goes to it, and its people leave the rooms. The servers under its domain are blocked with it."
+                        type="p" style="text-caption m-muted q-mb-none"/>
+            </container>
+            <container style="col-auto">
+                <section name="BlockServerSection" condition="found?.canManage">
+                    <widgets>
+                        <container-dialog id="BlockServer" button-text="Block a server" type="primary" icon="sym_o_block" title="Block a server">
+                            <!-- hemp: tools:outline/MailAndProtocols#exb7k -->
+                            <form-single name="BlockServer" transition="storeBlock">
+                                <field name="remoteDomain">
+                                    <default-field title="Domain" tooltip="What follows the @ in its people's addresses, such as chat.example.com">
+                                        <text-line size="40"/>
+                                    </default-field>
+                                </field>
+                                <field name="comments"><default-field title="Comment"><text-line size="60" maxlength="255"/></default-field></field>
+                                <field name="submitButton"><default-field title="Block"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                    </widgets>
+                </section>
+            </container>
+        </container>
+        <label type="p" style="text-negative" condition="!available" text="The list of servers is not available to you."/>
+        <section name="ServerSection" condition="available">
+            <widgets>
+                <label type="p" style="m-muted" condition="!found.federates"
+                        text="This server does not speak with other XMPP servers now. What is blocked here holds once it does."/>
+                <label type="p" style="m-muted" condition="!servers.length" text="No server is blocked."/>
+                <!-- hemp: tools:outline/MailAndProtocols#exb7k -->
+                <form-list name="ServerList" list="servers" skip-form="true" paginate="false">
+                    <field name="remoteDomain"><default-field title="Domain"><display/></default-field></field>
+                    <field name="stateText">
+                        <default-field title="State"><status-chip text="${stateText}" color="${stateColor}"/></default-field>
+                    </field>
+                    <field name="sinceText"><default-field title="Since"><display/></default-field></field>
+                    <field name="comments"><default-field title="Comment"><display/></default-field></field>
+                    <field name="tools">
+                        <default-field title="">
+                            <link url="storeBlock" link-type="hidden-form-link" icon="sym_o_lock_open" text="Lift" style="m-btn-flat"
+                                    condition="found.canManage &amp;&amp; blocked" confirmation="Speak with ${remoteDomain} again?"
+                                    parameter-map="{remoteDomain:remoteDomain, lift:'Y'}"/>
+                            <link url="storeBlock" link-type="hidden-form-link" icon="sym_o_block" text="Block" style="m-btn-flat"
+                                    condition="found.canManage &amp;&amp; !blocked" confirmation="Block ${remoteDomain} and the servers under it?"
+                                    parameter-map="{remoteDomain:remoteDomain}"/>
+                        </default-field>
+                    </field>
+                    <columns type="mobile">
+                        <column><field-ref name="remoteDomain"/><field-ref name="comments"/></column>
+                        <column><field-ref name="stateText"/><field-ref name="tools"/></column>
+                    </columns>
+                </form-list>
+            </widgets>
+        </section>
+    </widgets>
+</screen>

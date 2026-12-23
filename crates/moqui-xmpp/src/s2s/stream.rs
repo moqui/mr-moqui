@@ -41,6 +41,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::TlsConnector;
 
 use super::dialback::{self, Dialback, Kind};
+use super::limits::Lists;
 use super::pool::Cmd;
 use super::{cert, resolve, Counters, S2s};
 use crate::conn::ByteStream;
@@ -284,6 +285,7 @@ where
         header_sent: false,
         stream_id: String::new(),
         remote: None,
+        ours: HashSet::new(),
         sasl_done: false,
         authed: HashSet::new(),
         pending: HashSet::new(),
@@ -312,6 +314,8 @@ struct Inbound {
     stream_id: String,
     /// The domain the peer's header named as its own.
     remote: Option<String>,
+    /// The domains of ours the stream is used for: those its headers, its dialback requests and its stanzas named.
+    ours: HashSet<String>,
     sasl_done: bool,
     /// The remote domains authenticated on this stream.
     authed: HashSet<String>,
@@ -356,8 +360,7 @@ impl Inbound {
                     }
                 }
                 Ok(()) = blocks.changed() => {
-                    let limits = &self.s2s.limits;
-                    if self.remote.iter().chain(&self.authed).any(|domain| limits.is_blocked(domain)) {
+                    if self.remote.iter().chain(&self.authed).any(|domain| self.is_refused(domain)) {
                         self.fail("policy-violation", Some("this domain is blocked")).await;
                     }
                 }
@@ -397,6 +400,14 @@ impl Inbound {
         }
     }
 
+    /// Whether `domain` is blocked for everything the stream is used for: for the node, or for each domain of ours it is
+    /// used for.
+    fn is_refused(&self, domain: &str) -> bool {
+        let limits = &self.s2s.limits;
+        limits.is_blocked(domain)
+            || (!self.ours.is_empty() && self.ours.iter().all(|ours| limits.is_blocked_for(ours, domain)))
+    }
+
     /// Whether the peer's certificate proves `domain`.
     fn cert_proves(&self, domain: &str) -> bool {
         cert::valid_for(domain, &self.peer_certs, &self.s2s.tls.roots)
@@ -427,10 +438,11 @@ impl Inbound {
             if !is_domain(from) {
                 return self.fail("invalid-from", None).await;
             }
-            if self.s2s.limits.is_blocked(from) {
+            if self.s2s.limits.is_blocked_for(&to, from) {
                 return self.fail("policy-violation", Some("this domain is blocked")).await;
             }
         }
+        self.ours.insert(to);
         if self.sasl_done {
             // after SASL the stream is the authenticated domain's (RFC 6120 §6.4.6)
             if from != self.remote {
@@ -557,7 +569,7 @@ impl Inbound {
         if authzid != remote {
             return self.send(&sasl_failure("invalid-authzid")).await;
         }
-        if !self.cert_proves(&remote) || self.s2s.limits.is_blocked(&remote) {
+        if !self.cert_proves(&remote) || self.is_refused(&remote) {
             return self.send(&sasl_failure("not-authorized")).await;
         }
         if !self.xml.send(&E::new("success", ns::SASL).build()).await {
@@ -584,11 +596,12 @@ impl Inbound {
                 .send(&dialback::result_error(&receiving, &originating, "improper-addressing"))
                 .await;
         }
-        if self.s2s.limits.is_blocked(&originating) {
+        if self.s2s.limits.is_blocked_for(&receiving, &originating) {
             return self
                 .send(&dialback::result_error(&receiving, &originating, "policy-violation"))
                 .await;
         }
+        self.ours.insert(receiving.clone());
         if self.authed.contains(&originating) {
             return self
                 .send(&dialback::result_answer(&receiving, &originating, true))
@@ -685,9 +698,19 @@ impl Inbound {
         if !self.s2s.is_local(&to.domain) {
             return self.fail("host-unknown", None).await;
         }
-        if self.s2s.limits.is_blocked(&from.domain) {
+        if self.is_refused(&from.domain) {
             return self.fail("policy-violation", Some("this domain is blocked")).await;
         }
+        if self.s2s.limits.is_blocked_for(&to.domain, &from.domain) {
+            // the stream stays for the domains of ours that do not block it
+            tracing::debug!(
+                "XMPP s2s: a stanza from {} dropped: {} blocks it",
+                from.domain,
+                to.domain
+            );
+            return;
+        }
+        self.ours.insert(to.domain);
         if !self.s2s.limits.allow(&from.domain, self.peer.ip(), Instant::now()) {
             Counters::add(&self.s2s.counters.rate_limited);
             tracing::debug!("XMPP s2s: a stanza from {} dropped past its rate", from.domain);
@@ -957,7 +980,7 @@ impl Outgoing {
         rx: &mut mpsc::Receiver<Cmd>,
         started: Instant,
         stop: &mut watch::Receiver<bool>,
-        blocks: &mut watch::Receiver<HashSet<String>>,
+        blocks: &mut watch::Receiver<Lists>,
     ) -> Ending {
         let primary = self.s2s.primary();
         if !self.authed.contains(&primary) && !self.ask(&primary).await {
