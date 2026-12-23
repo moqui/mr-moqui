@@ -37,6 +37,22 @@ Part of [Agent Code](README.md).
 Order: P0 and P1 first. P2 and P3 next in order. P4 to P8 can overlap after P3 when two people work on them. P9
 waits for MD7.
 
+### 2.1 The refusal tests each phase writes
+
+The gates of [14 §10](14-Security.md#10-proof-tests) that wait for their code. A phase that builds one is not done without
+its test, each with the allowed case beside the refusal.
+
+| Phase | Test |
+|---|---|
+| P1 | A thread that stores `full-access` is refused a run when its owner no longer holds `AgentCodeHost` (storing the mode is refused already: `AgentCodeCommands.spec.js`) |
+| P1 | A harness's approval is decided by the thread's owner alone: another `AgentCodeUse` holder gets not found, and a login key is refused |
+| P1 | A process the process host starts for each driver sees no variable of the server's (a fake driver prints its environment), and its `HOME` is the user's own |
+| P6 | A pairing code is exchanged once, the second exchange is refused; a login key with one `code` grant is refused a method outside it on `/agentws` |
+| P6 | A peer link to an environment whose id is not the one named fails with `wrong_environment` and stores no key |
+| P6 | A command that carries a replaced link's `linkId` is refused |
+| P7 | An HTML render's frame has no `allow-same-origin`, in its element and in its document's policy |
+| P8 | A guest reads the shared thread and is refused every write; a guest's message waits for the owner |
+
 ## 3. Open decisions
 
 | # | Decision | Options | Recommendation | Blocks |

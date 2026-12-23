@@ -1345,6 +1345,48 @@ check "help test-clients" 0 'crates/moqui-client-tauri' -- "$M" help test-client
 check "help test-baseline" 0 'baseline-reference.json' -- "$M" help test-baseline
 check "test-baseline runs the baseline test alone" 0 \
     'cargo test --workspace --no-fail-fast --test it baseline:: -- --ignored --test-threads=1 --nocapture$' -- dry "$M" test-baseline
+# test-limits: the server's address, by the machine. Stubs answer for the network tools; none runs.
+mkdir -p "$FIX/net-mac" "$FIX/net-linux" "$FIX/net-none"
+printf '#!/bin/sh\necho Darwin\n' >"$FIX/net-mac/uname"
+printf '#!/bin/sh\necho "  interface: en7"\n' >"$FIX/net-mac/route"
+printf '#!/bin/sh\n[ "$*" = "getifaddr en7" ] && echo 192.0.2.77\n' >"$FIX/net-mac/ipconfig"
+printf '#!/bin/sh\necho Linux\n' >"$FIX/net-linux/uname"
+printf '#!/bin/sh\n[ -z "${NO_NAMESPACE:-}" ]\n' >"$FIX/net-linux/unshare"
+printf '#!/bin/sh\necho "192.0.2.1 via 192.0.2.254 dev eth0 src 192.0.2.88 uid 1000"\n' >"$FIX/net-linux/ip"
+printf '#!/bin/sh\necho Darwin\n' >"$FIX/net-none/uname"
+printf '#!/bin/sh\nexit 1\n' >"$FIX/net-none/route"
+cp "$FIX/net-none/route" "$FIX/net-none/ipconfig"
+printf '#!/bin/sh\necho "	inet 127.0.0.1 netmask 0xff000000"\n' >"$FIX/net-none/ifconfig"
+chmod +x "$FIX"/net-*/*
+check "help test-limits says who can reach the server" 0 'closes every connection that does not come from that address' -- "$M" help test-limits
+check "test-limits serves on this machine's address on macOS" 0 'bash scripts/test-limits.sh .*/moqui 192.0.2.77$' -- \
+    env PATH="$FIX/net-mac:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits says where the server listens and who it answers" 0 'listens at 192.0.2.77, .* closes every connection that does not come from that address' -- \
+    env PATH="$FIX/net-mac:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits uses a network namespace on Linux" 0 \
+    'unshare --user --map-current-user --keep-caps --net sh -c .* bash scripts/test-limits.sh .*/moqui 10.99.0.1 --junit .*/results$' -- \
+    env PATH="$FIX/net-linux:$PATH" MOQ_DRY_RUN=1 "$M" test-limits --junit results
+lacks "test-limits in a namespace exposes nothing" 'other machines may reach' -- \
+    env PATH="$FIX/net-linux:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits without a namespace serves on this machine's address" 0 'bash scripts/test-limits.sh .*/moqui 192.0.2.88$' -- \
+    env PATH="$FIX/net-linux:$PATH" NO_NAMESPACE=1 MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits needs an IPv4 address that is not loopback" 1 'an IPv4 address .* not loopback, and there is none .IPv6 is not used' -- \
+    env PATH="$FIX/net-none:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+# the script itself takes one plain IPv4 address: it stops before it starts anything (its binary here is false)
+for address in 0.0.0.0 :: '*' 0 0x0 000.0.0.0 0.1.2.3 ::ffff:0.0.0.0 255.255.255.255 224.0.0.1 1.2.3 1.2.3.256 localhost; do
+    check "test-limits.sh refuses to serve on $address" 1 'is not (an IPv4 address|the address of one machine)$' -- \
+        bash "$SRC/scripts/test-limits.sh" "$(command -v false)" "$address" --out "$FIX/limits-out"
+done
+# the ranges it closes the server to, from its own function: with the address itself they are every address
+limits_others() {
+    bash -c "$(sed -n '/^others() {/,/^}/p' "$SRC/scripts/test-limits.sh")"$'\n''address=$1; others' sh "$1"
+}
+check "test-limits.sh closes the server to every address but its own" 0 '^0\.0\.0\.0/1,128\.0\.0\.0/2,.*,192\.0\.2\.76/32,::/0$' -- limits_others 192.0.2.77
+check "test-limits.sh leaves one address of 2^32 out" 0 '^32 ranges, 4294967295 addresses$' -- \
+    sh -c 'printf %s "$1" | tr , "\n" | awk -F/ "/\\./ { n++; s += 2 ^ (32 - \$2) } END { printf \"%d ranges, %.0f addresses\n\", n, s }"' sh "$(limits_others 192.0.2.77)"
+lacks "test-limits.sh does not close the server to its own address" '(^|,)192\.0\.2\.77/' -- limits_others 192.0.2.77
+check "test-limits refuses a component" 1 'unknown argument framework' -- "$M" test-limits framework
+lacks "test-framework leaves test-limits out" 'test-limits' -- dry "$M" test-framework
 check "test-baseline refuses another option" 1 'test-baseline takes --record' -- "$M" test-baseline --nope
 check "test-framework builds before measuring the baseline" 0 '^== workspace build' -- \
     sh -c "MOQ_DRY_RUN=1 '$M' test-framework 2>&1 | grep '^== ' | head -n 1"
@@ -1522,29 +1564,32 @@ check "release-audit runs the audit with the apps, writing here" 0 \
 check "release-test refuses an unknown step" 1 'no step docs to skip' -- dry "$M" release-test --version 9.9.9 --skip docs
 check "release-test writes its report from the results directory" 0 \
     'moqui-release -- test-report --root .* --dir .*/target/release-test/9.9.9-[0-9]{8}-[0-9]{6} --version 9.9.9 --out .*/release-test-9.9.9.md$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 check "release-test archives into its results directory" 0 'moq archive .*/target/release-test/9.9.9-[0-9-]+/mr-moqui-9.9.9.zip$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 check "release-test writes the ML helpers' downloads with the archive" 0 'moq archive --ml-helper-downloads .*/mr-moqui-9.9.9.zip$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 if [ "$(uname -s)" != Darwin ]; then
     # a release's helper has candle's Vulkan (plans/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
     check "release-test refuses to start without glslc" 1 \
         "must have candle.s Vulkan: GLSLC is set to $FIX/no-glslc, which does not run \(--skip build runs the rest\)" -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
     check "its refusal says how to install glslc" 1 'sudo apt install glslc' -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
     lacks "release-test runs no step before refusing" 'cargo|results in' -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,acceptance,clients,android,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,limits,acceptance,clients,android,source
     check "release-test takes a glslc without GL_EXT_bfloat16 (Debian 13's)" 0 'moq archive --ml-helper-downloads' -- \
-        env GLSLC="$FIX/glslc-old/glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+        env GLSLC="$FIX/glslc-old/glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
     check "release-test --skip build needs no glslc" 0 'skipped release build \(--skip build\)' -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 fi
 check "release-test lists a skipped step" 0 'skipped acceptance suite \(--skip acceptance\)' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 check "release-test keeps each suite's JUnit" 0 'demo --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moqui-test-demo$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,limits,acceptance,clients,android,build,source
+check "release-test runs test-limits with its JUnit and output" 0 \
+    'moq test-limits --nobuild --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moq-test-limits --out .*/out/moq-test-limits$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
 check "release-version needs a version" 1 'needs the version' -- dry "$M" release-version
 check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
     dry "$M" release-version 1.0.0 mr-x --check
@@ -1559,18 +1604,18 @@ rm -f "$R/Cargo.toml"
 check "compat-check refuses an unknown set" 1 'no set mobile' -- dry "$M" compat-check --set mobile
 check "release-audit reports entity compatibility" 0 'no snapshot yet' -- dry "$M" release-audit --version 9.9.9
 check "release-test checks entity compatibility" 0 'moq compat-check --nobuild$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 check "release-test leaves out the old writers without a prior binary" 0 'skipped old writers \(no --prior-binary' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 check "release-test runs the old writers with the prior binary" 0 'moq old-writers --prior /bin/sh --prior-ref v1.2.3 --nobuild$' -- \
     dry "$M" release-test --version 9.9.9 --prior-binary /bin/sh --prior-ref v1.2.3 \
-    --skip lints,regression,acceptance,clients,android,build,source
+    --skip lints,regression,limits,acceptance,clients,android,build,source
 check "old-writers runs the exercise with the prior release" 0 'compatibility.py --old /bin/sh --new .*/moqui --old-ref v1.2.3$' -- \
     dry "$M" old-writers --prior /bin/sh --prior-ref v1.2.3
 check "old-writers without a prior binary does nothing" 0 'no --prior binary' -- dry "$M" old-writers
 mkdir -p "$R/compatibility/0.0.9" && printf '{"format":2}\n' >"$R/compatibility/0.0.9/framework.json"
 check "release-test fails the old writers without a prior binary once a release is frozen" 0 'old_writers_missing 0.0.9$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 rm -rf "$R/compatibility"
 check "accept-all gives the import evidence the binary it tests" 0 'env MOQUI_TEST_BINARY=.*/target/release/moqui cargo test --no-fail-fast -p moqui-host --test it' -- \
     dry "$M" accept-all

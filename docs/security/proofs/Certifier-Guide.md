@@ -84,7 +84,7 @@ The Configuration rows, and what each asks of you. The row in the matrix names t
 | 4.4.1, 12.2.1 | the HTTPS listener (a certificate in `runtime/cert`, or ACME) or a TLS proxy, `webapp-list/webapp[webroot]@https-enabled`, and no published plain-http port but a redirect |
 | 12.2.2 | a publicly trusted certificate: ACME on System › Certificates, or the operator's own |
 | 13.4.1 | deploy from `./moq archive` or the binary, not a checkout |
-| 2.4.1, 6.3.1, 13.4.4 | `webapp-list/webapp[webroot]/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits, bans and the methods list; add the WebDAV methods to that list if `/dav` is used (SEC-WEB-89) |
+| 2.4.1, 6.3.1 | `webapp-list/webapp[webroot]/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits and bans |
 | 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render` under the webroot webapp) |
 | 3.5.4 | a host per application: a `root-screen` per `host` with `framework-routes="refuse"` |
 | 4.1.3, 15.3.4 | behind a proxy, `@client-ip-header` with `@trusted-proxies`; a proxy that sets, not appends, the forwarding headers (SEC-WEB-91) |

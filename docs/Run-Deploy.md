@@ -3708,8 +3708,8 @@ mr-moqui/
       dev/            components that load only on a dev instance: dev-aide, example, demo (off until a conf names
                       it); template for component-create
       test/           test-only add-on components, loaded on a dev or test instance (not in git)
-    conf/             MoquiDevConf.xml, MoquiProductionConf.xml, MoquiDemoConf.xml, MoquiLoadTestConf.xml; a
-                      directory of confs per topology: edge/, all-in-one/, pass/, dev-group/, local-cluster/
+    conf/             MoquiDevConf.xml, MoquiProductionConf.xml, MoquiDemoConf.xml, MoquiLimitTestConf.xml,
+                      MoquiLoadTestConf.xml; a directory of confs per topology: edge/, all-in-one/, pass/, dev-group/, local-cluster/
     cert/ db/ log/ .env   per-instance files (not in git)
   podman/             the image, compose stacks and Quadlet units
   systemd/            the unit, sysusers file and drop-ins

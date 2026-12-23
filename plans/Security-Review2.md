@@ -631,13 +631,13 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-23, besides the units and passes [Coverage](#coverage) shows as
 left:
 
-- **The open findings of the anonymous surface**: 22 Info. What the readers found wrong in the maps is
-  corrected, and the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
-- **For the owner to decide, from the fixes of 2026-12-23:** whether the managers of a repository still see its past runs when pipelines are off (they do not now);
-  whether a commit's `.diff` past its limit is refused in place of cut short; whether 120 delivery steps and a voicemail box
-  of 500 messages are the right defaults; a screen to block an XMPP server, and whether a node's block reaches its edge node;
-  whether username look-ups of a vault key stay open to every signed-in user; an end date for a confirmed move of a managed
-  instance, and which cluster member holds its link.
+- **The open findings of the anonymous surface**: 22 Info. What the readers found wrong in the maps is corrected, and
+  the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
+- **For the owner to decide, from the fixes of 2026-12-23:** whether the managers of a repository still see its past
+  runs when pipelines are off (they do not now); whether a commit's `.diff` past its limit is refused in place of cut
+  short; whether 120 delivery steps and a voicemail box of 500 messages are the right defaults; a screen to block an
+  XMPP server, and whether a node's block reaches its edge node; whether username look-ups of a vault key stay open to
+  every signed-in user; an end date for a confirmed move of a managed instance, and which cluster member holds its link.
 - **For a person to check before the release**, as no test covers it: a checkout with a real carrier and tax service; the
   limits with real IPv6 clients and behind a proxy; calls over TCP and TURN from browsers; mail from slow and non-ASCII
   senders behind a PROXY front; a block between two real XMPP servers; the full mailbox's announcement on a phone; a PASS
@@ -653,9 +653,8 @@ left:
 - **For the reading units:** the MySQL driver's `transmute` of a lifetime (E5); a group name used as a permission in
   mr-boss's `PriceNotices.js` and mr-pass's `ReportEvidence.js` (D19); `eventUrl` in invitations, and how an inbox matches
   a sender (D17, D18); the four untriaged shapes of P5 (unbounded work, git, sign-in entry points, global flags).
-- **For Remaining-Work** ([its row](Remaining-Work.md#sessions-notifications-and-security)): the proofs from an address that
-  is not loopback as a standing run, tests of the limits, the entry points as a baseline, the l10n scan as a lint,
-  gitleaks in the release audit, LIKE escaping, a Gradle lock, and fuzzing the MMS, mesh and GGUF parsers.
+- **For Remaining-Work** ([its row](Remaining-Work.md#sessions-notifications-and-security)): the entry points as a baseline,
+  the l10n scan as a lint, gitleaks in the release audit, LIKE escaping, a Gradle lock, and fuzzing the MMS, mesh and GGUF parsers.
 
 ### What the reading starts from
 
