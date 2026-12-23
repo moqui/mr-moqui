@@ -18,6 +18,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use moqui_db::sql::{
     insert, quote_column, quote_ident, quote_physical_ident, select, Condition, FieldRef, LimitOffset,
@@ -31,7 +32,7 @@ use crate::driver::{DbConnection, DbRow};
 use crate::entity::document;
 use crate::entity::facade::EntityFacade;
 use crate::entity::FieldMap;
-use crate::transaction::TransactionManager;
+use crate::transaction::{TransactionManager, DEFAULT_TIMEOUT};
 
 const SKIP_FEED_ENTITY: &str = "moqui.entity.SequenceValueItem";
 const PENDING_ENTITY: &str = "moqui.entity.feed.DataFeedPending";
@@ -39,6 +40,14 @@ const PENDING_ENTITY: &str = "moqui.entity.feed.DataFeedPending";
 const MAX_RELATED_DOCS: usize = 10_000;
 const REALTIME_PUSH: &str = "DTFDTP_RT_PUSH";
 const SAVEPOINT: &str = "moqui_feed";
+/// The least time a statement of the feed gets on a connection of its own, so that writes whose transaction ended near
+/// its deadline are fed.
+const LEAST_LIMIT: Duration = Duration::from_secs(1);
+/// How long after a definition table was found missing the next commit looks for it again. A look is a round trip, and
+/// two where the commit would have been one ([`Unanswered`]), so on a server without the tables not every commit makes it.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+/// How documents the feed missed are indexed again, for a log line.
+const REPAIR: &str = "run the IndexDataFeedDocuments job for the feeds of their documents";
 
 thread_local! {
     /// Data-feed touches of each open transaction frame on this thread, by frame token.
@@ -56,6 +65,8 @@ pub(super) struct Touch {
     old: Option<FieldMap>,
     /// The agent whose run made the write (the execution context's agent origin), for the agent triggers' loop guard.
     origin_agent: Option<String>,
+    /// The write was made with the feed switched off (a load's `disableDataFeed`), so it was not to be fed.
+    feed_off: bool,
 }
 
 impl Touch {
@@ -68,6 +79,7 @@ impl Touch {
             fields: None,
             old: None,
             origin_agent: None,
+            feed_off: false,
         }
     }
 
@@ -120,16 +132,17 @@ pub(crate) fn note_touch(
     let Some(frame) = tx.frame_token() else {
         // No transaction in place: the write committed on its own. Feed it now, as a frame's commit would.
         if !tx.in_transaction() && fields.is_some() && feed_keeps_values(facade, entity_name) {
-            feed_autocommit(
+            feed_committed(
                 facade,
-                &tx,
-                Touch {
+                vec![Touch {
                     entity_name: entity_name.to_string(),
                     operation: operation.to_string(),
                     fields: fields.cloned(),
                     old,
                     origin_agent: (crate::hooks::get().agent_id)(),
-                },
+                    feed_off: false,
+                }],
+                DEFAULT_TIMEOUT,
             );
         }
         return;
@@ -147,6 +160,7 @@ pub(crate) fn note_touch(
         fields: fields.filter(|_| keep_fields).cloned(),
         old: old.filter(|_| keep_fields),
         origin_agent: keep_fields.then(|| (crate::hooks::get().agent_id)()).flatten(),
+        feed_off: facade.flags().disable_data_feed,
     };
     TOUCHES.with(|touches| touches.borrow_mut().entry(frame).or_default().push(touch));
 }
@@ -174,12 +188,14 @@ pub(crate) fn note_creates(facade: &EntityFacade, entity_name: &str, rows: &[Arc
     }
     let keep_fields = feed_keeps_values(facade, entity_name);
     let origin_agent = keep_fields.then(|| (crate::hooks::get().agent_id)()).flatten();
+    let feed_off = facade.flags().disable_data_feed;
     let touch = |fields: Option<Arc<FieldMap>>| Touch {
         entity_name: entity_name.to_string(),
         operation: "create".to_string(),
         fields,
         old: None,
         origin_agent: origin_agent.clone(),
+        feed_off,
     };
     TOUCHES.with(|touches| {
         let mut touches = touches.borrow_mut();
@@ -193,9 +209,16 @@ pub(crate) fn note_creates(facade: &EntityFacade, entity_name: &str, rows: &[Arc
     });
 }
 
-/// Whether the data feed keeps the values of a write of `entity_name` ([`note_touch`]), so a bulk write that would
-/// read only the primary key reads whole rows (plans/archive/High-Level-Review.md HL-033).
-pub(crate) fn feed_keeps_values(facade: &EntityFacade, entity_name: &str) -> bool {
+/// Whether a bulk write of `entity_name` that would read only the primary key reads whole rows for the data feed
+/// (plans/archive/High-Level-Review.md HL-033): when it keeps the write's values, and not only because a definition table is
+/// missing, which would read them for nothing.
+pub(crate) fn feed_reads_rows(facade: &EntityFacade, entity_name: &str) -> bool {
+    feed_keeps_values(facade, entity_name)
+        && kept_feed_config(facade).is_none_or(|config| config.missing.is_none() || config.has_target(entity_name))
+}
+
+/// Whether the data feed keeps the values of a write of `entity_name` ([`note_touch`]).
+fn feed_keeps_values(facade: &EntityFacade, entity_name: &str) -> bool {
     !facade.flags().disable_data_feed
         && entity_name != SKIP_FEED_ENTITY
         && entity_name != PENDING_ENTITY
@@ -204,12 +227,13 @@ pub(crate) fn feed_keeps_values(facade: &EntityFacade, entity_name: &str) -> boo
 
 /// False when the feed configuration, as last read and not older than the feed definitions, has no document on
 /// `entity_name` (compared as [`insert_pending`] compares a touch's name): the commit then reads no values of the
-/// write. True before the configuration is first read, or after a definition was written since.
+/// write. True before the configuration is first read, after a definition was written since, or while a definition
+/// table is missing, as the commit may find it.
 fn feed_may_target(facade: &EntityFacade, entity_name: &str) -> bool {
     let generation = crate::entity::cache::feed_definition_generation(facade);
     with_load_slot_read(facade, |slot| {
         slot.feed_config.as_ref().is_none_or(|config| {
-            config.generation != generation || config.targets.iter().any(|target| target.entity_name == entity_name)
+            config.generation != generation || config.missing.is_some() || config.has_target(entity_name)
         })
     })
 }
@@ -233,7 +257,7 @@ pub(crate) fn feed_wants_old(facade: &EntityFacade, entity_name: &str) -> bool {
     with_load_slot_read(facade, |slot| {
         slot.feed_config
             .as_ref()
-            .is_some_and(|config| config.targets.iter().any(|target| target.entity_name == full_name))
+            .is_some_and(|config| config.has_target(&full_name))
     })
 }
 
@@ -268,13 +292,84 @@ fn touch_feeds(target: &DocTarget, touch: &Touch, fields: &FieldMap) -> bool {
     })
 }
 
-/// Feed a write made with no transaction in place, which committed as it ran: its `DataFeedPending` rows are inserted
-/// in a transaction of their own on a reserve connection, and handed to the feed receive once that commits, as a
-/// frame's commit does ([`register_feed_insert`]). Without this such a write reached no document: one whose related
-/// record changed in an autocommit write (an order part's status set outside a transaction) kept the value an earlier
-/// delivery read, with no pending row left to correct it. A failure is logged and the write stands, as at a commit.
-fn feed_autocommit(facade: &EntityFacade, tx: &TransactionManager, touch: Touch) {
-    let inserted = crate::entity::exec::with_reserve_tx(tx, |conn| insert_touches(facade, conn, vec![touch], true));
+/// The transaction manager of the feed's database, the one with `DataFeedPending`. The entities of another group
+/// (`content`) can be in a database of their own, and the feed and document definitions too, where a component moves
+/// them to another group: each is read where it is ([`in_place`]).
+fn feed_transactions(facade: &EntityFacade) -> Result<TransactionManager, Error> {
+    facade.transactions_for(PENDING_ENTITY)
+}
+
+/// How [`insert_touches`] runs.
+#[derive(Clone, Copy)]
+struct Run {
+    /// The writes are committed ([`feed_committed`]), so the connection is not their transaction's: no statement waits
+    /// on it before the feed's, and the Postgres `xmin` probe cannot find the rows of a touch without values.
+    committed: bool,
+    /// The longest a statement on a reserve connection may take: what is left of the transaction's own timeout.
+    limit: Duration,
+}
+
+/// `body` in a transaction of its own on a reserve connection, each statement of it bounded by `limit`: a reserve
+/// connection has no frame whose deadline would end one that waits for a lock.
+fn reserve_within<T>(
+    tx: &TransactionManager,
+    limit: Duration,
+    body: impl FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    crate::entity::exec::with_reserve_tx(tx, |conn| {
+        conn.set_statement_timeout(Some(limit))?;
+        let result = body(conn);
+        // Postgres ends it with the transaction. A session setting (MySQL) must not stay on the reserve connection.
+        let cleared = conn.set_statement_timeout(None);
+        let value = result?;
+        cleared?;
+        Ok(value)
+    })
+}
+
+/// `read` in the database `entity_name` is in: on `conn` for the feed's, else on a reserve connection of its own, where
+/// the rows of a linked frame are committed already. With `fresh`, on a reserve connection in either case.
+fn in_place<T>(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    entity_name: &str,
+    run: Run,
+    fresh: bool,
+    read: impl FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let own = facade.transactions_for(entity_name)?;
+    if !fresh && feed_transactions(facade)?.shares_stack(&own) {
+        read(conn)
+    } else {
+        reserve_within(&own, run.limit, read)
+    }
+}
+
+/// Feed writes that are committed already: one made with no transaction in place, which committed as it ran, or those
+/// of a frame on another database than the feed's ([`register_feed_insert`]). Their `DataFeedPending` rows are inserted
+/// in a transaction of their own on a reserve connection of the feed's database, and handed to the feed receive once
+/// that commits, as a frame's commit does. Without this such a write reached no document: one whose related record
+/// changed in an autocommit write (an order part's status set outside a transaction) kept the value an earlier
+/// delivery read, with no pending row left to correct it. A failure, or a statement that takes longer than `limit`, is
+/// logged and the writes stand, as at a commit.
+fn feed_committed(facade: &EntityFacade, touches: Vec<Touch>, limit: Duration) {
+    let written: std::collections::BTreeSet<String> = touches
+        .iter()
+        .filter(|touch| feed_keeps_values(facade, &touch.entity_name))
+        .map(|touch| touch.entity_name.clone())
+        .collect();
+    // with a definition table missing, a look for it is worth a connection only when it is due
+    let nothing_due = kept_feed_config(facade)
+        .is_some_and(|config| config.stands() && !written.iter().any(|entity_name| config.has_target(entity_name)));
+    if written.is_empty() || nothing_due {
+        return;
+    }
+    let run = Run {
+        committed: true,
+        limit: limit.max(LEAST_LIMIT),
+    };
+    let inserted = feed_transactions(facade)
+        .and_then(|tx| reserve_within(&tx, run.limit, |conn| insert_touches(facade, conn, touches, run)));
     match inserted {
         Ok(ids) => {
             if let Err(err) = (crate::hooks::get().schedule_feed_receive)(facade, ids) {
@@ -282,7 +377,8 @@ fn feed_autocommit(facade: &EntityFacade, tx: &TransactionManager, touch: Touch)
             }
         }
         Err(err) => tracing::error!(
-            "Data feed pending rows of a write with no transaction were not recorded: {}",
+            "Data feed pending rows of writes already committed, of {}, were not recorded; {REPAIR}: {}",
+            written.into_iter().collect::<Vec<_>>().join(", "),
             error_chain(&err)
         ),
     }
@@ -300,8 +396,25 @@ pub(in crate::entity) fn clear_frame_touches() {
 /// Register the hooks for the open frame: before commit, insert `DataFeedPending` on the
 /// enlisted connection; after commit, hand the inserted rows to the feed receive. The touches
 /// drop themselves at rollback (see [`note_touch`]).
+///
+/// A frame on another database than the feed's has no table to insert in: its touches are taken at the commit and fed
+/// once it and the frames linked with it are committed ([`feed_committed`]).
 pub fn register_feed_insert(facade: &EntityFacade, tx: &TransactionManager) -> Result<(), Error> {
     let frame = tx.frame_token();
+    if !feed_transactions(facade)?.shares_stack(tx) {
+        let deadline = Instant::now() + tx.time_remaining().unwrap_or(DEFAULT_TIMEOUT);
+        let taken = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let touches = Arc::clone(&taken);
+        tx.on_feed_insert(move |_| {
+            *lock(&touches) = take_frame_touches(frame);
+            Ok(())
+        })?;
+        let facade = facade.clone();
+        return tx.on_commit(move || {
+            let touches = std::mem::take(&mut *lock(&taken));
+            feed_committed(&facade, touches, deadline.saturating_duration_since(Instant::now()));
+        });
+    }
     let inserted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let insert_facade = facade.clone();
     let insert_ids = std::sync::Arc::clone(&inserted);
@@ -315,7 +428,7 @@ pub fn register_feed_insert(facade: &EntityFacade, tx: &TransactionManager) -> R
         Err(err) if is_unusable(&err) => Err(err),
         Err(err) => {
             tracing::error!(
-                "Data feed pending rows were not recorded, the transaction commits without them: {}",
+                "Data feed pending rows were not recorded, the transaction commits without them; {REPAIR}: {}",
                 error_chain(&err)
             );
             Ok(())
@@ -336,16 +449,20 @@ pub(super) fn insert_pending(
     conn: &mut dyn DbConnection,
     frame: Option<u64>,
 ) -> Result<Vec<String>, Error> {
-    insert_touches(facade, conn, take_frame_touches(frame), false)
+    let left = feed_transactions(facade)?.time_remaining().unwrap_or(DEFAULT_TIMEOUT);
+    let run = Run {
+        committed: false,
+        limit: left.max(LEAST_LIMIT),
+    };
+    insert_touches(facade, conn, take_frame_touches(frame), run)
 }
 
-/// [`insert_pending`] for these touches. `committed` is true for a write that committed on its own: no statement
-/// waits on `conn` before the feed's, and the touches carry their values, so the Postgres `xmin` probe is not used.
+/// [`insert_pending`] for these touches, on a connection of the feed's database.
 fn insert_touches(
     facade: &EntityFacade,
     conn: &mut dyn DbConnection,
     touches: Vec<Touch>,
-    committed: bool,
+    run: Run,
 ) -> Result<Vec<String>, Error> {
     if facade.sim_active() || facade.flags().disable_data_feed {
         return Ok(Vec::new());
@@ -358,15 +475,12 @@ fn insert_touches(
     // read, so a failure of it is the transaction's, passed on, never logged as the feed's and committed past. The
     // pending rows alone (a write of a document's primary entity, the configuration known) go out behind it, in their
     // savepoint, and their one wait answers both ([`probe_behind`] with `behind`).
-    let mut batch = Unanswered(!committed);
+    let mut batch = Unanswered(!run.committed);
     // A frame that wrote a feed definition reads its own uncommitted rows, which no other frame may see.
     let own_definitions = aggs.keys().any(|entity_name| {
         model_name(facade, entity_name).is_some_and(|name| crate::entity::cache::is_feed_definition(&name))
     });
-    if own_definitions || cached_feed_config(facade).is_none() {
-        batch.wait(conn)?;
-    }
-    let config = feed_config(facade, conn, !own_definitions)?;
+    let config = feed_config(facade, conn, &mut batch, own_definitions, run)?;
     let targets = &config.targets;
     if !aggs
         .keys()
@@ -416,10 +530,10 @@ fn insert_touches(
                 let row = if touch.operation == "delete" {
                     fields.clone()
                 } else {
-                    reread(facade, conn, &touch.entity_name, fields)?.unwrap_or_else(|| fields.clone())
+                    reread(facade, conn, &touch.entity_name, fields, run)?.unwrap_or_else(|| fields.clone())
                 };
                 for path in &hit.paths {
-                    for id in walk_to_primary(facade, conn, path, vec![row.clone()])? {
+                    for id in walk_to_primary(facade, conn, path, vec![row.clone()], run)? {
                         let key = (hit.data_document_id.clone(), id);
                         note_origin(&key, &touch.origin_agent);
                         if !resolved.contains_key(&key) {
@@ -467,6 +581,20 @@ fn insert_touches(
         if hits.is_empty() {
             continue;
         }
+        if run.committed {
+            // no values were kept, as no document had the entity when it was written, or the feed was off
+            if touches
+                .iter()
+                .any(|touch| &touch.entity_name == entity_name && touch.fields.is_none() && !touch.feed_off)
+            {
+                tracing::warn!(
+                    entity = %entity_name,
+                    documents = ?hits.iter().map(|hit| hit.data_document_id.as_str()).collect::<Vec<_>>(),
+                    "writes made before these data documents were defined, and committed after, are not indexed; {REPAIR}"
+                );
+            }
+            continue;
+        }
         batch.wait(conn)?;
         let Some(keys) = primary_keys(facade, conn, entity_name)? else {
             continue;
@@ -491,7 +619,7 @@ fn insert_touches(
                                     document::id_part_value(part, java_type),
                                 );
                             }
-                            let row = reread(facade, conn, entity_name, &fields)?;
+                            let row = reread(facade, conn, entity_name, &fields, run)?;
                             touched = Some(row.clone());
                             row
                         }
@@ -501,7 +629,7 @@ fn insert_touches(
                         continue;
                     };
                     for path in &hit.paths {
-                        for id in walk_to_primary(facade, conn, path, vec![row.clone()])? {
+                        for id in walk_to_primary(facade, conn, path, vec![row.clone()], run)? {
                             let dedup = (
                                 hit.data_document_id.clone(),
                                 hit.primary_entity.clone(),
@@ -633,6 +761,7 @@ fn reread(
     conn: &mut dyn DbConnection,
     entity_name: &str,
     fields: &FieldMap,
+    run: Run,
 ) -> Result<Option<FieldMap>, Error> {
     let (names, pk_names) = facade.with_entity(entity_name, |entity, _, _| {
         Ok((
@@ -653,7 +782,7 @@ fn reread(
             _ => return Ok(None),
         }
     }
-    let rows = select_rows(facade, conn, entity_name, &names, Condition::and(conds))?;
+    let rows = select_rows(facade, conn, entity_name, &names, Condition::and(conds), run)?;
     Ok(rows.into_iter().next())
 }
 
@@ -663,10 +792,13 @@ fn select_rows(
     entity_name: &str,
     names: &[String],
     condition: Condition,
+    run: Run,
 ) -> Result<Vec<FieldMap>, Error> {
     let columns: Vec<&str> = names.iter().map(String::as_str).collect();
     let (sql, params) = select_sql(facade, entity_name, &columns, Some(condition))?;
-    let rows = probe_query(conn, &sql, &params)?;
+    let rows = in_place(facade, conn, entity_name, run, false, |conn| {
+        probe_query(conn, &sql, &params)
+    })?;
     Ok(rows
         .iter()
         .map(|row| {
@@ -692,6 +824,7 @@ fn walk_to_primary(
     conn: &mut dyn DbConnection,
     path: &[(String, String)],
     rows: Vec<FieldMap>,
+    run: Run,
 ) -> Result<Vec<String>, Error> {
     let mut rows = rows;
     for (parent, relationship) in path.iter().rev() {
@@ -739,7 +872,7 @@ fn walk_to_primary(
                         .collect(),
                 )
             };
-            next.extend(select_rows(facade, conn, parent, &names, condition)?);
+            next.extend(select_rows(facade, conn, parent, &names, condition, run)?);
             if next.len() > MAX_RELATED_DOCS {
                 tracing::warn!(
                     entity = %parent,
@@ -811,31 +944,97 @@ fn remember_feed_services(facade: &EntityFacade, services: &[FeedServiceNames]) 
 pub(super) struct FeedConfig {
     generation: u64,
     targets: Vec<DocTarget>,
+    /// A definition entity whose table was not there. The targets are then only what the other tables gave, and stand
+    /// until the table is found ([`feed_config`]).
+    missing: Option<Missing>,
 }
 
-/// The feed configuration, from the facade when no definition was written since it was read. Otherwise it is read
-/// on the enlisted connection, and kept when `keep`.
-/// The feed configuration as last read, when no definition was written since: [`feed_config`] reads nothing then.
-fn cached_feed_config(facade: &EntityFacade) -> Option<Arc<FeedConfig>> {
-    let generation = crate::entity::cache::feed_definition_generation(facade);
-    with_load_slot(facade, |slot| slot.feed_config.clone()).filter(|config| config.generation == generation)
+/// A definition entity with no table, and when it was last looked for.
+struct Missing {
+    entity: &'static str,
+    looked: std::sync::Mutex<Instant>,
 }
 
-fn feed_config(facade: &EntityFacade, conn: &mut dyn DbConnection, keep: bool) -> Result<Arc<FeedConfig>, Error> {
+impl FeedConfig {
+    fn has_target(&self, entity_name: &str) -> bool {
+        self.targets.iter().any(|target| target.entity_name == entity_name)
+    }
+
+    /// Whether a commit takes it as it is: no definition table is missing, or one was looked for a moment ago.
+    fn stands(&self) -> bool {
+        self.missing
+            .as_ref()
+            .is_none_or(|missing| lock(&missing.looked).elapsed() < LOOK_AGAIN)
+    }
+}
+
+/// Let the next commit look for a missing definition table, as [`LOOK_AGAIN`] after the last look does.
+#[cfg(test)]
+pub(super) fn look_again_now(facade: &EntityFacade) {
+    if let Some(missing) = kept_feed_config(facade)
+        .as_ref()
+        .and_then(|config| config.missing.as_ref())
+    {
+        *lock(&missing.looked) -= LOOK_AGAIN;
+    }
+}
+
+/// The feed configuration as last read, when no definition was written since, a definition table missing or not.
+fn kept_feed_config(facade: &EntityFacade) -> Option<Arc<FeedConfig>> {
     let generation = crate::entity::cache::feed_definition_generation(facade);
-    if keep {
-        let cached = with_load_slot(facade, |slot| slot.feed_config.clone());
-        if let Some(config) = cached.filter(|config| config.generation == generation) {
-            return Ok(config);
+    with_load_slot_read(facade, |slot| slot.feed_config.clone()).filter(|config| config.generation == generation)
+}
+
+/// The feed configuration, from the facade when no definition was written since it was read. Otherwise the definitions
+/// are read, once `batch` is answered, and kept, but by a frame with `own_definitions`, which reads its own uncommitted
+/// ones.
+///
+/// While a definition table is missing, the first commit in each [`LOOK_AGAIN`] asks the catalog for it, with no failed
+/// statement, and reads the definitions again once it is there: another process may have made it, which moves no
+/// generation here. The other commits wait for nothing.
+fn feed_config(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    batch: &mut Unanswered,
+    own_definitions: bool,
+    run: Run,
+) -> Result<Arc<FeedConfig>, Error> {
+    let generation = crate::entity::cache::feed_definition_generation(facade);
+    let kept = kept_feed_config(facade).filter(|_| !own_definitions);
+    if let Some(config) = kept.as_ref().filter(|config| config.stands()) {
+        return Ok(Arc::clone(config));
+    }
+    batch.wait(conn)?;
+    // A frame that reads one snapshot sees the definitions as they were at its first statement, which may be before the
+    // last write of one: they are read in a transaction that begins now, so what is kept is of this generation.
+    let fresh = !own_definitions && !run.committed && facade.snapshot_frame(PENDING_ENTITY);
+    if let Some((config, missing)) = kept
+        .as_ref()
+        .and_then(|config| Some((config, config.missing.as_ref()?)))
+    {
+        *lock(&missing.looked) = Instant::now();
+        let (dialect, table) = facade.with_entity(missing.entity, |entity, dialect, _| {
+            Ok((dialect.clone(), entity.table_name.clone()))
+        })?;
+        let found = in_place(facade, conn, missing.entity, run, fresh, |conn| {
+            crate::entity::meta::table_exists_conn(conn, &dialect, &table)
+        })?;
+        if !found {
+            return Ok(Arc::clone(config));
         }
     }
-    let (feed_sql, feed_params) = select_sql(
+    let mut definitions = Definitions {
         facade,
+        conn,
+        run,
+        fresh,
+        missing: None,
+    };
+    let feed_rows = definitions.rows(
         "moqui.entity.feed.DataFeed",
         &["dataFeedId", "feedReceiveServiceName", "feedDeleteServiceName"],
         Some(Condition::equals("dataFeedTypeEnumId", Value::string(REALTIME_PUSH))),
     )?;
-    let feed_rows = probe_query(conn, &feed_sql, &feed_params)?;
     let mut services = Vec::new();
     for row in &feed_rows {
         let data_feed_id = cell_string(row, "dataFeedId");
@@ -852,57 +1051,88 @@ fn feed_config(facade: &EntityFacade, conn: &mut dyn DbConnection, keep: bool) -
         Vec::new()
     } else {
         let feed_ids: Vec<String> = services.iter().map(|service| service.data_feed_id.clone()).collect();
-        feed_targets(facade, conn, &feed_ids)?
+        feed_targets(&mut definitions, &feed_ids)?
     };
     remember_feed_services(facade, &services);
-    let config = Arc::new(FeedConfig { generation, targets });
-    if keep {
-        with_load_slot(facade, |slot| {
-            if slot
-                .feed_config
-                .as_ref()
-                .is_none_or(|kept| kept.generation <= generation)
-            {
+    let config = Arc::new(FeedConfig {
+        generation,
+        targets,
+        missing: definitions.missing.map(|entity| Missing {
+            entity,
+            looked: std::sync::Mutex::new(Instant::now()),
+        }),
+    });
+    if !own_definitions {
+        let missing = |config: &FeedConfig| config.missing.as_ref().map(|missing| missing.entity);
+        let known = with_load_slot(facade, |slot| {
+            let kept = slot.feed_config.as_ref();
+            let known = kept.is_some_and(|kept| kept.generation == generation && missing(kept) == missing(&config));
+            if kept.is_none_or(|kept| kept.generation <= generation) {
                 slot.feed_config = Some(Arc::clone(&config));
             }
+            known
         });
+        if let Some(entity) = missing(&config).filter(|_| !known) {
+            tracing::warn!(
+                entity,
+                "a data feed definition entity has no table, so writes may not be indexed; later commits look for it again"
+            );
+        }
     }
     Ok(config)
 }
 
-fn feed_targets(
-    facade: &EntityFacade,
-    conn: &mut dyn DbConnection,
-    feed_ids: &[String],
-) -> Result<Vec<DocTarget>, Error> {
-    let (link_sql, link_params) = select_sql(
-        facade,
+/// The reads of the feed and document definitions for one [`FeedConfig`].
+struct Definitions<'a> {
+    facade: &'a EntityFacade,
+    conn: &'a mut dyn DbConnection,
+    run: Run,
+    fresh: bool,
+    /// The first definition entity found to have no table.
+    missing: Option<&'static str>,
+}
+
+impl Definitions<'_> {
+    /// The rows of a definition entity, read in the database it is in; none when it has no table, which is noted.
+    fn rows(
+        &mut self,
+        entity_name: &'static str,
+        columns: &[&str],
+        condition: Option<Condition>,
+    ) -> Result<Vec<DbRow>, Error> {
+        let (sql, params) = select_sql(self.facade, entity_name, columns, condition)?;
+        let rows = in_place(self.facade, self.conn, entity_name, self.run, self.fresh, |conn| {
+            probe_behind(conn, None, true, |conn| conn.query(&sql, &params).map(Some))
+        })?;
+        if rows.is_none() {
+            self.missing.get_or_insert(entity_name);
+        }
+        Ok(rows.unwrap_or_default())
+    }
+}
+
+fn feed_targets(definitions: &mut Definitions<'_>, feed_ids: &[String]) -> Result<Vec<DocTarget>, Error> {
+    let facade = definitions.facade;
+    let links = definitions.rows(
         "moqui.entity.feed.DataFeedDocument",
         &["dataFeedId", "dataDocumentId"],
         None,
     )?;
-    let links = probe_query(conn, &link_sql, &link_params)?;
-    let (doc_sql, doc_params) = select_sql(
-        facade,
+    let documents = definitions.rows(
         "moqui.entity.document.DataDocument",
         &["dataDocumentId", "primaryEntityName"],
         None,
     )?;
-    let documents = probe_query(conn, &doc_sql, &doc_params)?;
-    let (field_sql, field_params) = select_sql(
-        facade,
+    let fields = definitions.rows(
         "moqui.entity.document.DataDocumentField",
         &["dataDocumentId", "fieldPath", "fieldNameAlias"],
         None,
     )?;
-    let fields = probe_query(conn, &field_sql, &field_params)?;
-    let (condition_sql, condition_params) = select_sql(
-        facade,
+    let condition_rows = definitions.rows(
         "moqui.entity.document.DataDocumentCondition",
         &["dataDocumentId", "fieldNameAlias", "fieldValue"],
         None,
     )?;
-    let condition_rows = probe_query(conn, &condition_sql, &condition_params)?;
     let mut paths: HashMap<String, Vec<(String, String)>> = HashMap::new();
     for row in &fields {
         let document = cell_string(row, "dataDocumentId");
@@ -1375,6 +1605,7 @@ mod filter_tests {
             fields: Some(std::sync::Arc::new(fields)),
             old,
             origin_agent: None,
+            feed_off: false,
         };
         let feeds = |touch: &Touch| touch_feeds(&target, touch, touch.fields.as_ref().unwrap());
         assert!(feeds(&touch("create", map(&[("id", "1"), ("name", "a")]), None)));
