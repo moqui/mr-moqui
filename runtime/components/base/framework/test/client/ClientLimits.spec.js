@@ -1,10 +1,10 @@
 // Web protection's limits on one client, met from outside with no proxy between (webapp-list/webapp[webroot]/web-protection):
-// connections, uploads, anonymous git and the ban for failed sign-ins. ./moq test-limits runs this spec, against a server
+// connections, methods, uploads, anonymous git and the ban for failed sign-ins. ./moq test-limits runs this spec, against a server
 // whose client is not on loopback, which the default client-rule exempts; the values are the default conf's. Anywhere
 // else it skips: it is opt-in (--param limits=yes), as its last feature gets this client banned for fifteen minutes.
 //
-// The limits an ASVS requirement names are proofs (test/proofs: requests 2.4.1, sign-ins 6.3.1, methods 13.4.4, and the
-// client's address 15.3.4), and the tarpits are test/acceptance/client/SecurityTarpit; ./moq test-limits runs both. How
+// The limits an ASVS requirement names are proofs (test/proofs: requests 2.4.1, sign-ins 6.3.1, and the client's address
+// 15.3.4), and the tarpits are test/acceptance/client/SecurityTarpit; ./moq test-limits runs both. How
 // each limit counts is tested in Rust (crates/moqui-host/src/guard_tests.rs, http/upload_tests.rs), and the same ban
 // behind a trusted proxy in crates/moqui-host/tests/it/web_protection.rs.
 
@@ -40,6 +40,22 @@ feature("a client's connections past 64 at once are closed, and it is served aga
         count(results, "held") >= 56
         count(results, "closed") >= 16
         after.status == 200
+    },
+})
+
+// requests@methods. The list alone refuses SEARCH of /dav/: without web protection the DAV server asks it to sign in, as
+// it does here for PROPFIND, which is on the list. The refusal names the list in Allow.
+feature("a method that is not on web protection's list is answered 405 before the route that would take it", {
+    when() {
+        const s = session()
+        return { listed: s.request("PROPFIND", "/dav/"), other: s.request("SEARCH", "/dav/") }
+    },
+    then({ listed, other }) {
+        // the control: a method on the list reaches the DAV server
+        listed.status == 401
+        other.status == 405
+        (other.header("Allow") ?? "").split(", ").includes("PROPFIND")
+        !(other.header("Allow") ?? "").includes("SEARCH")
     },
 })
 

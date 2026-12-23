@@ -1500,11 +1500,11 @@ It runs, in this order, each a `moqui test-client` run against the one server:
 
 | Run | What it shows |
 |---|---|
-| `methods`, `status` | the proofs 13.4.4 (TRACE is refused) and 13.4.5 (`/status`, `/health` and `/metrics` tell this client nothing) |
+| `status` | the proof 13.4.5: `/status`, `/health` and `/metrics` tell this client nothing |
 | `tarpits` | `SecurityTarpit`, an acceptance spec that skips on the suites' own server, whose tarpits are off |
 | `requests`, `forwarded` | the proofs 2.4.1 and 15.3.4: a burst is answered 429, also when each request names another address. Ten seconds are left after each for the limit to recover |
 | `sign-ins` | the proof 6.3.1: ten sign-ins a minute |
-| `client` | `ClientLimits` of `test/client/`, which skips anywhere else: connections, uploads and anonymous git, and last the ban for failed sign-ins, as the client stays banned |
+| `client` | `ClientLimits` of `test/client/`, which skips anywhere else: connections, the methods list, uploads and anonymous git, and last the ban for failed sign-ins, as the client stays banned |
 
 A skipped feature fails the run. The results and the server's log are in `target/test-limits/`, and the server is
 stopped however the run ends. A test of a new limit goes in `ClientLimits`, or in `test/proofs/` when an ASVS requirement

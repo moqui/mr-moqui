@@ -103,22 +103,18 @@ feature("v5.0.0-13.4.3: a static directory's path lists nothing; its files are s
     },
 })
 
-// Configuration in the matrix: web protection's requests@methods list refuses any other method 405, on when
-// webapp-list/webapp[webroot]/web-protection@enabled is true or @trusted-proxies is set, and not for a client a client-rule
-// exempts (loopback, by default). Without it a TRACE to a screen is rendered as a GET would be (REST and static files
-// refuse it), so this is a deployment's proof, and in the fixtures profile it skips.
-// ./moq test-limits runs it against a test server that has web protection on and its client off loopback.
-// Does not prove: the other listeners (gRPC, the cluster's), nor a client the deployment exempts.
+// No route answers TRACE: a screen and a transition refuse it themselves (render.rs refused_method: SEC-WEB-89), REST and
+// the static files take only their own methods, and the host's routes only theirs. Web protection's requests@methods list
+// refuses it before any of them where it is on; that list by itself is test/client ClientLimits "a method ..."
+// (./moq test-limits).
+// Does not prove: the other listeners (gRPC, the cluster's), nor what a proxy in front answers itself.
 feature("v5.0.0-13.4.4: a TRACE request is refused, not answered with the page or the request", {
-    given() {
-        if (profile == "fixtures") skip("the project's test server takes its clients as loopback and has web protection off, so a TRACE to a screen renders it there: a deployment's proof (./moq test-limits)")
-    },
     when() {
         const marker = `proof-trace-${Date.now()}`
         const s = session()
         return {
             page: s.get("/Login"),
-            traces: ["/Login", "/", "/rest/login", "/js/MoquiLib.js"].map((path) =>
+            traces: ["/Login", "/", "/apps", "/status", "/health", "/rest/login", "/js/MoquiLib.js"].map((path) =>
                 ({ path, res: s.request("TRACE", path, { headers: { "X-Proof-Trace": marker } }) })),
             marker,
         }
@@ -126,7 +122,7 @@ feature("v5.0.0-13.4.4: a TRACE request is refused, not answered with the page o
     then({ page, traces, marker }) {
         // the control: the page is there for a GET
         page.status == 200
-        traces.every(({ res }) => res.status >= 400)
+        traces.every(({ res }) => res.status == 405)
         traces.every(({ res }) => !res.text.includes(marker) && !res.text.includes("<title>"))
     },
 })

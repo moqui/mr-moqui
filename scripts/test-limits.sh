@@ -91,8 +91,7 @@ recover() {
 }
 
 # The proofs run as they do against any deployment (the deployment profile, their opt-in params), as docs/security/
-# proofs/Certifier-Guide.md has them. A few requests each:
-run methods --proofs --spec V13Configuration --feature v5.0.0-13.4.4
+# proofs/Certifier-Guide.md has them. A few requests first:
 run status --proofs --spec V13Configuration --feature 'v5.0.0-13.4.5: the status'
 # the tarpits, before the sign-in limit is spent: these sign in three times
 run tarpits --acceptance --spec SecurityTarpit

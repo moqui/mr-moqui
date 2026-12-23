@@ -1230,9 +1230,9 @@ EOF
 help_test_limits() {
     cat <<EOF
 Runs the tests of web protection's limits on one client, about a minute: the security proofs of the
-request and sign-in limits, the methods refused, the client's address and the status pages (ASVS
-2.4.1, 6.3.1, 13.4.4, 13.4.5, 15.3.4), and the client specs of the connection, upload and anonymous
-git limits, the ban for failed sign-ins and the tarpits. Not part of test-framework: a client on
+request and sign-in limits, the client's address and the status pages (ASVS 2.4.1, 6.3.1, 13.4.5,
+15.3.4), and the client specs of the connection, upload and anonymous git limits, the methods
+refused, the ban for failed sign-ins and the tarpits. Not part of test-framework: a client on
 loopback, as the suites' is, is exempt from the limits. The nightly pipeline and release-test run it.
 It starts a scratch server with the test users under conf/MoquiLimitTestConf.xml, at an address that
 is not loopback, and stops it however the run ends:

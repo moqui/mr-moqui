@@ -165,8 +165,8 @@ feature("v5.0.0-6.3.2: no initial administrator can be created over HTTP once ac
 // Loopback is exempt, so this is a deployment's proof, and opt-in: it gets this client's sign-ins limited for a minute,
 // and its ten unknown users count toward the auth-failure ban (twenty in ten minutes bans the client for fifteen), so
 // run it alone, once: --spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes.
-// Does not prove: a limit per account across clients (credential stuffing from many addresses), which SEC-WEB-81 and
-// SEC-WEB-83 leave open.
+// Does not prove: a limit per account across clients (credential stuffing from many addresses); the account's own lock is
+// what counts those.
 feature("v5.0.0-6.3.1: one client's sign-ins are limited after ten tries a minute", {
     given() {
         if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof (./moq test-limits)")

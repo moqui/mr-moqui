@@ -10,8 +10,8 @@ later fixes closed, get their proofs batch by batch.
 Status 2026-11-18: the responsibility matrix (phase P1) is written for levels 1 and 2, the harness that runs the
 proofs (P2) is built, the framework's security client specs that prove a requirement are moved into proofs (P3), and
 every level 1 row that can take a proof has one (P4), and so does every level 2 Framework and Configuration row (P5):
-73 features under 48 requirements in fourteen chapter files, and in-process proofs (Rust tests and framework specs)
-where a client cannot see the claim. The cross-references to five other standards and the certifier's guide are
+client features in a spec file per chapter, and in-process proofs (Rust tests and framework specs) where a client cannot
+see the claim. The cross-references to five other standards and the certifier's guide are
 written (P6); BOSS has its matrix and proofs (P7); and the desktop and mobile apps theirs against OWASP MASVS (P8).
 A status is one reading of the code at mr-moqui `bf7034ec9`, mr-pass `d2dfa67` and mr-mantle `dff2c9fe`. A Framework
 status is a claim until a proof shows it, and a Gap closes when its fix lands and a proof shows it.
@@ -67,12 +67,12 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 22 | 0 | 0 | 9 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 7 | 0 | 0 | 17 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 3 | 5 | 0 | 4 | 0 |
-| [V13 Configuration](V13-Configuration.md) | 21 | 6 | 4 | 0 | 11 | 0 |
+| [V13 Configuration](V13-Configuration.md) | 21 | 7 | 3 | 0 | 11 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 2 | 0 | 3 | 8 | 0 |
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 5 | 2 | 4 | 10 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 7 | 3 | 0 | 7 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 6 | 0 | 0 | 6 | 0 |
-| **All** | 345 | 133 | 23 | 32 | 142 | 15 |
+| **All** | 345 | 134 | 22 | 32 | 142 | 15 |
 
 ## Running the proofs
 
@@ -99,7 +99,7 @@ address as `--param httpUrl=http://<host>[:port]` when it is not port 80, and 12
 sign-in limit (6.3.1) is opt-in, since it gets the client's sign-ins limited for a minute: run it alone, once, with
 `--spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes`.
 
-`./moq test-limits` runs the proofs of the limits on one client (2.4.1, 6.3.1, 13.4.4, 15.3.4), and 13.4.5's refusal of
+`./moq test-limits` runs the proofs of the limits on one client (2.4.1, 6.3.1, 15.3.4), and 13.4.5's refusal of
 the status pages, against a test server of its own: web protection on, and a client that is not on loopback. They run
 there as against any deployment, in the deployment profile. It runs nightly and in `./moq release-test`
 ([Build-Test](../../Build-Test.md#the-limits-on-one-client)).
