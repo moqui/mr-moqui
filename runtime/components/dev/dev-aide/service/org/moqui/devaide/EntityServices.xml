@@ -28,7 +28,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="EntityView" type="rust" location="dev_aide::entities::get_entity_view" allow-remote="false" read-only="true">
         <description>An entity as its view shows it: the merged definition, each field's origin, the extensions, where an
             edit goes, the seed data file, the incoming relationships, the EECA rules, the table against the fields, the
-            first rows, and the field types with their SQL types.</description>
+            count of its rows and the first ten, and the field types with their SQL types. No row holds a password or
+            encrypted field, and an entity whose records export#Records refuses the caller shows none (view.data.withheld
+            says why).</description>
         <in-parameters>
             <parameter name="artifactId"/>
             <parameter name="entityName"/>

@@ -165,11 +165,11 @@ const CREDENTIAL_ENTITIES: &[&str] = &[
     "moqui.dev.DevAideTaskSource",
 ];
 
-/// Why `export#Records` does not export `name` for this caller, or None: below the full tier with `ADMIN`, never a
-/// restricted entity (login keys, sign-in factors, secret configuration, the audit entities, a view over one), a
-/// `moqui.security` entity, Dev AIDE's credential entities, or an entity with an encrypted field
-/// (plans/archive/Security-Review-Medium.md SEC-DEV-01). The text never holds a password or encrypted field for anyone: the
-/// data writer leaves them out without a full backup.
+/// Why `export#Records` does not export `name` for this caller, nor `get#EntityView` show its rows, or None: a
+/// restricted entity for anyone (login keys, sign-in factors, secret configuration, the audit entities, a view over
+/// one), and below the full tier with `ADMIN` a `moqui.security` entity, Dev AIDE's credential entities, or an entity
+/// with an encrypted field (plans/archive/Security-Review-Medium.md SEC-DEV-01). Neither answers a password or encrypted
+/// field to anyone: the data writer leaves them out without a full backup.
 pub(crate) fn export_refused(context: &Context, name: &str) -> Option<String> {
     let full_name = info::definition_info(&context.facade, name)
         .and_then(|detail| detail.get("fullEntityName").map(moqui_lib::object::to_plain_string))
@@ -539,20 +539,25 @@ fn get_entity_view(
             Err(err) => table["error"] = json!(err.to_string()),
         }
     }
-    // the data: its count and first rows, read as the user
+    // the data: its count and first rows, read as the user; no row of an entity whose records are not exported to them, and
+    // no password or encrypted field of any
     let mut data = json!({});
     if table["exists"].as_bool().unwrap_or(false) || is_view {
         match facade.find(&full_name).and_then(|find| find.count()) {
             Ok(count) => data["count"] = json!(count),
             Err(err) => data["error"] = json!(err.to_string()),
         }
-        if let Ok(rows) = facade.find(&full_name).and_then(|find| find.limit(10).list()) {
+        if let Some(withheld) = export_refused(&context, &full_name) {
+            data["withheld"] = json!(withheld);
+        } else if let Ok(rows) = facade.find(&full_name).and_then(|find| find.limit(10).list()) {
+            let access = moqui_core::entity::sensitive::generic_access(facade, &full_name);
             data["rows"] = Json::Array(
                 rows.iter()
                     .map(|row| {
                         Json::Object(
                             row.fields()
                                 .iter()
+                                .filter(|(name, _)| !access.hidden(name))
                                 .map(|(name, value)| (name.to_string(), moqui_json(value)))
                                 .collect(),
                         )

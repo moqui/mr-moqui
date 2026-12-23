@@ -24,7 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="euelr" kind="table" label="Merge requests">
             <shows>mine, those asking for my review and all open ones, with state and checks</shows>
             <interaction>one opened, or Check out</interaction>
-            <response>its review opens, or its branch is checked out after a warning that its code runs here</response>
+            <response>its review opens, or its branch is checked out at the commit that was confirmed, after a warning that
+                its code runs here</response>
             <link type="designs" ref="story/ReviewOnGroupServer#aumz3"/>
             <link type="designs" ref="story/ReviewOnGroupServer#ajak7"/>
         </element>
