@@ -29,6 +29,13 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   order was placed or approved follow the same rule. A person can still resend a confirmation.
 - O8. A copy of an order cancelled as a whole has the quantities it was ordered with (the user, 2026-12-23), since it is copied to
   order again. A copy of any other order leaves out the lines cancelled whole.
+- O9. The credit check counts a customer's other open orders whether they are held or not, as it did (the user, 2026-12-23).
+- O10. The order desk may also request changes to an approved order, resend a confirmation and open a case, and never approves (the
+  user, 2026-12-23). It releases the manual holds of the orders it may edit; credit and other holds stay with their approvers.
+- O11. A Commerce store manager reads the orders of their own stores, with amounts and payments, and edits none (the user, 2026-12-23).
+- O12. A new card is typed in only through the vault of the payment processor: the number and the security code go from the browser to the
+  processor and are never sent to or stored on the server, which keeps the vault's reference and the masked card. Where the gateway
+  that the order uses has no vault set up, the choice is there but disabled and says why (the user, 2026-12-23).
 
 **Custom fields**
 
@@ -50,6 +57,10 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - F8. A bulk delete, update or purge is refused when a map given as its condition names a field the entity does not have (the user,
   2026-12-23), so a mistyped name cannot take every row. Finds, counts and lists drop such a name, as before. Moqui Java drops it
   everywhere.
+- F9. An app's settings administrator may limit a field of their app's screens to groups that the app offers, and never lifts or widens
+  a limit that a general administrator set (the user, 2026-12-23).
+- F10. A general administrator (`CUSTOM_FIELD_ADMIN`) sees the values of every limited field. An app's administrator sees them only as a
+  member of one of its groups (the user, 2026-12-23). Changing a value stays with those who may change the field.
 
 **Tasks**
 
@@ -67,6 +78,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - T7. Completing an item completes its duplicates by the ordinary services, with their rules. A duplicate that repeats, or that the user
   may not change, stays open, and the message says so to who may see it.
 - T8. The audit log keeps the id of the transaction that wrote each row, and the history groups by it.
+- T9. A task shows priority, assignee, milestone, due date and estimate always, its other facts when they have a value, and all of them
+  with a Show all switch on the page (the user, 2026-12-23).
+- T10. A deleted task's logged time moves only to a task of the same project (the user, 2026-12-23).
 
 ## Context
 
@@ -336,7 +350,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 1 | Framework | merged 2026-12-23 |
 | 2 | Framework | reviewed, fixing |
 | 3 | Orders | merged 2026-12-23 |
-| 4 | Orders | building |
+| 4 | Orders | services and dialogs in review, the page building |
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | first half merged 2026-12-23, the page building |
@@ -345,8 +359,9 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 10 | Tasks | |
 | 11 | Last | |
 | 12 | Quantity | merged 2026-12-23 |
-| 13 | Quantity: billing a line sold by the box; three older billing faults | first part in review 2, the older faults building |
+| 13 | Quantity: billing a line sold by the box; three older billing faults | reviewed twice, fixing |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 13 |
+| 15 | Orders: a new card through the processor's vault (O12) | in design |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
