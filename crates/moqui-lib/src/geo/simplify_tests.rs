@@ -32,6 +32,29 @@ fn douglas_peucker_keeps_what_passes_the_tolerance() {
 }
 
 #[test]
+fn a_long_line_stays_within_the_tolerance() {
+    // a winding line of 20,000 points: each point left out lies within the tolerance of the line drawn
+    let line: Vec<Xy> = (0..20_000)
+        .map(|i| [f64::from(i) * 0.01, (f64::from(i) * 0.02).sin() * f64::from(i % 700)])
+        .collect();
+    let simplified = douglas_peucker(&line, 0.5);
+    assert!(simplified.len() < line.len());
+    assert_eq!((simplified.first(), simplified.last()), (line.first(), line.last()));
+    let mut kept = simplified.windows(2);
+    let mut segment = kept.next().unwrap();
+    for point in &line[1..] {
+        assert!(
+            segment_distance_squared(*point, segment[0], segment[1]) <= 0.25 + 1e-9,
+            "{point:?}"
+        );
+        if *point == segment[1] {
+            let Some(next) = kept.next() else { break };
+            segment = next;
+        }
+    }
+}
+
+#[test]
 fn a_ring_stays_closed_or_goes() {
     let mut square: Vec<Xy> = vec![
         [0.0, 0.0],

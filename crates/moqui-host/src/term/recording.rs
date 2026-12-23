@@ -74,6 +74,22 @@ fn dir_of(factory: &ExecutionContextFactory, user_id: &str) -> PathBuf {
     factory.runtime_dir().join("terminal").join("recordings").join(safe)
 }
 
+/// The file of the recording `row`, with its links resolved, when it is there: under its owner's own directory of
+/// recordings, where [`start`] puts every one. A row that names another place has no file here.
+fn file_of(factory: &ExecutionContextFactory, row: &moqui_core::entity::EntityValue) -> Option<PathBuf> {
+    let text = |key: &str| row.get(key).map(to_plain_string).unwrap_or_default();
+    let own = dir_of(factory, &text("userId")).canonicalize().ok()?;
+    let file = Path::new(&text("location")).canonicalize().ok()?;
+    if !file.starts_with(&own) {
+        tracing::error!(
+            "terminal recording {}: its location is outside its owner's recordings and is not used",
+            text("terminalRecordingId")
+        );
+        return None;
+    }
+    file.is_file().then_some(file)
+}
+
 /// A file for a new recording of session `id`: `<id>-<n>.cast`, the next `n` there.
 fn next_file(dir: &Path, id: &str) -> PathBuf {
     (1..)
@@ -345,11 +361,14 @@ pub fn get_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &Ent
     let Some(row) = row else {
         return refuse("notFound", "No such recording");
     };
-    let location = row.get("location").map(to_plain_string).unwrap_or_default();
-    if !Path::new(&location).is_file() {
+    let factory = factory()?;
+    let Some(file) = file_of(&factory, &row) else {
         return refuse("notFound", "That recording's file is gone");
-    }
-    let mut out = BTreeMap::from([("location".to_string(), Value::string(format!("file:{location}")))]);
+    };
+    let mut out = BTreeMap::from([(
+        "location".to_string(),
+        Value::string(format!("file:{}", file.display())),
+    )]);
     let names = BTreeMap::from([(user_id.clone(), username().unwrap_or_default())]);
     out.insert(
         "recording".to_string(),
@@ -371,14 +390,15 @@ pub fn find_all_terminal_recordings(_parameters: &BTreeMap<String, Value>, facad
     answer("recordings", &serde_json::Value::Array(rows(facade, None)?))
 }
 
-/// Remove a recording's file and row.
-fn remove(facade: &EntityFacade, row: &moqui_core::entity::EntityValue) -> Result<(), moqui_core::context::Error> {
-    let location = row.get("location").map(to_plain_string).unwrap_or_default();
-    if !location.is_empty() {
-        if let Err(err) = std::fs::remove_file(&location) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                tracing::error!("the recording {location} was not removed: {err}");
-            }
+/// Remove a recording's file ([`file_of`]) and row.
+fn remove(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    row: &moqui_core::entity::EntityValue,
+) -> Result<(), moqui_core::context::Error> {
+    if let Some(file) = file_of(factory, row) {
+        if let Err(err) = std::fs::remove_file(&file) {
+            tracing::error!("the recording {} was not removed: {err}", file.display());
         }
     }
     row.delete(facade)?;
@@ -399,7 +419,8 @@ pub fn delete_terminal_recording(parameters: &BTreeMap<String, Value>, facade: &
     else {
         return refuse("notFound", "No such recording");
     };
-    remove(facade, &row)?;
+    let factory = factory()?;
+    remove(&factory, facade, &row)?;
     tracing::info!(
         "terminal recording {id} of the account {} deleted by an administrator",
         row.get("userId").map(to_plain_string).unwrap_or_default()
@@ -425,7 +446,7 @@ pub fn clean_terminal_recordings(_parameters: &BTreeMap<String, Value>, facade: 
         .to_vec();
     let mut removed = 0_i64;
     for row in &old {
-        match remove(facade, row) {
+        match remove(&factory, facade, row) {
             Ok(()) => removed += 1,
             Err(err) => tracing::error!("an old terminal recording was not removed: {}", err.message()),
         }

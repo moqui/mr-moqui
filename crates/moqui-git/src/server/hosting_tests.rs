@@ -1017,14 +1017,19 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
             ("note", s("Looks good")),
         ],
     );
-    let approvals = ok(
-        &fixture,
-        READER,
-        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
-        &[("mergeRequestId", s(&mr_id))],
-    );
-    let approvers: Vec<String> = list(&approvals, "approverUserIdList").iter().map(text_of).collect();
-    assert_eq!(approvers, vec![APPROVER.to_string()]);
+    let approvers = || -> Vec<String> {
+        let approvals = ok(
+            &fixture,
+            READER,
+            "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+            &[("mergeRequestId", s(&mr_id))],
+        );
+        list(&approvals, "approverUserIdList").iter().map(text_of).collect()
+    };
+    assert_eq!(approvers(), vec![APPROVER.to_string()]);
+    // it counts while its reviewer's account is locked for a while after failed sign-ins
+    super::tests::lock_for_a_while(&fixture, APPROVER);
+    assert_eq!(approvers(), vec![APPROVER.to_string()]);
     // SEC-GIT-13: an approval was for the merge into main; moved to another branch and back, it is asked again
     for target in ["other", "main"] {
         ok(
@@ -1034,16 +1039,7 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
             &[("mergeRequestId", s(&mr_id)), ("targetRef", s(target))],
         );
     }
-    let approvals = ok(
-        &fixture,
-        READER,
-        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
-        &[("mergeRequestId", s(&mr_id))],
-    );
-    assert!(
-        list(&approvals, "approverUserIdList").is_empty(),
-        "the approval is asked again for a new target"
-    );
+    assert!(approvers().is_empty(), "the approval is asked again for a new target");
     ok(
         &fixture,
         APPROVER,

@@ -190,7 +190,8 @@ far behind is let go and comes back by what it drew. Only your own watching wind
 
 - **Share** in the session list shares one of your command lines or shells with a user, to watch it, or to type in it
   too when that user holds the kind's own permission (`SSH_SHELL`, `TERMINAL_HOST`). Sessions shared with you are
-  listed apart, with their owner; a session shared to watch only opens watching.
+  listed apart, with their owner; a session shared to watch only opens watching. Share it again to change what the user
+  may do: made one to watch, their open window watches from then on; made one to type in, they open it again to type.
 - The pane's header shows an eye with the count of watching windows, and the shares, each with Revoke; revoked, the
   user's windows on it close. A session's end ends its shares; they outlive a restart of the server.
 - A user with a share passes the same rules for the place as you do (a remote client needs `terminal@remote` and a

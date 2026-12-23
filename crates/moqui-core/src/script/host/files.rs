@@ -534,20 +534,19 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(map)))
 }
 
-/// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the bytes
-/// are not an image this build decodes.
+/// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the file is
+/// not an image this build decodes, or is past the image services' limits.
 fn files_thumbnail(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_size = call.number(2).unwrap_or_default();
-    let bytes = with_resources(|resources| resources.get(&source)?.read_bytes())?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let max = if max_size.is_finite() && max_size >= 1.0 {
         (max_size as u32).min(4096)
     } else {
         256
     };
-    let Some(Thumbnail { width, height, png }) = thumbnail_png(&bytes, max) else {
+    let Some(Thumbnail { width, height, png }) = thumbnail_at(&source, max)? else {
         return Ok(Ret::Value(Value::Null));
     };
     with_resources(|resources| resources.write_bytes(&target, &png))?;
@@ -714,11 +713,18 @@ pub(crate) struct Thumbnail {
     pub(crate) png: Vec<u8>,
 }
 
-/// The image in `bytes` scaled to fit `max` by `max` (never up), as PNG. It is decoded within the limits of
-/// `convert#Image`, so an image claiming huge sides is refused rather than allocated (SEC-SCR-09).
+/// The image at `location` as [`thumbnail_png`]. It is read and decoded within the limits of `convert#Image`, so an
+/// image claiming huge sides is refused rather than allocated (SEC-SCR-09), and a file that is no image is not read
+/// whole.
 #[cfg(feature = "image")]
-pub(crate) fn thumbnail_png(bytes: &[u8], max: u32) -> Option<Thumbnail> {
-    let image = crate::service::decode_image(bytes)?;
+fn thumbnail_at(location: &str, max: u32) -> Result<Option<Thumbnail>, HostError> {
+    let image = with_resources(|resources| crate::service::decode_image(resources, location))?;
+    Ok(image.and_then(|image| thumbnail_png(image, max)))
+}
+
+/// `image` scaled to fit `max` by `max` (never up), as PNG.
+#[cfg(feature = "image")]
+fn thumbnail_png(image: ::image::DynamicImage, max: u32) -> Option<Thumbnail> {
     let small = if image.width() > max || image.height() > max {
         image.thumbnail(max, max)
     } else {
@@ -735,8 +741,8 @@ pub(crate) fn thumbnail_png(bytes: &[u8], max: u32) -> Option<Thumbnail> {
 
 /// No image decoder in this build (the `image` feature): no thumbnail.
 #[cfg(not(feature = "image"))]
-pub(crate) fn thumbnail_png(_bytes: &[u8], _max: u32) -> Option<Thumbnail> {
-    None
+fn thumbnail_at(_location: &str, _max: u32) -> Result<Option<Thumbnail>, HostError> {
+    Ok(None)
 }
 
 /// A whole number argument from a script, clamped to `min..=max`, else `default`.
@@ -1569,24 +1575,8 @@ mod tests {
     #[test]
     fn a_thumbnail_fits_the_box_and_keeps_the_aspect() {
         let image = ::image::RgbImage::from_pixel(400, 200, ::image::Rgb([10, 120, 200]));
-        let mut png = Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageRgb8(image)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        let Thumbnail { width, height, png } = thumbnail_png(&png.into_inner(), 100).unwrap();
-        assert_eq!((width, height), (100, 50));
-        assert!(png.starts_with(b"\x89PNG"));
-        assert!(thumbnail_png(b"not an image", 100).is_none());
-    }
-
-    #[cfg(feature = "image")]
-    #[test]
-    fn a_thumbnail_is_not_made_of_an_image_with_a_side_over_the_decode_limit() {
-        let image = ::image::GrayImage::from_pixel(30_001, 1, ::image::Luma([0]));
-        let mut png = Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageLuma8(image)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        assert!(thumbnail_png(&png.into_inner(), 100).is_none());
+        let made = thumbnail_png(::image::DynamicImage::ImageRgb8(image), 100).unwrap();
+        assert_eq!((made.width, made.height), (100, 50));
+        assert!(made.png.starts_with(b"\x89PNG"));
     }
 }
