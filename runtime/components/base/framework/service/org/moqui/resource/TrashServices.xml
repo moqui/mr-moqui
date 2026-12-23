@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('trashLocation', context))</script></actions>
     </service>
 
-    <service verb="list" noun="Items">
+    <service verb="list" noun="Items" authz-action="view">
         <description>The items of the root trash (dbresource://.trash, not a drive's), newest first: trashId, location
             (where it was), name, isDirectory, size, trashedDate and expiresDate (milliseconds; no expiresDate when
             trash-days is 0), trashedByUserId.</description>

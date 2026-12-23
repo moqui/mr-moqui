@@ -1,11 +1,24 @@
-// The Tools home's screen count (moqui.tools.ToolsHomeServices.get#ScreenCount): a user whose group may only view Tools gets
-// it and may have the screens counted; one who may call the service but not count#Screens gets no count, no error and no
-// authorization failure on record. The kept count is set here, so no screen is walked.
-// Run: ./moq test tools --spec ToolsHomeCount
+// A user whose group may only view Tools and System: the reads their pages make as they load are not refused, and leave no
+// authorization failure on record.
+// - The Tools home's screen count (moqui.tools.ToolsHomeServices.get#ScreenCount): that user gets it and may have the
+//   screens counted; one who may call the service but not count#Screens gets no count and no error. The kept count is set
+//   here, so no screen is walked.
+// - The services the pages of Schema, Monitor, Components and Trash call, by themselves: no page is rendered.
+// Run: ./moq test tools --spec ToolsViewOnly
 const SERVICES = "moqui.tools.ToolsHomeServices."
 const VIEWER = "TOOLS_COUNT_VIEWER"
 const CALLER = "TOOLS_COUNT_CALLER"
+const READS = "TOOLS_VIEW_READS"
 const FAILURE = "moqui.security.ArtifactAuthzFailure"
+// each service with what it is called with, the output that shows it ran, and its own refusal of a user who is no
+// administrator
+const PAGE_READS = [
+    ["org.moqui.dev.DatabaseServices.compare#Schema", {entityNames: ["moqui.basic.Enumeration"]}, "checked", ""],
+    ["org.moqui.monitor.MonitorServices.list#RuntimeSettings", {}, "settings", ""],
+    ["org.moqui.monitor.MonitorServices.list#IngestKeys", {}, "keys", ""],
+    ["org.moqui.resource.TrashServices.list#Items", {}, "trashList", ""],
+    ["org.moqui.dev.ComponentServices.scan#Components", {}, null, "Finding components needs the ADMIN group"],
+]
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -28,8 +41,10 @@ function remove() {
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", id).deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", id).deleteAll()
     }
-    ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", CALLER).deleteAll()
-    ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", CALLER).deleteAll()
+    for (const id of [CALLER, READS]) {
+        ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", id).deleteAll()
+        ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", id).deleteAll()
+    }
 }
 // what the service answers the user, with authorization on
 function counted(userId) {
@@ -50,16 +65,20 @@ spec({
         ec.user.internalLoginUser("john.doe")
         sys(() => {
             remove()
-            make("moqui.security.ArtifactGroup", {artifactGroupId: CALLER, description: "Tools count spec"})
-            make("moqui.security.ArtifactGroupMember", {artifactGroupId: CALLER, artifactName: SERVICES + "get#ScreenCount",
-                artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "N", inheritAuthz: "N"})
+            for (const [id, names] of [[CALLER, [SERVICES + "get#ScreenCount"]], [READS, PAGE_READS.map(([name]) => name)]]) {
+                make("moqui.security.ArtifactGroup", {artifactGroupId: id, description: "Tools view spec"})
+                for (const artifactName of names) make("moqui.security.ArtifactGroupMember", {artifactGroupId: id, artifactName,
+                    artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "N", inheritAuthz: "N"})
+            }
             for (const [id, artifactGroupId] of [[VIEWER, "TOOLS_APP"], [CALLER, CALLER]]) {
-                make("moqui.security.UserAccount", {userId: id, username: id.toLowerCase(), userFullName: "Tools count spec", disabled: "N"})
-                make("moqui.security.UserGroup", {userGroupId: id, description: "Tools count spec"})
+                make("moqui.security.UserAccount", {userId: id, username: id.toLowerCase(), userFullName: "Tools view spec", disabled: "N"})
+                make("moqui.security.UserGroup", {userGroupId: id, description: "Tools view spec"})
                 make("moqui.security.UserGroupMember", {userGroupId: id, userId: id, fromDate: new Date(0)})
                 make("moqui.security.ArtifactAuthz", {artifactAuthzId: id, userGroupId: id, artifactGroupId,
                     authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_VIEW"})
             }
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: READS, userGroupId: VIEWER, artifactGroupId: READS,
+                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_VIEW"})
         })
     },
     cleanupSpec() {
@@ -91,6 +110,25 @@ feature("a user who may view Tools gets the screen count; one who may not have t
         again.errors == ""
         again.failures == 0
         kept == null
+    }
+})
+
+feature("the reads a page makes as it loads need no more than a grant to view", {
+    when() {
+        ec.user.internalLoginUser(VIEWER.toLowerCase())
+        ec.artifactExecution.enableAuthz()
+        const wrong = PAGE_READS.filter(([name, parameters, output, refusal]) => {
+            const out = ec.service.sync().name(name).parameters(parameters).call() || {}
+            const errors = ec.message.getErrorsString()
+            ec.message.clearErrors()
+            return errors.trim() !== refusal || (output && out[output] == null)
+        }).map(([name]) => name).join(", ")
+        ec.user.internalLoginUser("john.doe")
+        return {wrong, failures: sys(() => Number(ec.entity.find(FAILURE).condition("userId", VIEWER).count()))}
+    },
+    then({wrong, failures}) {
+        wrong == ""
+        failures == 0
     }
 })
 
