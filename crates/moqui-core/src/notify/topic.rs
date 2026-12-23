@@ -33,7 +33,8 @@ pub const COLLAB_UPDATE: &str = "collab-update";
 /// (`CollabServices.recheck#MeetingBoards`, moqui-collab `recheck_meeting`).
 pub const COLLAB_RECHECK: &str = "collab-recheck";
 
-/// Web sessions ended on one server (`end#UserVisit`), `{"sessionIds": [..]}`, so every server stops serving its live copy.
+/// Web sessions ended on one server (`end#UserVisit`, a logout), `{"sessionIds": [..]}`, or moved to a new id by a
+/// sign-in, with `"replaced": true` beside it, so every server stops serving its live copy.
 pub const SESSION_END: &str = "session-end";
 
 /// A call's signaling and control for the node holding its media, or a reply for the node holding a leg's socket

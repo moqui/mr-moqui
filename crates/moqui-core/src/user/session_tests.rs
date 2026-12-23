@@ -1002,6 +1002,51 @@ fn a_second_sign_in_waiting_for_its_factor_has_no_user_yet() {
     assert_eq!(text(&load_session(&facade, &own), "userId"), "");
 }
 
+/// A sign-in tells the other servers of the id it replaced, and one that held the session live knows a late request by
+/// that id as the server of the sign-in does.
+#[test]
+fn a_replaced_id_is_known_on_another_server_that_held_its_session() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    let published = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&published);
+    let _subscription = crate::notify::subscribe(
+        crate::notify::SESSION_END,
+        Arc::new(move |message| captured.lock().unwrap().push(message.body.clone())),
+    )
+    .unwrap();
+    let guard = bind(&factory, None, None, false).unwrap();
+    let signed_in_here = guard.session_id();
+    login::login_user("ada", "Secret1!").unwrap();
+    drop(guard);
+    let body = published
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|body| body["sessionIds"] == serde_json::json!([signed_in_here]))
+        .cloned()
+        .expect("the replaced id is published");
+    assert_eq!(body["replaced"], true);
+
+    // here as on the other server: a live copy, and the message
+    let copy = bind(&factory, None, None, false).unwrap();
+    let id = copy.session_id();
+    let cookie = copy.session_cookie_header().unwrap();
+    drop(copy);
+    let message = crate::notify::TopicMessage {
+        origin_id: "another-server".to_string(),
+        message_id: crate::entity::uuid_v4().unwrap(),
+        body: serde_json::json!({ "sessionIds": [id], "replaced": true }),
+    };
+    crate::cluster::apply_remote(&facade, crate::notify::SESSION_END, &message).unwrap();
+    let _scope = RequestSessionScope::begin();
+    let late = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert!(came_by_replaced_id());
+    assert_ne!(late.session_id(), id);
+}
+
 /// The id a sign-in replaced is known for a while, so a request sent before its browser had the new cookie is told from
 /// one with an unknown session; one that signs in has a session to send again.
 #[test]

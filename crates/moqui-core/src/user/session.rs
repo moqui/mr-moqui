@@ -834,6 +834,10 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
         }
         retire(&factory, &old_id, Some(now_millis()));
     }
+    // another server may hold the old session live; none holds one made for this request
+    if !session_made_for_request() {
+        publish_session_end(&facade, &[&old_id], true);
+    }
     invalidate(&old_id);
     invalidate(&new_id);
     if own.is_some() && brought_user {
@@ -913,7 +917,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         retire_old(&factory, &old_id);
     }
     // another server may hold the old session live, and would go on serving its attributes
-    publish_session_end(&facade, &[&old_id]);
+    publish_session_end(&facade, &[&old_id], false);
     invalidate(&old_id);
     invalidate(&new_id);
     with_session(|session| {
@@ -1183,18 +1187,23 @@ fn end_sessions_using(
     }
     if !ended_ids.is_empty() {
         // another server may hold one of them live, and would go on serving it (and write its row back)
-        publish_session_end(facade, &ended_ids);
+        publish_session_end(facade, &ended_ids, false);
     }
     Ok(ended_ids.len())
 }
 
 /// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again.
-fn publish_session_end(facade: &EntityFacade, ids: &[&String]) {
+/// `replaced`: a sign-in moved them to a new id, so a late request is known there too ([`came_by_replaced_id`]).
+fn publish_session_end(facade: &EntityFacade, ids: &[&String], replaced: bool) {
+    let mut body = serde_json::json!({ "sessionIds": ids });
+    if replaced {
+        body["replaced"] = true.into();
+    }
     let message = match crate::entity::uuid_v4() {
         Ok(message_id) => crate::notify::TopicMessage {
             origin_id: crate::notify::origin_id().to_string(),
             message_id,
-            body: serde_json::json!({ "sessionIds": ids }),
+            body,
         },
         Err(err) => {
             tracing::warn!("session end: not published to the cluster: {err}");
@@ -1211,8 +1220,8 @@ struct SessionEndListener {
     _subscription: crate::notify::Subscription,
 }
 
-/// Listen for sessions ended on any server ([`end_user_visit`]) and drop this factory's live copies of them. A message
-/// this server published finds its sessions already retired, which changes nothing.
+/// Listen for sessions ended or replaced on any server ([`publish_session_end`]) and drop this factory's live copies of
+/// them. A message this server published finds its sessions already retired, which changes nothing.
 pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
     let weak = Arc::downgrade(factory);
     let listener: crate::notify::Listener = Arc::new(move |message| {
@@ -1220,8 +1229,10 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
             return;
         };
         let ids = message.body.get("sessionIds").and_then(Json::as_array);
+        let replaced = message.body.get("replaced").and_then(Json::as_bool) == Some(true);
         for id in ids.into_iter().flatten().filter_map(Json::as_str) {
-            drop_live(&factory, id);
+            let _claim = FlushClaim::wait(&factory, id);
+            retire(&factory, id, replaced.then(now_millis));
         }
     });
     match crate::notify::subscribe(crate::notify::SESSION_END, listener) {
