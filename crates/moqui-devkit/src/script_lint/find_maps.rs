@@ -30,6 +30,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use moqui_db::json_field::JsonKey;
+
 use super::lex;
 
 /// What the rules read of an entity: its full name, fields (aliases of a view) and primary key.
@@ -37,7 +39,17 @@ use super::lex;
 pub struct EntityShape {
     pub full_name: String,
     pub fields: BTreeSet<String>,
+    /// The json ones, whose keys are names of their own (`customFields.severity`).
+    pub json: BTreeSet<String>,
     pub pk: Vec<String>,
+}
+
+impl EntityShape {
+    fn has(&self, name: &str) -> bool {
+        self.fields.contains(name)
+            || JsonKey::split(name)
+                .is_some_and(|(field, rest)| self.json.contains(field) && JsonKey::of(field, rest).is_ok())
+    }
 }
 
 /// The entity definitions the rules check a map against, by any name a find takes (full, short or short alias).
@@ -48,8 +60,16 @@ pub trait Entities {
 impl Entities for moqui_db::model::EntityModel {
     fn shape(&self, name: &str) -> Option<EntityShape> {
         let entity = self.entity(name).ok()?;
+        let json = if entity.is_view {
+            let aliases = entity.aliases.iter().filter(|alias| alias.is_json());
+            aliases.map(|alias| alias.name.clone()).collect()
+        } else {
+            let fields = entity.fields.iter().filter(|field| field.is_json());
+            fields.map(|field| field.name.clone()).collect()
+        };
         Some(EntityShape {
             full_name: entity.full_name.clone(),
+            json,
             fields: entity.field_names().into_iter().map(str::to_string).collect(),
             pk: entity.pk_field_names().into_iter().map(str::to_string).collect(),
         })
@@ -263,7 +283,7 @@ fn check(
 ) {
     for (_, map) in maps {
         for key in &map.keys {
-            if !entity.fields.contains(&key.name) {
+            if !entity.has(&key.name) {
                 found.push(MapFinding {
                     at: key.at,
                     rule: UNKNOWN_FIELD,
@@ -289,7 +309,7 @@ fn check(
             .keys
             .iter()
             .map(|key| &key.name)
-            .filter(|key| entity.fields.contains(*key) && !entity.pk.contains(key))
+            .filter(|key| entity.has(key) && !entity.pk.contains(key))
             .cloned()
             .collect();
         if !dropped.is_empty() {

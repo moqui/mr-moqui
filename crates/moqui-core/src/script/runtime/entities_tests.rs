@@ -667,8 +667,8 @@ fn the_entity_members_keep_their_names_and_lengths() {
     })()"#;
     let got = crate::script::eval_value(probe).unwrap();
     let expected = [
-        "checkTables/1 clearEntityDefinitionFromCache/0 clearQueryStats/0 createAllAutoReverseManyRelationships/0 \
-         createBulk/1 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
+        "addJsonKeyIndex/2 checkTables/1 clearEntityDefinitionFromCache/0 clearQueryStats/0 createAllAutoReverseManyRelationships/0 \
+         createBulk/1 dropJsonKeyIndex/2 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
          getAllEntitiesInfo/0 getAllEntityInfo/0 \
          getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 \
          getDataDocuments/1 getDatabaseConfName/1 getDatabaseTimeZone/0 getDatasourceGroupNames/0 getEecaRuleCount/0 \

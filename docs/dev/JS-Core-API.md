@@ -552,6 +552,8 @@ Records by entity name: finds, values, lists, conditions, and the data loader an
 | `setVector(entityName, pk, fieldName, value)` | Sets the vector of one row of a field with no `embed-from`: an array of numbers, text to embed, or null to clear. `pk` is a map, or the one value of a one-key entity. True when the row was there. Needs update authorization |
 | `embedPendingVectors({entityName, fieldName, limit})` | One round of the vector fill job, as `[{entityName, fieldName, read, embedded, unchanged, empty, failed, skipped, error}]`; with no field named, every framework-filled field that is available |
 | `vectorBacklog({entityName, fieldName})` | How many rows wait for the fill job, as `[{entityName, fieldName, pending}]` |
+| `addJsonKeyIndex(entityName, fieldName)` | Makes the index for the ranges and the order of one key of a `type="json"` field (`customFields.weight:number-decimal`) while the table is written to. True when it is there; false when the database did not make it, which is logged ([Custom-Fields.md](../data/Custom-Fields.md#indexes)) |
+| `dropJsonKeyIndex(entityName, fieldName)` | Drops that index; true when it is gone |
 | `conditionFactory`, `getConditionFactory()` | The condition factory ([Conditions](#conditions)) |
 | `getDataDocuments(dataDocumentId, condition, fromUpdateStamp, thruUpdateStamp)` | The documents of a `DataDocument`, as plain objects; the condition is one of the factory or a map of alias to value |
 | `getEntityDataDocument()` | Java's `EntityDataDocument`: `getDataDocuments(id, condition, from, thru)`, `writeDocumentsToFile(path, ids, condition, from, thru, pretty)`, `writeDocumentsToDirectory(...)`, `writeDocumentsToWriter(writer, ...)`; each write gives the count |
@@ -575,6 +577,10 @@ call replaces. `one()` with the whole primary key applies the equalities set on 
 the row. The entries of a map (`condition({...})`, the context of an `entity-find-one` with no field-map) on fields other
 than the key are left out, as Java's simple map: code passes a key map with more in it. Write a scope check beside a
 full key as `condition(field, value)`, never in the key's map.
+
+A key of a `type="json"` field is a name wherever a field is one here: `customFields.severity`, or with the type it
+compares as `customFields.weight:number-decimal` ([Custom-Fields.md](../data/Custom-Fields.md#reading-one-key)). A value
+that selected it holds it as `customFields.weight`.
 
 | Member | |
 |---|---|
@@ -650,7 +656,7 @@ records may be a second object over the same record, its fields shared, so compa
 | Member | |
 |---|---|
 | `get(field)` | The field, a localized field in the user's locale; a relationship name gives the related value or list; null for any other name |
-| `set(field, value)` | Sets the field, converting text to the field's type; returns the value |
+| `set(field, value)` | Sets the field, converting text to the field's type; returns the value. A `type="json"` field takes the keys of the map given and keeps its others, a null one goes ([Custom-Fields.md](../data/Custom-Fields.md#writing)); a change inside the map it holds is no change |
 | `setString(field, value)`, `setBytes(field, value)` | `set` |
 | `setFields(fields, setIfEmpty, namePrefix, pks)` | Sets the entity's fields from a map or another value: empty values too with `setIfEmpty`; from names with the prefix; `pks` true for the key fields only, false for the others, null for all |
 | `setAll(fields)` | `setFields(fields, true, null, null)` |
@@ -1496,7 +1502,7 @@ Members Moqui Java does not have.
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
-| `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
+| `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`, `addJsonKeyIndex`, `dropJsonKeyIndex`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
 | `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `addPropertyParameter`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`; response `bytes` |
 | `ec.screen` | `render(options)`, `renderBytes`, `isRenderModeBinary`, `staticReport`, `getTransitionInfo`; a screen test's `header`, `clientModes`, `withStaticData`, `agent`, and a result's `status`, `headers`, `header` |
 | `ec.web` | `rotateSession`, `renewSession`, `declineSession`, `noteAuthFailure`, `getPageMessages`, `request.bodyText`, `request.bodyBytes`, `request.headerPairs`, `response.write`, `response.forward` |

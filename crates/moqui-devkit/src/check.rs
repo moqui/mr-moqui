@@ -465,7 +465,11 @@ fn check_references(
                         // `order-by` and `select-field` take a comma list, each name with an optional `-`, `+` or `^`.
                         let missing: Vec<&str> = refs::field_names(value)
                             .filter(|field| {
-                                facade.with_model(|model| model.entity(&entity).is_ok_and(|def| !def.has_field(field)))
+                                facade.with_model(|model| {
+                                    model
+                                        .entity(&entity)
+                                        .is_ok_and(|def| !def.can_read(field).unwrap_or(false))
+                                })
                             })
                             .collect();
                         if missing.is_empty() {
@@ -1288,6 +1292,10 @@ mod tests {
             <script location="component://no-such-component/script/x.js"/>
         </actions>
         <no-such-element/>
+        <actions><entity-find entity-name="moqui.test.TestCustom" list="tests">
+            <econdition field-name="customFields.weight:number-decimal" from="weight"/>
+            <econdition field-name="customFields.no-key" value="X"/><order-by field-name="-customFields.severity"/>
+        </entity-find></actions>
     </service>
 </services>"#;
         let problems = check_text(ctx.factory(), Path::new("/tmp/service/test/Things.xml"), text);
@@ -1306,6 +1314,10 @@ mod tests {
         ] {
             assert!(rules.contains(&expected), "{expected:?} not in {rules:?}");
         }
+        // a key of a json field is a name a find takes, one that is not a key is not
+        let on_custom = problems.iter().filter(|problem| (12..15).contains(&problem.line));
+        let on_custom: Vec<(&str, u32)> = on_custom.map(|problem| (problem.rule.as_str(), problem.line)).collect();
+        assert_eq!(on_custom, [("reference.field", 13)]);
         let field = problems
             .iter()
             .find(|problem| problem.rule == "reference.field")

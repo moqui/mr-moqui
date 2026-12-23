@@ -106,6 +106,8 @@ type MoquiFields<N extends string> = [MoquiEntityOf<N>] extends [never]
       ? MoquiEntityOf<N>["fields"]
       : MoquiMap;
 type MoquiFieldName<N extends string> = keyof MoquiFields<N> & string;
+/** One key of a `type="json"` field, with the type it is compared as when that is not text: `customFields.weight:number-decimal`. */
+type MoquiJsonKeyName<N extends string> = `${MoquiFieldName<N>}.${string}`;
 type MoquiPk<N extends string> = [MoquiEntityOf<N>] extends [never]
     ? string
     : MoquiEntityOf<N> extends MoquiEntityShape
@@ -143,6 +145,8 @@ type MoquiFieldProperties<N extends string> = {
 };
 interface EntityValueMethods<N extends string = string> {
     get<K extends MoquiFieldName<N>>(field: K): MoquiFields<N>[K] | null;
+    /** A key of a json field the find selected, named without its type. */
+    get(field: MoquiJsonKeyName<N>): unknown;
     /** The setters and writes return the value, so they chain: `makeValue(name).setAll(fields).setSequencedIdPrimary().create()`. */
     set<K extends MoquiFieldName<N>>(field: K, value: MoquiFieldInput<MoquiFields<N>[K]>): this;
     setFields(fields: MoquiMap, setIfEmpty?: boolean, namePrefix?: string | null, pks?: boolean | null): this;
@@ -377,9 +381,9 @@ interface MoquiVectorStatus {
 
 /** A find builder. Each chain method returns the builder; a run (`list()`, `one()`, `count()`) can be repeated. */
 interface EntityFind<N extends string = string> {
-    condition(field: MoquiFieldName<N>, value: unknown): EntityFind<N>;
+    condition(field: MoquiFieldName<N> | MoquiJsonKeyName<N>, value: unknown): EntityFind<N>;
     /** The operator is a name of Java's factory: `equals`, `not-equals`, `less-than`, `greater`, `<=`, `like`, `in`, `between`, `is-null` and the rest. An unknown one is an error. */
-    condition(field: MoquiFieldName<N>, operator: string | null, value: unknown): EntityFind<N>;
+    condition(field: MoquiFieldName<N> | MoquiJsonKeyName<N>, operator: string | null, value: unknown): EntityFind<N>;
     /** Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it. */
     conditionDate(fromField: string, thruField: string, moment?: TimestampInput | null): EntityFind<N>;
     condition(fields: MoquiMap | null): EntityFind<N>;
@@ -670,6 +674,14 @@ interface MoquiEntityFacade {
     embedPendingVectors(options?: { entityName?: string | null; fieldName?: string | null; limit?: number | null } | null): MoquiMap[];
     /** MR Moqui: how many rows of the framework-filled vector fields wait for the fill job. */
     vectorBacklog(options?: { entityName?: string | null; fieldName?: string | null } | null): MoquiMap[];
+    /**
+     * MR Moqui: make the index that serves ranges and order of one key of a `type="json"` field
+     * (`customFields.weight:number-decimal`), without blocking the table. True when the index is there; false when the
+     * database did not make it, which is logged. Finds work without it.
+     */
+    addJsonKeyIndex(entityName: string, fieldName: string): boolean;
+    /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. */
+    dropJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** The time zone of the database timestamps: UTC. Accepted and ignored as the fourth argument of `ec.l10n.format`. */
     readonly databaseTimeZone: string;
     /** By the primary key values in the entity's key order; null with fewer values than key fields. */

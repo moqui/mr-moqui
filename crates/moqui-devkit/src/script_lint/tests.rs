@@ -25,10 +25,11 @@ const CONF: &str = r#"<database-list>
   <dictionary-type type="id" java-type="String" default-sql-type="VARCHAR(40)"/>
   <dictionary-type type="date-time" java-type="Timestamp" default-sql-type="TIMESTAMP"/>
   <dictionary-type type="text-medium" java-type="String" default-sql-type="VARCHAR(255)"/>
+  <dictionary-type type="json" java-type="Map" default-sql-type="CLOB"/>
 </database-list>"#;
 
 const ENTITIES: &str = r#"<entities>
-  <entity entity-name="Draft" package="app">
+  <entity entity-name="Draft" package="app" custom-fields="true">
     <field name="draftId" type="id" is-pk="true"/>
     <field name="siteId" type="id"/>
     <field name="partyId" type="id"/>
@@ -146,6 +147,24 @@ const found = list.find(row => row.draftId === id)
         ]
     );
     assert_eq!(unresolved, 1, "app.Nothing");
+}
+
+/// A key of a json field is a name of its own in a map; a name that is not a key, or of another field, is not.
+#[test]
+fn a_key_of_a_json_field_is_a_field_of_a_find_map() {
+    let text = r#"ec.entity.find("app.Draft").condition({"customFields.severity": s, "customFields.no-key": n}).list()
+ec.entity.find("app.Draft").condition({"body.severity": s}).list()
+ec.entity.find("app.Draft").condition({draftId: id, "customFields.weight:number-decimal": w}).one()
+"#;
+    let (lines, _) = found(text, Source::Js);
+    assert_eq!(
+        lines,
+        [
+            "find-map-pk-drops 3 customFields.weight:number-decimal",
+            "find-map-unknown-field 1 customFields.no-key",
+            "find-map-unknown-field 2 body.severity",
+        ]
+    );
 }
 
 #[test]

@@ -2252,10 +2252,10 @@ fn run_entity(
     let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
         !reserved(key)
-            && entity
-                .field(key)
-                .is_some_and(|f| call.trusted_load || !f.is_creation_stamp())
-            && !matches!(value, Value::Map(_) | Value::List(_))
+            && entity.field(key).is_some_and(|f| {
+                (call.trusted_load || !f.is_creation_stamp())
+                    && (f.is_json() || !matches!(value, Value::Map(_) | Value::List(_)))
+            })
             && !(drop_stamp && key == "lastUpdatedStamp")
     };
     let pk_names = crate::entity::cache::pk_field_names(facade, noun)?;

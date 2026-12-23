@@ -64,10 +64,14 @@ pub(super) static PATHS: &[Path] = &[
     Path::function("ec.entity.setVector", &super::vectors::SET_VECTOR),
     Path::function("ec.entity.embedPendingVectors", &super::vectors::EMBED_PENDING_VECTORS),
     Path::function("ec.entity.vectorBacklog", &super::vectors::VECTOR_BACKLOG),
+    Path::function("ec.entity.addJsonKeyIndex", &ADD_JSON_KEY_INDEX),
+    Path::function("ec.entity.dropJsonKeyIndex", &DROP_JSON_KEY_INDEX),
     Path::object("ec.entity.conditionFactory", &super::conditions::CONDITION_FACTORY),
 ];
 
 static FIND_FN: Method = method!("ec.entity", "find", [Text], None, leaf, find);
+static ADD_JSON_KEY_INDEX: Method = method!("ec.entity", "addJsonKeyIndex", [Text, Text], add_json_key_index);
+static DROP_JSON_KEY_INDEX: Method = method!("ec.entity", "dropJsonKeyIndex", [Text, Text], drop_json_key_index);
 // a generated <entity-find-one>, one crossing for its chain (plans/archive/Profiling3.md S3b)
 static FIND_ONE_XML: Method = method!(
     "ec.entity",
@@ -622,6 +626,23 @@ fn sequenced_id_primary(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(id))
 }
 
+/// `ec.entity.addJsonKeyIndex(entityName, fieldName)`: the index for ranges and order of one key of a json field
+/// (`customFields.weight:number-decimal`), made online. False when the database did not make it, which is logged.
+fn add_json_key_index(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity, key) = (call.text_or_empty(0), call.text_or_empty(1));
+    Ok(Ret::from(
+        entity_facade()?.add_json_key_index(&entity, &key).map_err(lib)?,
+    ))
+}
+
+/// `ec.entity.dropJsonKeyIndex(entityName, fieldName)`: drops what `addJsonKeyIndex` made.
+fn drop_json_key_index(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity, key) = (call.text_or_empty(0), call.text_or_empty(1));
+    Ok(Ret::from(
+        entity_facade()?.drop_json_key_index(&entity, &key).map_err(lib)?,
+    ))
+}
+
 /// `ec.entity.getDatabaseConfName(entityName)`: the database an entity's group is on, as `postgres`.
 fn get_database_conf_name(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
@@ -764,7 +785,7 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let mut fields = None;
     let lent = call.ops.lend(&mut || {
         fields = Some(facade.with_entity(find.entity_name(), |entity, _, _| {
-            Ok(entries.keys().map(|key| entity.has_field(key)).collect())
+            entries.keys().map(|key| entity.can_read(key)).collect()
         }));
     });
     let known: Result<Vec<bool>, HostError> = lent.and_then(|()| {
@@ -1148,7 +1169,7 @@ fn find_one_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 // a map such as `context` carries names that are not fields: only fields apply
                 let known: Vec<bool> = facade
                     .with_entity(find.entity_name(), |entity, _, _| {
-                        Ok(entries.keys().map(|key| entity.has_field(key)).collect())
+                        entries.keys().map(|key| entity.can_read(key)).collect()
                     })
                     .map_err(lib)?;
                 Some(
