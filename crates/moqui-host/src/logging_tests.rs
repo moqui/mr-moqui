@@ -74,13 +74,18 @@ fn a_line_without_addresses_keeps_the_rest_of_its_text() {
             "hidden, hidden and hidden/64",
         ),
         ("name \"203.0.113.77\", é203.0.113.77", "name \"hidden\", é203.0.113.77"),
+        (
+            "peer:203.0.113.77 node:2001:db8::7, added:203.0.113.77:50122",
+            "peer:hidden node:hidden, added:hidden",
+        ),
+        ("203.0.113.77:name 2001:db8::7:edge", "hidden:name hidden:edge"),
     ] {
         assert_eq!(without_addresses(text), expected, "{text}");
     }
     for same in [
         "",
         "listening on 0.0.0.0:8443, [::]:8443, 127.0.0.1 and ::1",
-        "moqui::ec at 12:34:56.789 in a::b_c, version 5.8.0, id dead:beef",
+        "moqui::ec at 12:34:56.789 in a::b_c, version 5.8.0, id dead:beef, peer:127.0.0.1",
         "2026-12-23 09:02:22.805 took 1.5 s: done...",
     ] {
         assert!(

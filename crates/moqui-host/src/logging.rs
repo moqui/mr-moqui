@@ -834,23 +834,32 @@ fn without_addresses(text: &str) -> Cow<'_, str> {
     let mut kept = 0;
     let mut from = 0;
     while let Some(start) = text[from..].find(part).map(|at| from + at) {
-        let end = text[start..].find(|ch| !part(ch)).map_or(text.len(), |at| start + at);
+        let mut end = text[start..].find(|ch| !part(ch)).map_or(text.len(), |at| start + at);
         from = end;
-        // part of a longer word (`moqui::ec`) is no address
-        if text[..start].chars().next_back().is_some_and(word) || text[end..].chars().next().is_some_and(word) {
-            continue;
+        // part of a longer word (`moqui::ec`) is no address, but a word may be joined to one by a colon
+        // (`peer:203.0.113.77`, `203.0.113.77:name`)
+        if text[end..].chars().next().is_some_and(word) {
+            let Some(colon) = text[start..end].rfind(':') else {
+                continue;
+            };
+            end = start + colon;
         }
-        // the punctuation of the sentence around it; an address may end in `::`, not in one colon
-        let mut run = text[start..end].trim_end_matches('.');
-        if run.ends_with(':') && !run.ends_with("::") {
-            run = &run[..run.len() - 1];
-        }
-        let address = run.parse::<std::net::IpAddr>().ok().or_else(|| {
-            let (address, port) = run.rsplit_once(':')?;
-            port.parse::<u16>().ok()?;
-            Some(std::net::IpAddr::V4(address.parse().ok()?))
+        let whole = (!text[..start].chars().next_back().is_some_and(word)).then_some(start);
+        let after_colon = text[start..end].find(':').map(|at| start + at + 1);
+        let found = [whole, after_colon].into_iter().flatten().find_map(|start| {
+            // the punctuation of the sentence around it; an address may end in `::`, not in one colon
+            let mut run = text[start..end].trim_end_matches('.');
+            if run.ends_with(':') && !run.ends_with("::") {
+                run = &run[..run.len() - 1];
+            }
+            let address = run.parse::<std::net::IpAddr>().ok().or_else(|| {
+                let (address, port) = run.rsplit_once(':')?;
+                port.parse::<u16>().ok()?;
+                Some(std::net::IpAddr::V4(address.parse().ok()?))
+            })?;
+            Some((start, run.len(), address.to_canonical()))
         });
-        let Some(address) = address.map(|address| address.to_canonical()) else {
+        let Some((start, length, address)) = found else {
             continue;
         };
         if address.is_loopback() || address.is_unspecified() {
@@ -858,7 +867,7 @@ fn without_addresses(text: &str) -> Cow<'_, str> {
         }
         out.push_str(&text[kept..start]);
         out.push_str(HIDDEN);
-        kept = start + run.len();
+        kept = start + length;
     }
     if kept == 0 {
         return Cow::Borrowed(text);
