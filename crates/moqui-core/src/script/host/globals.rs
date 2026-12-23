@@ -816,13 +816,15 @@ fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
-/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
-/// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
+/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access`,
+/// `privileged_member` and `factor_recovery`. Another kind is refused, so a script cannot make the alerts of the server's
+/// own events.
 fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let event = id_text(call, 0);
     if ![
         crate::security_events::REVOKE_ALL,
         crate::security_events::PRIVILEGED_MEMBER,
+        crate::security_events::FACTOR_RECOVERY,
     ]
     .contains(&event.as_str())
     {

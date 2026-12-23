@@ -190,6 +190,23 @@ The rest are the login steps (`login#UserAccount`, `validate#ExternalUserAuthcCo
 rules `minLength`, `minDigits`, `minOthers`; `disabled` when no account exists but `user-facade/login@initial-admin-enabled` is off) and
 `create#InitialAdminAccount`, which refuses unless it is needed; its `joinAdvanced` puts the account in `ADMIN_ADV` too.
 
+The services that make or end a factor or its codes refuse another user's account whose sign-in asks for a second factor.
+
+### FactorRecoveryServices
+
+The recovery of a lost second factor ([Factor-Recovery](../security/Factor-Recovery.md)). A refusal is `applied` false with
+`reasonCode` and `reason`. Mantle's `IdentityServices` has the same for a caller scoped to organizations.
+
+| Service | |
+|---|---|
+| `request#StaffRecovery` | `userId*`, `verifyMethodEnumId` (`FvmInPerson`, `FvmVideoCall`, `FvmPhoneCall`), `verifyNote` → `factorRecoveryId`, `approvalRequired`, `operatorApproves` |
+| `approve#StaffRecovery`, `cancel#Recovery` | `factorRecoveryId*`: the second administrator's approval; the end of an open one |
+| `reveal#StaffCode` | `factorRecoveryId*` → `recoveryCode`, `codeExpireDate`, `username`: once, to who asked for it |
+| `find#Recoveries` | `userId*` → `recoveryList`, `canRequest` |
+
+The rest are the sign-in pages' (`use#RecoveryCode`, `get#Enrolment`, `confirm#Enrolment`, `cancel#ByLink`), the customer's steps
+(`request#CustomerRecovery`, `start#CustomerRecovery`), the job's (`run#FactorRecoveries`) and the server's own.
+
 ### SystemMessageServices
 
 Messages to and from other systems, kept as `SystemMessage` records with a status, retried by jobs.
@@ -574,7 +591,7 @@ A notification itself is sent with `ec.makeNotificationMessage()` ([JS-Core-API]
 | `sso.RecentAuthServices.reauthenticate#User` | `password`, `code` → `reauthenticated`, `codeNeeded`, `sendableFactors` |
 | `public.AccountServices.start#Session`, `complete#Session`, `end#Session` | `input` → `result`: sign in and out |
 | `public.AccountServices.send#SessionCode` | `input` (`factorId`, one of the `sendableFactors` that `start#Session` answered) → `result.message`: a code for the sign-in that waits in this session, with the same answer when none waits |
-| `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account` | `input` → `result` |
+| `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account`, `manage#FactorRecovery` | `input` → `result` |
 | `ext.GoogleServices.verify#ReCaptcha` | `reCaptchaToken`, `reCaptchaSecret`: an error when the token does not verify |
 
 ## Administration: `org.moqui.admin`

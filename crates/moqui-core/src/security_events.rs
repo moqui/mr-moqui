@@ -47,6 +47,8 @@ pub const PRIVILEGED_MEMBER: &str = "privileged_member";
 pub const DEPLOY: &str = "component_deploy";
 /// `revoke#AllAccess` ended every credential.
 pub const REVOKE_ALL: &str = "revoke_all_access";
+/// A recovery of an account's lost second factor was asked for, approved, used or cancelled.
+pub const FACTOR_RECOVERY: &str = "factor_recovery";
 /// The server was sealed (`moqui operator seal`).
 pub const SEAL: &str = "seal";
 /// The server was unsealed.

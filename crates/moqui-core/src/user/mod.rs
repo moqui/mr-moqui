@@ -79,7 +79,7 @@ pub use login::{
     scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, ACCOUNT_KEY_SCOPE, KEY_SCOPES, MCP_GRANT_MARK,
     MCP_KEY_SCOPE,
 };
-pub use login::{check_counted_code, count_failed_login, take_factor_code};
+pub use login::{check_counted_code, check_counted_recovery_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};
 pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub use login::{now_effective_millis, value_millis};
@@ -88,7 +88,7 @@ pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::{log_sign_in_settings, password_acceptable};
-pub(crate) use pre_authc::{keep_password_proof, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
+pub(crate) use pre_authc::{keep_password_proof, open_enrolment, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
 pub use pre_authc::{PreAuthenticated, Proof};
 pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,

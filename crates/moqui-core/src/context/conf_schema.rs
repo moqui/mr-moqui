@@ -291,6 +291,7 @@ pub static CATALOG: &[Unit] = &[
         single("password", Class::Live),
         single("login-key", Class::Live),
         single("login", Class::Live).secrets(&[("initial-admin-secret", Secret::Kept)]),
+        single("factor-recovery", Class::Live),
         single("authz", Class::Live).children(&[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),

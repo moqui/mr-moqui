@@ -707,6 +707,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="recentAuth" type="Boolean" default="false"/>
             <parameter name="permissionId" default-value="ADMIN_IDENTITY_MANAGE"/>
             <parameter name="bounded" type="Boolean" default="true"/>
+            <parameter name="factorChange" type="Boolean" default="false"><description>The action makes or ends a factor or a code
+                that stands in for one. Of another user's account that a sign-in asks a factor of, it would hand the account
+                over or leave it with its password alone, so it is refused: org.moqui.impl.FactorRecoveryServices has the
+                way (ASVS v5.0.0-6.4.4).</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="allowed" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[
@@ -720,6 +724,8 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 const held = bounded ? ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').heldBeyond(userId) : null
                 if (held) ec.message.addError(held + ': ' + ec.l10n.localize('that account is not yours to change'))
+                else if (factorChange && ec.resource.script('component://framework/service/org/moqui/impl/FactorRecovery.js').recoverable(userId))
+                    ec.message.addError(ec.l10n.localize('Only its own user changes the second factors of an account: recover a lost one with Recover second factor'))
                 // an administrator's action on another account that makes or ends its codes or factors, or changes its email
                 // or provider link, asks the same recent sign-in as the owner's own (a stolen session takes over no account)
                 else allowed = !recentAuth || !!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent
@@ -951,7 +957,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="singleUseCodes" type="List"/></out-parameters>
         <actions>
             <if condition="numberOfCodes &gt; 21"><return error="true" message="Cannot create more than 21 codes at a time"/></if>
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <set field="factorTypeEnumId" value="UafSingleUse"/>
             <set field="fromDate" from="ec.user.nowTimestamp"/>
@@ -994,7 +1000,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="thruDate"/>
         </out-parameters>
         <actions>
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, factorChange: !fromFactorId}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- If there is a fromFactorId, this automatically invalidates any current single use authentication codes that are from the fromFactorId -->
             <if condition="fromFactorId">
@@ -1236,7 +1242,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- no longer generates and sends code: <parameter name="singleUseFactorId"/> <parameter name="code"/> -->
         </out-parameters>
         <actions>
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
                 a condition (plans/archive/Sealed-Secrets.md §3.2) -->
@@ -1271,7 +1277,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="factorId"/>
         </out-parameters>
         <actions>
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <if condition="!ec.user.loginRules.phoneCodes"><return error="true" message="Codes by text message are turned off here"/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
@@ -1302,7 +1308,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="factorOption"/>
         </out-parameters>
         <actions>
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <set field="factorTypeEnumId" value="UafTotp"/>
             <set field="fromDate" from="ec.user.nowTimestamp"/>
@@ -1326,7 +1332,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <!-- with no factorId this adds a factor, which needs a recent sign-in -->
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: !factorId}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: !factorId, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">
                 <field-map field-name="userId" from="userId"/></entity-find-one>
@@ -1369,7 +1375,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fromFactorId"/>
         </in-parameters>
         <actions>
-            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
+            <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true, factorChange: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">
                 <date-filter/><econdition field-name="userId"/></entity-find>

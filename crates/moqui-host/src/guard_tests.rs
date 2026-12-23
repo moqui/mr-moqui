@@ -450,6 +450,9 @@ fn the_default_conf_is_off_until_there_are_trusted_proxies() {
         "/rest/sendOtp",
         "/rest/sendOtp/x",
         "/SecondFactor/verifyUserAuthcFactor",
+        "/SecondFactor/useRecoveryCode",
+        "/FactorRecovery/cancelRecovery",
+        "/rest/s1/pass/v1/sites/100/account/factorrecovery",
     ] {
         assert!(login.applies("", "POST", path, false), "{path}");
     }

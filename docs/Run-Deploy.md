@@ -1151,9 +1151,14 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 | `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
 | `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |
 | `login@phone-codes` | `true` | Whether a text message to a phone may be a second factor |
+| `factor-recovery@customer-wait-hours` | 72 | Hours a PASS site's customer waits for the code that replaces a lost second factor, while notices let the owner cancel; 24 at least |
+| `factor-recovery@staff-code-minutes` | 60 | Minutes the code is good for that an administrator hands to a person they verified; 5 to 1440 |
+| `factor-recovery@customer-enabled` | `true` | Whether customers may start one themselves; `false` leaves it to an administrator |
 
 What each rule refuses, and which second factor a sign-in asks for, is in
-[Sign-in pathways](security/Sign-In-Pathways.md#what-a-new-password-may-not-be).
+[Sign-in pathways](security/Sign-In-Pathways.md#what-a-new-password-may-not-be). How a lost one is replaced is in
+[Recovering a lost second factor](security/Factor-Recovery.md): it needs a mail server that sends, a From address on the
+email templates `FACTOR_RECOVERY_LINK`, `_NOTICE`, `_CODE` and `_DONE`, a `webHostName` or link base URL for the notices' Cancel link, and two administrators where accounts hold sealed permissions.
 
 ### Session limits
 
@@ -1826,6 +1831,7 @@ moqui operator secret put NAME           # keep a secret (echo off, stdin, or --
 moqui operator secret list               # the kept secrets' names, kinds and generations
 moqui operator secret rm NAME
 moqui operator listeners                 # each listener: state, address, since when and why, connections
+moqui operator factor-recovery           # recoveries of a lost second factor that wait for a second administrator
 moqui operator surface                   # the role report: build, listeners, integrations, key files, privileged accounts
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)

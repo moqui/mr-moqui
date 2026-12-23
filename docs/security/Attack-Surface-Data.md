@@ -181,16 +181,16 @@ sealed under the SecretValue data key), or memory only.
 
 ### Encrypted fields
 
-`encrypt="true"` is on 68 fields in `runtime/components` (`PartyIdentification.idValue` and `TaxAuthorityParty.partyTaxId` are declared in the entity and again in an `extend-entity`). No component other than these three has one; the framework spec `SecurityDocuments` fails when this list and the entity files differ. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
+`encrypt="true"` is on 70 fields in `runtime/components` (`PartyIdentification.idValue` and `TaxAuthorityParty.partyTaxId` are declared in the entity and again in an `extend-entity`). No component other than these three has one; the framework spec `SecurityDocuments` fails when this list and the entity files differ. One more, `UserLoginHistory.passwordUsed`, is inside a comment.
 
-- Base framework, 46 (`runtime/components/base/framework/entity/`):
+- Base framework, 48 (`runtime/components/base/framework/entity/`):
   - `AgentEntities.xml`: `AgentPushConfig.token`, `.authenticationJson`, `AgentRemoteA2a.authJson`, `AgentMcpServer.authJson`, `AgentMcpUserToken.tokenJson`, `AgentRemoteEndpoint.token`.
   - `BasicEntities.xml`: `EmailServer.mailPassword`, `.smtpPassword`, `.oauthRefreshToken`, `EmailServerAccessToken.accessToken`, `EmailOAuthProvider.clientSecret`.
   - `ChatEntities.xml`: `ChatInviteLink.tokenText`, `ChatBridge.configJson`, `ChatAddress.commandKey`. `DatabaseEntities.xml`: `DatabaseConnection.password`.
   - `EdgeEntities.xml`: `EdgeReplicaValue.pkJson`, `.fieldsJson`, `EdgeReplicaConflict.itemKey`, `.pkJson`, `.fieldsJson`.
   - `EntityEntities.xml`: `EntitySync.targetPassword`. `GitCiEntities.xml`: `GitCiSecret.secretValue` (a deploy target's token is an operational vault item since M3, not a field). `LlmEntities.xml`: `LlmEndpoint.apiKey`, `.headersJson`. `MapEntities.xml`: `MapProvider.apiKey`. `MonitorEntities.xml`: `ScrapeTarget.bearerToken`.
   - `ResourceEntities.xml`: `GitRepository.accessToken`, `GitWebhook.secret`, `GitRepositoryMirror.credential`.
-  - `SecurityEntities.xml`: `UserAuthcFactor.factorOption`, `WebPushSubscription.authSecret`, `OauthFlow.secret`, `OidcFlow.secret`, `SamlFlow.keystorePassword`, `.privateKeyPassword`.
+  - `SecurityEntities.xml`: `UserAuthcFactor.factorOption`, `FactorRecovery.newFactorOption`, `.cancelToken`, `WebPushSubscription.authSecret`, `OauthFlow.secret`, `OidcFlow.secret`, `SamlFlow.keystorePassword`, `.privateKeyPassword`.
   - `ServerEntities.xml`: `DeployedComponent.accessToken`, `AcmeCertificate.privateKeyPem`.
   - `ServiceEntities.xml`: `SystemMessageRemote.password`, `.privateKey`, `.sharedSecret`, `.sendSharedSecret`.
   - `VaultEntities.xml`: `VaultDeviceMemory.memorySecret`. No other vault column is one: they hold ciphertext and signed records already.

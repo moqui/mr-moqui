@@ -117,6 +117,21 @@
       <script>result=ec.resource.script('component://framework/service/org/moqui/public/Account.js').execute('manageAccount',input || {})</script>
     </actions>
   </service>
+  <!-- hemp: framework:process/AccountRecovery -->
+  <service verb="manage" noun="FactorRecovery" authenticate="anonymous-all" allow-remote="false">
+    <description>The recovery of a lost second factor on a PASS site, by input.action: request (the link, for the sign-in
+      whose password was right), start and cancel (input.token, of a mail's link), use (input.code, beside the password),
+      enrolment and confirm (the new authenticator). The caller, not the visitor, gives input.siteId and input.pageUrl.</description>
+    <in-parameters>
+      <parameter name="input" type="Map"/>
+    </in-parameters>
+    <out-parameters>
+      <parameter name="result" type="Map"/>
+    </out-parameters>
+    <actions>
+      <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("manageFactorRecovery", input || {})</script>
+    </actions>
+  </service>
   <service verb="prepare" noun="Sso" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>
       <parameter name="input" type="Map"/>

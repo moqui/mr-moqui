@@ -25,6 +25,7 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | Login form | password, or mailed reset password | asked when the account has one | count; web limits | always on | `Login.xml` login; `login.rs` |
 | `/rest/login` with sendOtp, verifyOtp | password | asked | count; web limits | always on | `screen/dispatch.rs` |
 | SecondFactor page | password step in this session | this is it | count; web limits | when a factor is required | `SecondFactor.xml`; `factor.rs` |
+| Recovery of a lost factor, web and PASS | password in this session, and a one-time code an administrator gave or the mailbox received after a wait | replaced: its first code finishes the sign-in ([Factor-Recovery](Factor-Recovery.md)) | count; web limits | always for staff; `factor-recovery@customer-enabled` | `FactorRecovery.js`; `login.rs` |
 | HTTP Basic, `authUsername` | password | left signed out when one is owed | count; ban | always on | `screen/mod.rs` `authenticate` |
 | Login changePassword | old or reset password | asked | count | always on | `Login.xml` |
 | `api_key`, `login_key` header, scope `account` | key (hash, expiry); one with no scope is refused | none | ban | per key; 144 h by default | `login.rs` |
@@ -147,7 +148,10 @@ set before still signs in, and is checked when it is next changed.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
   only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator
-  sets it up again.
+  recovers it.
+- A lost factor is [recovered](Factor-Recovery.md) by the password and a one-time code: an administrator hands it over after
+  verifying the person, or a PASS site mails it after a wait. Nobody ends or adds a factor of somebody else's account that
+  a sign-in asks one of.
 
 ### Which factor a sign-in asks for
 
@@ -170,6 +174,7 @@ These accounts sign in with the password alone, unless a group of theirs has `re
   used (add an authenticator beside them);
 - one whose only factor is a phone never verified and that has no email address; the server logs a warning at each sign-in.
 
-An account that owes a code and has no email address to send it to cannot sign in until an administrator sets up a factor.
+An account that owes a code and has no email address to send it to cannot sign in until an administrator
+[recovers it](Factor-Recovery.md).
 Where a code by email stands in for a factor, whoever holds the mailbox can reset the password and read the code: the one
 mailbox is both proofs.

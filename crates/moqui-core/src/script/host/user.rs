@@ -91,6 +91,14 @@ pub(super) static USER: HostClass = HostClass {
             None,
             check_counted_code
         ),
+        method!(
+            "ec.user",
+            "checkCountedRecoveryCode",
+            [OptNullableText, OptNullableText, OptNullableText],
+            None,
+            check_counted_recovery_code
+        ),
+        method!("ec.user", "openFactorEnrolment", [Text], None, open_factor_enrolment),
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
         method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
         method!("ec.user", "accountOpen", [Text], None, account_open),
@@ -714,12 +722,13 @@ fn check_old_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.user.preAuthenticated(step)`: the user this session may take `step` for (`signIn`, the code that finishes a
-/// sign-in; `passwordChange`, the code that stands in for the old password), by what it proved before
+/// sign-in; `passwordChange`, the code that stands in for the old password; `enrol`, the first code of the factor a
+/// recovery sets up), by what it proved before
 /// ([`crate::user::pre_authenticated`]): `{userId, username, proof}`, or null.
 fn pre_authenticated(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text(0).unwrap_or_default();
     let step = crate::user::Step::of(name)
-        .ok_or_else(|| HostError::message(format!("Unknown sign-in step {name}: signIn or passwordChange")))?;
+        .ok_or_else(|| HostError::message(format!("Unknown sign-in step {name}: signIn, passwordChange or enrol")))?;
     let Some(waiting) = crate::user::pre_authenticated(step).map_err(|err| user_error(&err))? else {
         return Ok(None::<String>.into());
     };
@@ -750,6 +759,26 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = call.text_or_empty(0);
     let code = call.text_or_empty(1);
     text_or_null(crate::user::check_counted_code(&user_id, &code))
+}
+
+/// `ec.user.checkCountedRecoveryCode(userId, code, siteId)`: the code of a recovery of a lost factor, taken once, behind
+/// the same gate and counted when wrong ([`crate::user::check_counted_recovery_code`]): the recovery's id, else null.
+fn check_counted_recovery_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text takes no code (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    let user_id = call.text_or_empty(0);
+    let code = call.text_or_empty(1);
+    let site_id = call.text_or_empty(2);
+    text_or_null(crate::user::check_counted_recovery_code(&user_id, &code, &site_id))
+}
+
+/// `ec.user.openFactorEnrolment(userId)`: once a recovery's code was taken, the session's sign-in of that account, which
+/// waits for its second factor, becomes the setting up of a new one ([`crate::user::open_enrolment`]).
+fn open_factor_enrolment(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text does not change who it runs as (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    crate::user::open_enrolment(call.text(0).unwrap_or_default()).map_err(|err| user_error(&err))?;
+    Ok(Ret::Undefined)
 }
 
 /// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted

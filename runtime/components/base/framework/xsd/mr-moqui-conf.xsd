@@ -1173,8 +1173,24 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="password"/>
                 <xs:element minOccurs="0" ref="login-key"/>
                 <xs:element minOccurs="0" ref="login"/>
+                <xs:element minOccurs="0" ref="factor-recovery"/>
                 <xs:element minOccurs="0" ref="authz"/>
             </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="factor-recovery">
+        <xs:annotation><xs:documentation>The recovery of a lost second factor (docs/security/Factor-Recovery.md). No Java
+            counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="customer-wait-hours" type="xs:positiveInteger" default="72">
+                <xs:annotation><xs:documentation>Hours between a customer's request on a PASS site and the mail with its code,
+                    in which the owner of the account can cancel it by the notices; less than 24 counts as 24</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="staff-code-minutes" type="xs:positiveInteger" default="60">
+                <xs:annotation><xs:documentation>Minutes the code is good for that an administrator hands to a user whose
+                    identity they verified; 5 to 1440</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="customer-enabled" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether a customer may start a recovery on a PASS site; false leaves every
+                    account to an administrator</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="authz">

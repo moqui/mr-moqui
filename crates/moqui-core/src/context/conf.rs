@@ -709,6 +709,7 @@ fn merge_user_facade(base: &MNode, over: &MNode) {
     base_node.merge_single_child(&over_node, "password");
     base_node.merge_single_child(&over_node, "login-key");
     base_node.merge_single_child(&over_node, "login");
+    base_node.merge_single_child(&over_node, "factor-recovery");
     merge_authz(&base_node, &over_node);
 }
 

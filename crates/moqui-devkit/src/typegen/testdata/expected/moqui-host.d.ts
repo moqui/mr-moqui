@@ -1054,12 +1054,16 @@ interface MoquiUserFacade {
     loginUserKey(loginKey: string, scope?: string): boolean;
     /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. */
     checkOldPassword(userId: string | null, oldPassword: string | null): "password" | "resetPassword" | null;
-    /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password. */
-    preAuthenticated(step: "signIn" | "passwordChange"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" } | null;
+    /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password; enrol, the first code of the factor that a recovery sets up (thirty minutes). */
+    preAuthenticated(step: "signIn" | "passwordChange" | "enrol"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" | "factorRecovery" } | null;
     /** Keep in the session what checkOldPassword answered, for the code the password change asks for next. */
     keepPasswordProof(userId: string, proof: "password" | "resetPassword"): void;
     /** A second factor's code that stands in for a login (validate#UserAuthcFactorCode with countFailure), behind the login gate: the id of the factor it verified, else null. A still disabled account is counted and its code not checked, no more of a user's codes are compared at once than the failures the account has left (one past them is counted and not compared), and a wrong code counts as a failed login. */
     checkCountedCode(userId: string | null, code: string | null): string | null;
+    /** The code of a recovery of a lost second factor (moqui.security.FactorRecovery), taken once, behind the gate of checkCountedCode and counted as a failed login when wrong: the recovery's id, else null. siteId is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in: openFactorEnrolment follows. */
+    checkCountedRecoveryCode(userId: string | null, code: string | null, siteId?: string | null): string | null;
+    /** Once the code of a recovery was taken, turn the session's sign-in of that account, which waits for its second factor, into the setting up of a new one (preAuthenticated("enrol")). An error when no sign-in of it waits. */
+    openFactorEnrolment(userId: string): void;
     /** Count a failed login of the account as a wrong password is counted: committed at once, and failures counted at once each counted; past the login rules' maxFailures the account locks. */
     countFailedLogin(userId: string): void;
     /** Whether the account of username may sign in now, read as the sign-in core reads it for a credential that is not the password (not disabled for good, not past its end date, not a display account, no password change owed; a lock window of the password does not stop it); changes nothing. For a protocol that checks its own credential. */

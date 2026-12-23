@@ -27,8 +27,8 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      server's normal, which System › Access › Secret access shows.
 
    The events counted are a membership written in a privileged group, a component deploy or update, a
-   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, failed sign-ins, and reads of
-   encrypted fields. The counters need telemetry on; without it each security event is still a warning on the
+   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, each step of a lost second
+   factor's recovery (`factor_recovery`), failed sign-ins, and reads of encrypted fields. The counters need telemetry on; without it each security event is still a warning on the
    `moqui::security::event` log target, and each read a line of the decrypt log.
 
 ## During an incident
@@ -41,7 +41,8 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      PASS delegation, CI runner, pool and job token, Monitor ingest key, share and chat invite link, and call link and
      guest, and pauses every agent trigger and service job. It answers the jobs it paused, to resume after. It leaves
      account passwords and second factors: an attacker who knows a password signs in again, so reset those of the
-     accounts the incident touched. `revoke#AccountAccess` does the same for one account.
+     accounts the incident touched (a second factor the attacker set up is replaced by its
+     [recovery](Factor-Recovery.md)). `revoke#AccountAccess` does the same for one account.
 2. **Preserve.** Take a disk snapshot, and copy the logs (and the decrypt log, once there is one) off the host,
    before anything changes. Do not clean a compromised host: it is evidence.
 3. **Scope.** Which secrets were read, and by whom, in the window: the audit log (`org.moqui.admin.AuditServices.find#Changes`), the access

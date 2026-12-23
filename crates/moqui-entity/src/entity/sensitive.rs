@@ -102,6 +102,8 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "namedlock",
     // A generic delete would reset an account or messaging limit.
     "bucketcounter",
+    // the recovery of a lost second factor: a generic write could make one usable, or read the new factor's secret
+    "factorrecovery",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",
     // A result belongs to the authorized caller. A generic write could repeat an action or reset backup limits.
@@ -768,7 +770,11 @@ mod tests {
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
         assert!(is_audit_entity("moqui.security.AuthzHistory"));
-        for name in ["moqui.service.OperationReceipt", "moqui.server.BackupRequestLedger"] {
+        for name in [
+            "moqui.service.OperationReceipt",
+            "moqui.server.BackupRequestLedger",
+            "moqui.security.FactorRecovery",
+        ] {
             assert!(is_restricted_generic_entity(name));
             assert!(is_generic_write_refused(name));
         }

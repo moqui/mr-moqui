@@ -193,6 +193,10 @@ mod tests {
             ("NOTIFICATION_DIGEST", "NotificationDigestEmail.xml"),
             ("SCREEN_RENDER", "ScreenRenderEmail.xml"),
             ("ACCOUNT_SIGN_IN", "AccountSignInEmail.xml"),
+            ("FACTOR_RECOVERY_LINK", "FactorRecoveryEmail.xml"),
+            ("FACTOR_RECOVERY_NOTICE", "FactorRecoveryEmail.xml"),
+            ("FACTOR_RECOVERY_CODE", "FactorRecoveryEmail.xml"),
+            ("FACTOR_RECOVERY_DONE", "FactorRecoveryEmail.xml"),
         ];
         assert_eq!(templates.len(), expected.len());
         for (id, file) in expected {

@@ -62,8 +62,9 @@ on the user's own account, and `update#UserAccount` when it changes the user's o
 and `create#UserAppPassword`.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that
-account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`), issuing its codes, adding
-or ending its factors, changing its email address or provider link (`update#UserAccount`), revoking its keys, tokens,
+account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`), issuing its codes or adding
+a factor where its sign-in asks for none, starting or approving the recovery of a lost one and showing its code
+([Factor-Recovery](Factor-Recovery.md)), changing its email address or provider link (`update#UserAccount`), revoking its keys, tokens,
 app passwords, SSH keys, phones and sessions (`revoke#AccountAccess`, every kind; `revoke#Sessions` for another
 account's sessions), and Login as (Tools `UserAccountDetail.xml` and mr-boss Admin's `UserDetail.xml` `loginAs`, which
 log in only when it is recent). Ending the user's own other sessions is not guarded. `reset#Password` is not either:

@@ -106,7 +106,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `vault@lease-key` | Ed25519 | Signing the leases of operational vaults | By hand | Approvers check its fingerprint again |
 | DTLS key of a call leg | ECDSA P-256, self-signed | One leg's DTLS handshake, whose fingerprint the signaling carries | Made for each leg, in memory; gone with it | - |
 | SRTP keys | AES-128 or AES-256-GCM, or AES-128-CM with HMAC-SHA1-80 | One leg's media: from its DTLS handshake; for a phone or trunk leg made for the call and sent in the SDP, which TLS carries unless the trunk's provider profile allows UDP or TCP signaling (`Voice.js` `profileAllowsInsecure`) | With each call | - |
-| Second factor seeds (`UserAuthcFactor.factorOption`) | HMAC-SHA1, as authenticator apps have it | One person's codes | The person adds a factor and removes the old one | That person's app |
+| Second factor seeds (`UserAuthcFactor.factorOption`) | HMAC-SHA1, as authenticator apps have it | One person's codes | The person adds a factor and removes the old one; a lost one is [recovered](Factor-Recovery.md) | That person's app |
 | Vault keys and chat device keys | [Vaults](Vaults.md), [Chat-Keys](../interfaces/Chat-Keys.md) | A person's own items and messages; the server holds no key that opens them | By the person's client | - |
 | `component-deploy@attestation-secret`, `@attestation-secret-previous` | HMAC-SHA256 | Signed deploys | Both ends by hand; the previous one is taken meanwhile | Nothing |
 | `pass-authority/client@secret` and `pass@client-secret` | A bearer secret; the authority may keep its SHA-256 | A PASS node's calls to the authority | Both ends by hand | That node until both match |

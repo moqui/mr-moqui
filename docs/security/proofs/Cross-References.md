@@ -374,10 +374,10 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-6.2.3](V6-Authentication.md) | Framework | `V6Authentication`; `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |
 | [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` | No identity proofing step. |
-|  | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none |  |
+|  | [v5.0.0-6.4.4](V6-Authentication.md) | Framework | `FactorRecovery` (spec); `a_recovery_opens_the_setting_up_of_a_factor_alone` (`pre_authc_tests.rs`) | A recovery of a lost second factor; the password beside it is the other factor. |
 | [4.2.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#issuedrecovery) Issued Recovery Codes | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) | An emailed reset password is good for `user-facade/password@email-expire-hours`, 48 by default; 4.2.1.2 allows 24 hours for email. |
 | [4.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#recoverynotification) Account Recovery Notification; [4.6](https://pages.nist.gov/800-63-4/sp800-63b.html#notification) Account Notifications | none | - | - | No ASVS row at levels 1 and 2 (6.3.7 is level 3); not graded. |
-| [4.5](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation) Invalidation | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none | A second-factor change offers no ending of other sessions (7.4.3); a deleted account row is not caught (7.4.2). |
+| [4.5](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation) Invalidation | [v5.0.0-6.4.4](V6-Authentication.md) | Framework | `FactorRecovery` (spec) | The recovery of a lost factor ends the earlier ones and every session. Another second-factor change offers no ending of other sessions (7.4.3); a deleted account row is not caught (7.4.2). |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.3](V7-Session-Management.md) | Application | part: `PasswordChangeGate` (spec) |  |
 |  | [v5.0.0-7.4.5](V7-Session-Management.md) | Framework | `AdminSessions` (spec) |  |
