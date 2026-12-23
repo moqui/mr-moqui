@@ -1827,8 +1827,9 @@
         STARTTLS. chunking: BDAT (RFC 3030). dsn: the DSN parameters (RFC 3461) and "delivered" reports; a delivered
         report goes only when the sender is authenticated: authserv-id is set and its Authentication-Results show
         spf=pass, or dmarc=pass with header.from aligned with the envelope sender's domain.
-        internet-messages-per-hour and internet-bytes-per-hour: in internet mode, the messages and their bytes stored in
-        an hour from one client address (IPv6 by its /64) and from one envelope sender, whichever is reached first; a
+        internet-messages-per-hour and internet-bytes-per-hour: in internet mode, the messages and their bytes in an
+        hour from one client address (IPv6 by its /64), stored or refused once their data was read, and stored from one
+        envelope sender, whichever is reached first; a
         MAIL that would go past one (with its SIZE) is answered 451 4.7.1. A message counts once, whatever its
         recipients.
     -->
@@ -1975,8 +1976,8 @@
             segments and their end go through the queue, in the recording's order. The signaling goes over the link
             itself (Link.Signal), not one of these. -->
         <delegate service="org.moqui.call.CallServices.note#MediaEvent"/>
-        <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
         <delegate service="org.moqui.call.CallAgentServices.leave#AgentLeg"/>
+        <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
         <delegate service="org.moqui.call.CallCaptionServices.store#CallTranscript"/>
         <delegate service="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"/>
         <delegate service="org.moqui.call.CallCaptionServices.hear#CallAssist"/>
