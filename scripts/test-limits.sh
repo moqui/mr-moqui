@@ -31,21 +31,43 @@ mkdir -p "$out" || exit 1
 
 work=
 server=
+# The command this script waits for: in the background, since bash runs a trap only when a foreground command has ended.
+child=
+
+# stop <pid> <seconds>: TERM, and KILL when it is still there after the seconds.
+stop() {
+    local waited=0
+    kill "$1" 2>/dev/null
+    while kill -0 "$1" 2>/dev/null && [ $waited -lt $(($2 * 5)) ]; do
+        sleep 0.2
+        waited=$((waited + 1))
+    done
+    if kill -0 "$1" 2>/dev/null; then
+        echo "test-limits: process $1 did not stop in $2 seconds, killing it" >&2
+        kill -KILL "$1" 2>/dev/null
+    fi
+    wait "$1" 2>/dev/null
+}
+
 # The server stops when its standard input closes, so it stops too when this script is killed outright.
 cleanup() {
     trap '' INT TERM HUP
+    [ -z "$child" ] || stop "$child" 3
     exec 8>&-
     if [ -n "$server" ]; then
-        local waited=0
-        while kill -0 "$server" 2>/dev/null && [ $waited -lt 150 ]; do
+        local waited=0 scratch pid
+        while kill -0 "$server" 2>/dev/null && [ $waited -lt 100 ]; do
             sleep 0.2
             waited=$((waited + 1))
         done
-        if kill -0 "$server" 2>/dev/null; then
-            echo "test-limits: the server did not stop in 30 seconds, killing it" >&2
-            kill "$server"
-        fi
-        wait "$server" 2>/dev/null
+        stop "$server" 10
+        # a server that was killed left its scratch runtime, with its Postgres running
+        for scratch in "${MOQUI_RUNTIME:-$ROOT/runtime}/tmp/mt-$server-"*; do
+            [ -d "$scratch" ] || continue
+            pid=$(head -n 1 "$scratch/db/embedded/data/postmaster.pid" 2>/dev/null)
+            case $pid in '' | *[!0-9]*) ;; *) kill -QUIT "$pid" 2>/dev/null && sleep 1 ;; esac
+            rm -rf "$scratch"
+        done
     fi
     [ -z "$work" ] || rm -rf "$work"
 }
@@ -53,6 +75,17 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+
+# wait_for <command...>: runs it, and a signal to this script ends the wait at once. Its exit status.
+wait_for() {
+    local status
+    "$@" 8>&- &
+    child=$!
+    wait "$child"
+    status=$?
+    child=
+    return $status
+}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/moq-limits.XXXXXX") || exit 1
 mkfifo "$work/stdin" || exit 1
@@ -68,7 +101,7 @@ while [ ! -s "$work/ready" ]; do
         tail -n 20 "$out/server.log" >&2
         exit 1
     fi
-    sleep 1
+    wait_for sleep 1
     waited=$((waited + 1))
 done
 url=$(head -n 1 "$work/ready")
@@ -83,11 +116,12 @@ run() {
     report=(--out "$out/$name")
     [ -z "$junit" ] || report+=(--junit "$junit/$name")
     printf '\n-- %s\n' "$name"
-    "$moqui" test-client framework --server "$url" --allow-http --fail-on-skip "${report[@]}" "$@" 8>&- || failed="$failed $name"
+    wait_for "$moqui" test-client framework --server "$url" --allow-http --fail-on-skip "${report[@]}" "$@" ||
+        failed="$failed $name"
 }
 # The limit of all requests is 50 a second with a burst of 500: ten seconds after a flood the client has its burst back.
 recover() {
-    sleep 11
+    wait_for sleep 11
 }
 
 # The proofs run as they do against any deployment (the deployment profile, their opt-in params), as docs/security/
