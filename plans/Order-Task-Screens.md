@@ -327,7 +327,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 |---|---|---|
 | 1 | Framework | review 1 done, fixing |
 | 2 | Framework | |
-| 3 | Orders | review 1 done, fixing |
+| 3 | Orders | fixed, in review 2 |
 | 4 | Orders | |
 | 5 | Orders | |
 | 6 | Tasks | review 1 done, fixing |
@@ -336,7 +336,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
-| 12 | Quantity | building |
+| 12 | Quantity | in review |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the
