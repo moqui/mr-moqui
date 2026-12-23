@@ -917,6 +917,20 @@ fn foreign_content_cannot_hide_markup() {
     );
 }
 
+/// Text in a `<textarea>` or in an SVG's `<title>` and comments between elements are ordinary markup, in the source and
+/// in the output.
+#[test]
+fn text_only_elements_and_comments_pass() {
+    let block = "blocks/text.html.fancy-locked";
+    let markup =
+        "<!-- the icon --><svg viewBox=\"0 0 8 8\"><title>Cart &amp; bag</title><!-- a dot --><circle r=\"4\"/></svg>\
+                  <textarea rows=\"2\">3 < 5 &lt;b&gt;</textarea><p>after</p>";
+    let changes = [(block, Some(markup))];
+    assert_eq!(errors(&validate_stone(&changes)), Vec::<String>::new());
+    let rendered = render(&stone_with(&changes), &product_request());
+    assert!(rendered.html.contains(markup), "{:?}", rendered.diagnostics);
+}
+
 #[test]
 fn urls_forms_and_assembled_expressions() {
     let block = "blocks/text.html.fancy-locked";

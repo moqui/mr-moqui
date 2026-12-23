@@ -318,6 +318,16 @@ impl TokenSink for Sink<'_> {
             Token::CharacterTokens(text) => self.characters(&mut state, &text, line),
             Token::CommentToken(text) => {
                 self.finish_text(&mut state);
+                self.text_only(&mut state, line);
+                // A CDATA section is text up to its own end inside an SVG and a comment up to the first `>` elsewhere,
+                // and which of the two a browser is in is not this count's to say.
+                if text.starts_with("[CDATA[") {
+                    state.problems.push(problem(
+                        line,
+                        "unsafe-markup",
+                        "a CDATA section (write the text escaped)",
+                    ));
+                }
                 if text.contains(FRAGMENT_OPEN) {
                     state
                         .problems
@@ -334,7 +344,11 @@ impl TokenSink for Sink<'_> {
                 }
             }
             // A null, a doctype or the end of the input ends the text run, as a tag does.
-            Token::NullCharacterToken | Token::DoctypeToken(_) | Token::EOFToken => self.finish_text(&mut state),
+            Token::DoctypeToken(_) => {
+                self.finish_text(&mut state);
+                self.text_only(&mut state, line);
+            }
+            Token::NullCharacterToken | Token::EOFToken => self.finish_text(&mut state),
         }
         TokenSinkResult::Continue
     }
@@ -360,6 +374,15 @@ impl Sink<'_> {
             state.saw_reserved = text.contains(is_reserved_char);
         }
         state.text_buf.push_str(text);
+    }
+
+    /// A comment or a doctype has come: refused in the content of `<title>` and `<textarea>`, where a browser reads
+    /// text and would find the element's end inside it.
+    fn text_only(&self, state: &mut State, line: usize) {
+        if let Some(raw) = &state.raw {
+            let message = format!("a comment or declaration inside <{raw}>");
+            state.problems.push(problem(line, "unsafe-markup", message));
+        }
     }
 
     /// The fragment rules for the text run, now that it has ended.
@@ -411,8 +434,8 @@ impl Sink<'_> {
             ));
             return TokenSinkResult::Continue;
         }
-        // A browser reads the content of `<title>` and `<textarea>` as text, but inside an SVG (where the tokenizer's
-        // count may not see it is) as markup: so no tag may stand in it.
+        // A browser reads the content of `<title>` and `<textarea>` as text, but inside an SVG (which the count of open
+        // `<svg>`s may not tell) as markup: so only text may stand in it, which both read alike.
         if let Some(raw) = state.raw.clone() {
             if raw != "style" && !(tag.kind == TagKind::EndTag && raw == name) {
                 state
@@ -481,22 +504,28 @@ impl Sink<'_> {
             ));
         }
         if tag.self_closing {
+            // HTML passes over the `/` of these and reads on to an end tag; SVG ends the element there
+            if matches!(name, "title" | "textarea" | "style") {
+                state.problems.push(problem(
+                    line,
+                    "unsafe-markup",
+                    format!("<{name}/> needs an end tag (</{name}>)"),
+                ));
+            }
             return TokenSinkResult::Continue;
         }
         if name == "svg" {
             state.svg += 1;
         }
         // The tokenizer alone does not know which elements hold raw text; the sink says so, as a tree builder would.
-        if state.svg == 0 {
-            if name == "style" {
-                state.raw = Some(name.to_string());
-                state.raw_line = line;
-                return TokenSinkResult::RawData(RawKind::Rawtext);
-            }
-            if matches!(name, "title" | "textarea") {
-                state.raw = Some(name.to_string());
-                state.raw_line = line;
-            }
+        if state.svg == 0 && name == "style" {
+            state.raw = Some(name.to_string());
+            state.raw_line = line;
+            return TokenSinkResult::RawData(RawKind::Rawtext);
+        }
+        if matches!(name, "title" | "textarea") {
+            state.raw = Some(name.to_string());
+            state.raw_line = line;
         }
         TokenSinkResult::Continue
     }
