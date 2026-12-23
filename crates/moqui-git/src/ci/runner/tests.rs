@@ -192,6 +192,11 @@ fn an_archive_unpacks_within_its_limits_and_only_files_directories_and_inner_lin
     assert!(bytes.contains("more than 150 bytes"), "{bytes}");
     let entries = archive::unpack_within(&archive_file, &to, 1000, 1).unwrap_err();
     assert!(entries.contains("more than 1 entries"), "{entries}");
+    assert_eq!(
+        std::fs::read_dir(&to).unwrap().count(),
+        0,
+        "nothing of an archive past a limit"
+    );
     std::fs::remove_dir_all(&to).unwrap();
     std::fs::remove_file(&archive_file).unwrap();
 }
@@ -863,4 +868,59 @@ fn ending_a_group_leaves_the_users_other_processes() {
     let _ = other.kill();
     let _ = other.wait();
     assert!(left.is_none(), "another group's process ended: {left:?}");
+}
+
+/// The job's token goes to the server the job names and no further: `git` follows none of its redirects, so another
+/// server it answers with is not asked, let alone sent the token.
+#[test]
+fn a_checkout_follows_no_redirect_with_its_token() {
+    use std::io::{BufRead as _, Write as _};
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let elsewhere = other.local_addr().unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/app.git", server.local_addr().unwrap());
+    let asked = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let head: Vec<String> = std::io::BufReader::new(stream.try_clone().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let path = head[0].split(' ').nth(1).unwrap_or_default().to_string();
+        write!(
+            stream,
+            "HTTP/1.1 302 Found\r\nLocation: http://{elsewhere}{path}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        head
+    });
+    let workspace = std::env::temp_dir().join(format!("moqui-ci-redirect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(&workspace).unwrap();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (failed, reached) = std::thread::scope(|scope| {
+        // closes what it takes, so a git that did follow fails and does not wait for an answer
+        let taken = scope.spawn(|| {
+            let mut taken = 0;
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                taken += usize::from(other.accept().is_ok());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            taken + usize::from(other.accept().is_ok())
+        });
+        let failed = super::http::checkout(&url, commit, 1, "t0ken", &workspace);
+        done.store(true, std::sync::atomic::Ordering::Release);
+        (failed, taken.join().unwrap())
+    });
+    let _ = std::fs::remove_dir_all(&workspace);
+    assert!(failed.is_err(), "{failed:?}");
+    let head = asked.join().unwrap();
+    assert!(
+        head.iter()
+            .any(|line| line.eq_ignore_ascii_case("authorization: bearer t0ken")),
+        "{head:?}"
+    );
+    assert_eq!(reached, 0, "the redirect was followed");
 }

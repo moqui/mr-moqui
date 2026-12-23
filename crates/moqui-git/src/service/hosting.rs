@@ -1828,11 +1828,11 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
     format!("sha256={}", hex(&mac.finalize().into_bytes()))
 }
 
-/// Whether a webhook may go to `url`, as a mirror's URL is checked: https, or http only with `git-server`
-/// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
-/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
+/// Whether a webhook may go to `url`: https, or http only with `git-server` `webhook-private-network`, and no user or
+/// password in it (SEC-GIT-16): a delivery carries commit messages, author addresses and its signature, and a URL's
+/// credential would be kept in clear and answered by `find#GitWebhooks`. It may have a query, as a repository's may not.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
-    crate::server::smart_http::check_url(url, crate::setting("webhook-private-network") == "true")
+    crate::server::smart_http::check_web_url(url, crate::setting("webhook-private-network") == "true")
 }
 
 /// The most webhooks a repository has, when `git-server` `max-webhooks` does not say.
@@ -1880,13 +1880,13 @@ fn shown_remote_url(row: &EntityValue, id: &str) -> Value {
 }
 
 /// POST a webhook's body. The status, or why it was not sent.
-fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
+pub(crate) fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
     webhook_url_allowed(url).map_err(|why| format!("{}: {why}", moqui_lib::http::redacted(url)))?;
     let private = crate::setting("webhook-private-network") == "true";
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
     let client = moqui_lib::http::RestClient::new()
-        .deny_internal_addresses(!private)
+        .private_network(private)
         .timeout(WEBHOOK_TIMEOUT)
         .max_response_bytes(64 * 1024)
         .truncate_body(true)
@@ -2455,6 +2455,21 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// Many receivers take their token in the address's query: the check lets it through (this one stops at the internal
+    /// address), and no message shows it.
+    #[test]
+    fn a_webhooks_address_may_have_a_query() {
+        assert_eq!(
+            webhook_url_allowed("https://hooks.example.com/ci?token=t0ken&job=a"),
+            Ok(())
+        );
+        let refused = deliver("https://127.0.0.1:9/hook?token=t0ken", "push", "1", None, "{}").unwrap_err();
+        assert!(
+            refused.contains("internal address") && !refused.contains("t0ken"),
+            "{refused}"
+        );
     }
 
     /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.

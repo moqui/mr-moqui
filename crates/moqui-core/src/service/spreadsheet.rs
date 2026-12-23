@@ -590,14 +590,18 @@ fn preview_cell(cell: &Data, zone: &jiff::tz::TimeZone) -> Value {
 /// gigabytes (SEC-TLS-114). The readers build each part's XML as a tree, several times its size, so the limit is 64 MiB
 /// of parts: a sheet of hundreds of thousands of cells.
 pub const MAX_EXPANDED_BYTES: u64 = 64 * 1024 * 1024;
+/// The most parts a zipped workbook may have (ASVS 5.2.3): a sheet, a drawing, a picture and a relationship file each
+/// are one.
+const MAX_PARTS: usize = 10_000;
 
-/// Refuse a zipped workbook whose parts expand past `limit` bytes together, by inflating each (the sizes a zip
-/// declares may be false), before a reader parses it. Whatever the zip reader opens is checked, and one with bytes in
-/// front of it (which the readers open too) is refused; a file it does not open passes, for its reader to judge.
+/// Refuse a zipped workbook with more than [`MAX_PARTS`] parts, or whose parts expand past `limit` bytes together, by
+/// inflating each (the sizes a zip declares may be false), before a reader parses it. Whatever the zip reader opens is
+/// checked, and one with bytes in front of it (which the readers open too) is refused; a file it does not open passes,
+/// for its reader to judge.
 ///
 /// # Errors
 ///
-/// When the parts expand past `limit`, the zip has bytes in front of it, or a part does not read.
+/// When there are too many parts, they expand past `limit`, the zip has bytes in front of it, or a part does not read.
 pub fn check_expanded_size(bytes: &[u8], limit: u64) -> Result<(), LibError> {
     use std::io::Read as _;
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
@@ -607,6 +611,12 @@ pub fn check_expanded_size(bytes: &[u8], limit: u64) -> Result<(), LibError> {
         return Err(LibError::new(
             "Could not read spreadsheet: the zip has bytes in front of it",
         ));
+    }
+    if archive.len() > MAX_PARTS {
+        return Err(LibError::new(format!(
+            "The spreadsheet has {} parts, more than the {MAX_PARTS} one may have",
+            archive.len()
+        )));
     }
     let mut total: u64 = 0;
     for index in 0..archive.len() {
@@ -1735,6 +1745,15 @@ mod tests {
             writer.finish().unwrap();
         }
         every_entry_point_refuses(&bomb.into_inner(), "expands to more than 1 MiB");
+        let mut parts = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for part in 0..=MAX_PARTS {
+            parts.start_file(format!("xl/{part}"), stored).unwrap();
+        }
+        every_entry_point_refuses(
+            &parts.finish().unwrap().into_inner(),
+            "10001 parts, more than the 10000",
+        );
 
         // one shared string of 4,000 characters in 500 cells: 2 MB of text from a file of a few KB
         let mut book = rust_xlsxwriter::Workbook::new();

@@ -88,7 +88,7 @@ listed under both.
 
 | Item | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
-| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard but no allowlist (1.3.6). A same-origin GET with no parameters still runs an acting transition (3.5.3). |
+| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition (3.5.3). |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
@@ -100,8 +100,8 @@ listed under both.
 |  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.7.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-4.4.2](V4-API-and-Web-Service.md) | Framework | `V4ApiWebService` |  |
-|  | [v5.0.0-5.3.2](V5-File-Handling.md) | Gap | none |  |
-|  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none |  |
+|  | [v5.0.0-5.3.2](V5-File-Handling.md) | Framework | `a_name_that_climbs_out_of_its_folder_is_refused` (`context/resource/tests.rs`) |  |
+|  | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Configuration | `a_request_under_the_guard_goes_only_to_a_listed_host` (`outbound.rs`) |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
 | A02:2025 Security Misconfiguration | [v5.0.0-13.4.1](V13-Configuration.md) | Configuration | `V13Configuration`; `traversal_hidden_and_odd_names_are_refused` (`static_files.rs`) | The default CSP allows inline script, which html pages and the client's templates need (3.4.3). The cookies have their prefix only over https (3.3.1, 3.3.3). The referrer policy needs a setting. An external database's role is the deployer's (13.2.2). |
@@ -126,20 +126,20 @@ listed under both.
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | `SecurityDocuments` (part) | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), but a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is still read until the rewrap marks its entity v2 only (`known_gap_des_ciphertext_still_decrypts_through_the_alternates` in `crypto_tests.rs`). The [key policy](../Key-Policy.md) names each key and its life, with no period for the keys outside the keyring; the keys are under a sealed root key (13.3.1). Transport is proved. |
+| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | `SecurityDocuments` (part) | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), and a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is refused unless a migration turns `entity-facade@crypt-read-java` on. The [key policy](../Key-Policy.md) names each key and its life, with no period for the keys outside the keyring; the keys are under a sealed root key (13.3.1). Transport is proved. |
 |  | [v5.0.0-11.1.2](V11-Cryptography.md) | Framework | `SecurityDocuments` |  |
 |  | [v5.0.0-11.2.1](V11-Cryptography.md) | Framework | `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (`tls_tests.rs`) |  |
 |  | [v5.0.0-11.2.2](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.2.3](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.3.1](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.3.2](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.3.3](V11-Cryptography.md) | Gap | none |  |
-|  | [v5.0.0-11.4.1](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.2.3](V11-Cryptography.md) | Gap | `with_md5_turned_off_a_phone_registers_with_sha_256_only` (`moqui-sip` `ua_phones_tests.rs`) |  |
+|  | [v5.0.0-11.3.1](V11-Cryptography.md) | Framework | `equal_plaintexts_give_different_stored_values` (`crypto_tests.rs`) |  |
+|  | [v5.0.0-11.3.2](V11-Cryptography.md) | Framework | `the_java_formats_open_only_with_crypt_read_java` (`entity/tests.rs`) |  |
+|  | [v5.0.0-11.3.3](V11-Cryptography.md) | Framework | `a_changed_cut_or_moved_value_does_not_open` (`crypto_tests.rs`) |  |
+|  | [v5.0.0-11.4.1](V11-Cryptography.md) | Configuration | `with_md5_turned_off_a_phone_registers_with_sha_256_only` (`moqui-sip` `ua_phones_tests.rs`) |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
-|  | [v5.0.0-11.4.3](V11-Cryptography.md) | Framework | `tls_pin_tests.rs` |  |
+|  | [v5.0.0-11.4.3](V11-Cryptography.md) | Framework | `a_public_key_pin_holds_across_certificates_made_from_the_same_key` (`moqui-lib` `tls_pin_tests.rs`) |  |
 |  | [v5.0.0-11.4.4](V11-Cryptography.md) | Framework | `a_production_instance_refuses_a_passphrase_seal_under_the_server_cost` (`seal/tests.rs`) |  |
 |  | [v5.0.0-11.5.1](V11-Cryptography.md) | Framework | `ResetPassword` (spec) |  |
-|  | [v5.0.0-11.6.1](V11-Cryptography.md) | Framework | `signer.rs` |  |
+|  | [v5.0.0-11.6.1](V11-Cryptography.md) | Framework | `sha512_with_rsa_matches_openssl` (`moqui-lib` `signer.rs`) |  |
 |  | [v5.0.0-12.1.1](V12-Secure-Communication.md) | Framework | `the_https_listener_speaks_tls_13_and_12_only_preferring_13` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.1.2](V12-Secure-Communication.md) | Framework | `the_https_listener_enables_only_aead_suites_with_forward_secrecy` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.1.3](V12-Secure-Communication.md) | Framework | `a_member_without_the_cluster_certificate_is_refused` (`cluster_edge/tests.rs`) |  |
@@ -148,14 +148,14 @@ listed under both.
 |  | [v5.0.0-12.3.1](V12-Secure-Communication.md) | Configuration | `the_cluster_port_speaks_only_tls_and_no_sender_falls_back_to_clear_text` (`cluster_edge/tests.rs`) and five more |  |
 |  | [v5.0.0-12.3.2](V12-Secure-Communication.md) | Configuration | `the_outbound_http_client_checks_the_servers_certificate_and_name` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.3.3](V12-Secure-Communication.md) | Configuration | `the_cluster_port_speaks_only_tls_and_no_sender_falls_back_to_clear_text` (`cluster_edge/tests.rs`) |  |
-|  | [v5.0.0-12.3.4](V12-Secure-Communication.md) | Gap | none |  |
+|  | [v5.0.0-12.3.4](V12-Secure-Communication.md) | Framework | `tls_modes_check_what_sslmode_says` (`pgwire_tests.rs`) |  |
 |  | [v5.0.0-4.4.1](V4-API-and-Web-Service.md) | Configuration | `V4ApiWebService` (deployment) |  |
 |  | [v5.0.0-13.3.1](V13-Configuration.md) | Framework | `secrets_out_of_the_runtime` (`tests/it/sealed_start.rs`) |  |
 | A05:2025 Injection | [v5.0.0-1.1.1](V1-Encoding-and-Sanitization.md) | Framework | `the_envelope_gives_each_levels_menu_title` (`screen/tests/tui.rs`) | Escaping is on by default, but raw `<text>`, `.fancy` and `encode="false"` output is the builder's (1.2.1). URL building (1.2.2), JSON in scripts (1.2.3), Markdown and CSS (1.3.5) and templates from stored text (1.3.7) are Gaps, and terminal output keeps control characters (1.1.2). Formula injection (1.2.10) is level 3. |
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |
 |  | [v5.0.0-1.2.1](V1-Encoding-and-Sanitization.md) | Application | none |  |
 |  | [v5.0.0-1.2.2](V1-Encoding-and-Sanitization.md) | Framework | `sri_methods_called_from_actions` (`screen/tests/widgets.rs`) |  |
-|  | [v5.0.0-1.2.3](V1-Encoding-and-Sanitization.md) | Gap | none |  |
+|  | [v5.0.0-1.2.3](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding` |  |
 |  | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) |  |
 |  | [v5.0.0-1.2.5](V1-Encoding-and-Sanitization.md) | Framework | `no_script_starts_a_process` (`framework_gaps_tests.rs`) |  |
 |  | [v5.0.0-1.2.6](V1-Encoding-and-Sanitization.md) | N/A | - |  |
@@ -183,33 +183,33 @@ listed under both.
 |  | [v5.0.0-2.3.4](V2-Validation-and-Business-Logic.md) | Application | none |  |
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
-|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
-| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
+|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
+| A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. An absolute session limit is a setting, none by default (7.3.2). A re-authentication gives the session a new id (7.2.4). |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) |  |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |
 |  | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
-|  | [v5.0.0-6.8.2](V6-Authentication.md) | Gap | part: `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`) |  |
+|  | [v5.0.0-6.8.2](V6-Authentication.md) | Framework | `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`), `a_mail_id_token_is_taken_only_with_a_signature_of_the_providers_key` (`moqui-mail`) |  |
 |  | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Gap | none |  |
-|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use` (`session_tests.rs`) |  |
+|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
-| A08:2025 Software or Data Integrity Failures | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | Stored ciphertext is not authenticated (11.3.3). `/rest/sm` takes any message type on one remote's check (9.2.2, SEC-RTE-86). The mail client reads its ID token unsigned (SEC-MAIL-98). |
+|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |
+| A08:2025 Software or Data Integrity Failures | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) | Stored ciphertext is not authenticated (11.3.3). `/rest/sm` takes any message type on one remote's check (9.2.2, SEC-RTE-86). |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.1.2](V9-Self-contained-Tokens.md) | Framework | `an_id_token_is_taken_only_signed_with_an_algorithm_of_the_allowlist_never_none` (`sso_tests.rs`) |  |
 |  | [v5.0.0-9.1.3](V9-Self-contained-Tokens.md) | Framework | `the_keys_of_an_id_token_come_only_from_the_providers_jwks_never_its_header` (`sso_tests.rs`) |  |
 |  | [v5.0.0-9.2.2](V9-Self-contained-Tokens.md) | Gap | none |  |
-|  | [v5.0.0-11.3.3](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.3.3](V11-Cryptography.md) | Framework | `a_changed_cut_or_moved_value_does_not_open` (`crypto_tests.rs`) |  |
 |  | [v5.0.0-3.5.5](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 | A09:2025 Security Logging and Alerting Failures | [v5.0.0-16.1.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `SecurityDocuments` | The [logs](../Logs.md) are listed with their readers and retention. The sign-in history table keeps one row a minute for a user; each attempt is a log line (16.3.1). ASVS reaches alerting only through shipping logs to a separate system (16.4.3). |
 |  | [v5.0.0-16.2.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `the_file_line_names_the_user_ahead_of_the_message` (`logging_tests.rs`) |  |
@@ -224,16 +224,16 @@ listed under both.
 |  | [v5.0.0-16.4.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_logged_value_forges_no_entry_and_no_terminal_sequence` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |
 |  | [v5.0.0-16.4.3](V16-Security-Logging-and-Error-Handling.md) | Configuration | `a_logged_line_reaches_a_configured_collector_as_an_opentelemetry_log_record` (`logging_tests.rs`) |  |
-| A10:2025 Mishandling of Exceptional Conditions | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` | Generic error answers, rollback and fail-closed authorization are proved. The Gaps are resource bounds: a multipart upload held in memory (SEC-RTE-82), nested archives in the loader (SEC-DAT-91), the media and signaling paths (SEC-COM-87, SEC-COM-82). A last-resort handler (16.5.4) is level 3. |
+| A10:2025 Mishandling of Exceptional Conditions | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` | Generic error answers, rollback and fail-closed authorization are proved. Uploads, archives and the signaling and media paths have their bounds; per-client limits need web protection (15.2.2). A last-resort handler (16.5.4) is level 3. |
 |  | [v5.0.0-16.5.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_call_to_a_service_that_stops_answering_fails_at_its_timeout` (`moqui-lib` `http_tests.rs`) |  |
 |  | [v5.0.0-16.5.3](V16-Security-Logging-and-Error-Handling.md) | Framework | `an_allow_whose_filter_map_fails_does_not_allow` (`authz_tests.rs`) |  |
 |  | [v5.0.0-2.3.3](V2-Validation-and-Business-Logic.md) | Framework | `a_body_failure_is_recorded_rolled_back_and_returns_empty_results` (`service/call_tests.rs`) |  |
 |  | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) |  |
-|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
+|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
 |  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |
-|  | [v5.0.0-5.2.3](V5-File-Handling.md) | Gap | none |  |
+|  | [v5.0.0-5.2.3](V5-File-Handling.md) | Framework | `a_zip_past_its_entries_or_bytes_is_refused_before_a_row_is_loaded` (`load_feed/tests.rs`) |  |
 |  | [v5.0.0-17.2.4](V17-WebRTC.md) | Gap | none |  |
-|  | [v5.0.0-17.3.2](V17-WebRTC.md) | Gap | none |  |
+|  | [v5.0.0-17.3.2](V17-WebRTC.md) | Framework | `V17WebRTC` |  |
 
 ## OWASP API Security Top 10 (2023)
 
@@ -250,7 +250,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
 | API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection. Keys and app passwords ask no second factor (6.3.4). None of these servers takes OAuth access tokens (10.3, N/A). |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.2.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`) |  |
@@ -261,7 +261,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |
 | API4:2023 Unrestricted Resource Consumption | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | Per-client limits are off until web protection is on. The A2A and MCP bodies (4 MiB) are read before the login, and at most 64 KiB of a gateway's (SEC-AI-88); messages to a working A2A task are not counted (SEC-AI-85); one user can fill the agent pool (SEC-AI-89). |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
-|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
+|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
 |  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |
 |  | [v5.0.0-4.3.1](V4-API-and-Web-Service.md) | N/A | - |  |
 | API5:2023 Broken Function Level Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | A `/rest/s1` path is authorized as `AT_REST_PATH` (a record is needed for its last node) and each entity operation as `AT_ENTITY`; a method-override header is authorized as the method it names (the 8.3.1 proof). Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
@@ -270,7 +270,7 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API6:2023 Unrestricted Access to Sensitive Business Flows | [v5.0.0-2.1.3](V2-Validation-and-Business-Logic.md) | Application | none | The flows are the application's. Tools: `record#Attempt`, `ArtifactTarpit` rows, web protection. |
 |  | [v5.0.0-2.3.2](V2-Validation-and-Business-Logic.md) | Application | none |  |
 |  | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) |  |
-| API7:2023 Server Side Request Forgery | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none | An internal-address guard, on in production, and lists for some features, but no general allowlist (SEC-RTE-87, SEC-TLS-101, SEC-OUT-84). An A2A push URL and an AI task's webhook are the caller's: https, internal addresses refused at connect, no redirect (map); `llm-facade/a2a/push@allow-hosts` lifts the guard for its hosts. |
+| API7:2023 Server Side Request Forgery | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Configuration | `a_request_under_the_guard_goes_only_to_a_listed_host` (`outbound.rs`) | An internal-address guard, on in production, and an allowlist a deployer fills (`resource-facade@outbound-hosts`). An A2A push URL and an AI task's webhook are the caller's: https, internal addresses refused at connect, no redirect (map); `llm-facade/a2a/push@allow-hosts` lifts the guard for its hosts. |
 |  | [v5.0.0-13.2.4](V13-Configuration.md) | Configuration | `host_rejected_by_allowed_hosts_does_not_touch_the_sink` (`moqui-mail`); `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
@@ -284,11 +284,11 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API9:2023 Improper Inventory Management | [v5.0.0-13.1.1](V13-Configuration.md) | Framework | document | The inventory is the routes map ([Attack-Surface-Routes](../Attack-Surface-Routes.md)). `/rest/v1` is still served as a deprecated alias of `/rest/e1`. REST schemas need `REST_SCHEMA`. |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |
 |  | [v5.0.0-15.2.3](V15-Secure-Coding-and-Architecture.md) | Configuration | `V15SecureCoding` |  |
-| API10:2023 Unsafe Consumption of APIs | [v5.0.0-12.3.2](V12-Secure-Communication.md) | Configuration | `the_outbound_http_client_checks_the_servers_certificate_and_name` (`tls_tests.rs`) | Remote A2A agents and MCP servers are rows an `AgentAdmin` writes; their answers reach the model wrapped as untrusted (LLM01 below). The OIDC client trusts the discovery document's own issuer (10.5.3). The mail client reads its ID token unsigned (SEC-MAIL-98). MX STARTTLS takes any certificate by default (12.3.2). |
+| API10:2023 Unsafe Consumption of APIs | [v5.0.0-12.3.2](V12-Secure-Communication.md) | Configuration | `the_outbound_http_client_checks_the_servers_certificate_and_name` (`tls_tests.rs`) | Remote A2A agents and MCP servers are rows an `AgentAdmin` writes; their answers reach the model wrapped as untrusted (LLM01 below). MX STARTTLS takes any certificate by default (12.3.2). |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |
 |  | [v5.0.0-16.5.2](V16-Security-Logging-and-Error-Handling.md) | Framework | `a_call_to_a_service_that_stops_answering_fails_at_its_timeout` (`moqui-lib` `http_tests.rs`) |  |
 |  | [v5.0.0-1.5.2](V1-Encoding-and-Sanitization.md) | Framework | `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` (`web/tests.rs`) |  |
-|  | [v5.0.0-10.5.3](V10-OAuth-and-OIDC.md) | Gap | none |  |
+|  | [v5.0.0-10.5.3](V10-OAuth-and-OIDC.md) | Framework | `a_provider_is_taken_only_as_the_issuer_the_flow_expects` (`sso_tests.rs`) |  |
 
 ## OWASP Top 10 for LLM Applications (2025)
 
@@ -321,7 +321,7 @@ map, and the tests named there are regression tests of the control, not filed un
 | LLM09:2025 Misinformation | none | - | - | No ASVS counterpart. A link in a run's final text that no tool result or user message held is marked invented (`check_answer`), but only in the final text, and the marks are lost on reload (SEC-AI-92). A write is shown to the user before it runs. Regression test: `an_answer_link_no_tool_returned_is_an_invented_reference`. |
 | LLM10:2025 Unbounded Consumption | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | A per-user `LlmQuota` (own row, else the largest group row, else the conf), reserved before a gateway call; run caps on steps, tool calls, tokens, cost and time; tarpits on new runs, MCP calls, drawer actions and embeddings; streams 256 a node and 16 a user; one agent pool of 8 workers and 64 jobs. Open: SEC-AI-85, SEC-AI-88, SEC-AI-89, SEC-AI-99. Regression test: `the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf`. |
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
-|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
+|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |
 
 ## NIST SP 800-63B-4
 
@@ -333,9 +333,9 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 | Section | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
 | [2.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2req) Authenticator and Verifier Requirements (AAL2) | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) | Multi-factor is a data step (`requireAuthcFactor`), off by default, and keys, app passwords and SSO ask no second factor. 2.2.2 also asks AAL2 to offer a phishing-resistant option; no WebAuthn or passkey sign-in was found in `crates/` or the maps, and ASVS puts phishing resistance at level 3 (V6.7). |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |
 | [2.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2reauth) Reauthentication (AAL2) | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) | The 60-minute idle timeout fits AAL2. There is no overall timeout, which every level asks for (2.1.3, 2.2.3, 2.3.3). |
-|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 | [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The default `change-weeks` 104 is a rotation that 3.1.1.2 forbids; set it to 0. A blocklist screens new passwords (`user/screen.rs`). argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
 |  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
@@ -346,7 +346,7 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-6.2.10](V6-Authentication.md) | Configuration | `a_password_stays_valid_with_change_weeks_zero_and_the_shipped_default_rotates_it` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.2.11](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
-|  | [v5.0.0-6.1.2](V6-Authentication.md) | Application | none |  |
+|  | [v5.0.0-6.1.2](V6-Authentication.md) | Framework | document |  |
 |  | [v5.0.0-6.4.2](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
@@ -370,9 +370,9 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 | [3.2.12](https://pages.nist.gov/800-63-4/sp800-63b.html#randomness) Random Values | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
-| [4.1.2.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindexisting) Binding an Additional Authenticator | [v5.0.0-6.2.2](V6-Authentication.md) | Framework | `V6Authentication` | Open under 7.5.1: SEC-ADM-81, SEC-WEB-84. The notice 4.1.2.1 asks for on a new authenticator has its ASVS row at level 3 (6.3.7) and is not graded. |
+| [4.1.2.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindexisting) Binding an Additional Authenticator | [v5.0.0-6.2.2](V6-Authentication.md) | Framework | `V6Authentication` | The notice 4.1.2.1 asks for on a new authenticator has its ASVS row at level 3 (6.3.7) and is not graded. |
 |  | [v5.0.0-6.2.3](V6-Authentication.md) | Framework | `V6Authentication`; `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
-|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |
 | [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` | No identity proofing step. |
 |  | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none |  |
 | [4.2.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#issuedrecovery) Issued Recovery Codes | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) | An emailed reset password is good for `user-facade/password@email-expire-hours`, 48 by default; 4.2.1.2 allows 24 hours for email. |
@@ -381,10 +381,10 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-7.4.2](V7-Session-Management.md) | Framework | `every_session_of_a_user_ends_and_a_disabled_account_signs_out` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.3](V7-Session-Management.md) | Application | part: `PasswordChangeGate` (spec) |  |
 |  | [v5.0.0-7.4.5](V7-Session-Management.md) | Framework | `AdminSessions` (spec) |  |
-| [5.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindings) Session Bindings | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) | A re-authentication keeps the session id (7.2.4). The session secret is 160 bits, over the 64 that 5.1 asks. |
+| [5.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindings) Session Bindings | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) | A re-authentication gives the session a new id (7.2.4). The session secret is 160 bits, over the 64 that 5.1 asks. |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.2.4](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_reauthentication_moves_the_session_to_a_new_id_and_the_old_one_ends_at_its_first_use` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_logout_ends_the_session_and_its_attributes` (`session_tests.rs`) |  |
 |  | [v5.0.0-7.4.4](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
@@ -393,9 +393,9 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
 |  | [v5.0.0-3.3.3](V3-Web-Frontend-Security.md) | Framework | `an_https_device_has_the_host_prefixed_cookie_only` (`device_tests.rs`) |  |
 |  | [v5.0.0-3.3.4](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| [5.2](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionreauthn) Reauthentication | [v5.0.0-7.1.1](V7-Session-Management.md) | Gap | none | The limits are not documented with a rationale (7.1.1), and there is no overall timeout (7.3.2). |
+| [5.2](https://pages.nist.gov/800-63-4/sp800-63b.html#sessionreauthn) Reauthentication | [v5.0.0-7.1.1](V7-Session-Management.md) | Framework | document | The limits and their reasons: [Session limits](../../Run-Deploy.md#session-limits); the overall timeout is a setting, none by default (7.3.2). |
 |  | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) |  |
-|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
+|  | [v5.0.0-7.3.2](V7-Session-Management.md) | Configuration | `a_session_ends_at_the_absolute_limit_from_its_sign_in` (`session_tests.rs`) |  |
 
 V6 and V7 rows with no counterpart in SP 800-63B-4: 6.1.3, 6.3.2, 7.1.2, 7.1.3, 7.5.2 and 7.6.2. The rows 6.8.1 to
 6.8.4 and 7.6.1 are federation, which ASVS takes from SP 800-63C; they are not graded here.
@@ -416,16 +416,16 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.1.2](V1-Encoding-and-Sanitization.md) | Gap | none |  |  |
 |  | [v5.0.0-3.4.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 | 2. [CWE-89](https://cwe.mitre.org/data/definitions/89.html) Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') | [v5.0.0-1.2.4](V1-Encoding-and-Sanitization.md) | Framework | `V1Encoding`; `postgres_enumeration_insert_select_and_count` (`moqui-db` `sql/tests.rs`) | 1.2.4 | Raw SQL only through `makeConditionWhere` and the SQL tools (SEC-TLS-88, SEC-TLS-100). |
-| 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition (3.5.3, SEC-CLI-82); a cross-site GET of `/sso/login` can start a sign-in (7.6.2). |
+| 3. [CWE-352](https://cwe.mitre.org/data/definitions/352.html) Cross-Site Request Forgery (CSRF) | [v5.0.0-3.5.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` | 3.5.1 | A same-origin GET can run an acting transition (3.5.3, SEC-CLI-82); a sign-in at a provider that another site starts asks the user first (7.6.2). |
 |  | [v5.0.0-3.5.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-3.5.3](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
 |  | [v5.0.0-3.3.2](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |  |
-|  | [v5.0.0-7.6.2](V7-Session-Management.md) | Gap | none |  |  |
+|  | [v5.0.0-7.6.2](V7-Session-Management.md) | Framework | `moqui-host/tests/it/sso.rs` |  |  |
 | 4. [CWE-862](https://cwe.mitre.org/data/definitions/862.html) Missing Authorization | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | none | Open under 8.2.1: SEC-TLS-85, SEC-AI-95. |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |  |
 | 5. [CWE-787](https://cwe.mitre.org/data/definitions/787.html) Out-of-bounds Write | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none | Safe Rust; `unsafe` only at ten listed sites, which the proof pins. |
-| 6. [CWE-22](https://cwe.mitre.org/data/definitions/22.html) Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal') | [v5.0.0-5.3.2](V5-File-Handling.md) | Gap | none | none (it gives 5.3.2 CWE-73) | `print#ResourceDocument` reads any location (SEC-RTE-83). Static files refuse `..` and hidden names (the 13.4.1 proof's Rust test). |
+| 6. [CWE-22](https://cwe.mitre.org/data/definitions/22.html) Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal') | [v5.0.0-5.3.2](V5-File-Handling.md) | Framework | `a_name_that_climbs_out_of_its_folder_is_refused` (`context/resource/tests.rs`) | none (it gives 5.3.2 CWE-73) | The facade refuses a `..` after a named folder, and each feature checks the names it takes. Static files refuse `..` and hidden names (the 13.4.1 proof's Rust test). |
 | 7. [CWE-416](https://cwe.mitre.org/data/definitions/416.html) Use After Free | [v5.0.0-1.4.3](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | 1.4.3 |  |
 | 8. [CWE-125](https://cwe.mitre.org/data/definitions/125.html) Out-of-bounds Read | [v5.0.0-1.4.1](V1-Encoding-and-Sanitization.md) | Framework | `the_server_has_unsafe_code_only_at_the_listed_reviewed_sites` (`moqui-host` `lib_tests.rs`) | none |  |
 | 9. [CWE-78](https://cwe.mitre.org/data/definitions/78.html) Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection') | [v5.0.0-1.2.5](V1-Encoding-and-Sanitization.md) | Framework | `no_script_starts_a_process` (`framework_gaps_tests.rs`) | 1.2.5 |  |
@@ -461,11 +461,11 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |  |
 |  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |  |
-| 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are not documented together (6.1.3); the recent sign-in guard has open entries (SEC-ADM-81, SEC-WEB-84). |
-|  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |  |
-|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |  |
+| 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are documented together ([Sign-In-Pathways](../Sign-In-Pathways.md)). |
+|  | [v5.0.0-6.3.4](V6-Authentication.md) | Configuration | document, `check_assurance` (`service/sso_tests.rs`) |  |  |
+|  | [v5.0.0-7.5.1](V7-Session-Management.md) | Framework | CredentialGuards |  |  |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |  |
-| 22. [CWE-918](https://cwe.mitre.org/data/definitions/918.html) Server-Side Request Forgery (SSRF) | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Gap | none | 1.3.6, 13.2.5 | An internal-address guard but no allowlist (SEC-RTE-87, SEC-TLS-101, SEC-OUT-84). |
+| 22. [CWE-918](https://cwe.mitre.org/data/definitions/918.html) Server-Side Request Forgery (SSRF) | [v5.0.0-1.3.6](V1-Encoding-and-Sanitization.md) | Configuration | `a_request_under_the_guard_goes_only_to_a_listed_host` (`outbound.rs`) | 1.3.6, 13.2.5 | An internal-address guard, and an allowlist a deployer fills (`resource-facade@outbound-hosts`). |
 |  | [v5.0.0-13.2.4](V13-Configuration.md) | Configuration | `host_rejected_by_allowed_hosts_does_not_touch_the_sink` (`moqui-mail`); `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |  |
 |  | [v5.0.0-13.2.5](V13-Configuration.md) | Configuration | `an_http_location_reaches_an_internal_address_only_off_production` (`context/resource/tests.rs`) |  |  |
 |  | [v5.0.0-15.3.2](V15-Secure-Coding-and-Architecture.md) | Framework | `a_redirect_to_another_host_is_followed_only_when_asked` (`moqui-lib` `http_tests.rs`) |  |  |
@@ -473,11 +473,11 @@ ours is wider or the export's row is level 3.
 |  | [v5.0.0-1.3.11](V1-Encoding-and-Sanitization.md) | Framework | `a_call_gives_its_subject_sender_relay_and_bounce_address` (`moqui-mail` `implementation_tests.rs`) |  |  |
 | 24. [CWE-639](https://cwe.mitre.org/data/definitions/639.html) Authorization Bypass Through User-Controlled Key | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | 8.2.2 | Rows are the caller's only by row filters and checks the application writes (8.2.2). |
 |  | [v5.0.0-15.3.3](V15-Secure-Coding-and-Architecture.md) | Framework | `MultiPin` (spec) |  |  |
-| 25. [CWE-770](https://cwe.mitre.org/data/definitions/770.html) Allocation of Resources Without Limits or Throttling | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | 2.4.1, 4.3.1, 5.2.4 (level 3) | Per-client limits need web protection; a multipart upload is held in memory (SEC-RTE-82); archives in the loader are unbounded (SEC-DAT-91). |
-|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |  |
+| 25. [CWE-770](https://cwe.mitre.org/data/definitions/770.html) Allocation of Resources Without Limits or Throttling | [v5.0.0-2.4.1](V2-Validation-and-Business-Logic.md) | Configuration | `V2Validation` (deployment, opt-in) | 2.4.1, 4.3.1, 5.2.4 (level 3) | Per-client limits need web protection; uploads and archives are bounded (5.2.1, 5.2.3). |
+|  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Configuration | `a_web_endpoint_that_answers_late_is_disabled_as_failing` (`chat_push_tests.rs`) |  |  |
 |  | [v5.0.0-5.2.1](V5-File-Handling.md) | Framework | `V5FileHandling` |  |  |
-|  | [v5.0.0-5.2.3](V5-File-Handling.md) | Gap | none |  |  |
-|  | [v5.0.0-17.3.1](V17-WebRTC.md) | Gap | none |  |  |
+|  | [v5.0.0-5.2.3](V5-File-Handling.md) | Framework | `a_zip_past_its_entries_or_bytes_is_refused_before_a_row_is_loaded` (`load_feed/tests.rs`) |  |  |
+|  | [v5.0.0-17.3.1](V17-WebRTC.md) | Framework | `a_flood_from_one_source_is_dropped_while_another_source_is_answered` (`moqui-sip` `ua_tests.rs`) |  |  |
 |  | [v5.0.0-4.3.1](V4-API-and-Web-Service.md) | N/A | - |  |  |
 
 ## Thin spots
@@ -488,13 +488,11 @@ Across the five standards, where a reader will find mr-moqui thinnest:
   (2.2.2) and its account notifications (4.2.3, 4.6), which ASVS puts at level 3; CWE-476, which ASVS does not
   name (1.4.1 is the nearest). Their notes point to controls, not proofs.
 - **A counterpart, but no framework proof** (every row a Gap or Application): LLM02 and LLM03; SP 800-63B-4's
-  telephone codes (3.1.3.3) and account recovery (4.2); CWE-22 (path traversal) and CWE-306 (missing
-  authentication for a critical function).
+  telephone codes (3.1.3.3) and account recovery (4.2); CWE-306 (missing authentication
+  for a critical function).
 - **One proof among Gaps.** Items whose rows are mostly Gaps or Application, with one row carrying the only
   proof: A03 (3.7.1 of four rows); the authorization items API1, API3, API5, CWE-862, CWE-863 and CWE-284 (8.3.1 or
-  15.3.3 beside the Gaps 8.2.1 to 8.2.3); the resource items API4, API6 and CWE-770 (2.4.1, opt-in, against a
-  deployment). A04 is proved for password hashing, passphrase key stretching and transport, not for stored fields (V11.3) or
-  the other hashes (11.4.1, 11.4.3).
+  15.3.3 beside the Gaps 8.2.1 to 8.2.3); API6 (2.4.1, opt-in, against a deployment).
 - **Where SP 800-63B-4 asks more than the ASVS row.** 15 characters for a password used alone (ASVS asks 8), an
   emailed recovery code good for 24 hours at most, and a phishing-resistant option at AAL2 (ASVS: level 3).
 

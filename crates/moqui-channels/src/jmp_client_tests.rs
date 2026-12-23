@@ -69,6 +69,20 @@ fn a_client_bridge_needs_its_number_bare_jid_and_password() {
     );
 }
 
+/// `allowInternalAddresses` is a test's: a production instance ignores it, so its login and its uploads go to public
+/// addresses only.
+#[test]
+fn a_production_instance_ignores_the_test_switch_for_internal_addresses() {
+    let mut fake = config();
+    fake["allowInternalAddresses"] = json!(true);
+    let allowed = || Login::of(&bridge(fake.clone())).unwrap().allow_internal;
+    assert!(allowed());
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
+    let on_production = allowed();
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(None));
+    assert!(!on_production);
+}
+
 #[test]
 fn a_gateway_message_reads_its_text_files_receipt_and_group() {
     let message: Element = "<message xmlns='jabber:client' type='chat' id='m1' from='+15557778888@Cheogram.com/phone' \

@@ -163,6 +163,9 @@ pub struct WebRequest {
     /// came over none (in process, down the edge link). Which one the caller is on, for the listener services
     /// (plans/archive/Runtime-Config.md §3.6, [`crate::listeners::origin`]).
     pub listener: Option<String>,
+    /// When its head came, epoch millis: when this was made, which the host does before it reads the body. Which session
+    /// the request belongs to is decided by it ([`crate::user::session::bind_request`]).
+    pub arrived_at: i64,
 }
 
 impl WebRequest {
@@ -182,6 +185,7 @@ impl WebRequest {
             visitor_cookie: None,
             via: RequestVia::Direct,
             listener: None,
+            arrived_at: crate::user::now_millis(),
         }
     }
 
@@ -715,6 +719,16 @@ pub fn started_by_another_site(request: &WebRequest) -> bool {
         .map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
     let host = request.header("host").unwrap_or("").trim();
     referer_host.is_empty() || host.is_empty() || !referer_host.eq_ignore_ascii_case(host)
+}
+
+/// Whether another site may have started `request`: [`started_by_another_site`], or nothing says who did over plain http,
+/// where a browser sends no `Sec-Fetch-Site` and a site can keep it from sending a `Referer`. For a start that can ask the
+/// user instead: a client that is not a browser, and an address typed in, look the same.
+pub fn may_be_another_sites(request: &WebRequest) -> bool {
+    let silent = ["sec-fetch-site", "referer"]
+        .iter()
+        .all(|name| request.header(name).is_none_or(|value| value.trim().is_empty()));
+    started_by_another_site(request) || (silent && !request.https)
 }
 
 /// Whether the browser loads `request` as a part of a page, not a page or the page's own fetch: `Sec-Fetch-Dest` is

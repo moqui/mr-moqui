@@ -61,6 +61,7 @@ fn mirror_urls_carry_no_credential_and_patterns_are_of_branches_and_tags() {
     ));
     assert!(parse_mirror_url("ssh://git:secret@github.com/o/r.git", false).is_err());
     assert!(check_url("https://github.com/o/r.git", false).is_ok());
+    assert!(check_url("https://github.com/o/r.git?token=x", false).is_err());
 
     assert_eq!(mirror_maps("").unwrap().len(), 2);
     assert_eq!(mirror_maps("main, refs/tags/v*").unwrap().len(), 2);

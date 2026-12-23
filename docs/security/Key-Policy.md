@@ -92,7 +92,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `webapp-list/webapp[webroot]/session-config@cookie-key` | HMAC-SHA256 | Session cookies and the other signatures above, on a server with no keyring | By hand | Sessions, on that server |
 | `ssh-server@host-key`, `@host-key-next` | Ed25519 | The SSH server's identity, for git, SFTP and the terminal | In two steps: `moqui operator ssh-host-key next`, then `switch` | Clients that did not take the coming key warn |
 | `terminal@token-key` | HMAC-SHA256 | The token of a program inside a terminal session | By hand | Tokens of sessions that run |
-| `mail-delivery/dkim@key`, `@key-next` | RSA-2048, SHA-256 | Signing outgoing mail | In two steps: `roll#DkimKey` `next`, publish the record, `switch` | Nothing once DNS answers |
+| `mail-delivery/dkim@key`, `@key-next` | RSA-3072 for one made here, SHA-256; one set by hand as it is | Signing outgoing mail | In two steps: `roll#DkimKey` `next`, publish the record, `switch` | Nothing once DNS answers |
 | `acme@account-key` | ECDSA P-256 from its SHA-256 | The ACME account | By hand | The next order opens a new account |
 | `cluster-member@tls-key`, `@tls-cert` | ECDSA P-256 | Mutual TLS between members, pinned | By hand, on every member | Members with another pair |
 | `edge@link-key`; `edge/node@key`, `edge/front-node@key`; `edge-member-key` | Ed25519; ECDSA P-256; Ed25519 | The two ends of an edge link and a member's proof on it, pinned | Pair again; `forget#EdgeMember` for a member's own | The link until it is paired |
@@ -158,10 +158,11 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | PBKDF2-HMAC-SHA256, and -SHA1 | SCRAM sign-in to a database and of XMPP clients; with SHA-1 only as a client of an XMPP server that offers nothing better | Storing an account's password |
 | SHA-256 | Digests of random tokens, pins, content | Passwords |
 | SHA-512/256 | SIP digest, the first offered; then SHA-256 | - |
-| SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that offers nothing better, and in a database's own `md5` sign-in | Anything new |
+| SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
 | Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
 
-**Import only.** The server reads these in data that comes from Moqui Java and writes none of them:
+**Import only.** These are in data that comes from Moqui Java. The server writes none of them, and refuses the two of
+encrypted fields unless a migration turns `entity-facade@crypt-read-java` on:
 
 | Algorithm | Read in | Until |
 | --- | --- | --- |

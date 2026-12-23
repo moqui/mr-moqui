@@ -1373,10 +1373,27 @@ pub fn exchange_bytes(
     address: SocketAddr,
     request: &(impl AsRef<[u8]> + ?Sized),
 ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let mut stream = begin_exchange(address, request);
+    end_exchange(&mut stream, "")
+}
+
+/// Send `request`, whole or its first part ([`end_exchange`]).
+#[allow(dead_code)]
+pub fn begin_exchange(address: SocketAddr, request: &(impl AsRef<[u8]> + ?Sized)) -> TcpStream {
     let mut stream = TcpStream::connect(address).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
     stream.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
     stream.write_all(request.as_ref()).unwrap();
+    stream
+}
+
+/// Send the `rest` of a request and read its answer.
+#[allow(dead_code)]
+pub fn end_exchange(
+    stream: &mut TcpStream,
+    rest: &(impl AsRef<[u8]> + ?Sized),
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    stream.write_all(rest.as_ref()).unwrap();
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 8192];
     loop {

@@ -141,10 +141,17 @@ feature("a phone's credentials are shown once: only its verifiers are kept", {
         const listed = as(A, "find#SipDevices")
         const legacy = as(A, "create#SipDevice", {name: "Old phone", deviceProfile: "legacy"})
         const legacyAuth = internal("get#SipDeviceAuth", {username: legacy.username, realm: legacy.domain})
+        // MD5 turned off: no legacy phone is made, this one gets no new password, and its MD5 answer is not worked out
+        const off = withConf("sip-server@md5-digest", "false", () => ({
+            made: as(A, "create#SipDevice", {name: "Old phone", deviceProfile: "legacy"}),
+            rotated: as(A, "rotate#SipDeviceCredential", {sipDeviceId: legacy.sipDeviceId}),
+            responses: ["MD5", "SHA-256"].map((algorithm) => internal("compute#SipDigestResponse",
+                {algorithm, ha1: "0".repeat(32), nonce: "n", ha2: "0".repeat(32)}).response || "")
+        }))
         as(A, "revoke#SipDevice", {sipDeviceId: legacy.sipDeviceId})
-        return {auth, listed, legacyAuth, row: deviceRow(first.sipDeviceId)}
+        return {auth, listed, legacyAuth, off, row: deviceRow(first.sipDeviceId)}
     },
-    then({auth, listed, legacyAuth, row}) {
+    then({auth, listed, legacyAuth, off, row}) {
         first.errors == ""
         /^[1-9][0-9]{9}$/.test(first.username)
         first.password.length == 22
@@ -157,6 +164,9 @@ feature("a phone's credentials are shown once: only its verifiers are kept", {
         /^[0-9a-f]{64}$/.test(auth.verifierList[0].ha1)
         auth.verifierList[0].ha1 != first.password
         legacyAuth.verifierList.map((v) => v.algorithm).sort().join(",") == "MD5,SHA-256"
+        off.made.reasonCode == "md5Off" && !off.made.password
+        off.rotated.reasonCode == "md5Off" && !off.rotated.password
+        off.responses[0] == "" && off.responses[1].length == 64
         listed.deviceList.length == 1
         !JSON.stringify(listed).includes(first.password)
         row.deviceProfile == "standard"

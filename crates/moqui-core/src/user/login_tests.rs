@@ -437,6 +437,7 @@ fn a_key_or_app_password_login_leaves_has_logged_out_set() {
     let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
     row.set("appPasswordId", Value::string("AP_race"));
     row.set("userId", Value::string(&user_id));
+    row.set("scope", Value::string("dav"));
     row.set(
         "passwordHash",
         Value::string(password::hash_login_key(&app_password_key(&password)).unwrap()),
@@ -1010,6 +1011,7 @@ fn key_app_password_and_external_logins_leave_history_rows() {
         let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
         row.set("appPasswordId", Value::string(format!("AP_{username}")));
         row.set("userId", Value::string(user_id(username)));
+        row.set("scope", Value::string("dav"));
         row.set(
             "passwordHash",
             Value::string(password::hash_login_key(&app_password_key(&password)).unwrap()),
@@ -1051,8 +1053,7 @@ fn key_app_password_and_external_logins_leave_history_rows() {
 /// ipAllowed against the session's address, and is recorded in the login history with the app password's last use;
 /// another user's or a revoked app password is refused.
 /// SEC-COM-21: an app password made for one protocol is taken by that protocol's login only, the check before a body
-/// too; one made before scopes is taken by each; an XMPP sign-in the protocol verified itself takes one made for XMPP
-/// or for none. A `carddav` one is taken only where `carddav` is asked, where a `dav` one is taken too (the DAV server
+/// too; one with no scope is taken by none; an XMPP sign-in the protocol verified itself takes one made for XMPP. A `carddav` one is taken only where `carddav` is asked, where a `dav` one is taken too (the DAV server
 /// asks it for the address books).
 #[test]
 fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
@@ -1076,7 +1077,7 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         password
     };
     let dav = made("AP_DAV", "dav");
-    let any = made("AP_ANY", "");
+    let none = made("AP_NONE", "");
     let carddav = made("AP_CARDDAV", "carddav");
     for scope in super::APP_PASSWORD_SCOPES {
         assert_eq!(
@@ -1092,10 +1093,9 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         );
         logout().unwrap();
         assert!(
-            login_app_password("pat", &any, scope).is_ok(),
+            login_app_password("pat", &none, scope).is_err(),
             "one with no scope, by {scope}"
         );
-        logout().unwrap();
     }
     let basic = |password: &str| {
         format!(
@@ -1118,6 +1118,11 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         "any, for a check before the login"
     );
     assert_eq!(
+        credential_user(None, None, Some(&basic(&none)), false, None).unwrap(),
+        None,
+        "one with no scope, by the check before the login"
+    );
+    assert_eq!(
         credential_user(None, None, Some(&basic(&carddav)), false, Some("dav")).unwrap(),
         None,
         "a carddav password opens no other DAV path"
@@ -1131,7 +1136,12 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         "not made for XMPP"
     );
     logout().unwrap();
-    login_verified_app_password("pat", Some("AP_ANY")).unwrap();
+    assert!(
+        login_verified_app_password("pat", Some("AP_NONE")).is_err(),
+        "made for nothing"
+    );
+    made("AP_XMPP", "xmpp");
+    login_verified_app_password("pat", Some("AP_XMPP")).unwrap();
     logout().unwrap();
 }
 
@@ -1208,6 +1218,7 @@ fn a_verified_app_password_sign_in_checks_ip_allowed_and_is_recorded() {
     let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
     row.set("appPasswordId", Value::string("AP_XMPP"));
     row.set("userId", Value::string("xmpp"));
+    row.set("scope", Value::string("xmpp"));
     row.set("passwordHash", Value::string("unused"));
     row.create(&facade).unwrap();
     let last_used = || {
@@ -2308,22 +2319,27 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
             &[("userGroupId", "SCOPE_ADMIN"), ("userPermissionId", permission)],
         );
     }
-    let app_password = new_app_password().unwrap();
-    let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
-    row.set("appPasswordId", Value::string("AP1"));
-    row.set("userId", Value::string("ada"));
-    row.set(
-        "passwordHash",
-        Value::string(password::hash_login_key(&app_password_key(&app_password)).unwrap()),
-    );
-    row.create(&facade).unwrap();
+    let app_password = |scope: &str| {
+        let password = new_app_password().unwrap();
+        let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
+        row.set("appPasswordId", Value::string(format!("AP_{scope}")));
+        row.set("userId", Value::string("ada"));
+        row.set("scope", Value::string(scope));
+        row.set(
+            "passwordHash",
+            Value::string(password::hash_login_key(&app_password_key(&password)).unwrap()),
+        );
+        row.create(&facade).unwrap();
+        password
+    };
+    let (dav, ai) = (app_password("dav"), app_password("ai"));
 
     login_user("ada", "Secret1!").unwrap();
     assert!(crate::user::has_permission("CONF_EDIT").unwrap());
     logout().unwrap();
 
     // taken for DAV: neither, the gateway's permission being another route's
-    login_app_password("ada", &app_password, "dav").unwrap();
+    login_app_password("ada", &dav, "dav").unwrap();
     assert!(session::narrow_credential());
     assert_eq!(session::narrow_scope().as_deref(), Some("dav"));
     assert!(
@@ -2345,7 +2361,7 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
     logout().unwrap();
     assert!(crate::user::withhold::withheld().is_none());
     // taken for the LLM gateway, A2A and MCP: the gateway's own, and still no other
-    login_app_password("ada", &app_password, "ai").unwrap();
+    login_app_password("ada", &ai, "ai").unwrap();
     assert!(
         crate::user::has_permission("LlmGatewayUse").unwrap(),
         "the gateway's own"
@@ -2356,9 +2372,9 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
     assert_eq!(session::narrow_scope(), None);
 }
 
-/// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password: the
-/// password it gives back.
-fn narrow_bed(facade: &EntityFacade) -> String {
+/// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password of `scope`:
+/// the password it gives back.
+fn narrow_bed(facade: &EntityFacade, scope: &str) -> String {
     create_user(facade, "ada", "Secret1!", |_| {});
     let grant = |entity: &str, fields: &[(&str, &str)]| {
         let mut value = facade.make_value(entity).unwrap();
@@ -2385,6 +2401,7 @@ fn narrow_bed(facade: &EntityFacade) -> String {
     let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
     row.set("appPasswordId", Value::string("AP1"));
     row.set("userId", Value::string("ada"));
+    row.set("scope", Value::string(scope));
     row.set(
         "passwordHash",
         Value::string(password::hash_login_key(&app_password_key(&app_password)).unwrap()),
@@ -2400,7 +2417,7 @@ fn narrow_bed(facade: &EntityFacade) -> String {
 fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
     let (ctx, facade) = open_ctx();
     let _guard = ctx.enter();
-    let app_password = narrow_bed(&facade);
+    let app_password = narrow_bed(&facade, "ai");
     create_user(&facade, "owner", "Secret2!", |_| {});
     login_app_password("ada", &app_password, "ai").unwrap();
     assert!(crate::user::has_permission("LlmGatewayUse").unwrap());
@@ -2424,7 +2441,7 @@ fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
 fn a_password_sign_in_after_a_narrow_one_drops_the_credentials_floor() {
     let (ctx, facade) = open_ctx();
     let _guard = ctx.enter();
-    let app_password = narrow_bed(&facade);
+    let app_password = narrow_bed(&facade, "dav");
     login_app_password("ada", &app_password, "dav").unwrap();
     assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
     let turned_off = std::sync::Arc::new(crate::user::withhold::Withheld {
@@ -2452,7 +2469,7 @@ fn a_password_sign_in_after_a_narrow_one_drops_the_credentials_floor() {
 fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
     let (ctx, facade) = open_ctx();
     let _guard = ctx.enter();
-    narrow_bed(&facade);
+    narrow_bed(&facade, "dav");
     {
         let _authz = ctx.disable_authz();
         internal_login_user("ada").unwrap();

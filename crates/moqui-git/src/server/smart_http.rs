@@ -52,9 +52,16 @@ pub(crate) struct Remote<'a> {
     pub private_network: bool,
 }
 
-/// Why `url` may not be a remote: not `https://` (or `http://` with private networks allowed), with a user or password
-/// in it, or with no host.
+/// Why `url` may not be a remote: as [`check_web_url`], and what a repository's address may not have
+/// ([`RemoteUrl`](moqui_lib::remote_url::RemoteUrl)), a query among them.
 pub(crate) fn check_url(url: &str, private_network: bool) -> Result<(), String> {
+    check_web_url(url, private_network)?;
+    moqui_lib::remote_url::RemoteUrl::parse(url).map(|_| ())
+}
+
+/// Why `url` may not be sent to: not `https://` (or `http://` with private networks allowed), with a user or password in
+/// it, or with no host. A query is right here: many receivers of webhooks take their token in one.
+pub(crate) fn check_web_url(url: &str, private_network: bool) -> Result<(), String> {
     let url = url.trim();
     let rest = if let Some(rest) = url.strip_prefix("https://") {
         rest
@@ -79,7 +86,7 @@ pub(crate) fn check_url(url: &str, private_network: bool) -> Result<(), String> 
 impl Remote<'_> {
     fn client(&self, timeout: Duration) -> RestClient {
         RestClient::new()
-            .deny_internal_addresses(!self.private_network)
+            .private_network(self.private_network)
             .timeout(timeout)
             .redirects(0, false)
     }

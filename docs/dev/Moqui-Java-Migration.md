@@ -304,6 +304,38 @@ that converts them.
   `originalKeyJson`. History that names no record, or several records, gets a `JH` or `JM` ID. An encrypted copy is opened
   with the Java key and sealed again.
 
+**Encrypted fields.** Java's formats (AES-CBC and DES-CBC, with no integrity check) are refused by default: a value in
+one reads as `_DECRYPT_FAILED_`, stays as it is stored, and the server's start logs an error naming what holds some. A
+migration turns them on, and off again once nothing needs them:
+
+- *An import* (`import-snapshot` with the source settings' `crypt`) refuses to start until
+  `entity-facade@crypt-read-java` is true in the target's runtime. It seals each value in the current format, so the
+  production server never needs the setting. `./moq import-rehearsal` sets it for its own targets when the settings give
+  `crypt`.
+- *Rows copied as they are* from a Java database (a dump of one table, a database moved by hand): set
+  `entity-facade@crypt-pass` to Java's `entity_ds_crypt_pass` (or `crypt-pass-old`, where the server has a pass of its own),
+  and `moqui_conf__entity_facade__crypt_read_java=true`; for a Java site that changed them, also the salt, iterations and
+  algorithm (below); restart; run `org.moqui.impl.EntityServices.rewrap#EncryptedFields`
+  (Tools › Service Run, with the `ENCRYPTION_REWRAP` permission) until `oldFormatLeft` is 0; then take the setting out and
+  restart. The start warns for as long as it is on.
+
+  The first start that finds every value in the current format marks the database, and no start looks again until an
+  import. So after a copy into a database that a server has run on, look at the counts of
+  `org.moqui.impl.EntityServices.get#EncryptedFieldStatus`. Values that are plain text, stored before their field was
+  encrypted, are named as that: they need `entity-facade@crypt-read-plain` for the rewrap instead.
+
+The key of Java's values comes from the pass, a salt, a number of iterations and the algorithm, and a value opens only
+with all four. Only the pass has a property in Java (`entity_ds_crypt_pass`); the others are the attributes `crypt-salt`,
+`crypt-iter` and `crypt-algo` of the `entity-facade` element in the site's conf, `20201202`, `10` and
+`PBEWithHmacSHA256AndAES_128` unless the site changed them. They have the same names and defaults here, so for a site that
+did, set `entity-facade@crypt-salt`, `@crypt-iter` and `@crypt-algo` to its values for the migration. The current format
+does not use them. The `decrypt-alt` element for `PBEWithMD5AndDES`, the default of older versions, is in both confs; a
+site that changed that one's salt or iterations sets them in this server's too.
+
+Where values are under more than one set (the pass or the algorithm was changed in Java and not every value was written
+again), give each other set as a `decrypt-alt` element of its own in the runtime conf, with `crypt-pass`, `crypt-salt`,
+`crypt-iter` and `crypt-algo`. An import takes one set, the `crypt` of its source settings.
+
 ### What is left behind
 
 No set reads these tables. The Java snapshot keeps them for recovery. An empty table is excluded. A retired table with rows
@@ -319,6 +351,7 @@ is reported as `review` and needs a site decision before cutover. It is never dr
 | Java's agent tables ([Framework-Comms §7](../../plans/archive/data-model-review/Framework-Comms.md#7-the-migration-map), §12 #52) | the 15 `moqui.a2a` and `moqui.llm` tables except `llm_skill` and `llm_lesson` | Conversations, tasks, messages, artifacts, push configurations and call logs are history of Java's agent, and skill uses go with them. `LlmSkill` rows with no source file and `LlmLesson` rows are content and are to be converted, but no set converts them yet. |
 | `artifact_hit`, `artifact_hit_bin` | | OpenTelemetry spans and metrics replace them ([Monitoring](../tools/Monitoring.md)) |
 | `service_parameter_semaphore` | | Running state; `NamedLock` replaces it |
+| Login keys in use | `user_login_key` | The rows are copied and sign nobody in: a key here names what it opens (`UserLoginKey.scope`), and one with no scope is refused. Each client signs in again for a new key. |
 | Fields with no MR place | `UserLoginHistory.passwordUsed`; `AppInstance`'s `databaseHostId`, `initCommand`, `jsonConfig` and `networkMode`; `AppInstanceLink`; the Authorize.Net `certificateAlias`, `apiVersion` and `cp*` fields and PayTrace's `apiVersion`; `ProductStore.yotPoConfigId` | Dropped by the [Framework-Core](../../plans/archive/data-model-review/Framework-Core.md#7-the-migration-map), [Accounting](../../plans/archive/data-model-review/Accounting.md#7-the-migration-map) and [Product](../../plans/archive/data-model-review/Product.md#7-the-migration-map) maps |
 | Secrets in the audit log | verification codes | Never copied: the rows have `_VALUE_NOT_IMPORTED_`. An encrypted value longer than Java's 4000 kept characters is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. |
 
@@ -336,8 +369,10 @@ reason and description stay on the decision.
 - `time_zone` and `server_time_zone`: Java's database zone and server zone, as IANA names. Java logs both at its start.
   A wrong zone stops the run before it writes. A key in the hour that spring skips also stops it. Rows in the repeated
   autumn hour are counted ([The source's time zone](../../plans/archive/data-model-review/import/README.md#the-sources-time-zone)).
-- `crypt`: Java's `entity_ds_crypt_*` values. Without them, the encrypted fields (identifications, gateway logins, audit
-  copies) fail as `source-key-missing` or `source-decryption`.
+- `crypt`: Java's pass (`entity_ds_crypt_pass`), and the salt, iterations and algorithm of its values. Without them, the encrypted fields (identifications, gateway logins, audit
+  copies) fail as `source-key-missing` or `source-decryption`; so do they with a salt, iterations or algorithm that is not
+  what the site's `entity-facade` element has. With them, the target's runtime needs
+  `moqui_conf__entity_facade__crypt_read_java=true` for the import ([Encrypted fields](#what-converts)).
 - `owner_as_of`, the frozen instant. Keep it on every resume.
 - `content_index`, the private index of the copied files. Copies are named by their SHA-256 and stay frozen through every
   restart. Give `originalHash` only where a trusted original digest exists

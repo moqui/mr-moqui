@@ -255,6 +255,7 @@ impl Configs {
                 auth_rejection_time_initial: Some(Duration::from_millis(0)),
                 max_auth_attempts: 6,
                 nodelay: true,
+                preferred: super::algorithms::preferred(),
                 ..russh::server::Config::default()
             })
         };

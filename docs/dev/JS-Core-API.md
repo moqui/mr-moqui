@@ -373,8 +373,8 @@ Change sets, version notes and change logs are described in
 | `releaseProtectedContent(contentUseId, use)` | Release only this use after its retention date. Shared blobs remain until no longer referenced. |
 | `digestText(text, algorithm)` | The digest of text's UTF-8 bytes, lower-case hex (`sha256` by default, or `sha1`) |
 | `hmac(key, message, encoding)` | HMAC-SHA256 of the message with a secret key (both as UTF-8), lower-case hex, or unpadded URL-safe base64 with `base64url`: the same for the same key and message (a keyed derivation; `makeGrant` for a token that expires); refused without a key |
-| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location, refusing output over `maxBytes` (4 GB) |
-| `extractArchive(source, target, limits)` | Unpacks an archive under a location, within the limits |
+| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location; past `maxBytes` (4 GB) it writes nothing |
+| `extractArchive(source, target, limits)` | Unpacks a tar, gzipped or not, under a location. One past `limits` (`maxEntries`, `maxBytes`) is an error and nothing is written |
 | `writeZip(target, entries)` | A zip of the files at the entries' locations (`[{path, location, stored}]`), each deflated, or with `stored` true as it is (a file already compressed, such as a map archive): `{count, size, failures: [{path, error}]}` |
 | `writeTarGz(target, entries)` | A `.tar.gz` of entries |
 | `extractText(location, cacheKey, maxChars, cacheOnly)` | The text of a PDF, workbook, text file, DOCX, ODT, PPTX, ODP, RTF or EPUB (100000 characters), kept under `runtime://tmp/file-text` by the key; `""` when it has none; null with `cacheOnly` when not extracted yet. PDF and Office document cache entries include the document reader byte limit and character count. A workbook contributes visible sheets only. If no spreadsheet slot is free, the call throws and keeps nothing |
@@ -886,6 +886,7 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `directory(path)` | Writes a file for each entity into a directory; the number of records |
 | `zipFile(filenameWithinZip, zipFilename)`, `zipDirectory(pathWithinZip, zipFilename)` | The same into a zip file |
 | `text()` | The data as text |
+| `getLeftOut()` | What the file or text written last is without, as a sentence to show, or null: values of encrypted fields that are not in this server's format, which a full backup (its user holds `ADMIN_BACKUP_DOWNLOAD`) cannot carry. The file is written all the same, so say it |
 
 ```js
 const messages = [], failures = []

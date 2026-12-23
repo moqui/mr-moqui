@@ -267,6 +267,12 @@ pub struct Diagnostic {
     /// The crate or line it is about.
     pub subject: String,
     pub advisory: Option<String>,
+    /// The day the advisory was published (`2026-12-23`).
+    pub date: Option<String>,
+    /// Its CVSS vector, which about half of the advisories have.
+    pub cvss: Option<String>,
+    /// The advisory's text.
+    pub description: String,
 }
 
 /// What a cargo deny check found.
@@ -286,7 +292,11 @@ impl DenyResult {
     }
 }
 
-/// Runs one cargo deny check (advisories, bans, licenses or sources), for a manifest and target when given.
+/// The features a released package has beyond the workspace's defaults: the ML helper's Vulkan (`./moq archive`).
+const RELEASED_FEATURES: &str = "moqui-ml-helper/vulkan";
+
+/// Runs one cargo deny check (advisories, bans, licenses or sources), for a manifest and target when given, else for
+/// the workspace as it is released: deny.toml's targets and [`RELEASED_FEATURES`].
 pub fn cargo_deny(
     root: &Path,
     manifest: Option<&Path>,
@@ -297,6 +307,8 @@ pub fn cargo_deny(
     let mut args = vec!["deny", "--format", "json"];
     if let Some(m) = &manifest_text {
         args.extend(["--manifest-path", m]);
+    } else {
+        args.extend(["--features", RELEASED_FEATURES]);
     }
     if let Some(t) = target {
         args.extend(["--target", t]);
@@ -334,17 +346,22 @@ pub fn diagnostics_of(stderr: &str) -> Vec<Diagnostic> {
             .and_then(Value::as_str)
             .map(|s| s.split(" registry+").next().unwrap_or(s).to_string())
             .unwrap_or_default();
-        let advisory = fields
-            .get("advisory")
-            .and_then(|a| a.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let of_advisory = |k: &str| {
+            fields
+                .get("advisory")
+                .and_then(|a| a.get(k))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
         found.push(Diagnostic {
             severity: text("severity"),
             code: text("code"),
             message: text("message"),
             subject,
-            advisory,
+            advisory: of_advisory("id"),
+            date: of_advisory("date"),
+            cvss: of_advisory("cvss"),
+            description: of_advisory("description").unwrap_or_default(),
         });
     }
     found
@@ -405,6 +422,10 @@ pub struct Library {
     pub name: String,
     pub version: String,
     pub license: String,
+    /// Where the build took it from.
+    pub source: String,
+    /// The npm integrity of its archive (`sha512-<base64>`), or empty.
+    pub integrity: String,
 }
 
 /// What a MANIFEST.json says and whether its NOTICES file matches.
@@ -418,13 +439,21 @@ pub struct Manifest {
 
 /// Every MANIFEST.json under runtime/components with a `libraries` list (node_modules left out).
 pub fn npm_manifests(root: &Path) -> Vec<Manifest> {
-    let mut files = Vec::new();
-    find_manifests(&root.join("runtime/components"), 0, &mut files);
-    files.sort();
-    files.iter().filter_map(|f| read_manifest(root, f)).collect()
+    component_files(root, "MANIFEST.json")
+        .iter()
+        .filter_map(|f| read_manifest(root, f))
+        .collect()
 }
 
-fn find_manifests(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+/// The files named `name` under runtime/components, sorted (node_modules left out).
+pub fn component_files(root: &Path, name: &str) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    find_files(&root.join("runtime/components"), name, 0, &mut files);
+    files.sort();
+    files
+}
+
+fn find_files(dir: &Path, wanted: &str, depth: usize, files: &mut Vec<PathBuf>) {
     if depth > 9 {
         return;
     }
@@ -435,9 +464,9 @@ fn find_manifests(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
         let name = name.to_string_lossy();
         if path.is_dir() {
             if name != "node_modules" && name != ".git" && name != "target" {
-                find_manifests(&path, depth + 1, files);
+                find_files(&path, wanted, depth + 1, files);
             }
-        } else if name == "MANIFEST.json" {
+        } else if name == wanted {
             files.push(path);
         }
     }
@@ -461,6 +490,8 @@ fn read_manifest(root: &Path, file: &Path) -> Option<Manifest> {
             },
             version: text_of(l, "version"),
             license: text_of(l, "license"),
+            source: text_of(l, "source"),
+            integrity: text_of(l, "tarballIntegrity"),
         })
         .collect();
     let notices_problem = value.get("notices").and_then(|n| {

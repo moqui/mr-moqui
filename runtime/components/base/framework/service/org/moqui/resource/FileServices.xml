@@ -3232,20 +3232,27 @@ along with this software (see the LICENSE.md file). If not, see
             share = check.routeContext
             const row = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token))).disableAuthz().one()
             if (row.passwordHash != null) {
+                // each try is a log line naming the share, never the password or the link
+                const tried = `Shared link ${row.resourceShareId}: password`
                 // each try counted first, by the link and by the requester, so guessing stops before the hash is computed
                 if (password) {
                     const attempt = (key, limit) => ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.record#Attempt')
                             .parameters({input: {key, limit, windowMillis: 600000}}).requireNewTransaction(true).disableAuthz().call().result.allowed
                     const requester = ec.resource.script('component://framework/service/org/moqui/public/Account.js').requesterKey()
                     if (!attempt('share-password:share:' + row.resourceShareId, 10) || !attempt('share-password:ip:' + requester, 30)) {
+                        ec.logger.warn(tried + ' not checked, too many tries')
                         ec.message.addError(ec.l10n.localize('Too many tries of the password; wait a few minutes and try again'))
                         return
                     }
                 }
                 if (!password || !ec.user.passwordsMatch(String(password), row.passwordHash, 'argon2')) {
-                    if (password) ec.message.addError(ec.l10n.localize('The password is not right'))
+                    if (password) {
+                        ec.logger.warn(tried + ' wrong')
+                        ec.message.addError(ec.l10n.localize('The password is not right'))
+                    }
                     return
                 }
+                ec.logger.info(tried + ' right')
             }
             passwordOk = true
             grant = ec.resource.makeGrant(`${row.linkTokenHash}\n${row.passwordHash || ''}`, `share:${row.resourceShareId}`, 3600)
