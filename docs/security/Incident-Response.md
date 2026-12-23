@@ -64,6 +64,8 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      hold the old root key; then `moqui operator rotate all --emergency` (every keyring key: the previous signing keys
      are refused at once, the encryption keys decrypt only until the rewrap moves the values); then every external
      credential at its provider (OAuth clients, SMTP, API keys, FCM), each put back with `moqui operator secret put`.
+     It ends every session, and within a minute the SSH connections signed in by a password; those by key end with their
+     key (step 1).
    - **BOSS disk or backup only:** no secret, but only for a disk or backup made since the secrets left `.env`
      (Sealed-Secrets S4). An older snapshot or backup, or a copy of an old `.env`, holds the keys of its time: rotate
      every key and credential it held.

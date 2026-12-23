@@ -14,8 +14,8 @@
 
 //! What a sign-in by the account's password stands on, for a connection that stays open after it (SSH, and the terminal's
 //! sign-in dialog over it) and asks again: a digest of the stored password and when the account's access was last ended
-//! (`UserAccount.accessEndedDate`, set by the revoke services that sign the account out everywhere). An ordinary sign-out
-//! changes neither.
+//! (`UserAccount.accessEndedDate`, set by the revoke services that sign the account out everywhere, and by an emergency
+//! key rotation that ends every session). An ordinary sign-out changes neither.
 
 use super::login::{self, text_field};
 use super::{canonical, password};

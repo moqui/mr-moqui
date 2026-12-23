@@ -549,6 +549,40 @@ fn every_session_of_a_user_ends_and_a_disabled_account_signs_out() {
     assert_eq!(signed_in(&factory, cookie), None);
 }
 
+/// An emergency rotation ends every account's sessions, and with them what a sign-in by a password stands on (an SSH
+/// connection's); a sign-in after it stands.
+#[test]
+fn every_session_ends_with_every_sign_in_by_a_password() {
+    use crate::user::standing::PasswordStanding;
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    for user in ["ada", "bob"] {
+        create_user(&facade, user, "Secret1!");
+    }
+    let ada_factory = Arc::clone(&factory);
+    let session_id = std::thread::spawn(move || {
+        let ctx = ada_factory.new_context();
+        let _entered = ctx.enter();
+        let guard = bind(&ada_factory, None, None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        start_deferred_visit().unwrap();
+        flush_dirty(&ada_factory).unwrap();
+        guard.session_id()
+    })
+    .join()
+    .unwrap();
+    let standing = |user: &str| PasswordStanding::of(user).unwrap().unwrap();
+    let before = ["ada", "bob"].map(|user| (user, standing(user)));
+
+    assert_eq!(end_every_session(&factory, &facade).unwrap(), (1, 1));
+    assert!(load_session_optional(&facade, &session_id).is_none());
+    for (user, standing) in &before {
+        assert!(!standing.holds(user).unwrap(), "{user}, who has no session row, too");
+    }
+    assert!(standing("bob").holds("bob").unwrap());
+}
+
 /// A browser's pushes end with its session: with one session of the user its own subscription goes, with every session
 /// all but the asking browser's, one that names no visit too; a native app's registration is its device key's.
 #[test]

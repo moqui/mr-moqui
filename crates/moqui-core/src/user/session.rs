@@ -1619,8 +1619,9 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
 /// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
-/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
-/// the accounts and the sessions ended.
+/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Every
+/// account's `accessEndedDate` is set too, so the SSH connections signed in by a password end ([`super::standing`]).
+/// Returns the accounts and the sessions ended.
 ///
 /// # Errors
 ///
@@ -1670,7 +1671,35 @@ pub fn end_every_session(
             Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
         }
     }
+    end_every_password_standing(facade);
     Ok((accounts, ended))
+}
+
+/// Set every account's `accessEndedDate`. One that cannot be written is logged and the rest go on.
+fn end_every_password_standing(facade: &EntityFacade) {
+    let accounts = match facade
+        .find(USER_ACCOUNT)
+        .and_then(|find| find.select_field("userId").list())
+    {
+        Ok(accounts) => accounts,
+        Err(err) => {
+            tracing::error!(error = %err, "the accounts were not read, so the end of their access was not kept");
+            return;
+        }
+    };
+    let now = super::login::now_value();
+    for account in accounts.iter() {
+        let Some(user_id) = account.get("userId").cloned() else {
+            continue;
+        };
+        let ended = facade.find(USER_ACCOUNT).and_then(|find| {
+            find.eq("userId", user_id.clone())
+                .update_all([("accessEndedDate".to_string(), now.clone())])
+        });
+        if let Err(err) = ended {
+            tracing::error!(?user_id, error = %err, "the end of an account's access was not kept");
+        }
+    }
 }
 
 fn end_sessions_using(

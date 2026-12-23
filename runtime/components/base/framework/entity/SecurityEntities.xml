@@ -306,8 +306,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hasLoggedOut" type="text-indicator"><description>Set to Y when user logs out and to N when user logs in.
             If user is session authenticated on request and this is Y then treat as if user not authenticated.</description></field>
         <field name="accessEndedDate" type="date-time"><description>When every sign-in of the account was last ended at once
-            (IdentityServices revoke#OwnAccess, revoke#AccountAccess, revoke#AllAccess): an SSH connection signed in by the
-            account's password before it ends. An ordinary sign-out does not set it.</description></field>
+            (IdentityServices revoke#OwnAccess, revoke#AccountAccess, revoke#AllAccess, and an emergency key rotation that
+            ends every session): an SSH connection signed in by the account's password before it ends. An ordinary sign-out does not set it.</description></field>
         <!-- hemp: framework:data-statement/UserAccount#dnkd8 -->
         <field name="disabled" type="text-indicator" default="'N'" enable-audit-log="update"/>
         <field name="disabledDateTime" type="date-time"/>

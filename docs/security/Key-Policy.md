@@ -74,7 +74,7 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 encryption key at a quarter of the nonce limit; nothing rotates a purpose by itself.
 
 **Emergency.** `moqui operator rotate PURPOSE --emergency`: the versions before stop verifying at once, on every member;
-one of `session` or `all` ends every session, one of `xmpp-upload` revokes its addresses, and the command lists the
+one of `session` or `all` ends every session and the SSH connections signed in by a password, one of `xmpp-upload` revokes its addresses, and the command lists the
 outside credentials to change. An encryption key is never dropped by it, since the data still needs it.
 
 ## The other keys

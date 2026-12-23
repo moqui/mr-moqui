@@ -2036,7 +2036,7 @@ operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a vers
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
 next use, and a radio's kept key within a minute) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
 key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
-an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
+an emergency of `session` (or of `all`) also ends every session and the SSH connections signed in by a password, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
 each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
 later rotations: `seal.json` keeps each signing purpose's floor.
