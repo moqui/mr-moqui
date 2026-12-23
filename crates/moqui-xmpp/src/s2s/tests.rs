@@ -40,7 +40,7 @@ use super::{Connecting, Connector, S2s, S2sConfig};
 use crate::conn::ByteStream;
 use crate::framing::{self, Frame};
 use crate::session::xml::{text_el, E};
-use crate::{ns, Router};
+use crate::{ns, Place, Router};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -88,7 +88,7 @@ fn tls(cert: &str) -> Tls {
 struct Inbox(mpsc::UnboundedSender<(String, Element)>);
 
 impl Router for Inbox {
-    fn route(&self, domain: &str, stanza: Element) {
+    fn route(&self, domain: &str, stanza: Element, _place: Place) {
         let _ = self.0.send((domain.to_string(), stanza));
     }
 }
@@ -480,9 +480,6 @@ async fn the_pool_returns_what_cannot_go_and_keeps_to_its_domains() {
     a.s2s
         .send(message("alice@a.example", "bob@slow.example", "late"))
         .unwrap();
-    // two domains are connecting: a third is refused
-    let refused = a.s2s.send(message("alice@a.example", "bob@third.example", "no room"));
-    assert!(refused.is_err(), "{refused:?}");
     let mut conditions = HashMap::new();
     for _ in 0..2 {
         let (domain, error) = a.next().await;

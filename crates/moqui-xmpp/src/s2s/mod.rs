@@ -23,7 +23,7 @@
 //! - [`cert`] is the TLS setup and the check of a peer's certificate for a domain.
 //! - [`resolve`] finds a remote domain's servers by SRV, through the host's [`resolve::Resolver`].
 //! - [`pool`] keeps one outbound stream per remote domain.
-//! - [`limits`] is the per-domain rate and block list.
+//! - [`limits`] is the rates (a domain's, a source's and all) and the block list.
 
 pub mod cert;
 pub mod dialback;
@@ -48,7 +48,7 @@ use tokio::sync::watch;
 
 use crate::conn::ByteStream;
 use crate::session::xml::{attr, stanza_error};
-use crate::{jids, Outbound, Router};
+use crate::{jids, Outbound, Place, Router};
 
 /// The settings of federation (the `s2s-*` attributes of `xmpp-server`, which moqui-host reads).
 #[derive(Debug, Clone)]
@@ -60,10 +60,11 @@ pub struct S2sConfig {
     pub dialback_secret: Vec<u8>,
     /// The longest stanza a remote server may send, in bytes.
     pub max_stanza_bytes: usize,
-    /// The stanzas one remote domain may send a second (`s2s-rate`), and at once (`s2s-burst`).
+    /// The stanzas one remote domain may send a second (`s2s-rate`), and at once (`s2s-burst`); a source address, a
+    /// parent domain and all together have multiples of them ([`limits`]).
     pub rate: f64,
     pub burst: f64,
-    /// The most remote domains with an outbound stream at once (`s2s-max-domains`).
+    /// The most remote domains with an outbound stream at once (`s2s-max-domains`); [`pool`] shares them out.
     pub max_domains: usize,
     /// A stream with nothing on it this long is closed (`s2s-idle-seconds`).
     pub idle: Duration,
@@ -279,9 +280,11 @@ impl S2s {
     }
 
     /// Ask `originating`'s authoritative server whether `key` is its dialback key for our `receiving` domain and the
-    /// stream `stream_id` (XEP-0220 §2.1.2): false when it says not, or does not answer within the timeout.
+    /// stream `stream_id` (XEP-0220 §2.1.2) that `source` opened: false when it says not, does not answer within the
+    /// timeout, or cannot be asked now.
     pub(crate) async fn verify_key(
         self: &Arc<S2s>,
+        source: std::net::IpAddr,
         receiving: &str,
         originating: &str,
         stream_id: &str,
@@ -292,6 +295,7 @@ impl S2s {
             from: receiving.to_string(),
             id: stream_id.to_string(),
             key: key.to_string(),
+            source,
             reply,
         };
         if let Err(err) = self.pool.submit(self, originating, verify) {
@@ -302,8 +306,8 @@ impl S2s {
     }
 
     /// Hand a stanza from `domain`, in the client namespace, to the router.
-    pub(crate) fn deliver(&self, domain: &str, stanza: Element) {
-        self.router.route(domain, stanza);
+    pub(crate) fn deliver(&self, domain: &str, stanza: Element, place: Place) {
+        self.router.route(domain, stanza, place);
     }
 
     /// Return `stanza`, which could not go to `domain`, to its sender as a stanza error (RFC 6120 §8.3.3), unless it
@@ -318,7 +322,7 @@ impl S2s {
         } else {
             "cancel"
         };
-        self.deliver(domain, stanza_error(stanza, wait, condition, None));
+        self.deliver(domain, stanza_error(stanza, wait, condition, None), Place::default());
     }
 }
 

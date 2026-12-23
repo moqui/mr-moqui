@@ -49,14 +49,14 @@ use moqui_xmpp::s2s::cert::Tls;
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connecting, Connector, S2s, S2sConfig};
 use moqui_xmpp::session::xml::{attr, stanza_error, E};
-use moqui_xmpp::{jids, ns, Router, Server};
+use moqui_xmpp::{jids, ns, Place, Router, Server};
 use rustls::client::ResolvesClientCert;
 use rustls::pki_types::CertificateDer;
 use rustls::sign::CertifiedKey;
 use rustls::{RootCertStore, SignatureScheme};
 use serde_json::{json, Value as Json};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 
 use super::wire::Wire;
 use crate::held::{Held, HeldGuard};
@@ -128,6 +128,17 @@ pub(crate) struct S2sBind {
     pub(crate) hosts: Vec<(String, String, u16)>,
     /// Federate through the edge node (`s2s-through-edge`, J4): no streams or port here, the stanzas queued.
     pub(crate) through_edge: bool,
+}
+
+/// The stanzas of other servers a service works at once: a quarter of the request workers (`tools@request-pool-max`,
+/// whose pool their services run on too), at least 2, so that web requests keep the rest. More wait at the servers
+/// that sent them.
+fn work_at_once() -> usize {
+    let workers: usize = moqui_core::context::conf_env::setting("tools@request-pool-max")
+        .trim()
+        .parse()
+        .unwrap_or(16);
+    (workers / 4).max(2)
 }
 
 impl S2sBind {
@@ -299,6 +310,7 @@ impl Federation {
                 .map(|rooms| rooms.trim().to_lowercase())
                 .unwrap_or_default(),
             runtime.clone(),
+            work_at_once(),
         ));
         let s2s = streams(
             runtime,
@@ -336,6 +348,7 @@ impl Federation {
                 .map(|rooms| rooms.trim().to_lowercase())
                 .unwrap_or_default(),
             runtime.clone(),
+            1,
         ));
         super::wire::set_local_router(&router);
         let wire = Wire::Edge(super::wire::EdgeOut::start(factory));
@@ -578,14 +591,17 @@ pub(crate) struct HostRouter {
     server: OnceLock<Weak<Server>>,
     backend: OnceLock<Arc<dyn Backend>>,
     pending: Mutex<Pending>,
+    /// The places of the stanzas whose service call is waiting or running.
+    places: Arc<Semaphore>,
     /// An all-in-one node's routes for its paired nodes' domains (J4).
     #[cfg(feature = "edge")]
     edge: OnceLock<Arc<super::edge_s2s::EdgeRoutes>>,
 }
 
 impl HostRouter {
-    /// A router for the users of `domain`, its service calls spawned on `runtime`.
-    fn new(domain: String, rooms_domain: String, runtime: tokio::runtime::Handle) -> HostRouter {
+    /// A router for the users of `domain`, its service calls spawned on `runtime`, those of other servers' stanzas at
+    /// most `at_once` at a time.
+    fn new(domain: String, rooms_domain: String, runtime: tokio::runtime::Handle, at_once: usize) -> HostRouter {
         HostRouter {
             domain,
             rooms_domain,
@@ -594,6 +610,7 @@ impl HostRouter {
             server: OnceLock::new(),
             backend: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
+            places: Arc::new(Semaphore::new(at_once)),
             #[cfg(feature = "edge")]
             edge: OnceLock::new(),
         }
@@ -612,8 +629,13 @@ impl HostRouter {
         }
     }
 
-    /// Run `task` on the router's runtime: spawned, or, inside [`HostRouter::route_now`], waited for there.
-    fn run(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+    /// Run `task` on the router's runtime, `place` kept until it ends: spawned, or, inside [`HostRouter::route_now`],
+    /// waited for there.
+    fn run(&self, place: Place, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        let task = async move {
+            let _place = place;
+            task.await;
+        };
         let waited = WAITED.with(|waited| waited.borrow().is_some());
         if !waited {
             self.runtime.spawn(task);
@@ -636,7 +658,8 @@ impl HostRouter {
     /// from a plain thread, never the router's runtime.
     pub(crate) fn route_now(&self, domain: &str, stanza: Element) {
         WAITED.with(|waited| *waited.borrow_mut() = Some(Vec::new()));
-        self.route(domain, stanza);
+        // one at a time by its thread: no place needed
+        self.route(domain, stanza, Place::default());
         let tasks = WAITED.with(|waited| waited.borrow_mut().take()).unwrap_or_default();
         for task in tasks {
             if task.recv_timeout(ROUTE_WAIT).is_err() {
@@ -687,7 +710,11 @@ pub(crate) fn server_answer(iq: &Element) -> Element {
 }
 
 impl Router for HostRouter {
-    fn route(&self, domain: &str, stanza: Element) {
+    fn place(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Place> + Send + '_>> {
+        Box::pin(Place::of(&self.places))
+    }
+
+    fn route(&self, domain: &str, stanza: Element, place: Place) {
         let kind = attr(&stanza, "type");
         if stanza.name() == "iq" && matches!(kind.as_str(), "result" | "error") {
             let key = (attr(&stanza, "from").to_lowercase(), attr(&stanza, "id"));
@@ -701,7 +728,7 @@ impl Router for HostRouter {
         #[cfg(feature = "edge")]
         if let Some(edge) = self.edge.get() {
             if let Some((node, room)) = to.as_ref().and_then(|to| edge.node_of(&to.domain.to_lowercase())) {
-                return edge.route_to(domain, stanza, node, room);
+                return edge.route_to(domain, stanza, node, room, place);
             }
         }
         let to_server = to.as_ref().is_some_and(|to| to.node.is_none() && to.resource.is_none());
@@ -719,7 +746,7 @@ impl Router for HostRouter {
             // a message, or an error answering one the number sent (its delivery fails, JMP-Chat2 JC1)
             if stanza.name() == "message" {
                 if let Some(to) = to {
-                    self.to_number(domain, to, stanza);
+                    self.to_number(domain, to, stanza, place);
                 }
             } else if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
                 // no SIP engine here for a Jingle iq; the bot's commands are J7's
@@ -738,8 +765,12 @@ impl Router for HostRouter {
             return;
         }
         match to {
-            Some(user) if user.domain == self.domain && user.node.is_some() => self.to_user(domain, user, stanza),
-            Some(room) if room.domain == self.rooms_domain && room.node.is_some() => self.to_room(domain, room, stanza),
+            Some(user) if user.domain == self.domain && user.node.is_some() => {
+                self.to_user(domain, user, stanza, place)
+            }
+            Some(room) if room.domain == self.rooms_domain && room.node.is_some() => {
+                self.to_room(domain, room, stanza, place)
+            }
             _ => tracing::debug!(
                 "XMPP s2s: a {} from {domain} to {} is not taken",
                 stanza.name(),
@@ -752,7 +783,7 @@ impl Router for HostRouter {
 impl HostRouter {
     /// A message or presence from `domain` to the local `user`: `receive#RemoteStanza` decides (on a request worker),
     /// then it goes to the user's sessions, or an answer goes back.
-    fn to_user(&self, domain: &str, user: jids::Address, stanza: Element) {
+    fn to_user(&self, domain: &str, user: jids::Address, stanza: Element, place: Place) {
         let (Some(backend), Some(node)) = (self.backend.get().cloned(), user.node.clone()) else {
             return;
         };
@@ -777,7 +808,7 @@ impl HostRouter {
         });
         let server = self.server.get().cloned();
         let wire = self.wire.get().cloned();
-        self.run(async move {
+        self.run(place, async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
                 .call(Caller::Internal, client, services::RECEIVE_REMOTE, parameters)
@@ -823,7 +854,7 @@ impl HostRouter {
 impl HostRouter {
     /// A message from `domain` to a phone number's JID: the number's `sms-jmp` bridge takes it
     /// (`SmsServices.receive#JmpStanza`, on a request worker); a number no JMP bridge has is not found.
-    fn to_number(&self, domain: &str, number: jids::Address, stanza: Element) {
+    fn to_number(&self, domain: &str, number: jids::Address, stanza: Element, place: Place) {
         let Some(backend) = self.backend.get().cloned() else {
             return;
         };
@@ -865,7 +896,7 @@ impl HostRouter {
             "errorCondition": condition,
         });
         let wire = self.wire.get().cloned();
-        self.run(async move {
+        self.run(place, async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
                 .call(Caller::Internal, client, services::RECEIVE_JMP, parameters)
@@ -898,7 +929,7 @@ impl HostRouter {
     /// A presence or groupchat message from `domain` to a room (XEP-0045): `receive#RemoteStanza` decides, then the
     /// joiner gets the occupants' presence, its own and the subject; a leaver its unavailable presence; a refused join
     /// its error; an occupant's message goes to every occupant from its nickname.
-    fn to_room(&self, domain: &str, room: jids::Address, stanza: Element) {
+    fn to_room(&self, domain: &str, room: jids::Address, stanza: Element, place: Place) {
         let (Some(backend), Some(node)) = (self.backend.get().cloned(), room.node.clone()) else {
             return;
         };
@@ -922,7 +953,7 @@ impl HostRouter {
             "chatRoomId": chat_room_id, "roomJid": room_jid, "nick": room.resource.clone().unwrap_or_default(),
         });
         let wire = self.wire.get().cloned();
-        self.run(async move {
+        self.run(place, async move {
             let Some(wire) = wire else {
                 return;
             };

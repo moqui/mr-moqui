@@ -12,27 +12,75 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What one remote domain may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second across all of its
-//! inbound streams, and a block list an admin keeps. The stanza size and depth limits are the framing's
-//! ([`crate::framing::StreamReader`]).
+//! What other servers may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second for one remote domain
+//! across all of its inbound streams, [`SHARED`] times it for the domains of one parent and for those of one source
+//! address, and [`TOTAL`] times it for all of them; and a block list an admin keeps. The stanza size and depth limits
+//! are the framing's ([`crate::framing::StreamReader`]).
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
 
-/// The domains whose allowance is kept; past this the full ones are let go, then the one used longest ago.
+/// The allowances kept; past this the full ones are let go, then the one used longest ago.
 const KEPT: usize = 10_000;
+/// The domains of one parent (a server's own, its rooms' and services'), and those at one source address (a host of
+/// many domains), may together send this many times one domain's rate.
+const SHARED: f64 = 4.0;
+/// Every domain together may send this many times one domain's rate.
+const TOTAL: f64 = 20.0;
+
+/// Whose allowance.
+#[derive(PartialEq, Eq, Hash, Clone)]
+enum Whose {
+    All,
+    Source(IpAddr),
+    Parent(String),
+    Domain(String),
+}
 
 struct Buckets {
     rate: f64,
     burst: f64,
-    /// domain → (stanzas left, when last counted)
-    left: HashMap<String, (f64, Instant)>,
+    /// (stanzas left, when last counted, the times one domain's rate it has)
+    left: HashMap<Whose, (f64, Instant, f64)>,
 }
 
-/// The per-domain rate and block list, shared by every s2s stream of a node.
+impl Buckets {
+    /// Take one stanza from `whose` allowance at `now`; false when none is left.
+    fn take(&mut self, whose: Whose, times: f64, now: Instant) -> bool {
+        let (rate, burst) = (self.rate, self.burst);
+        let left = &mut self.left;
+        if left.len() >= KEPT && !left.contains_key(&whose) {
+            left.retain(|_, (count, at, times)| {
+                *count + now.saturating_duration_since(*at).as_secs_f64() * rate * *times < burst * *times
+            });
+            while left.len() >= KEPT {
+                let Some(oldest) = left
+                    .iter()
+                    .min_by_key(|(_, (_, at, _))| *at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                left.remove(&oldest);
+            }
+        }
+        let (count, at, _) = left.entry(whose).or_insert((burst * times, now, times));
+        *count = (*count + now.saturating_duration_since(*at).as_secs_f64() * rate * times).min(burst * times);
+        *at = now;
+        if *count < 1.0 {
+            return false;
+        }
+        *count -= 1.0;
+        true
+    }
+}
+
+/// The rates and block list, shared by every s2s stream of a node.
 pub struct Limits {
     buckets: Mutex<Buckets>,
     blocked: Mutex<HashSet<String>>,
@@ -50,35 +98,21 @@ impl Limits {
         }
     }
 
-    /// Take new limits; each domain's allowance carries on under them.
+    /// Take new limits; each allowance carries on under them.
     pub fn set_limits(&self, rate: f64, burst: f64) {
         let mut buckets = lock(&self.buckets);
         buckets.rate = rate;
         buckets.burst = burst;
     }
 
-    /// Whether `domain` may send one more stanza at `now`, which takes it from its allowance.
-    pub fn allow(&self, domain: &str, now: Instant) -> bool {
+    /// Whether `domain`, on a stream from `source`, may send one more stanza at `now`, which takes it from their
+    /// allowances: all domains', the source's and the parent's first, so a stanza past one of those keeps nothing new.
+    pub fn allow(&self, domain: &str, source: IpAddr, now: Instant) -> bool {
         let mut buckets = lock(&self.buckets);
-        let (rate, burst) = (buckets.rate, buckets.burst);
-        let left = &mut buckets.left;
-        if left.len() >= KEPT && !left.contains_key(domain) {
-            left.retain(|_, (count, at)| *count + now.saturating_duration_since(*at).as_secs_f64() * rate < burst);
-            while left.len() >= KEPT {
-                let Some(oldest) = left.iter().min_by_key(|(_, (_, at))| *at).map(|(key, _)| key.clone()) else {
-                    break;
-                };
-                left.remove(&oldest);
-            }
-        }
-        let (count, at) = left.entry(domain.to_string()).or_insert((burst, now));
-        *count = (*count + now.saturating_duration_since(*at).as_secs_f64() * rate).min(burst);
-        *at = now;
-        if *count < 1.0 {
-            return false;
-        }
-        *count -= 1.0;
-        true
+        buckets.take(Whose::All, TOTAL, now)
+            && buckets.take(Whose::Source(source_key(source)), SHARED, now)
+            && buckets.take(Whose::Parent(parent(domain).to_string()), SHARED, now)
+            && buckets.take(Whose::Domain(domain.to_string()), 1.0, now)
     }
 
     /// Block `domain` and its subdomains: their streams are refused, and an open one is closed at its next stanza.
@@ -117,6 +151,29 @@ impl Limits {
     }
 }
 
+/// The labels country registries register names under.
+const REGISTRY_LABELS: [&str; 10] = ["ac", "co", "com", "edu", "go", "gov", "ne", "net", "or", "org"];
+
+/// The domain one party likely holds `domain` under: its last two labels, or three where the last two look like a
+/// registry's (`co.uk`, `com.au`). Unrelated domains of a longer public suffix share one, which only makes them share
+/// limits meant for many domains.
+pub(crate) fn parent(domain: &str) -> &str {
+    let mut dots = domain.rmatch_indices('.').map(|(at, _)| at);
+    let (Some(last), Some(second)) = (dots.next(), dots.next()) else {
+        return domain;
+    };
+    let registry = domain.len() - last - 1 == 2 && REGISTRY_LABELS.contains(&&domain[second + 1..last]);
+    match (registry, dots.next()) {
+        (true, Some(third)) => &domain[third + 1..],
+        (true, None) => domain,
+        (false, _) => &domain[second + 1..],
+    }
+}
+
 fn normalize(domain: &str) -> String {
     domain.trim().trim_end_matches('.').to_lowercase()
 }
+
+#[cfg(test)]
+#[path = "limits_tests.rs"]
+mod tests;

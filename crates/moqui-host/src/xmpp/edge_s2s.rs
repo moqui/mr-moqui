@@ -32,7 +32,9 @@
 //! - **Out:** the node's stanzas come up as `xmppOut` items (`wire::send_queued_stanza`) and leave on these streams.
 //!
 //! The work that reads the copies and writes the queue runs on a thread of its own, in the order stanzas came, so a
-//! stream's task never waits on the database.
+//! stream's task never waits on the database. At most [`WAITING`] stanzas wait for it; past that a stream hands on
+//! nothing more, and what its server sends waits there. While a node's queue is past [`QUEUE_PERCENT`] of its size cap a
+//! message for it is returned to its sender (`resource-constraint`, to try again) and presence is dropped.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
@@ -45,7 +47,8 @@ use moqui_lib::sync::lock;
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::s2s::S2s;
 use moqui_xmpp::session::xml::{attr, stanza_error};
-use moqui_xmpp::{jids, Router};
+use moqui_xmpp::{jids, Place, Router};
+use tokio::sync::Semaphore;
 
 use super::wire::KIND_IN;
 
@@ -58,6 +61,11 @@ const NUMBER: &str = "moqui.call.PhoneNumber";
 const MAX_COPIES: usize = 1_000_000;
 /// How often the domains served are read again from the pairings.
 const REFRESH: std::time::Duration = std::time::Duration::from_secs(1);
+/// The most stanzas that wait for the queueing thread.
+const WAITING: usize = 64;
+/// The share of a paired node's queue size cap (`edge@queue-max-megabytes`) stanzas may fill it to, in percent: mail and
+/// the node's other kinds keep the rest.
+const QUEUE_PERCENT: u64 = 50;
 /// The domain the streams name while no pairing has one: reserved, so nothing reaches it.
 pub(crate) const NO_DOMAIN: &str = "edge.invalid";
 
@@ -170,6 +178,8 @@ struct Work {
     domain: String,
     stanza: Element,
     room: bool,
+    /// Kept until it is queued.
+    _place: Place,
 }
 
 /// What other servers send the paired nodes' domains, and where it goes.
@@ -177,6 +187,8 @@ pub(crate) struct EdgeRoutes {
     factory: Weak<ExecutionContextFactory>,
     s2s: OnceLock<Weak<S2s>>,
     work: Mutex<mpsc::Sender<Work>>,
+    /// The places of the stanzas `work` holds.
+    places: Arc<Semaphore>,
     /// The node's own domains on an all-in-one node, never a pairing's.
     own: Vec<String>,
 }
@@ -189,6 +201,7 @@ impl EdgeRoutes {
             factory: Arc::downgrade(factory),
             s2s: OnceLock::new(),
             work: Mutex::new(sender),
+            places: Arc::new(Semaphore::new(WAITING)),
             own,
         });
         let weak = Arc::downgrade(&routes);
@@ -317,21 +330,38 @@ impl EdgeRoutes {
             content: None,
             content_location: None,
         };
-        if let Err(err) = queue::enqueue(&factory, &facade, Some(&work.node), &item) {
-            tracing::error!(
-                "XMPP s2s (edge): a {} from {} for paired node {} was not queued: {err}",
-                work.stanza.name(),
-                work.domain,
-                work.node
-            );
-            if work.stanza.name() == "message" && attr(&work.stanza, "type") != "error" {
-                self.reply(stanza_error(&work.stanza, "wait", "resource-constraint", None));
-            }
+        let bytes = item
+            .payload
+            .as_ref()
+            .map_or(0, |payload| u64::try_from(payload.len()).unwrap_or(u64::MAX));
+        let settings = moqui_core::edge::settings(&factory);
+        let queued = match queue::has_room_within(&facade, &settings, &work.node, bytes, QUEUE_PERCENT) {
+            Ok(true) => queue::enqueue(&factory, &facade, Some(&work.node), &item).map_err(|err| err.to_string()),
+            Ok(false) => Err("its queue is past its share for stanzas".to_string()),
+            Err(err) => Err(err.to_string()),
+        };
+        match queued {
+            Ok(queued) if queued.created => queue::note_queued(&work.node, bytes),
+            Ok(_) => {}
+            Err(err) => self.not_queued(&work, &err),
+        }
+    }
+
+    /// Say that `work` was not queued, and return a message to its sender to try again.
+    fn not_queued(&self, work: &Work, err: &str) {
+        tracing::error!(
+            "XMPP s2s (edge): a {} from {} for paired node {} was not queued: {err}",
+            work.stanza.name(),
+            work.domain,
+            work.node
+        );
+        if work.stanza.name() == "message" && attr(&work.stanza, "type") != "error" {
+            self.reply(stanza_error(&work.stanza, "wait", "resource-constraint", None));
         }
     }
 
     /// Route `stanza` from `domain` to the paired node of its `to`, which [`EdgeRoutes::node_of`] named.
-    pub(crate) fn route_to(&self, domain: &str, stanza: Element, node: String, room: bool) {
+    pub(crate) fn route_to(&self, domain: &str, stanza: Element, node: String, room: bool, place: Place) {
         let kind = attr(&stanza, "type");
         if stanza.name() == "iq" && matches!(kind.as_str(), "result" | "error") {
             return;
@@ -372,6 +402,7 @@ impl EdgeRoutes {
             domain: domain.to_string(),
             stanza,
             room,
+            _place: place,
         };
         if lock(&self.work).send(work).is_err() {
             tracing::error!("XMPP s2s (edge): the queueing thread stopped");
@@ -385,7 +416,11 @@ impl EdgeRoutes {
 }
 
 impl Router for EdgeRoutes {
-    fn route(&self, domain: &str, stanza: Element) {
+    fn place(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Place> + Send + '_>> {
+        Box::pin(Place::of(&self.places))
+    }
+
+    fn route(&self, domain: &str, stanza: Element, place: Place) {
         let to = jids::parse(&attr(&stanza, "to"));
         let Some((node, room)) = to.as_ref().and_then(|to| self.node_of(&to.domain.to_lowercase())) else {
             tracing::debug!(
@@ -395,7 +430,7 @@ impl Router for EdgeRoutes {
             );
             return;
         };
-        self.route_to(domain, stanza, node, room);
+        self.route_to(domain, stanza, node, room, place);
     }
 }
 

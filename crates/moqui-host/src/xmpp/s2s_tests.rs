@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use moqui_xmpp::Router;
+use moqui_xmpp::{Place, Router};
 
 use super::{DialbackSecret, HostRouter, S2sBind};
 
@@ -101,6 +101,7 @@ fn an_answer_goes_to_the_request_that_asked() {
         "chat.example".to_string(),
         "rooms.chat.example".to_string(),
         runtime.handle().clone(),
+        2,
     );
     let (answer, answered) = mpsc::channel();
     router
@@ -112,13 +113,13 @@ fn an_answer_goes_to_the_request_that_asked() {
         "<iq xmlns='jabber:client' type='result' id='c1' from='other.example' to='+15550100001@chat.example'/>"
             .parse()
             .unwrap();
-    router.route("other.example", from_other);
+    router.route("other.example", from_other, Place::default());
     assert!(answered.recv_timeout(Duration::from_millis(20)).is_err());
     let from_gateway: moqui_xmpp::minidom::Element =
         "<iq xmlns='jabber:client' type='result' id='c1' from='Cheogram.com' to='+15550100001@chat.example'/>"
             .parse()
             .unwrap();
-    router.route("cheogram.com", from_gateway);
+    router.route("cheogram.com", from_gateway, Place::default());
     let xml = answered.recv_timeout(Duration::from_millis(20)).expect("the answer");
     assert!(xml.contains("c1") && xml.contains("result"), "{xml}");
     assert!(router.pending.lock().unwrap().is_empty());

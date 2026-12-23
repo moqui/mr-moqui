@@ -695,9 +695,13 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   (XEP-0185), compared in constant time; a node without the secret makes one per process. Every stanza must come
   `from` a domain authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`,
   `host-unknown`, `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`; past it a stanza is
-  dropped), a block list, and at most 16 pending dialback verifications a stream; stanza size and depth as the client
+  dropped), four times it for the domains of one parent and for those at one source address and twenty times for all, a
+  block list, and at most 16 pending dialback verifications and 128 authenticated domains a stream; a dialback answer
+  counts only for a request the stream made and waits for. The services of other servers' stanzas run at most a quarter
+  of the request workers at once, the streams unread while they are taken; stanza size and depth as the client
   streams'; connections counted per source with the client ports'. Outbound, at most `s2s-max-domains` streams, idle
-  ones closed; a remote's servers come from its SRV records (or `s2s-hosts`), which another domain's owner writes, so
+  ones closed, the subdomains of one domain a quarter at most, and streams opened only to verify a key a quarter with a
+  small share for a source address or parent domain; at the limit the one unused the longest closes for a new one; a remote's servers come from its SRV records (or `s2s-hosts`), which another domain's owner writes, so
   the connection goes only to public addresses (`moqui_lib::net::public_addresses`, resolved once and connected to
   as checked) unless `s2s-allow-internal`, which still refuses link-local and cloud metadata addresses. What comes in is
   routed by the host: the server's ping and disco#info are answered and a pending request's answer taken; any other iq
@@ -744,7 +748,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   the set is whole; before it is, stanzas are queued and the local node decides as above. Each item names the
   authenticated domain, and the local node's `receive#QueuedStanza` takes only the queue's own call (the edge user, an
   item with its receipt). Outbound, `send#QueuedStanza` refuses a stanza not from the sending pairing's domains, so one
-  paired node cannot send as another. The queue's size caps and retention bound what waits for an away node.
+  paired node cannot send as another. The queue's size caps and retention bound what waits for an away node, and
+  stanzas may fill half of a pairing's cap: past it a message is returned `resource-constraint`, so mail and other items
+  are not pushed out. 64 stanzas at most wait in memory to be queued, the streams unread meanwhile.
 - **Upload files** (XEP-0363; the route's row is in
   [Attack-Surface-Routes.md](Attack-Surface-Routes.md#host-routes-and-servlets)). An upload is stored at
   `dbresource://xmpp-upload/<xmppUploadId>/<name>` (`xmpp-server/upload@root` names another root). The token is 32 random

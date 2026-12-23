@@ -46,7 +46,7 @@ use super::{cert, resolve, Counters, S2s};
 use crate::conn::ByteStream;
 use crate::framing::{self, Frame, FramingError, StreamReader};
 use crate::session::xml::{attr, random_id, stream_error, E};
-use crate::{jids, ns};
+use crate::{jids, ns, Place};
 
 /// How long a TLS handshake may take.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -56,6 +56,10 @@ const WRITE_STALL: Duration = Duration::from_secs(60);
 const AUTHENTICATE_WITHIN: Duration = Duration::from_secs(60);
 /// The dialback requests one inbound stream may have waiting for their authoritative servers.
 const PENDING_DIALBACK: usize = 16;
+/// The remote domains one inbound stream may be authenticated for: a server of more opens another.
+const DOMAINS_PER_STREAM: usize = 128;
+/// An outbound stream that only verified dialback keys closes this long after the last, if nothing else came for it.
+const VERIFY_IDLE: Duration = Duration::from_secs(30);
 
 /// Wait until federation stops ([`S2s::stop`]).
 async fn stopped(stop: &mut watch::Receiver<bool>) {
@@ -583,6 +587,11 @@ impl Inbound {
                 .send(&dialback::result_answer(&receiving, &originating, true))
                 .await;
         }
+        if self.authed.len() + self.pending.len() >= DOMAINS_PER_STREAM {
+            return self
+                .send(&dialback::result_error(&receiving, &originating, "resource-constraint"))
+                .await;
+        }
         if self.cert_proves(&originating) {
             Counters::add(&self.s2s.counters.inbound_by_cert);
             self.authed.insert(originating.clone());
@@ -608,8 +617,11 @@ impl Inbound {
         let s2s = Arc::clone(&self.s2s);
         let stream_id = self.stream_id.clone();
         let verdicts = verdicts.clone();
+        let source = self.peer.ip();
         tokio::spawn(async move {
-            let valid = s2s.verify_key(&receiving, &originating, &stream_id, &request.key).await;
+            let valid = s2s
+                .verify_key(source, &receiving, &originating, &stream_id, &request.key)
+                .await;
             let _ = verdicts
                 .send(Verdict {
                     originating,
@@ -650,7 +662,8 @@ impl Inbound {
             .await;
     }
 
-    /// A stanza: from an authenticated domain to one of ours (RFC 6120 §4.9.3, §8.1.1), within its domain's rate.
+    /// A stanza: from an authenticated domain to one of ours (RFC 6120 §4.9.3, §8.1.1), within the rates, handed on once
+    /// the router has a place for its work.
     async fn on_stanza(&mut self, stanza: Element) {
         if self.authed.is_empty() {
             return self.fail("not-authorized", None).await;
@@ -667,13 +680,24 @@ impl Inbound {
         if self.s2s.limits.is_blocked(&from.domain) {
             return self.fail("policy-violation", Some("this domain is blocked")).await;
         }
-        if !self.s2s.limits.allow(&from.domain, Instant::now()) {
+        if !self.s2s.limits.allow(&from.domain, self.peer.ip(), Instant::now()) {
             Counters::add(&self.s2s.counters.rate_limited);
             tracing::debug!("XMPP s2s: a stanza from {} dropped past its rate", from.domain);
             return;
         }
+        // an iq's answer goes to the request that waits for it, which is no new work
+        let answers = stanza.name() == "iq" && matches!(attr(&stanza, "type").as_str(), "result" | "error");
+        let place = if answers {
+            Place::default()
+        } else {
+            let mut stop = self.s2s.stopping();
+            tokio::select! {
+                place = self.s2s.router.place() => place,
+                () = stopped(&mut stop) => return,
+            }
+        };
         self.s2s
-            .deliver(&from.domain, renamespace(stanza, ns::SERVER, ns::CLIENT));
+            .deliver(&from.domain, renamespace(stanza, ns::SERVER, ns::CLIENT), place);
     }
 }
 
@@ -698,26 +722,34 @@ struct Negotiated {
     external: bool,
 }
 
-/// Run `domain`'s outbound stream `id` for the pool: connect, authenticate and send what `rx` brings until it closes.
-pub(crate) async fn outbound(s2s: Arc<S2s>, domain: String, id: u64, mut rx: mpsc::Receiver<Cmd>) {
+/// Run `domain`'s outbound stream `id` for the pool: connect, authenticate and send what `rx` brings until it closes,
+/// or the pool lets it go (`let_go` while it connects, the end of `rx` after).
+pub(crate) async fn outbound(
+    s2s: Arc<S2s>,
+    domain: String,
+    id: u64,
+    mut rx: mpsc::Receiver<Cmd>,
+    let_go: oneshot::Receiver<()>,
+) {
     let started = Instant::now();
     let mut stop = s2s.stopping();
     let negotiated = tokio::select! {
-        negotiated = tokio::time::timeout(s2s.config.timeout, negotiate(&s2s, &domain)) => Some(negotiated),
+        negotiated = tokio::time::timeout(s2s.config.timeout, negotiate(&s2s, &domain)) => Some(match negotiated {
+            Ok(Ok(negotiated)) => Ok(negotiated),
+            Ok(Err(err)) => Err(("remote-server-not-found", err)),
+            Err(_) => Err(("remote-server-timeout", "no answer within the timeout".to_string())),
+        }),
+        _ = let_go => Some(Err(("remote-server-timeout", "its place went to another domain".to_string()))),
         () = stopped(&mut stop) => None,
     };
     let mut queue = VecDeque::new();
     let ending = match negotiated {
         None => Ending::Stopped,
-        Some(Err(_)) => {
-            tracing::debug!("XMPP s2s: {domain} not reached within the timeout");
-            Ending::Failed("remote-server-timeout")
-        }
-        Some(Ok(Err(err))) => {
+        Some(Err((condition, err))) => {
             tracing::info!("XMPP s2s: {domain} not reached: {err}");
-            Ending::Failed("remote-server-not-found")
+            Ending::Failed(condition)
         }
-        Some(Ok(Ok(negotiated))) => {
+        Some(Ok(negotiated)) => {
             let mut stream = Outgoing {
                 s2s: Arc::clone(&s2s),
                 domain: domain.clone(),
@@ -728,6 +760,7 @@ pub(crate) async fn outbound(s2s: Arc<S2s>, domain: String, id: u64, mut rx: mps
                 queue: VecDeque::new(),
                 verifies: HashMap::new(),
                 last_active: Instant::now(),
+                carried: false,
             };
             if negotiated.external {
                 stream.authed.insert(s2s.primary());
@@ -767,8 +800,7 @@ fn finish(s2s: &Arc<S2s>, domain: &str, ending: Ending, queue: VecDeque<(Element
                 }
             }
             Cmd::Stanza(stanza, _) => s2s.bounce(domain, &stanza, condition),
-            Cmd::Verify { from, id, key, reply } if resend => {
-                let verify = Cmd::Verify { from, id, key, reply };
+            verify @ Cmd::Verify { .. } if resend => {
                 let _ = s2s.pool.submit(s2s, domain, verify);
             }
             // the asker takes a dropped reply as invalid
@@ -906,6 +938,8 @@ struct Outgoing {
     /// Dialback verifications asked of the remote, by (our domain, stream id).
     verifies: HashMap<(String, String), oneshot::Sender<bool>>,
     last_active: Instant,
+    /// A stanza was given to it: it is not only for verifying.
+    carried: bool,
 }
 
 impl Outgoing {
@@ -957,11 +991,12 @@ impl Outgoing {
                             return Ending::Closed;
                         }
                     }
-                    Some(Cmd::Verify { from, id, key, reply }) => {
+                    Some(Cmd::Verify { from, id, key, reply, .. }) => {
                         let request = dialback::verify_request(&from, &self.domain, &id, &key);
                         if !self.xml.send(&request).await {
                             return Ending::Closed;
                         }
+                        self.last_active = Instant::now();
                         self.verifies.insert((from, id), reply);
                     }
                     None => {
@@ -992,6 +1027,7 @@ impl Outgoing {
 
     /// A stanza to send: now when its domain is authenticated, else queued and its domain asked for.
     async fn on_stanza(&mut self, stanza: Element, at: Instant) -> bool {
+        self.carried = true;
         let ours = jids::parse(&attr(&stanza, "from"))
             .map(|address| address.domain)
             .unwrap_or_default();
@@ -1116,7 +1152,12 @@ impl Outgoing {
             }
         });
         self.verifies.retain(|_, reply| !reply.is_closed());
-        if self.queue.is_empty() && self.verifies.is_empty() && self.last_active.elapsed() > self.s2s.config.idle {
+        let idle = if self.carried {
+            self.s2s.config.idle
+        } else {
+            self.s2s.config.idle.min(VERIFY_IDLE)
+        };
+        if self.queue.is_empty() && self.verifies.is_empty() && self.last_active.elapsed() > idle {
             return Some(Ending::Idle);
         }
         None

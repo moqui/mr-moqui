@@ -15,17 +15,29 @@
 //! The outbound streams, one per remote domain (plans/archive/JMP-Chat.md §4.2). The first stanza for a domain starts its
 //! stream ([`super::stream::outbound`]); stanzas queue in its channel while it connects and authenticates, and are
 //! returned `remote-server-timeout` past the timeout or `remote-server-not-found` when it cannot be reached. A stream
-//! closes when idle. At most `max_domains` domains have one at once.
+//! closes when idle.
+//!
+//! At most `max_domains` domains have a stream at once, shared out so that no other server uses them up:
+//!
+//! - One started to verify a dialback key, before anything is proved, and never used for a stanza closes soon after
+//!   the answer. Such streams have a quarter of the places, and one source address or parent domain a small share of
+//!   those; past either, the key is not verified.
+//! - A stanza always gets a stream. The domains of one parent have at most a quarter of the places, and when those or
+//!   all places are taken the stream unused the longest is let go. A stream in use, by our users above all, is used
+//!   lately, so it stays; one let go is opened again when it is needed.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use minidom::Element;
+use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
 use tokio::sync::{mpsc, oneshot};
 
+use super::limits::parent;
 use super::S2s;
 
 /// How many stanzas may wait for one remote domain's stream; past this a stanza is refused.
@@ -35,11 +47,13 @@ pub const QUEUE: usize = 1024;
 pub(crate) enum Cmd {
     /// Send a stanza in the client namespace; when it was queued.
     Stanza(Element, Instant),
-    /// Ask whether `key` is the dialback key of the remote domain for our `from` and the stream `id`.
+    /// Ask whether `key` is the dialback key of the remote domain for our `from` and the stream `id`, which `source`
+    /// opened.
     Verify {
         from: String,
         id: String,
         key: String,
+        source: IpAddr,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -47,6 +61,12 @@ pub(crate) enum Cmd {
 struct Handle {
     id: u64,
     tx: mpsc::Sender<Cmd>,
+    /// Dropped with the handle: a stream still connecting ends then.
+    _kept: oneshot::Sender<()>,
+    /// When it was last given something to do.
+    used: Instant,
+    /// The source address that had it started to verify a key, until it carries a stanza.
+    verifying: Option<IpAddr>,
 }
 
 /// The outbound streams by remote domain.
@@ -56,13 +76,75 @@ pub(crate) struct Pool {
     next_id: AtomicU64,
 }
 
+/// The places of `max_domains` that the domains of one parent, and the streams that only verify, may have.
+fn share(max_domains: usize) -> usize {
+    (max_domains / 4).max(1)
+}
+
+/// The streams one source address, and the domains of one parent, may have started only to verify.
+fn verify_share(max_domains: usize) -> usize {
+    (share(max_domains) / 8).max(1)
+}
+
+/// Make room among `streams` for a stream to `domain` to carry `cmd`: none for a verification past its shares, and
+/// for a stanza the streams let go, unused the longest.
+fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max_domains: usize) -> Result<(), String> {
+    let family = parent(domain);
+    if let Cmd::Verify { source, .. } = cmd {
+        let source = source_key(*source);
+        let (mut all, mut from_source, mut of_family) = (0, 0, 0);
+        for (other, handle) in streams.iter() {
+            let Some(asked_by) = handle.verifying else {
+                continue;
+            };
+            all += 1;
+            from_source += usize::from(asked_by == source);
+            of_family += usize::from(parent(other) == family);
+        }
+        let most = verify_share(max_domains);
+        if all >= share(max_domains) || from_source >= most || of_family >= most {
+            return Err(format!(
+                "{domain} not asked: {all} streams verify other domains ({from_source} for the same source, \
+                 {of_family} of the same parent domain)"
+            ));
+        }
+    }
+    let longest_unused = |streams: &HashMap<String, Handle>, among: &dyn Fn(&str) -> bool| {
+        streams
+            .iter()
+            .filter(|(other, _)| among(other))
+            .min_by_key(|(_, handle)| handle.used)
+            .map(|(other, _)| other.clone())
+    };
+    let of_family = streams.keys().filter(|other| parent(other) == family).count();
+    let gone = if of_family >= share(max_domains) {
+        longest_unused(streams, &|other| parent(other) == family)
+    } else if streams.len() >= max_domains {
+        longest_unused(streams, &|_| true)
+    } else {
+        None
+    };
+    if let Some(gone) = gone {
+        tracing::debug!("XMPP s2s: the stream to {gone} let go for one to {domain}");
+        streams.remove(&gone);
+    }
+    Ok(())
+}
+
 impl Pool {
-    /// Give `cmd` to `domain`'s stream, starting one when there is none.
+    /// Give `cmd` to `domain`'s stream, starting one when there is none ([`make_room`]).
     pub(crate) fn submit(&self, s2s: &Arc<S2s>, domain: &str, cmd: Cmd) -> Result<(), String> {
         let mut streams = lock(&self.streams);
-        let cmd = match streams.get(domain) {
+        let carries = matches!(cmd, Cmd::Stanza(..));
+        let cmd = match streams.get_mut(domain) {
             Some(handle) => match handle.tx.try_send(cmd) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    handle.used = Instant::now();
+                    if carries {
+                        handle.verifying = None;
+                    }
+                    return Ok(());
+                }
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     return Err(format!("too many stanzas wait for {domain}"));
                 }
@@ -74,20 +156,32 @@ impl Pool {
             },
             None => cmd,
         };
-        if streams.len() >= s2s.config.max_domains {
-            return Err(format!(
-                "{domain} not reached: streams to {} domains are open",
-                streams.len()
-            ));
-        }
+        make_room(&mut streams, domain, &cmd, s2s.config.max_domains)?;
+        let verifying = match &cmd {
+            Cmd::Verify { source, .. } => Some(source_key(*source)),
+            Cmd::Stanza(..) => None,
+        };
         let (tx, rx) = mpsc::channel(QUEUE);
         if tx.try_send(cmd).is_err() {
             return Err(format!("{domain} not reached"));
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        streams.insert(domain.to_string(), Handle { id, tx });
-        s2s.runtime
-            .spawn(super::stream::outbound(Arc::clone(s2s), domain.to_string(), id, rx));
+        let (kept, let_go) = oneshot::channel();
+        let handle = Handle {
+            id,
+            tx,
+            _kept: kept,
+            used: Instant::now(),
+            verifying,
+        };
+        streams.insert(domain.to_string(), handle);
+        s2s.runtime.spawn(super::stream::outbound(
+            Arc::clone(s2s),
+            domain.to_string(),
+            id,
+            rx,
+            let_go,
+        ));
         Ok(())
     }
 
@@ -105,3 +199,7 @@ impl Pool {
         domains
     }
 }
+
+#[cfg(test)]
+#[path = "pool_tests.rs"]
+mod tests;

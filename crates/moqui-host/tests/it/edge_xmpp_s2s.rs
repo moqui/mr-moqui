@@ -36,7 +36,7 @@ use moqui_xmpp::minidom::Element;
 use moqui_xmpp::s2s::cert::{OneCert, Tls};
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connector, S2s, S2sConfig, TcpConnector};
-use moqui_xmpp::Router;
+use moqui_xmpp::{Place, Router};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -81,7 +81,7 @@ impl ResolvesServerCert for ServerCert {
 struct Inbox(mpsc::UnboundedSender<Element>);
 
 impl Router for Inbox {
-    fn route(&self, _domain: &str, stanza: Element) {
+    fn route(&self, _domain: &str, stanza: Element, _place: Place) {
         let _ = self.0.send(stanza);
     }
 }

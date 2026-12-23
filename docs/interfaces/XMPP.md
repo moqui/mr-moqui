@@ -47,7 +47,7 @@ come only through an edge node's ports and the WebSocket writes both empty (`<xm
 | `xmpp-server@s2s-enabled` | `false` | Federation's switch ([Federation](#federation)) |
 | `xmpp-server@s2s-port`, `xmpp-server@s2s-host` | `5269`, `xmpp-server@host` | Other servers' streams (STARTTLS); empty leaves the port closed, outbound streams still go |
 | `xmpp-server@dialback-secret` | generated | The key of dialback keys (XEP-0185), the same on every node of the domain |
-| `xmpp-server@s2s-rate`, `xmpp-server@s2s-burst` | 50, 500 | Stanzas a remote domain sends a second, and at once |
+| `xmpp-server@s2s-rate`, `xmpp-server@s2s-burst` | 50, 500 | Stanzas a remote domain sends a second, and at once ([Federation](#federation), Limits) |
 | `xmpp-server@s2s-max-domains` | 1000 | Remote domains with an outbound stream at once |
 | `xmpp-server@s2s-idle-seconds` | 600 | A stream idle this long is closed |
 | `xmpp-server@s2s-require-valid-certs` | `false` | Federate only with servers whose certificate proves their domain: no dialback |
@@ -150,8 +150,14 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   `_xmpp-server._tcp` (or `s2s-hosts`), then the domain on 5269, at public addresses only; our certificate for the domain
   from `runtime/cert` is presented, EXTERNAL tried and dialback after. With `s2s-require-valid-certs` neither way takes
   dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
-- **Limits.** `s2s-rate` and `s2s-burst` a remote domain (past them a stanza is dropped), stanza size and depth as the
-  client streams', `s2s-max-domains` outbound streams, and an idle close. A stanza that cannot go within 30 seconds
+- **Limits.** `s2s-rate` and `s2s-burst` a remote domain, 4 times them for the domains under one parent domain and for
+  those at one source address, 20 times for all (past any a stanza is dropped); stanza size and depth as the client
+  streams'. Stanzas of other servers use at most a quarter of the request workers (at least 2) at once: past that the
+  streams are not read until there is room, so nothing is lost and web requests keep the rest. `s2s-max-domains`
+  outbound streams, of which the domains under one parent have at most a quarter: past either, the stream unused the
+  longest closes for the new one and opens again when needed. A stream opened only to verify a dialback key closes 30
+  seconds after its last answer; those have a quarter of the places, a source address or parent domain an eighth of
+  that. An idle stream closes. A stanza that cannot go within 30 seconds
   comes back to its sender as `remote-server-timeout`.
 - **The server's own.** Its iqs (XEP-0199 ping, XEP-0030 disco#info), push notifications to app servers
   ([Push](#push)), and stanzas the code below the host sends through `moqui_core::comms::XmppLink` (the JMP bridge).
@@ -213,7 +219,10 @@ servers whether a local node is up or away, and the stanzas cross the link on th
 - **The edge node** listens on `edge@xmpp-s2s-port` (5269; on `edge@xmpp-s2s-host`) for every pairing's domain, its
   `rooms.` and `upload.` (each pairing's last Configure), with its own certificates (`runtime/cert`, ACME on System,
   Certificates) and the `xmpp-server` stream settings (`dialback-secret`, `s2s-rate`, `s2s-ca-file`, `s2s-hosts` and the
-  rest); its row is "XMPP federation (edge)". It answers the domains' ping and disco#info itself. Each paired node
+  rest); its row is "XMPP federation (edge)". At most 64 stanzas wait to be queued; past that the streams are not read
+  until there is room. While a pairing's waiting items pass half of `edge@queue-max-megabytes`, a message for it comes
+  back to its sender as `resource-constraint` (to try again) and presence is dropped, so mail and the pairing's other
+  work keep the rest. It answers the domains' ping and disco#info itself. Each paired node
   replicates its users, its rooms open to other servers and its JMP numbers (set `xmppJids`), so a stanza to anyone else
   is not found at the edge node, up or away. While the node is away: messages and subscriptions wait on the queue and
   arrive in order, once; an iq to a JID and a room join are refused `recipient-unavailable`; other presence is not kept.

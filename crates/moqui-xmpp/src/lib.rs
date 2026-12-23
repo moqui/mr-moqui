@@ -242,5 +242,29 @@ impl Outbound for NoFederation {
 /// the error returned for a stanza of ours that could not be sent, in the client namespace with the remote domain it
 /// came from. It is called on the stream's task, so it hands the stanza on rather than waiting.
 pub trait Router: Send + Sync {
-    fn route(&self, domain: &str, stanza: minidom::Element);
+    /// Hand on `stanza` from `domain`; `place` is kept until its work has ended.
+    fn route(&self, domain: &str, stanza: minidom::Element, place: Place);
+
+    /// Wait for a [`Place`] in the router's work for one more stanza. An inbound stream asks before it hands one on,
+    /// and reads nothing more until it has it, so what other servers send waits at their end while the work is full.
+    /// A router that keeps no count has always one.
+    fn place(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Place> + Send + '_>> {
+        Box::pin(async { Place::default() })
+    }
+}
+
+/// A stanza's place in the work of a [`Router`] that bounds it, given back when dropped; the default is none (a stanza
+/// that is not counted: an iq's answer, one of ours returned).
+#[derive(Default)]
+pub struct Place {
+    _held: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl Place {
+    /// The next free place of `places`, waited for.
+    pub async fn of(places: &std::sync::Arc<tokio::sync::Semaphore>) -> Place {
+        Place {
+            _held: std::sync::Arc::clone(places).acquire_owned().await.ok(),
+        }
+    }
 }
