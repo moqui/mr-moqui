@@ -513,7 +513,8 @@ process.
   vault only while its window's top-level document was loaded at a vault screen (a path under `/qapps/` or `/apps/`
   naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`, a component file by its name without
   `.qvt`, `.qvue` or `.qjs`) and it has loaded no other app screen or frame since (WebrootVue's screen loads and frames
-  are seen by the scheme), and its current URL is still a vault screen. The page's own loads are not others: the
+  are seen by the scheme, and the window's own document by a mark the app's runtime sets on its request, any document
+  without it being a frame's), and its current URL is still a vault screen. The page's own loads are not others: the
   screens above its document on its path (the app's root first, as WebrootVue loads them) and the header's components,
   which are no app's screens (`/ssstatic/lib/`).
   Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. A vault

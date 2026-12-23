@@ -19,13 +19,14 @@
 //! the server: the scheme refuses its files ([`crate::scheme`], best effort by path).
 //!
 //! **Only a vault screen calls.** Every screen of every app shares the app origin, so a script injected into any of them
-//! could otherwise call the vault. The scheme sees each page's documents and screen loads ([`note_request`]): a page
-//! may call only while its window's top-level document was loaded at a vault screen ([`is_vault_screen`]) and it has
-//! loaded no other app screen or frame since but that document's own (the screens above it on its path, which WebrootVue
-//! loads with it; the header's components are no app's screens), and its current URL is still a vault screen. Anything else locks that page's
-//! session; a new document always starts a fresh one, as a browser's worker goes with its page. The app's init scripts
-//! run in the main frame only (Tauri's `for_main_frame_only`), and a same-origin frame could reach its parent's adapter,
-//! so loading any frame that is not a vault screen ends the page's right too.
+//! could otherwise call the vault. The scheme sees each page's documents and screen loads ([`note_request`]), and which
+//! document is the window's own by the runtime's mark: a page may call only while its window's top-level document was
+//! loaded at a vault screen ([`is_vault_screen`]) and it has loaded no other app screen or frame since but that
+//! document's own (the screens above it on its path, which WebrootVue loads with it; the header's components are no
+//! app's screens), and its current URL is still a vault screen. Anything else locks that page's session; a new document
+//! always starts a fresh one, as a browser's worker goes with its page. The app's init scripts run in the main frame
+//! only (Tauri's `for_main_frame_only`), and a same-origin frame could reach its parent's adapter, so loading any frame
+//! that is not a vault screen ends the page's right too.
 //!
 //! - `vault_call`: one op of the module for the calling page, or the app's own `configure`, `lock` (with `forget`, the
 //!   device memory goes too) and `revisions_seen`.
@@ -52,6 +53,7 @@ use tauri::http::HeaderMap;
 use tauri::{AppHandle, Webview};
 
 use crate::commands::blocking;
+use crate::scheme::{document_request, MAIN_FRAME_HEADER};
 use crate::{state, ClientState, ShellHost, APP_ORIGIN};
 
 /// The screens that run the vault: Commons › Vault and its private contacts, the Vault key settings, BOSS Admin ›
@@ -115,16 +117,17 @@ pub fn page_closed(state: &ClientState, label: &str) {
     state.core.vault().page_closed(label);
 }
 
-/// A request of the page `label` for `path` (no query), as the scheme answers it: a top-level document decides whether
-/// the page may call the vault (a vault screen) and always starts it locked; a frame's document or a screen the page
+/// A request of the page `label` for `path` (no query), as the scheme answers it: a top-level document, which only the
+/// runtime's mark tells ([`MAIN_FRAME_HEADER`]), decides whether the page may call the vault (a vault screen) and
+/// always starts it locked; a frame's document (any other) or a screen the page
 /// loads into itself (WebrootVue's component load) that is not a vault screen ends the page's right and locks it, but
 /// for a screen above the vault document on its path ([`is_ancestor`]), which is that page's own, and a component that
 /// is no app's screen (the header's, under `/ssstatic/`), which every page loads.
 pub fn note_request(state: &ClientState, label: &str, path: &str, headers: &HeaderMap) {
-    let dest = header(headers, "sec-fetch-dest");
     let accept = header(headers, "accept");
-    let top = dest == "document" || (dest.is_empty() && accept.contains("application/xhtml+xml"));
-    let frame = matches!(dest.as_str(), "iframe" | "frame" | "embed" | "object");
+    let top = headers.contains_key(MAIN_FRAME_HEADER);
+    let embedded = matches!(header(headers, "sec-fetch-dest").as_str(), "embed" | "object");
+    let frame = !top && (embedded || document_request(headers));
     let screen = !top && accept.contains("text/html") && accept.contains("application/javascript");
     if !(top || frame || screen) {
         return;
