@@ -15,6 +15,8 @@
 // through the topic's template), with the time, the client, the network and the session's key; the topic's link opens
 // where the owner signs that session out (an app sets it: the framework has no account screen of its own). A failure is
 // logged and never fails the sign-in or its history row.
+//
+// notify#LapsedFactorUsed sends its notice the same way.
 const identity = ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
 const settings = ec.resource.script("component://framework/service/org/moqui/admin/ConfigurationSettings.js")
 const VISIT = "moqui.server.Visit"
@@ -124,7 +126,27 @@ function notifyNewDeviceSignIn(p) {
     return {notified: true, reasonCode: null, clientSummary, network: message.network}
 }
 
-const operations = {notifyNewDeviceSignIn}
+// notify#LapsedFactorUsed: a code of a second factor past its end date was taken, and the factor goes on.
+function notifyLapsedFactorUsed(p) {
+    const userId = text(p.userId)
+    if (!find("moqui.security.UserAccount", {userId}).one()) return
+    const factorTypeEnumId = text(p.factorTypeEnumId)
+    const message = {
+        userId,
+        lapsedFactor: true,
+        factorTypeEnumId,
+        factorText: text(find("moqui.basic.Enumeration", {enumId: factorTypeEnumId}).one()?.description) || factorTypeEnumId,
+        signInText: ec.l10n.format(new Date(), "yyyy-MM-dd HH:mm z")
+    }
+    ec.makeNotificationMessage()
+        .topic(TOPIC)
+        .userIds([userId])
+        .title("A second factor past its end date was used for your account")
+        .message(message)
+        .send()
+}
+
+const operations = {notifyNewDeviceSignIn, notifyLapsedFactorUsed}
 ;({
     network,
     execute: (op, parameters) => {

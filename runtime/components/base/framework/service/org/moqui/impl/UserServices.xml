@@ -765,6 +765,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="factorTypeEnumId"/><parameter name="fromDate" type="Timestamp"/>
                 <parameter name="thruDate" type="Timestamp"/><parameter name="needsValidation"/>
                 <parameter name="factorOption"/>
+                <parameter name="lapsed" type="Boolean"><description>Past an end date nobody gave it: asked for again while
+                    the account has no other factor, until it is removed.</description></parameter>
             </parameter></parameter>
             <parameter name="sendableFactors" type="List"><parameter name="sendableFactor" type="Map">
                 <parameter name="factorId"/>
@@ -783,29 +785,26 @@ along with this software (see the LICENSE.md file). If not, see
                 <return/></if>
 
             <script><![CDATA[
-                userAuthcFactorList = Array.from(ec.entity.find('moqui.security.UserAuthcFactor').condition('userId', userId)
-                    .conditionDate('fromDate', 'thruDate', null).orderBy('factorTypeEnumId,fromDate').list()).map(factor => ({
+                // what a sign-in asks and takes (crates/moqui-core/src/user/factor.rs sign_in_factors)
+                const signIn = ec.user.signInFactors(userId)
+                const findFactors = () => ec.entity.find('moqui.security.UserAuthcFactor').condition('userId', userId)
+                    .orderBy('factorTypeEnumId,fromDate')
+                const lapsed = signIn.lapsedIds.length ? Array.from(findFactors().condition('factorId', 'in', signIn.lapsedIds).list()) : []
+                userAuthcFactorList = Array.from(findFactors().conditionDate('fromDate', 'thruDate', null).list()).concat(lapsed).map(factor => ({
                         factorId: factor.factorId, userId: factor.userId, fromFactorId: factor.fromFactorId ?? null,
                         factorTypeEnumId: factor.factorTypeEnumId, fromDate: factor.fromDate ?? null, thruDate: factor.thruDate ?? null,
                         needsValidation: factor.needsValidation ?? null,
-                        factorOption: ['UafEmail', 'UafSms'].includes(factor.factorTypeEnumId) ? factor.factorOption : null
+                        factorOption: ['UafEmail', 'UafSms'].includes(factor.factorTypeEnumId) ? factor.factorOption : null,
+                        lapsed: signIn.lapsedIds.includes(factor.factorId)
                     }))
+                // What a sign-in offers: those factors, and where they are none or only lapsed a code to the account's own
+                // address, for which send#ExternalAuthcCode takes the special factorId 'UserAccountEmail'.
+                factors = userAuthcFactorList.filter(factor => signIn.factorIds.includes(factor.factorId)).map(factor => ({
+                    factorId: factor.factorId, factorTypeEnumId: factor.factorTypeEnumId, factorOption: factor.factorOption}))
+                const accountEmail = signIn.accountEmail ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one().emailAddress : null
+                if (accountEmail && !factors.some(factor => factor.factorTypeEnumId === 'UafEmail' && factor.factorOption?.toLowerCase() === accountEmail.toLowerCase()))
+                    factors.push({factorId: 'UserAccountEmail', factorTypeEnumId: 'UafEmail', factorOption: accountEmail})
             ]]></script>
-
-            <!-- What a sign-in offers: not a phone never verified (nobody showed that they get its messages, and
-                second_factor_required does not count it), and no phone while user-facade/login@phone-codes is off. An
-                account left with none takes a code at its UserAccount.emailAddress; send#ExternalAuthcCode looks for the
-                special factorId 'UserAccountEmail' for this purpose. -->
-            <set field="factors" from="userAuthcFactorList.filter(factor =&gt; factor.fromFactorId == null &amp;&amp;
-                (factor.factorTypeEnumId !== 'UafSms' || (factor.needsValidation !== 'Y' &amp;&amp; ec.user.loginRules.phoneCodes))).map(factor =&gt; ({
-                factorId: factor.factorId, factorTypeEnumId: factor.factorTypeEnumId, factorOption: factor.factorOption}))"/>
-            <if condition="factors.length == 0">
-                <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
-                <if condition="userAccount?.get('emailAddress')">
-                    <set field="factors" from="[{factorId: 'UserAccountEmail', userId: userId,
-                            factorTypeEnumId: 'UafEmail', factorOption: userAccount.get('emailAddress')}]"/>
-                </if>
-            </if>
 
             <!-- a sorted list for the TreeSet -->
             <set field="factorTypeEnumIds" from="[...new Set(factors.map((it) => it.factorTypeEnumId))].sort()"/>
@@ -818,9 +817,10 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="UserAuthcFactorRequired" authenticate="false">
         <!-- NOTE: has authenticate="false" for use during login, not anonymous-view/-all to not open it up that much -->
-        <description>Whether the user signs in with a second factor: they have one (one whose end date went by counts, and gets
-            its date taken off; a phone never verified does not), or are in a group that requires one. The
-            login asks the same function, crates/moqui-core/src/user/factor.rs second_factor_required.</description>
+        <description>Whether the user signs in with a second factor: they have one, or had one that nobody ended, or are in a
+            group that requires one. The login asks the same function, and get#UserAuthcFactorInfo offers and
+            compare#UserAuthcFactorCode takes what it answers: crates/moqui-core/src/user/factor.rs sign_in_factors, which
+            states the rule.</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="secondFactorRequired" type="Boolean"/></out-parameters>
         <actions><set field="secondFactorRequired" from="ec.user.secondFactorRequired(userId)"/></actions>
@@ -912,6 +912,12 @@ along with this software (see the LICENSE.md file). If not, see
                 printed one in any. The stored codes are hashes, a batch of printed ones argon2id with one salt, so one
                 guess costs one hash (ASVS v5.0.0-6.5.2). -->
             <script><![CDATA[
+                // and the lapsed factors a sign-in asks for (factor.rs sign_in_factors), which taking their code keeps
+                const dated = Array.from(userAuthcFactorList)
+                userAuthcFactorList = dated.concat(ec.user.signInFactors(userId).factorIds
+                    .filter(id => !dated.some(factor => factor.factorId === id))
+                    .map(id => ec.entity.find('moqui.security.UserAuthcFactor').condition('factorId', id).one())
+                    .filter(factor => factor && factor.factorTypeEnumId !== 'UafEmail'))
                 const attempt = ec.user.codeAttempt()
                 const singleUse = Array.from(userAuthcFactorList).filter(factor => factor.factorTypeEnumId === 'UafSingleUse' &&
                     (!factor.attemptHash || factor.attemptHash === attempt))
@@ -1046,8 +1052,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="A code was sent a moment ago: wait half a minute before asking for another"/></if>
 
             <!-- before the sign-in only what it offers (get#UserAuthcFactorInfo): not a phone never verified. A signed-in
-                user may have a code sent to verify a factor of their own. -->
-            <if condition="!ec.user.userId || factorId === 'UserAccountEmail'">
+                user may have a code sent to verify a factor of their own, one in date. -->
+            <entity-find-count entity-name="moqui.security.UserAuthcFactor" count-field="inDateCount">
+                <date-filter/><econdition field-name="factorId"/></entity-find-count>
+            <if condition="!ec.user.userId || !inDateCount">
                 <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="offered"
                         in-map="{userId: userAccount.get('userId')}"/>
                 <if condition="!Array.from(offered?.sendableFactors || []).some(factor =&gt; factor.factorId === factorId)">
@@ -1287,9 +1295,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Create an Authenticator App Factor.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
-            <parameter name="thruDate" type="Timestamp"><description>No end when empty. An end never takes an account's last
-                second factor: a verified one past it stays until it is removed, while the account has no other
-                (factor.rs keep_lapsed).</description></parameter>
+            <parameter name="thruDate" type="Timestamp"><description>No end when empty. An end given here ends the
+                factor for good: with no other, the password alone signs in after it.</description></parameter>
             <parameter name="needsValidation" default-value="Y"/>
         </in-parameters>
         <out-parameters>
@@ -1374,6 +1381,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <service-call name="update#moqui.security.UserAuthcFactor" in-map="{factorId: userAuthcFactor.get('factorId'), thruDate: ec.user.nowTimestamp}"/>
                 </if>
             </iterate>
+            <!-- one that lapsed is asked for again (factor.rs sign_in_factors) until somebody ends it: now -->
+            <if condition="ec.user.signInFactors(userId).lapsedIds.includes(factorId)">
+                <service-call name="update#moqui.security.UserAuthcFactor" in-map="{factorId: factorId, thruDate: ec.user.nowTimestamp}"/></if>
         </actions>
     </service>
     <!-- A user's own credentials for git and SSH (no Java counterpart): crates/moqui-core/src/service/user_keys.rs -->

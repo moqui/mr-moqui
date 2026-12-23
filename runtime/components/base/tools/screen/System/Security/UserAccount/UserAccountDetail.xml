@@ -429,7 +429,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                         <form-list name="UserAuthcFactorList" list="userAuthcFactorList" transition="factorSubmit">
                             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">
-                                <date-filter/><econdition field-name="userId"/>
+                                <!-- in date, or past an end date nobody gave it and so still asked for until it is removed -->
+                                <econditions combine="or"><date-filter/>
+                                    <econdition field-name="factorId" operator="in" from="ec.user.signInFactors(userId).lapsedIds"/></econditions>
+                                <econdition field-name="userId"/>
                                 <select-field field-name="factorTypeEnumId,factorOption"/>
                             </entity-find>
 

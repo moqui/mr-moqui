@@ -253,6 +253,14 @@ fn a_code_is_taken_by_a_conditional_update() {
         !take_factor_code("TWICE_1", None).unwrap(),
         "a single-use code ended is not taken again"
     );
+    assert!(
+        !take_factor_code("TWICE_T", Some(5)).unwrap(),
+        "nor an authenticator ended"
+    );
+    let mut row = facade.make_value(USER_AUTHC_FACTOR).unwrap();
+    row.set("factorId", Value::string("TWICE_T"));
+    row.set("thruDate", Value::Null);
+    row.update(&facade).unwrap();
     assert!(take_factor_code("TWICE_T", Some(5)).unwrap());
     assert!(!take_factor_code("TWICE_T", Some(5)).unwrap(), "the same step");
     assert!(!take_factor_code("TWICE_T", Some(4)).unwrap(), "an earlier step");

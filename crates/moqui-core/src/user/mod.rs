@@ -47,12 +47,12 @@ pub(crate) use authz::{
 pub use authz::{group_permits, permitted_own};
 #[cfg(any(test, feature = "test-support"))]
 pub use factor::totp_code_now;
+pub(crate) use factor::{code_attempt, match_single_use_code, printed_code_hashes, sign_in_factors};
 pub use factor::{
     login_with_code, random_code, random_string, reauth_email_code_offered, reauth_sendable_factors, reauthenticate,
     second_factor_required, send_login_code, send_reauth_code, send_reauth_email_code, single_use_hash, totp_code_step,
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
-pub(crate) use factor::{code_attempt, match_single_use_code, printed_code_hashes};
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 pub(crate) use filter::apply_view_filters;
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};

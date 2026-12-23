@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The new-device sign-in notice by email (org.moqui.admin.IdentityServices.notify#NewDeviceSignIn; mr-boss
         plan/design-admin.md §4 Sessions, §16): the time, the client summary and the network of the sign-in, and where its
         owner signs that session out. The fields are the notification's wrapped message (NotificationEmail.xml); message is
-        the notice's own map (signInText, clientSummary, network, place). Never the user agent or the whole address. -->
+        the notice's own map (signInText, clientSummary, network, place). Never the user agent or the whole address.
+        notify#LapsedFactorUsed sends the same mail with lapsedFactor, signInText and factorText. -->
     <actions>
         <set field="notice" from="message || {}"/>
         <if condition="link">
@@ -29,31 +30,40 @@ along with this software (see the LICENSE.md file). If not, see
             </else></if>
         </if>
         <set field="whereText" from="[notice.network, notice.place].filter(Boolean).join(', ')"/>
+        <set field="leadText" from="ec.l10n.localize(notice.lapsedFactor
+            ? 'A code was accepted from a second factor of your account that was past its end date. It now stays until it is removed.'
+            : 'Your account was signed in to from a device it has not been used from lately.')"/>
+        <set field="deviceLabel" from="ec.l10n.localize(notice.lapsedFactor ? 'Second factor' : 'Device')"/>
+        <set field="deviceText" from="(notice.lapsedFactor ? ec.l10n.localize(notice.factorText ?? '') : notice.clientSummary) ?? ''"/>
+        <set field="adviceText" from="ec.l10n.localize(notice.lapsedFactor
+            ? 'If this was you, there is nothing to do. If you no longer have that device or address, remove the factor in your account settings and change your password.'
+            : 'If this was you, there is nothing to do. If it was not, sign that session out and change your password.')"/>
+        <set field="linkText" from="ec.l10n.localize(notice.lapsedFactor ? 'Open your account' : 'Sign out that session')"/>
     </actions>
     <widgets><render-mode>
         <text type="html"><![CDATA[
 <html><body>
     <h3>${html(title)}</h3>
-    <p>${html(ec.l10n.localize("Your account was signed in to from a device it has not been used from lately."))}</p>
+    <p>${html(leadText)}</p>
     <p>${html(ec.l10n.localize("When"))}: ${html(notice.signInText ?? "")}<br/>
-    ${html(ec.l10n.localize("Device"))}: ${html(notice.clientSummary ?? "")}<#if whereText><br/>
+    ${html(deviceLabel)}: ${html(deviceText)}<#if whereText><br/>
     ${html(ec.l10n.localize("Network"))}: ${html(whereText)}</#if></p>
-    <p>${html(ec.l10n.localize("If this was you, there is nothing to do. If it was not, sign that session out and change your password."))}</p>
-    <#if linkUrl><p><#if linkUrl.startsWith("http")><a href="${html(linkUrl)}">${html(ec.l10n.localize("Sign out that session"))}</a><#else>${html(ec.l10n.localize("Sign out that session"))}: ${html(linkUrl)}</#if></p></#if>
+    <p>${html(adviceText)}</p>
+    <#if linkUrl><p><#if linkUrl.startsWith("http")><a href="${html(linkUrl)}">${html(linkText)}</a><#else>${html(linkText)}: ${html(linkUrl)}</#if></p></#if>
 </body></html>
         ]]></text>
         <text type="text"><![CDATA[
 ${title}
 
-${ec.l10n.localize("Your account was signed in to from a device it has not been used from lately.")}
+${leadText}
 
 ${ec.l10n.localize("When")}: ${notice.signInText ?? ""}
-${ec.l10n.localize("Device")}: ${notice.clientSummary ?? ""}
+${deviceLabel}: ${deviceText}
 <#if whereText>${ec.l10n.localize("Network")}: ${whereText}
 </#if>
-${ec.l10n.localize("If this was you, there is nothing to do. If it was not, sign that session out and change your password.")}
+${adviceText}
 
-<#if linkUrl>${ec.l10n.localize("Sign out that session")}: ${linkUrl}</#if>
+<#if linkUrl>${linkText}: ${linkUrl}</#if>
         ]]></text>
     </render-mode></widgets>
 </screen>

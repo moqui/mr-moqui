@@ -17,7 +17,7 @@ use moqui_lib::object::{basic_convert, Value};
 use super::*;
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
-use crate::user::session;
+use crate::user::{session, take_factor_code};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -38,10 +38,7 @@ struct Days {
 }
 
 fn factor(facade: &EntityFacade, user_id: &str, factor_id: &str, kind: &str, days: Days) {
-    let at = |day: i64| {
-        let now = super::super::login::value_millis(&now_value()).unwrap();
-        basic_convert(&Value::I64(now + day * DAY), "Timestamp").value
-    };
+    let at = |day: i64| basic_convert(&Value::I64(now_millis() + day * DAY), "Timestamp").value;
     let mut row = facade.make_value(AUTHC_FACTOR).unwrap();
     row.set("factorId", Value::string(factor_id));
     row.set("userId", Value::string(user_id));
@@ -54,75 +51,240 @@ fn factor(facade: &EntityFacade, user_id: &str, factor_id: &str, kind: &str, day
     row.create(facade).unwrap();
 }
 
-fn ended(facade: &EntityFacade, factor_id: &str) -> bool {
-    let row = facade
-        .find(AUTHC_FACTOR)
-        .unwrap()
-        .eq("factorId", Value::string(factor_id))
-        .one()
-        .unwrap()
-        .unwrap();
-    row.get("thruDate").is_some_and(|value| !value.is_null())
-}
-
-/// A year after it was set up, an authenticator ended with no word to its owner, and the password alone signed in.
-#[test]
-fn a_factor_that_only_ran_out_still_asks_for_the_second_factor_and_a_removed_one_does_not() {
-    let (ctx, facade) = open_ctx();
-    let _guard = ctx.enter();
-    // set up 400 days ago with the old default end, last used 40 days ago
-    let ran_out = Days { from: -400, thru: Some(-35), written: -40 };
-    for (user, kind) in [("ada", "UafTotp"), ("eve", "UafEmail"), ("sam", "UafSms"), ("pat", "UafSingleUse")] {
-        factor(&facade, user, user, kind, ran_out);
-        assert!(second_factor_required(user).unwrap(), "{kind}");
-        assert!(!ended(&facade, user), "{kind}: the end date is off, so its code is taken");
+fn account(facade: &EntityFacade, user_id: &str, email: &str) {
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string(user_id));
+    account.set("username", Value::string(user_id));
+    if !email.is_empty() {
+        account.set("emailAddress", Value::string(email));
     }
-    // removed: the end date was written when it came
-    factor(&facade, "bob", "bob", "UafTotp", Days { from: -400, thru: Some(-35), written: -35 });
-    assert!(!second_factor_required("bob").unwrap());
-    assert!(ended(&facade, "bob"));
-    session::reset_session();
+    account.create(facade).unwrap();
 }
 
-#[test]
-fn an_end_somebody_chose_stands_while_another_factor_does_and_printed_codes_return_last() {
-    let (ctx, facade) = open_ctx();
-    let _guard = ctx.enter();
-    let chosen = Days { from: -60, thru: Some(-30), written: -60 };
-    factor(&facade, "ada", "ADA_OLD", "UafTotp", chosen);
-    factor(&facade, "ada", "ADA_NOW", "UafTotp", Days { from: -10, thru: None, written: -10 });
-    assert!(second_factor_required("ada").unwrap());
-    assert!(ended(&facade, "ADA_OLD"), "another factor stands");
-
-    factor(&facade, "bob", "BOB_OLD", "UafTotp", chosen);
-    assert!(second_factor_required("bob").unwrap());
-    assert!(!ended(&facade, "BOB_OLD"), "the last factor is never taken by a date");
-
-    let ran_out = Days { from: -400, thru: Some(-35), written: -400 };
-    factor(&facade, "cal", "CAL_TOTP", "UafTotp", ran_out);
-    factor(&facade, "cal", "CAL_CODE", "UafSingleUse", ran_out);
-    assert!(second_factor_required("cal").unwrap());
-    assert!(!ended(&facade, "CAL_TOTP"));
-    assert!(ended(&facade, "CAL_CODE"), "the authenticator is back, so the old codes stay ended");
-    session::reset_session();
+fn row(facade: &EntityFacade, factor_id: &str) -> crate::entity::EntityValue {
+    let find = facade.find(AUTHC_FACTOR).unwrap();
+    find.eq("factorId", Value::string(factor_id)).one().unwrap().unwrap()
 }
 
-#[test]
-fn a_phone_never_verified_is_no_second_factor() {
-    let (ctx, facade) = open_ctx();
-    let _guard = ctx.enter();
-    factor(&facade, "ada", "ADA_SMS", "UafSms", Days { from: -1, thru: None, written: -1 });
-    assert!(second_factor_required("ada").unwrap());
-    let mut row = facade
-        .find(AUTHC_FACTOR)
-        .unwrap()
-        .eq("factorId", Value::string("ADA_SMS"))
-        .one()
-        .unwrap()
-        .unwrap();
+fn unverified(facade: &EntityFacade, factor_id: &str) {
+    let mut row = row(facade, factor_id);
+    let stamp = row.get("lastUpdatedStamp").cloned().unwrap();
     row.set("needsValidation", Value::string("Y"));
-    row.update(&facade).unwrap();
-    assert!(!second_factor_required("ada").unwrap());
+    row.set("lastUpdatedStamp", stamp);
+    row.update(facade).unwrap();
+}
+
+/// Set up 400 days ago with the old default end, last used 40 days ago.
+const RAN_OUT: Days = Days {
+    from: -400,
+    thru: Some(-35),
+    written: -40,
+};
+const IN_DATE: Days = Days {
+    from: -10,
+    thru: None,
+    written: -10,
+};
+
+/// What a sign-in asks: the factors it takes, and whether a code to the account's email is taken.
+fn asks(user_id: &str) -> Option<(Vec<String>, bool)> {
+    let factors = sign_in_factors(user_id).unwrap();
+    assert_eq!(factors.required, second_factor_required(user_id).unwrap());
+    factors.required.then_some((factors.factor_ids, factors.account_email))
+}
+
+fn only(factor_id: &str, email: bool) -> Option<(Vec<String>, bool)> {
+    Some((vec![factor_id.to_string()], email))
+}
+
+/// A year after it was set up a factor ended with no word to its owner, and the password alone signed in.
+#[test]
+fn a_factor_that_only_ran_out_is_asked_for_with_an_emailed_code_beside_it() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    for kind in ["UafTotp", "UafEmail", "UafSms", "UafSingleUse"] {
+        account(&facade, kind, "own@example.com");
+        factor(&facade, kind, kind, kind, RAN_OUT);
+        assert_eq!(asks(kind), only(kind, true), "{kind}");
+        assert_eq!(sign_in_factors(kind).unwrap().lapsed_ids, [kind]);
+        assert!(
+            !row(&facade, kind).get("thruDate").unwrap().is_null(),
+            "asking writes nothing"
+        );
+    }
+    account(&facade, "ann", "");
+    factor(&facade, "ann", "ANN", "UafTotp", RAN_OUT);
+    assert_eq!(
+        asks("ann"),
+        only("ANN", false),
+        "no address: the factor is required, an administrator ends it"
+    );
+    // copied from another system a while after it ran out: not a removal, which writes the end as it happens
+    account(&facade, "cam", "own@example.com");
+    factor(&facade, "cam", "CAM", "UafTotp", Days { written: -2, ..RAN_OUT });
+    assert_eq!(asks("cam"), only("CAM", true));
+    session::reset_session();
+}
+
+#[test]
+fn a_lapsed_factor_is_not_asked_for_while_another_stands() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    account(&facade, "ada", "own@example.com");
+    factor(&facade, "ada", "ADA_OLD", "UafTotp", RAN_OUT);
+    factor(&facade, "ada", "ADA_NOW", "UafTotp", IN_DATE);
+    assert_eq!(asks("ada"), only("ADA_NOW", false));
+    assert_eq!(
+        sign_in_factors("ada").unwrap().lapsed_ids,
+        ["ADA_OLD"],
+        "listed, to be removed"
+    );
+    assert!(!take_factor_code("ADA_OLD", Some(5)).unwrap(), "its code is not taken");
+    assert!(take_factor_code("ADA_NOW", Some(5)).unwrap());
+
+    // printed codes are a factor too, and the ones printed later replace the earlier
+    account(&facade, "pat", "own@example.com");
+    factor(&facade, "pat", "PAT_APP", "UafTotp", RAN_OUT);
+    factor(&facade, "pat", "PAT_CODE", "UafSingleUse", IN_DATE);
+    assert_eq!(asks("pat"), only("PAT_CODE", false));
+    account(&facade, "pru", "");
+    factor(
+        &facade,
+        "pru",
+        "PRU_OLD",
+        "UafSingleUse",
+        Days {
+            from: -800,
+            thru: Some(-435),
+            written: -800,
+        },
+    );
+    factor(&facade, "pru", "PRU_NEW", "UafSingleUse", RAN_OUT);
+    assert_eq!(asks("pru"), only("PRU_NEW", false));
+    session::reset_session();
+}
+
+#[test]
+fn a_factor_somebody_ended_never_returns() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    account(&facade, "ada", "own@example.com");
+    for (name, days) in [
+        (
+            "removed",
+            Days {
+                from: -60,
+                thru: Some(-30),
+                written: -30,
+            },
+        ),
+        (
+            "removed on the day its year was over",
+            Days {
+                from: -400,
+                thru: Some(-35),
+                written: -35,
+            },
+        ),
+        (
+            "given an end for a later day",
+            Days {
+                from: -60,
+                thru: Some(-30),
+                written: -60,
+            },
+        ),
+    ] {
+        factor(&facade, "ada", name, "UafTotp", days);
+        assert_eq!(asks("ada"), None, "{name}");
+        assert!(sign_in_factors("ada").unwrap().lapsed_ids.is_empty(), "{name}");
+        assert!(!take_factor_code(name, Some(5)).unwrap(), "{name}");
+    }
+    // printed codes that were used read as removed: the password alone (standing_of says where to change it)
+    factor(
+        &facade,
+        "ada",
+        "used",
+        "UafSingleUse",
+        Days {
+            from: -60,
+            thru: Some(-30),
+            written: -30,
+        },
+    );
+    assert_eq!(asks("ada"), None);
+    session::reset_session();
+}
+
+#[test]
+fn a_factor_never_confirmed_asks_for_an_emailed_code() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let emailed = Some((vec![], true));
+    for (kind, days) in [("UafSms", IN_DATE), ("UafSms", RAN_OUT), ("UafTotp", RAN_OUT)] {
+        for email in ["own@example.com", ""] {
+            let user = format!("{kind}{}{email}", days.from);
+            account(&facade, &user, email);
+            factor(&facade, &user, &user, kind, days);
+            unverified(&facade, &user);
+            assert_eq!(
+                asks(&user),
+                if email.is_empty() { None } else { emailed.clone() },
+                "{user}"
+            );
+            assert_eq!(
+                sign_in_factors(&user).unwrap().unconfirmed_alone,
+                email.is_empty(),
+                "{user}"
+            );
+        }
+    }
+    // a confirmed one is asked for itself
+    account(&facade, "ada", "own@example.com");
+    factor(&facade, "ada", "ADA", "UafSms", IN_DATE);
+    assert_eq!(asks("ada"), only("ADA", false));
+    session::reset_session();
+}
+
+/// The right code shows that the owner still has the factor, so it goes on with no end date.
+#[test]
+fn a_lapsed_factor_goes_on_when_its_code_is_taken() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let no_end = |factor_id: &str| row(&facade, factor_id).get("thruDate").is_none_or(Value::is_null);
+    account(&facade, "ada", "own@example.com");
+    factor(&facade, "ada", "ADA", "UafTotp", RAN_OUT);
+    assert!(take_factor_code("ADA", Some(5)).unwrap());
+    assert!(no_end("ADA"));
+    assert!(!take_factor_code("ADA", Some(5)).unwrap(), "once");
+    assert_eq!(asks("ada"), only("ADA", false), "it stands again, and alone");
+
+    // the code sent to a lapsed address ends, and the address goes on
+    account(&facade, "eve", "own@example.com");
+    factor(&facade, "eve", "EVE", "UafEmail", RAN_OUT);
+    factor(
+        &facade,
+        "eve",
+        "EVE_CODE",
+        "UafSingleUse",
+        Days {
+            from: 0,
+            thru: Some(1),
+            written: 0,
+        },
+    );
+    let mut code = row(&facade, "EVE_CODE");
+    code.set("fromFactorId", Value::string("EVE"));
+    code.update(&facade).unwrap();
+    assert!(take_factor_code("EVE_CODE", None).unwrap());
+    assert!(no_end("EVE") && !no_end("EVE_CODE"));
+
+    // a printed code past its year is used up by its use
+    account(&facade, "pat", "own@example.com");
+    factor(&facade, "pat", "PAT", "UafSingleUse", RAN_OUT);
+    assert!(take_factor_code("PAT", None).unwrap());
+    assert!(!take_factor_code("PAT", None).unwrap(), "once");
+    assert_eq!(asks("pat"), None);
     session::reset_session();
 }
 

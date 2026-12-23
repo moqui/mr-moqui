@@ -109,11 +109,23 @@ pub(super) static USER: HostClass = HostClass {
             [Value, Value, OptValue, OptValue, OptValue],
             passwords_match
         ),
-        method!("ec.user", "passwordRefused", [NullableText, NullableText], None, password_refused),
+        method!(
+            "ec.user",
+            "passwordRefused",
+            [NullableText, NullableText],
+            None,
+            password_refused
+        ),
         method!("ec.user", "secondFactorRequired", [Text], None, second_factor_required),
+        method!("ec.user", "signInFactors", [Text], None, sign_in_factors),
         method!("ec.user", "singleUseCodeHash", [Value], single_use_code_hash),
         method!("ec.user", "printedCodeHashes", [Value], printed_code_hashes),
-        method!("ec.user", "matchSingleUseCode", [NullableText, Value], match_single_use_code),
+        method!(
+            "ec.user",
+            "matchSingleUseCode",
+            [NullableText, Value],
+            match_single_use_code
+        ),
         method!("ec.user", "codeAttempt", [], None, code_attempt),
         method!("ec.user", "randomCode", [OptInt], random_code),
         method!("ec.user", "randomString", [Int], random_string),
@@ -839,6 +851,23 @@ fn second_factor_required(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
+/// `ec.user.signInFactors(userId)`: `{required, factorIds, accountEmail, lapsedIds}`
+/// ([`crate::user::sign_in_factors`]).
+fn sign_in_factors(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let factors = crate::user::sign_in_factors(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
+    let list = |ids: Vec<String>| Value::List(ids.into_iter().map(Value::String).collect());
+    let out: moqui_lib::object::ValueMap = [
+        ("required", Value::Bool(factors.required)),
+        ("factorIds", list(factors.factor_ids)),
+        ("accountEmail", Value::Bool(factors.account_email)),
+        ("lapsedIds", list(factors.lapsed_ids)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect();
+    Ok(Ret::Value(Value::Map(out)))
+}
+
 /// The texts of a list argument.
 fn text_list(call: &Call<'_>, index: usize) -> Vec<String> {
     match call.value(index) {
@@ -866,7 +895,9 @@ fn match_single_use_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `ec.user.codeAttempt()`: the digest a sent code keeps of the attempt it is sent for
 /// ([`crate::user::code_attempt`]).
 fn code_attempt(_: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::user::code_attempt().map(Ret::from).map_err(|err| user_error(&err))
+    crate::user::code_attempt()
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
 }
 
 fn random_code(call: &mut Call<'_>) -> Result<Ret, HostError> {

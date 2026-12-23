@@ -1104,8 +1104,10 @@ interface MoquiUserFacade {
     readonly passwordRules: { minLength: number; minDigits: number; minOthers: number };
     /** Why the password may not become the account's, as the message to show, or null when it may: it is common or breached, contains a name of the account, the host or the organization (user-facade/password@screen), or a word of @refuse-words. The length and character minimums are passwordRules. For a new password only, never a sign-in. */
     passwordRefused(password: string | null, userId: string | null): string | null;
-    /** Whether the user signs in with a second factor: they have one, or are in a group with requireAuthcFactor. A factor whose end date went by without anybody removing it counts, and gets the date taken off; a phone never verified does not count. */
+    /** Whether the user signs in with a second factor: they have one, had one that passed its end date without anybody ending it, or are in a group with requireAuthcFactor (signInFactors(userId).required). */
     secondFactorRequired(userId: string): boolean;
+    /** What a sign-in asks for after the password: the factors whose code is taken, whether a code to the account's own email address is taken too, and the factors past an end date nobody gave them, which a page lists so they can be removed. */
+    signInFactors(userId: string): { required: boolean; factorIds: string[]; accountEmail: boolean; lapsedIds: string[] };
     /** The stored forms of a batch of printed single-use codes, in their order: argon2id, with one random salt for the batch. */
     printedCodeHashes(codes: string[]): string[];
     /** The index in storedHashes (single-use factors' factorOption) of the one the code is, or -1. One argon2 hash is made for each batch of printed codes among them. */
