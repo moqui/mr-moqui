@@ -710,6 +710,38 @@ fn a_code_link_names_a_script_by_its_path() {
     assert_eq!(rules(&problems), [("hemp.untagged", "Text.xml", 3)], "{problems:#?}");
 }
 
+/// A template is linked as a code file: a `.fancy` and an XML include have their tags read, on a line of their own.
+#[test]
+fn a_code_link_names_a_template_by_its_path() {
+    let process = (
+        ArtifactKind::Hemp,
+        "my-site",
+        "hemp/process/Papers.xml",
+        r#"<process-outline title="Papers">
+    <link type="code" file="template/my/Note.print.html.fancy"/>
+    <link type="code" file="template/my/Lines.xml"/>
+    <link type="code" file="template/my/Plain.xml"/>
+</process-outline>"#,
+    );
+    let template = |file: &'static str, text: &'static str| (ArtifactKind::ScreenText, "my-site", file, text);
+    let index = index_of(&[
+        process,
+        template(
+            "template/my/Note.print.html.fancy",
+            "<#-- hemp: my-site:process/Papers -->\n<p>${note}</p>\n",
+        ),
+        template(
+            "template/my/Lines.xml",
+            "<?xml version=\"1.0\"?>\n<!-- hemp: my-site:process/Papers -->\n<widgets><label text=\"a\"/></widgets>\n",
+        ),
+        template("template/my/Plain.xml", "<widgets/>\n"),
+    ]);
+    let problems = problems_of(&index);
+    // the file without a tag is not in the index, so only its location tells whether it exists
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0].line, 4, "{problems:#?}");
+}
+
 /// The HEMP roots' schema applies to a component's own HEMP set, by the path in the component: not to a file named like
 /// one elsewhere, nor under a `hemp/` directory above the component.
 #[test]

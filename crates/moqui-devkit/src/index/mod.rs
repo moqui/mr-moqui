@@ -272,8 +272,8 @@ fn locate_in_with(name: &str, root: &Path, path: &Path, code: bool) -> Option<Lo
     let kind = super::reload::kind_of(name, relative);
     let relative = relative.to_string_lossy().replace('\\', "/");
     let location = format!("component://{name}/{relative}");
-    // a file read only for its HEMP tags (Rust, a `.qvue`, client JavaScript), else a data directory's other files
-    // (images, documents) are no data files, and of a template directory only the XML files (widget templates) are read
+    // a file read only for its HEMP tags (Rust, a `.qvue`, a `.fancy`, client JavaScript), else a data directory's other
+    // files (images, documents) are no data files, and of a template directory only the XML files are read
     let scanned = hemp::is_tag_scanned(kind, &location);
     if scanned && !code {
         return None;
@@ -1949,7 +1949,7 @@ fn apply(
             Change::Removed(path) => locate_indexed(factory, Path::new(path)).map(|file| (path, file)),
             _ => None,
         })
-        .filter(|(_, file)| hemp::is_tag_scanned(file.kind, &file.location))
+        .filter(|(_, file)| file.kind == ArtifactKind::ScreenText || hemp::is_tag_scanned(file.kind, &file.location))
         .map(|(path, file)| (format!("{}:{}", hemp::FILE_KIND, file.location), path.clone()))
         .collect();
     let file_ids: Vec<String> = files_gone.iter().map(|(id, _)| id.clone()).collect();

@@ -112,7 +112,8 @@ pub fn is_link_target_kind(kind: &str) -> bool {
 }
 
 /// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's or a crate's
-/// `src/`, a `.qvue`, and client JavaScript (webroot's, and a screen directory's static files). Generated bundles
+/// `src/`, a `.qvue`, a `.fancy` template, and client JavaScript (webroot's, and a screen directory's static files). A
+/// template directory's XML that has no widget templates is read so too, which only its text tells. Generated bundles
 /// (`*.qvt.*`, `*.render.js`, `*.min.js`) and webroot's `test/` scripts are not read.
 #[must_use]
 pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
@@ -127,7 +128,7 @@ pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
     };
     match kind {
         ArtifactKind::Rust => relative.starts_with("src/") && relative.ends_with(".rs"),
-        ArtifactKind::ScreenText => name.ends_with(".qvue") || client_js(),
+        ArtifactKind::ScreenText => name.ends_with(".qvue") || name.ends_with(".fancy") || client_js(),
         ArtifactKind::Client => !relative.starts_with("test/") && client_js(),
         _ => false,
     }
@@ -791,8 +792,8 @@ pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
     tags
 }
 
-/// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`), with
-/// their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
+/// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`,
+/// `<#-- hemp: ... -->`), with their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
 /// a tag here. Empty unless the text has `hemp:`.
 pub fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
     if !text.contains("hemp:") {
@@ -803,7 +804,11 @@ pub fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
         let line = line.trim();
         let comment = if let Some(rest) = line.strip_prefix("//") {
             rest.trim_start_matches(['/', '!'])
-        } else if let Some(rest) = line.strip_prefix("<!--").and_then(|rest| rest.strip_suffix("-->")) {
+        } else if let Some(rest) = line
+            .strip_prefix("<!--")
+            .or_else(|| line.strip_prefix("<#--"))
+            .and_then(|rest| rest.strip_suffix("-->"))
+        {
             rest
         } else {
             continue;
@@ -844,6 +849,8 @@ pub(super) fn scanned_file(info: &FileInfo<'_>, text: &str) -> FileIndex {
     let origin = match info.location.rsplit_once('.').map(|(_, extension)| extension) {
         Some("rs") => "rust",
         Some("qvue") => "qvue",
+        Some("fancy") => "fancy",
+        Some("xml") => "xml",
         _ => "js",
     };
     let mut rows = Rows::new(info, hash, origin);
