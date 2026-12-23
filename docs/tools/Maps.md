@@ -450,7 +450,9 @@ while the page is hidden) with **Stop simplifying** (`cancel#OverlayTiles`: the 
 and stops), and the user is notified when it ends (topic `MapOverlayTiles`). The row records its job run: a run that
 ended without saying so (its run gone or ended, or older than the job's hour-long transaction) is ended by Stop
 simplifying or by adding the file again, and the outcome is written in a transaction of its own. Adding the file again simplifies it again; until then a change of the file does not change its
-tiles. The MVT writer, the simplification and the clipping are our own, not the `mvt` or `geo` crates (MIT or
+tiles. A user has two files being simplified or waiting at most (`TILES_RUNNING`), and the runs of one job take every
+job worker but one ([External systems](../security/External-Systems.md)), so other jobs go on beside them. The MVT
+writer, the simplification and the clipping are our own, not the `mvt` or `geo` crates (MIT or
 Apache-2.0), which bring a protobuf runtime or a dozen geometry crates for these few functions.
 
 **Editing.** Edit, beside one of the user's own overlays under Layers (not one shared with them, not one simplified into

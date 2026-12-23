@@ -283,6 +283,41 @@ pub(crate) struct State {
     pub(crate) jobs: VecDeque<JobWork>,
     /// Job workers running a job now.
     pub(crate) jobs_active: usize,
+    /// The names of the jobs those run, once for each run ([`Shared::runs_of_a_job`]).
+    jobs_running: Vec<String>,
+}
+
+impl State {
+    fn runs_of(&self, job_name: &str) -> usize {
+        self.jobs_running.iter().filter(|running| *running == job_name).count()
+    }
+
+    /// The first waiting work whose job has fewer than `most` runs going: a run past that keeps its place.
+    fn next_job(&mut self, most: usize) -> Option<JobWork> {
+        let at = self.jobs.iter().position(|work| match work {
+            JobWork::Run(run) => self.runs_of(run.job_name()) < most,
+            JobWork::Rules(_) => true,
+        })?;
+        self.jobs.remove(at)
+    }
+
+    /// The waiting work that job workers would take now, at most `most` runs of each job.
+    pub(crate) fn startable_jobs(&self, most: usize) -> usize {
+        let mut started: BTreeMap<&str, usize> = BTreeMap::new();
+        self.jobs
+            .iter()
+            .filter(|work| match work {
+                JobWork::Run(run) => {
+                    let runs = started
+                        .entry(run.job_name())
+                        .or_insert_with(|| self.runs_of(run.job_name()));
+                    *runs += 1;
+                    *runs <= most
+                }
+                JobWork::Rules(_) => true,
+            })
+            .count()
+    }
 }
 
 /// What a job worker runs.
@@ -1069,6 +1104,14 @@ fn spawn_job_worker(shared: &Arc<Shared>, index: usize) -> Result<JoinHandle<()>
         .map_err(|err| Error::new(format!("service job worker did not start: {err}")))
 }
 
+impl Shared {
+    /// The runs of one job that go at once: all the job workers but one, so a job many people start leaves a worker for
+    /// the others.
+    pub(crate) fn runs_of_a_job(&self) -> usize {
+        self.job_workers.saturating_sub(1).max(1)
+    }
+}
+
 /// A job worker: scheduled job runs only, so a long job never holds a service worker, as Java's `jobWorkerPool`.
 fn job_loop(shared: Arc<Shared>) {
     loop {
@@ -1078,18 +1121,36 @@ fn job_loop(shared: Arc<Shared>) {
                 if state.stop {
                     return;
                 }
-                if let Some(run) = state.jobs.pop_front() {
+                if let Some(work) = state.next_job(shared.runs_of_a_job()) {
                     state.jobs_active += 1;
-                    break run;
+                    if let JobWork::Run(run) = &work {
+                        state.jobs_running.push(run.job_name().to_string());
+                    }
+                    break work;
                 }
                 state = wait(&shared.job_wake, state);
             }
         };
-        match run {
-            JobWork::Run(run) => run_job_work(run),
-            JobWork::Rules(job) => run_rules(*job, true),
+        let name = match run {
+            JobWork::Run(run) => {
+                let name = run.job_name().to_string();
+                run_job_work(run);
+                Some(name)
+            }
+            JobWork::Rules(job) => {
+                run_rules(*job, true);
+                None
+            }
+        };
+        let mut state = lock(&shared.state);
+        state.jobs_active -= 1;
+        if let Some(at) = name.and_then(|name| state.jobs_running.iter().position(|running| *running == name)) {
+            state.jobs_running.swap_remove(at);
+            // a run of the job that kept its place may go now, beside the work this worker takes
+            if !state.jobs.is_empty() {
+                shared.job_wake.notify_all();
+            }
         }
-        lock(&shared.state).jobs_active -= 1;
     }
 }
 

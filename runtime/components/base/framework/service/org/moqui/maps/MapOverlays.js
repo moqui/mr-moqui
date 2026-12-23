@@ -51,6 +51,8 @@ const TILE_FEATURES = 250000
 const TILES_JOB = "MapOverlayTiles"
 const TILE_SUFFIX = ".tiles.pmtiles"
 const TILES_BUSY = ["pending", "running"]
+// the most of a user's files simplified or waiting for it at once
+const MAX_TILING = 2
 // a run older than the MapOverlayTiles job's transaction (an hour), with a margin, has ended whatever its row says
 const TILES_STALE_MS = 90 * 60 * 1000
 const millisOf = value => {
@@ -300,6 +302,11 @@ function storeOverlay(p) {
                   }),
                   {canGeneralize: true}
               )
+    if (tiling && tilingCount(userId) >= MAX_TILING)
+        return refused(
+            "TILES_RUNNING",
+            say("${count} of your files are being simplified: wait for one to end, or stop it under Layers", {count: MAX_TILING})
+        )
     if (tiling) {
         const parameters = {summaryOnly: true, maxFeatures: TILE_FEATURES, format}
         if (file) parameters.bytes = file.getInputStream().readAllBytes()
@@ -533,6 +540,15 @@ function endStale(tiles) {
         tilesCancel: "N"
     })
     return true
+}
+
+// The user's overlays being simplified or waiting for it, a run that ended without saying so ended here first
+function tilingCount(userId) {
+    const busy = ec.entity
+        .find(OVERLAY_TILES)
+        .condition("ownerUserId", userId)
+        .condition("tilesStatusId", "in", TILES_BUSY.map(code => TILES_STATUS[code]))
+    return Array.from(busy.disableAuthz().list()).filter(row => !endStale(row)).length
 }
 
 // ===== cancel#OverlayTiles: the user's own run stops at its next zoom =====

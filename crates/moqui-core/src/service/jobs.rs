@@ -190,6 +190,10 @@ impl JobRun {
     pub(crate) fn factory(&self) -> &Arc<ExecutionContextFactory> {
         &self.factory
     }
+
+    pub(crate) fn job_name(&self) -> &str {
+        &self.job_name
+    }
 }
 
 /// What one pass did.
@@ -2351,13 +2355,15 @@ impl Shared {
         lock(&self.factory).upgrade()
     }
 
-    /// Room for more jobs: the job workers that are idle, less the runs already waiting for one. A pass claims a job's
-    /// lock only for a run a worker can take now, so this node does not hold the locks of jobs it cannot start while an
-    /// idle member could run them (HL-026). Java counted `job-queue-max` plus `job-pool-max`, a queue too.
+    /// Room for more jobs: the job workers that are idle, less the runs already waiting that one will take. A pass
+    /// claims a job's lock only for a run a worker can take now, so this node does not hold the locks of jobs it cannot
+    /// start while an idle member could run them (HL-026). Java counted `job-queue-max` plus `job-pool-max`, a queue
+    /// too.
     pub(crate) fn job_slots(&self) -> i64 {
         let state = lock(&self.state);
         let total = i64::try_from(self.job_workers).unwrap_or(i64::MAX);
-        let busy = i64::try_from(state.jobs_active + state.jobs.len()).unwrap_or(i64::MAX);
+        let busy = state.jobs_active + state.startable_jobs(self.runs_of_a_job());
+        let busy = i64::try_from(busy).unwrap_or(i64::MAX);
         total - busy
     }
 
