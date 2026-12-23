@@ -32,7 +32,7 @@ use super::ident::{
     clip_length, clip_name, is_mysql, is_sqlite, physical_column_name, physical_name, placeholders, quote_column,
     quote_ident as quote_alias, quote_list, quote_physical_ident as quote_ident, shrink_name,
 };
-use super::json::{json_column, merge_expression};
+use super::json::{json_column, merge_expression, selected_key};
 use super::Statement;
 
 /// The row lock a select takes until the transaction ends.
@@ -550,8 +550,8 @@ fn select_tail(
     let columns = |field: &FieldRef| {
         let mut column = entity_column(entity, dialect, field)?;
         // a distinct select is ordered by what it selects, a json key's whole value
-        if options.distinct {
-            column.json = None;
+        if options.distinct && column.json.take().is_some() {
+            column.sql = selected_key(dialect, column.sql, field, order_by, false);
         }
         Ok(column)
     };

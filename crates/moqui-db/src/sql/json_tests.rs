@@ -500,6 +500,44 @@ fn a_view_reads_a_key_by_an_alias_and_by_name() {
     assert_eq!(order_of("^severity"), format!("UPPER(MIN({key})) ASC"));
 }
 
+/// MySQL 8 refuses a function of what a distinct select gives in its order, but not one of the row's value.
+#[test]
+fn a_distinct_select_is_ordered_ignoring_case_by_the_value_of_the_row() {
+    let (model, dialects) = model();
+    let values = PlainValues { now: Value::Null };
+    let task = model.entity("test.Task").unwrap();
+    let joined = model.entity("test.TaskParty").unwrap();
+    let options = SelectOptions {
+        distinct: true,
+        fields: vec!["customFields.severity".into()],
+        ..SelectOptions::default()
+    };
+    let page = LimitOffset::default();
+    for (database, function) in [("mysql8", "ANY_VALUE("), ("mysql", "")] {
+        let dialect = dialects.get(database).unwrap();
+        let close = if function.is_empty() { "" } else { ")" };
+        for (order, cased) in [("customFields.severity", false), ("^customFields.severity", true)] {
+            let order = [OrderBy::parse(order).unwrap()];
+            let fields = [field("customFields.severity")];
+            let plain = select_with(task, dialect, &fields, None, &order, page, &options).unwrap();
+            let view = select_view_with(joined, &model, dialect, &values, None, &order, page, &options).unwrap();
+            for (sql, document) in [(plain.sql, "`CUSTOM_FIELDS`"), (view.sql, "`T`.`CUSTOM_FIELDS`")] {
+                let key = format!("JSON_UNQUOTE(JSON_EXTRACT({document}, '$.severity'))");
+                let key = if cased {
+                    format!("UPPER({function}{key}{close})")
+                } else {
+                    key
+                };
+                assert_eq!(
+                    sql.split_once(" ORDER BY ").unwrap().1,
+                    format!("{key} ASC"),
+                    "{database}"
+                );
+            }
+        }
+    }
+}
+
 /// An order goes on past the ordered expression to the whole text only for a key whose type may be longer than it.
 #[test]
 fn an_order_by_a_short_type_is_the_index_expression_alone() {

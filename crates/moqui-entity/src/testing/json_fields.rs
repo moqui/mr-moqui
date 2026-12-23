@@ -417,14 +417,28 @@ pub fn check_finds(facade: &EntityFacade) {
     assert_eq!(viewed.get("customFields"), Some(&document(facade, CUSTOM, "A")));
 
     let counts = facade.find(COUNT).unwrap().order_by_text("severity").list().unwrap();
-    // ignoring case, where only the order of the two that differ by it is the database's to choose
-    let upper = facade.find(COUNT).unwrap().order_by_text("^severity").list().unwrap();
-    let upper: Vec<String> = upper
-        .iter()
-        .filter_map(|row| row.get("severity").filter(|value| !value.is_null()))
-        .map(|value| to_plain_string(value).to_lowercase())
-        .collect();
-    assert_eq!(upper[upper.len() - 3..], ["high", "high", "low"], "{upper:?}");
+    // ignoring case, where only the order of the two that differ by it is the database's to choose; a distinct find too,
+    // but on Postgres, which takes no function in the order of one, of a field either
+    let postgres = facade
+        .with_entity(CUSTOM, |_, dialect, _| Ok(dialect.name == "postgres"))
+        .unwrap();
+    for (entity, key, distinct) in [
+        (COUNT, "severity", false),
+        (CUSTOM, "customFields.severity", true),
+        (VIEW, "customFields.severity", true),
+    ] {
+        if distinct && postgres {
+            continue;
+        }
+        let find = facade.find(entity).unwrap().distinct(distinct).select_field(key);
+        let rows = find.order_by_text(&format!("^{key}")).list().unwrap();
+        let upper: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.get(key).filter(|value| !value.is_null()))
+            .map(|value| to_plain_string(value).to_lowercase())
+            .collect();
+        assert_eq!(upper[upper.len() - 3..], ["high", "high", "low"], "{entity}: {upper:?}");
+    }
     let mut counts: Vec<String> = counts
         .iter()
         .map(|row| {

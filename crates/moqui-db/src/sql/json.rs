@@ -31,7 +31,7 @@ use moqui_lib::error::Error;
 use moqui_lib::json::to_json;
 use moqui_lib::object::{to_plain_string, Value, ValueMap};
 
-use super::condition::{like_escape, Column, Condition, FieldRef, Writer, LIKE_ESCAPE};
+use super::condition::{like_escape, Column, Condition, FieldRef, OrderBy, Writer, LIKE_ESCAPE};
 use super::ident::{is_mysql, is_sqlite, physical_name, quote_column, quote_physical_ident};
 use super::statement::{online_create_index, online_drop_index};
 use crate::dialect::Dialect;
@@ -111,6 +111,28 @@ pub(crate) fn json_column(dialect: &Dialect, document: &str, key: &JsonKey) -> R
             ordered,
         })),
     })
+}
+
+/// `sql`, a json key's value, in `order_by` of a select that is distinct or has groups (`grouped`), which is ordered by
+/// what it selects. MySQL takes that as it is there, but not a function of it, as an order that ignores case has: the
+/// one value of a group, or of a distinct row on MySQL 8, it takes. MariaDB has no `ANY_VALUE`, and takes the function.
+pub(super) fn selected_key(
+    dialect: &Dialect,
+    sql: String,
+    field: &FieldRef,
+    order_by: &[OrderBy],
+    grouped: bool,
+) -> String {
+    let cased = order_by
+        .iter()
+        .any(|entry| entry.case.is_some() && entry.field == *field);
+    if cased && grouped && is_mysql(dialect) {
+        format!("MIN({sql})")
+    } else if cased && dialect.name == "mysql8" {
+        format!("ANY_VALUE({sql})")
+    } else {
+        sql
+    }
 }
 
 /// The text expression of `key` in `document`, and the one a range, an order and its index use.

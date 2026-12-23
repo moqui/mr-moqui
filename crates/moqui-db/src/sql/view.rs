@@ -45,7 +45,7 @@ use crate::model::{
 
 use super::condition::{Column, Condition, FieldRef, LimitOffset, OrderBy, Writer};
 use super::ident::{is_mysql, quote_column, quote_ident, quote_physical_ident};
-use super::json::json_column;
+use super::json::{json_column, selected_key};
 use super::statement::{lock_rows, write_table, SelectOptions, TableShadow};
 use super::{ConditionValues, Statement};
 
@@ -94,11 +94,8 @@ pub fn select_view_with(
     let whole = query.distinct || renderer.grouped();
     let columns = |field: &FieldRef| {
         let mut column = renderer.column(field, true)?;
-        let key = whole && column.json.take().is_some();
-        // MySQL takes a group's own expression in its order, not a function of it: the group's one value is
-        let cased = |entry: &OrderBy| entry.case.is_some() && entry.field == *field;
-        if key && renderer.grouped() && is_mysql(dialect) && query.order_by.iter().any(cased) {
-            column.sql = format!("MIN({})", column.sql);
+        if whole && column.json.take().is_some() {
+            column.sql = selected_key(dialect, column.sql, field, &query.order_by, renderer.grouped());
         }
         Ok(column)
     };
