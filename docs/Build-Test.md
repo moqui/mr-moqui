@@ -1154,6 +1154,11 @@ its own version:
   components' `MANIFEST.json` by the Contribution Policy: permissive or weak copyleft, never GPL or AGPL); and each
   repository's `ReleaseNotes.md` section for its version, then the entity compatibility of step 3 below as the
   report's last section. Needs cargo-deny.
+- `./moq advisories --release` fails when any advisory is left; without `--release`, as CI's nightly pipeline runs it, it
+  lists each vulnerability with the day that is the goal for its fix (critical 14 days, high 30, from its publication) and
+  fails, as a reminder, on one past it (`crates/moqui-release/src/advisories.rs`). The times are goals of a volunteer
+  project, not commitments. It sees the crates, and `./moq audit-js` the JavaScript libraries; the programs the packages
+  carry (Postgres, OpenSearch, the browser engine) and the crates taken from git forks are in no advisory check.
 - `./moq release-test` runs steps 1 to 5 and 7 below, with the source archive and its offline check, and writes
   `release-test-<version>.md`: the security proofs first (the ASVS proofs of `test/proofs`, the clients' MASVS tests),
   then each step's result, time and counts, each failure with its message and log, the budget lines, the steps not run
@@ -1302,7 +1307,8 @@ Addendum 2), with the commands for each step:
    the plain version in a commit after the tags. Use `rc` from the first one on: the apps' release check orders them as
    semantic versions do (`rc1` before `test1`, and `rc10` before `rc2`).
 4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
-   archive with the ML helper's download, and the offline source check. The release's downloads are made with
+   archive with the ML helper's download, the inventory of its third-party components (`./moq sbom`, CycloneDX JSON), and
+   the offline source check. The release's downloads are made with
    `./moq release-archives` on a Linux x86-64 machine and a Mac ([Release archives](#release-archives)) and published
    with their sums and `DOWNLOADS.md`. The announcements follow.
 
@@ -1315,6 +1321,7 @@ from the source archive or a clone. `./moq release-archives` makes them on the m
 | File | Made on | By |
 |---|---|---|
 | `mr-moqui-<version>-source.tar.gz` | Linux x86-64 | `./moq source-archive` |
+| `mr-moqui-<version>.cdx.json` | Linux x86-64 | `./moq sbom` |
 | `mr-moqui-<version>-linux-x86_64.tar.gz`, `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | Linux x86-64, in the build image | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads --ml-helper-downloads` |
 | `mr-moqui-desktop_<version>_amd64.deb` | Linux x86-64, in the build image | `./moq desktop build --bundles deb` |
 | `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed) |
@@ -1473,7 +1480,10 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `./moq accept-all`, only with the user's permission (AGENTS.md).
 - **In CI.** A server that hosts the repository runs the suites as pipelines ([Pipelines](interfaces/Pipelines.md)):
   the `ci.xml` at this repository's root runs the lints and `./moq test-framework` on every push and merge request,
-  `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, each a job of its own, in the `moqui-build` image. `#[cfg(windows)]` is
+  `./moq test-all` on main, and `./moq test-limits` and `./moq accept-all --junit` nightly, each a job of its own, in the `moqui-build` image,
+  with two more for the crates' security advisories: `cargo deny check advisories sources` (for the released targets
+  and the ML helper's Vulkan) fails on the night one is
+  published, and `./moq advisories` when one is past its patching goal (neither runs on a push). `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
   push to master and on a pull request. A component's own

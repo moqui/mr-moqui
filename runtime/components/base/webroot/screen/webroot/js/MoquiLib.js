@@ -339,6 +339,15 @@
             return moqui.assetVersion ? src + "?v=" + encodeURIComponent(moqui.assetVersion) : src;
         },
 
+        // A fetch whose answer must come from the very address asked, so it follows no redirect. One redirect is asked again:
+        // a request on its way while the browser got a new session cookie is sent round with that cookie, to the same
+        // address (moqui-core user/session.rs). A second one is an error, as with redirect: "error".
+        fetchHere: async (url, options) => {
+            const answer = await root.fetch(url, Object.assign({}, options, { redirect: "manual" }));
+            if (answer.type !== "opaqueredirect") return answer;
+            return root.fetch(url, Object.assign({}, options, { redirect: "error" }));
+        },
+
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
         // function says whether the library has set its global yet; it is retried with a growing wait, and the promise rejects
         // when it never does. One load runs per src (moqui.scriptLoads): a call while it runs waits for it, and when it fails

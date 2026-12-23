@@ -38,7 +38,7 @@ use tungstenite::{connect, ClientRequestBuilder, Message, WebSocket};
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
 const CALLEE: &str = "rtc.callee";
-const PASSWORD: &str = "Rtc-callee-77!";
+const PASSWORD: &str = "Lagoon-quartz-77!";
 
 pub(crate) fn open_socket(address: SocketAddr, cookie: &str) -> Ws {
     let uri: tungstenite::http::Uri = format!("ws://{address}/notws").parse().unwrap();

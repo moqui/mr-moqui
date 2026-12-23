@@ -1081,9 +1081,9 @@ along with this software (see the LICENSE.md file). If not, see
             const escapes = {' ': '\\20', '"': '\\22', '&': '\\26', "'": '\\27', '/': '\\2f', ':': '\\3a', '<': '\\3c', '>': '\\3e', '@': '\\40', '\\': '\\5c'}
             const node = String(ec.user.username || '').toLowerCase().split('').map((ch) => escapes[ch] || ch).join('')
             jid = enabled && node ? node + '@' + domain : null
-            // the ones XMPP takes: made for it, or before passwords had a scope (SEC-COM-21)
+            // the ones XMPP takes: made for it (SEC-COM-21)
             appPasswordList = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserAppPasswords').call()?.appPasswordList || [])
-                    .filter((row) => !row.scope || row.scope === 'xmpp')
+                    .filter((row) => row.scope === 'xmpp')
         ]]></script></actions>
     </service>
 

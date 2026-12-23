@@ -16,7 +16,8 @@
 
 use crate::context::{Error, ExecutionContext};
 
-/// Reject a password that is short, has too few digits, or has no non-alphanumeric character.
+/// Reject a password that is short, or has fewer digits or other characters than the conf asks (none by default). What
+/// is easy to guess although long enough is [`super::screen`]'s.
 pub fn password_acceptable(password: &str) -> Result<(), Error> {
     let PasswordRules {
         min_length,
@@ -53,9 +54,25 @@ pub(crate) struct PasswordRules {
 pub(crate) fn password_rules() -> PasswordRules {
     PasswordRules {
         min_length: conf_number("password", "min-length", 8),
-        min_digits: conf_number("password", "min-digits", 1),
-        min_others: conf_number("password", "min-others", 1),
+        min_digits: conf_number("password", "min-digits", 0),
+        min_others: conf_number("password", "min-others", 0),
     }
+}
+
+/// `password/@screen`: unless `false`, a new password is refused when it is common or breached or contains a name of the
+/// account or the system ([`super::screen`]).
+pub(crate) fn password_screen() -> bool {
+    conf_text("password", "screen", "true") != "false"
+}
+
+/// `password/@refuse-words`: further words a new password may not contain, comma separated; none by default.
+pub(crate) fn password_refuse_words() -> String {
+    conf_text("password", "refuse-words", "")
+}
+
+/// `password/@refuse-words-service`: the service that answers the organization's names as `words`; none when empty.
+pub(crate) fn password_refuse_words_service() -> String {
+    conf_text("password", "refuse-words-service", "").trim().to_string()
 }
 
 pub(crate) fn history_limit() -> i64 {
@@ -140,12 +157,56 @@ pub(crate) fn disable_minutes() -> i64 {
     conf_number("login", "disable-minutes", 5)
 }
 
-/// `login/@history-store`: unless `false`, each login leaves a `UserLoginHistory` row.
+/// The longest a sent code is good for (OWASP ASVS v5.0.0-6.5.5).
+const SENT_CODE_MINUTES: i64 = 10;
+
+/// `login/@sent-code-minutes` (10): how long a code sent by email or text message is good for, ten minutes at most.
+pub(crate) fn sent_code_minutes() -> i64 {
+    asked_code_minutes().clamp(1, SENT_CODE_MINUTES)
+}
+
+fn asked_code_minutes() -> i64 {
+    conf_number("login", "sent-code-minutes", SENT_CODE_MINUTES)
+}
+
+/// At startup, tell the operator of a sign-in setting that is not used as it is set: `login/@sent-code-minutes` over
+/// [`SENT_CODE_MINUTES`].
+pub fn log_sign_in_settings(factory: &std::sync::Arc<crate::context::ExecutionContextFactory>) {
+    let ctx = factory.new_context();
+    let _entered = ctx.enter();
+    let asked = asked_code_minutes();
+    if asked > SENT_CODE_MINUTES {
+        tracing::warn!(
+            "user-facade/login@sent-code-minutes is {asked}: a sent code is good for {SENT_CODE_MINUTES} minutes at most, \
+             so it is used as {SENT_CODE_MINUTES}"
+        );
+    }
+}
+
+/// `login/@sent-codes-per-hour` (10): the codes an account may have sent in an hour, to all its addresses and phones,
+/// whoever asks (`send#ExternalAuthcCode`).
+pub(crate) fn sent_codes_per_hour() -> i64 {
+    conf_number("login", "sent-codes-per-hour", 10).max(1)
+}
+
+/// `login/@authenticator-drift-steps` (1): how many steps of 30 seconds before and after the present one an
+/// authenticator app's code may be of. 0 takes the present step's only, so a code is good for 30 seconds at most (OWASP
+/// ASVS v5.0.0-6.5.5) and a phone whose clock is off cannot sign in. Over 1 counts as 1.
+pub(crate) fn authenticator_drift_steps() -> u64 {
+    u64::try_from(conf_number("login", "authenticator-drift-steps", 1).clamp(0, 1)).unwrap_or(1)
+}
+
+/// `login/@phone-codes`: unless `false`, a text message to a phone may be a second factor.
+pub(crate) fn phone_codes() -> bool {
+    conf_text("login", "phone-codes", "true") != "false"
+}
+
 /// `login/@reauth-email-codes-per-hour` (5): the re-authentication codes mailed to an account's address in an hour.
 pub(crate) fn reauth_email_codes_per_hour() -> i64 {
     conf_number("login", "reauth-email-codes-per-hour", 5).max(0)
 }
 
+/// `login/@history-store`: unless `false`, each login leaves a `UserLoginHistory` row.
 pub(crate) fn login_history_store() -> bool {
     conf_text("login", "history-store", "true") != "false"
 }
@@ -192,6 +253,34 @@ mod tests {
         element[start..start + element[start..].find('"').unwrap()].to_string()
     }
 
+    /// ASVS v5.0.0-6.5.5: a sent code lasts at most ten minutes, whatever the conf says.
+    #[test]
+    fn a_sent_code_never_lasts_longer_than_ten_minutes() {
+        for (set, minutes) in [("3", 3), ("10", 10), ("60", 10), ("0", 1), ("-5", 1)] {
+            let ctx = crate::context::ExecutionContextFactory::test_context_with_conf(&format!(
+                "<moqui-conf><user-facade><login sent-code-minutes=\"{set}\"/></user-facade></moqui-conf>"
+            ));
+            let _entered = ctx.enter();
+            assert_eq!(super::sent_code_minutes(), minutes, "{set}");
+        }
+    }
+
+    /// ASVS v5.0.0-6.5.5: with the drift at 0 an authenticator's code is taken in its own 30 seconds only.
+    #[test]
+    fn an_authenticator_code_is_taken_with_the_drift_the_conf_accepts() {
+        let key = b"12345678901234567890";
+        for (set, before_and_after) in [("0", false), ("1", true), ("9", true)] {
+            let ctx = crate::context::ExecutionContextFactory::test_context_with_conf(&format!(
+                "<moqui-conf><user-facade><login authenticator-drift-steps=\"{set}\"/></user-facade></moqui-conf>"
+            ));
+            let _entered = ctx.enter();
+            let taken = |time| super::super::totp::matches(key, "287082", time, super::authenticator_drift_steps());
+            assert!(taken(59) && taken(30), "{set}: its own step");
+            assert_eq!((taken(29), taken(60)), (before_and_after, before_and_after), "{set}");
+            assert!(!taken(120), "{set}: never two steps after");
+        }
+    }
+
     /// Each fallback the code uses when an attribute is missing (no execution context, here) is the default the
     /// shipped conf writes, so a missing attribute never means another policy: `change-weeks` was 12 in the code and the
     /// XSD and 104 in the conf (SEC-WEB-92).
@@ -215,6 +304,13 @@ mod tests {
             ("password", "argon2-passes", i64::from(super::argon2_cost().passes)),
             ("login", "max-failures", super::max_failures()),
             ("login", "disable-minutes", super::disable_minutes()),
+            ("login", "sent-code-minutes", super::sent_code_minutes()),
+            ("login", "sent-codes-per-hour", super::sent_codes_per_hour()),
+            (
+                "login",
+                "authenticator-drift-steps",
+                i64::try_from(super::authenticator_drift_steps()).unwrap(),
+            ),
             (
                 "login",
                 "reauth-email-codes-per-hour",
@@ -256,16 +352,24 @@ mod tests {
             shipped(conf, "login", "history-store"),
             super::login_history_store().to_string()
         );
+        assert_eq!(shipped(conf, "login", "phone-codes"), super::phone_codes().to_string());
+        assert_eq!(
+            shipped(conf, "password", "screen"),
+            super::password_screen().to_string()
+        );
+        assert_eq!(
+            shipped(conf, "password", "refuse-words"),
+            super::password_refuse_words()
+        );
     }
 
+    /// ASVS v5.0.0-6.2.1 and 6.2.5: by default only the length is asked, of any characters.
     #[test]
-    fn password_acceptable_rejects_secret_and_accepts_a_mixed_password() {
+    fn password_acceptable_asks_a_length_and_no_kind_of_character() {
         let short = password_acceptable("secret").unwrap_err();
         assert!(short.to_string().contains("shorter"), "{short}");
-        let no_digit = password_acceptable("Secret!!").unwrap_err();
-        assert!(no_digit.to_string().contains("digit"), "{no_digit}");
-        let no_other = password_acceptable("Secret12").unwrap_err();
-        assert!(no_other.to_string().contains("other"), "{no_other}");
+        password_acceptable("onlysmallletters").unwrap();
         password_acceptable("Secret1!").unwrap();
+        password_acceptable("<<<<>>>>").unwrap();
     }
 }

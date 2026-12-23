@@ -36,8 +36,8 @@ const VAULT = "deploytest-vault"
 const PASSPHRASE = "the InstanceDeploy members' pass phrase"
 // the fixture's users: username, password, and the secret of their authenticator (TOTP) factor
 const USERS = {
-    maker: ["deploy.maker", "DeployMaker1!!", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
-    approver: ["deploy.approver", "DeployApprover1!!", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"],
+    maker: ["deploy.maker", "Saffron-quartz-51!", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
+    approver: ["deploy.approver", "Barley-quartz-52!", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"],
 }
 
 // An authenticator app's code (RFC 6238: HMAC-SHA1, 6 digits, 30 seconds) for a base32 secret and a step. The test

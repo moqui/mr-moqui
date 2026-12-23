@@ -417,7 +417,7 @@ fn open_postgres(_conf: DatasourceConf) -> Result<EntityDb, Error> {
 }
 
 #[cfg(feature = "postgres")]
-fn postgres_driver(conf: &DatasourceConf) -> Result<super::postgres::PostgresDriver, Error> {
+pub(crate) fn postgres_driver(conf: &DatasourceConf) -> Result<super::postgres::PostgresDriver, Error> {
     let password = (!conf.password.is_empty()).then_some(conf.password.as_str());
     let driver = postgres_server_driver(
         &conf.user,
@@ -426,7 +426,10 @@ fn postgres_driver(conf: &DatasourceConf) -> Result<super::postgres::PostgresDri
         &conf.host,
         conf.port.unwrap_or(POSTGRES_PORT),
         conf.tls
-            .then(|| super::pg_tls::TlsOptions::new(conf.tls_verify, &conf.tls_root_cert))
+            .then(|| {
+                super::pg_tls::TlsOptions::new(conf.tls_verify, &conf.tls_root_cert)
+                    .client(&conf.tls_client_cert, &conf.tls_client_key)
+            })
             .as_ref(),
     )?;
     // Java puts the datasource's `schema-name` in front of each table name. Here the session's search path names
@@ -516,6 +519,12 @@ pub fn postgres_server_driver(
 
 #[cfg(feature = "mysql")]
 fn mysql_driver(conf: &DatasourceConf) -> Result<Arc<dyn DbDriver>, Error> {
+    if !conf.tls_client_cert.is_empty() {
+        return Err(Error::new(format!(
+            "datasource {} has an sslcert, which only a Postgres server is shown: take it out",
+            conf.group
+        )));
+    }
     let driver = super::mysql::MysqlDriver::new(
         &conf.host,
         conf.port.unwrap_or(MYSQL_PORT),

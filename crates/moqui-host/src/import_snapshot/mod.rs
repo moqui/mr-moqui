@@ -79,6 +79,9 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 },
             );
         }
+        options::check_reads_java(crypt.is_some(), facade.crypt_read_java())?;
+        // the next start looks for values that are not in the current format, which an earlier one may have found none of
+        moqui_core::seal::v2_only::forget_checked(&facade)?;
         entity_facade::attach(&factory, facade.clone());
         let ec = factory.new_context();
         let _entered = ec.enter();

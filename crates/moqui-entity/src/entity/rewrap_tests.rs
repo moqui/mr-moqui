@@ -18,7 +18,10 @@ use std::sync::{Arc, Mutex};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::{old_format_count, rewrap_audit_copies, rewrap_entity, rewrap_entity_in_pages, V2OnlyStore};
+use super::{
+    first_old_value, old_format_audit_count, old_format_count, rewrap_all, rewrap_audit_copies, rewrap_entity,
+    rewrap_entity_in_pages, OldValue, V2OnlyStore,
+};
 use crate::entity::crypto::{encrypt, CryptConfig};
 use crate::entity::exec::{execute_tx, query_tx};
 use crate::entity::field_rw::DECRYPT_FAILED;
@@ -49,9 +52,11 @@ fn legacy() -> CryptConfig {
     }
 }
 
+/// A facade a migration runs on: it reads Java's formats (`crypt-read-java`).
 fn facade_with_marks() -> (EntityFacade, Arc<HeldMarks>) {
     let facade = crate::testing::open();
     facade.set_crypt(legacy(), Vec::new());
+    facade.set_crypt_read_java(true);
     let marks = Arc::new(HeldMarks::default());
     facade.set_v2_only_store(marks.clone());
     (facade, marks)
@@ -206,6 +211,7 @@ fn each_row_of_a_page_is_written_under_its_own_savepoint() {
     let tape = Arc::new(Mutex::new(Vec::new()));
     let facade = crate::testing::open_with_tape(Arc::clone(&tape));
     facade.set_crypt(legacy(), Vec::new());
+    facade.set_crypt_read_java(true);
     facade.set_v2_only_store(Arc::new(HeldMarks::default()));
     for (id, secret) in [("S1", "one"), ("S2", "two")] {
         put_java_row(&facade, id, secret);
@@ -225,4 +231,154 @@ fn each_row_of_a_page_is_written_under_its_own_savepoint() {
         assert_eq!(tape[at - 1], "SAVEPOINT moqui_rewrap_row", "{tape:#?}");
         assert_eq!(tape[at + 1], "RELEASE SAVEPOINT moqui_rewrap_row", "{tape:#?}");
     }
+}
+
+/// The stored text of `id`'s secret replaced past the facade, as a database moved from Moqui Java holds it.
+fn put_stored(facade: &EntityFacade, id: &str, text: &str) {
+    let tx = facade.transactions_for(SECRET).unwrap();
+    execute_tx(
+        &tx,
+        "UPDATE \"test_secret\" SET \"secret_text\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string(text), Value::string(id)],
+    )
+    .unwrap();
+}
+
+/// By default (`crypt-read-java` off) a value in any format of Moqui Java is refused: it reads as the failed placeholder,
+/// never as nothing, a write that carries the placeholder is refused, a write of another field and a rewrap leave the
+/// value as it is stored, and it is found again once a migration turns the setting on (ASVS 11.3.1 to 11.3.3). A `v2`
+/// value beside it reads all along. It does not show the start's error, which `java_formats.rs` of moqui-host does.
+#[test]
+fn a_java_value_is_refused_by_default_and_kept_until_a_migration_reads_it() {
+    use base64::engine::general_purpose::URL_SAFE;
+    use base64::Engine;
+    let (facade, marks) = facade_with_marks();
+    facade.set_crypt_read_java(false);
+    let mut des = legacy();
+    des.salt = "SkcorIuqom".to_string();
+    des.algorithm = "PBEWithMD5AndDES".to_string();
+    facade.set_crypt(legacy(), vec![des.clone()]);
+    let aes = encrypt("one", &legacy()).unwrap();
+    let hex: String = URL_SAFE
+        .decode(&aes[1..])
+        .unwrap()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let forms = [
+        ("J1", aes, "one"),
+        ("J2", encrypt("two", &des).unwrap(), "two"),
+        ("J3", hex, "one"),
+    ];
+    for (id, stored, _) in &forms {
+        put_java_row(&facade, id, "placeholder");
+        put_stored(&facade, id, stored);
+    }
+    put_java_row(&facade, "V1", "placeholder");
+    let mut current = facade.make_value(SECRET).unwrap();
+    current.set("fooId", Value::string("V1"));
+    current.set("secretText", Value::string("written here"));
+    current.update(&facade).unwrap();
+
+    for (id, was, _) in &forms {
+        assert_eq!(read(&facade, id).as_deref(), Some(DECRYPT_FAILED), "{id}");
+        // the placeholder written back: nothing changed, so an update writes nothing; put in another row it is refused
+        let mut back = facade.make_value(SECRET).unwrap();
+        back.set("fooId", Value::string(*id));
+        back.set("secretText", Value::string(DECRYPT_FAILED));
+        back.update(&facade).unwrap();
+        assert_eq!(&stored(&facade, id), was, "{id}");
+        back.set("fooId", Value::string("V1"));
+        let err = back.update(&facade).unwrap_err();
+        assert!(err.message().contains("prevent data loss"), "{err}");
+        // another field of the row is written, and the refused one stays
+        let mut row = facade.make_value(SECRET).unwrap();
+        row.set("fooId", Value::string(*id));
+        row.set("lookupToken", Value::string("found-by-this"));
+        row.update(&facade).unwrap();
+        assert_eq!(&stored(&facade, id), was, "{id}");
+    }
+    assert_eq!(read(&facade, "V1").as_deref(), Some("written here"));
+
+    // a rewrap with the setting off (a key rotation's) moves none of them and marks nothing, also while plain text is
+    // read: a hex value may be Java's ciphertext, and sealing it as text would lose it
+    facade.set_crypt_read_plain(true);
+    let report = rewrap_entity(&facade, SECRET).unwrap();
+    assert_eq!((report.rewrapped, report.skipped, report.old_format_left), (0, 3, 3));
+    facade.set_crypt_read_plain(false);
+    assert!(!marks.is_v2_only(SECRET));
+    for (id, was, _) in &forms {
+        assert_eq!(&stored(&facade, id), was, "{id}");
+    }
+
+    // the migration: on, each reads; the rewrap moves them; off again, each still reads
+    facade.set_crypt_read_java(true);
+    for (id, _, plain) in &forms {
+        assert_eq!(read(&facade, id).as_deref(), Some(*plain), "{id}");
+    }
+    let report = rewrap_entity(&facade, SECRET).unwrap();
+    assert_eq!((report.rewrapped, report.skipped, report.old_format_left), (3, 0, 0));
+    facade.set_crypt_read_java(false);
+    for (id, _, plain) in &forms {
+        assert_eq!(read(&facade, id).as_deref(), Some(*plain), "{id}");
+    }
+    assert!(marks.is_v2_only(SECRET));
+}
+
+/// What the start of a server looks for: the first value in a format of Moqui Java, or in plain text and said to be, in
+/// an entity or in the audit log; not a copy too long to keep, a `v2` value, or an entity marked "v2 only".
+#[test]
+fn the_first_old_value_is_found_with_what_it_is() {
+    let (facade, marks) = facade_with_marks();
+    assert_eq!(first_old_value(&facade).unwrap(), None);
+    let old = |audit_copy, java| {
+        Some(OldValue {
+            entity: SECRET.to_string(),
+            field: "secretText".to_string(),
+            audit_copy,
+            java,
+        })
+    };
+    let audit = |id: &str, before: &str, after: &str| {
+        let mut audit = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
+        audit.set("auditHistorySeqId", Value::string(id));
+        audit.set("changedEntityName", Value::string(SECRET));
+        audit.set("changedFieldName", Value::string("secretText"));
+        audit.set("pkPrimaryValue", Value::string("R1"));
+        audit.set("oldValueText", Value::string(before));
+        audit.set("newValueText", Value::string(after));
+        audit.create(&facade).unwrap();
+    };
+    audit(
+        "A1",
+        "_ENCRYPTED_VALUE_NOT_KEPT_:6000",
+        "_ENCRYPTED_VALUE_NOT_KEPT_:5000",
+    );
+    assert_eq!(first_old_value(&facade).unwrap(), None);
+    audit(
+        "A2",
+        "_ENCRYPTED_VALUE_NOT_KEPT_:6000",
+        &encrypt("after", &legacy()).unwrap(),
+    );
+    assert_eq!(old_format_audit_count(&facade).unwrap(), 1);
+    assert_eq!(first_old_value(&facade).unwrap(), old(true, true));
+
+    put_java_row(&facade, "R1", "one");
+    assert_eq!(first_old_value(&facade).unwrap(), old(false, true));
+    let tx = facade.transactions_for(SECRET).unwrap();
+    execute_tx(
+        &tx,
+        "UPDATE \"test_secret\" SET \"secret_text\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string("never encrypted"), Value::string("R1")],
+    )
+    .unwrap();
+    assert_eq!(first_old_value(&facade).unwrap(), old(false, false));
+    marks.mark_v2_only(SECRET).unwrap();
+    assert_eq!(first_old_value(&facade).unwrap(), old(true, true));
+
+    marks.0.lock().unwrap().clear();
+    execute_tx(&tx, "DELETE FROM \"test_secret\"", &[]).unwrap();
+    let _ = rewrap_all(&facade, "");
+    assert_eq!(old_format_audit_count(&facade).unwrap(), 0);
+    assert_eq!(first_old_value(&facade).unwrap(), None);
 }

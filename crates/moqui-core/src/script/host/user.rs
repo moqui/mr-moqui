@@ -109,7 +109,24 @@ pub(super) static USER: HostClass = HostClass {
             [Value, Value, OptValue, OptValue, OptValue],
             passwords_match
         ),
+        method!(
+            "ec.user",
+            "passwordRefused",
+            [NullableText, NullableText],
+            None,
+            password_refused
+        ),
+        method!("ec.user", "secondFactorRequired", [Text], None, second_factor_required),
+        method!("ec.user", "signInFactors", [Text], None, sign_in_factors),
         method!("ec.user", "singleUseCodeHash", [Value], single_use_code_hash),
+        method!("ec.user", "printedCodeHashes", [Value], printed_code_hashes),
+        method!(
+            "ec.user",
+            "matchSingleUseCode",
+            [NullableText, Value],
+            match_single_use_code
+        ),
+        method!("ec.user", "codeAttempt", [], None, code_attempt),
         method!("ec.user", "randomCode", [OptInt], random_code),
         method!("ec.user", "randomString", [Int], random_string),
         method!("ec.user", "serverGrant", [Text, Text, OptNumber], server_grant),
@@ -659,6 +676,9 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
         history_limit,
         email_expire_hours,
         email_require_change,
+        sent_code_minutes,
+        sent_codes_per_hour,
+        phone_codes,
     } = crate::user::policy_login_rules();
     let mut map = indexmap::IndexMap::default();
     map.insert("maxFailures".to_string(), Value::I64(max_failures));
@@ -666,6 +686,9 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
     map.insert("historyLimit".to_string(), Value::I64(history_limit));
     map.insert("emailExpireHours".to_string(), Value::I64(email_expire_hours));
     map.insert("emailRequireChange".to_string(), Value::Bool(email_require_change));
+    map.insert("sentCodeMinutes".to_string(), Value::I64(sent_code_minutes));
+    map.insert("sentCodesPerHour".to_string(), Value::I64(sent_codes_per_hour));
+    map.insert("phoneCodes".to_string(), Value::Bool(phone_codes));
     Ok(Ret::Value(Value::Map(map)))
 }
 
@@ -810,6 +833,70 @@ fn passwords_match(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn single_use_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::single_use_hash(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.passwordRefused(password, userId)`: why the password may not become the account's, as the message to show
+/// ([`crate::user::password_refused`]), else null.
+fn password_refused(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    text_or_null(crate::user::password_refused(
+        &call.text_or_empty(0),
+        &call.text_or_empty(1),
+    ))
+}
+
+/// `ec.user.secondFactorRequired(userId)`: [`crate::user::second_factor_required`].
+fn second_factor_required(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::second_factor_required(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.signInFactors(userId)`: `{required, factorIds, accountEmail}`
+/// ([`crate::user::sign_in_factors`]).
+fn sign_in_factors(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let factors = crate::user::sign_in_factors(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
+    let list = |ids: Vec<String>| Value::List(ids.into_iter().map(Value::String).collect());
+    let out: moqui_lib::object::ValueMap = [
+        ("required", Value::Bool(factors.required)),
+        ("factorIds", list(factors.factor_ids)),
+        ("accountEmail", Value::Bool(factors.account_email)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect();
+    Ok(Ret::Value(Value::Map(out)))
+}
+
+/// The texts of a list argument.
+fn text_list(call: &Call<'_>, index: usize) -> Vec<String> {
+    match call.value(index) {
+        Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `ec.user.printedCodeHashes(codes)`: the stored forms of a batch of printed codes, in their order
+/// ([`crate::user::printed_code_hashes`]).
+fn printed_code_hashes(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let hashes = crate::user::printed_code_hashes(&text_list(call, 0)).map_err(|err| user_error(&err))?;
+    Ok(Ret::Value(Value::List(hashes.into_iter().map(Value::String).collect())))
+}
+
+/// `ec.user.matchSingleUseCode(code, storedHashes)`: the index of the stored single-use code the code is, else -1
+/// ([`crate::user::match_single_use_code`]).
+fn match_single_use_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let found = crate::user::match_single_use_code(&call.text_or_empty(0), &text_list(call, 1))
+        .map_err(|err| user_error(&err))?;
+    let index = found.and_then(|index| i64::try_from(index).ok()).unwrap_or(-1);
+    Ok(Ret::Value(Value::I64(index)))
+}
+
+/// `ec.user.codeAttempt()`: the digest a sent code keeps of the attempt it is sent for
+/// ([`crate::user::code_attempt`]).
+fn code_attempt(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::code_attempt()
         .map(Ret::from)
         .map_err(|err| user_error(&err))
 }

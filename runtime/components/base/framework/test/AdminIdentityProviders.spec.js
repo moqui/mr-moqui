@@ -15,6 +15,7 @@ const flowId = "SPEC_IDP_FLOW"
 const liveFlowId = "SPEC_IDP_LIVE"
 const innerFlowId = "SPEC_IDP_INNER"
 const privateFlowId = "SPEC_IDP_PRIVATE"
+const openIdFlowId = "SPEC_IDP_OPENID"
 const users = {config: "SPEC_IDP_CONFIG", access: "SPEC_IDP_ACCESS", none: "SPEC_IDP_NONE", linked: "SPEC_IDP_LINKED"}
 const groups = {
     config: "SPEC_IDP_CONFIGS",
@@ -120,7 +121,7 @@ spec({
     cleanupSpec() {
         ec.message.clearErrors()
         ec.artifactExecution.disableAuthz()
-        const flowIds = [flowId, liveFlowId, innerFlowId, privateFlowId]
+        const flowIds = [flowId, liveFlowId, innerFlowId, privateFlowId, openIdFlowId]
         for (const entityName of [ROLE_MAP, "moqui.security.sso.AuthFlowFieldMap", OAUTH, "moqui.security.sso.OidcFlow", FLOW])
             ec.entity.find(entityName).condition("authFlowId", "in", flowIds).deleteAll()
         const groupIds = Object.values(groups)
@@ -337,7 +338,7 @@ feature(
             out.secretKept == true
             out.plainHttp.error.includes("must be https")
             out.tested.passed == true
-            out.tested.callbackUrl.endsWith("/sso/callback")
+            out.tested.callbackUrl.endsWith("/sso/callback/" + liveFlowId)
             out.tested.grantPreview.length == 2
             out.tested.enabled == false
             out.enableBeyond.reasonCode == "HELD_BEYOND"
@@ -399,6 +400,37 @@ feature("a provider's sign-in parts change only after a recent sign-in, and a re
     }
 })
 
+// ASVS 6.8.4: how strong and how recent the sign-in at an OpenID provider must be, which crates/moqui-core/src/service/sso.rs
+// check_assurance holds an ID token to
+feature("what an OpenID provider must say of a sign-in is set after a recent sign-in, the provider left as it is", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        make(FLOW, {authFlowId: openIdFlowId, authFlowTypeEnumId: "AftOidc", description: "Spec OpenID", disabled: "N"})
+        make("moqui.security.sso.OidcFlow", {authFlowId: openIdFlowId, clientTypeEnumId: "OctOther", clientId: "spec-client",
+            discoveryUri: "https://idp.example.com/.well-known/openid-configuration"})
+        ec.artifactExecution.enableAuthz()
+        const store = (parameters, recent) =>
+            as(users.config, () => invoke(C + "store#IdentityProvider",
+                Object.assign({authFlowId: openIdFlowId, expectedRevision: provider(openIdFlowId).revision}, parameters)), recent)
+        const required = {requiredAcr: "urn:example:gold", requiredAmr: "mfa hwk", maxSignInMinutes: "30"}
+        return {
+            stale: store(required, false),
+            none: store({maxSignInMinutes: "0"}, true),
+            stored: store(required, true),
+            shown: as(users.config, () => provider(openIdFlowId)).configuration
+        }
+    },
+    then({stale, none, stored, shown}) {
+        stale.reasonCode == "reauthRequired"
+        none.error.includes("whole number of minutes")
+        stored.applied == true
+        stored.enabled == true
+        shown.requiredAcr == "urn:example:gold"
+        shown.requiredAmr == "mfa hwk"
+        shown.maxSignInMinutes == "30"
+    }
+})
+
 feature("the sign-in policy the server runs with is read only, and a group's sign-in rules are previewed before they are saved", {
     when() {
         const policy = userId => as(userId, () => invoke(C + "get#EffectiveSettings", {settingGroup: "Sign-in policy"}))
@@ -429,6 +461,14 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.previewMember = as(users.access, () =>
             invoke(A + "preview#GroupSignInRules", {userGroupId: groups.staff, requireAuthcFactor: "Y", ipAllowed: "10.0.0.*"})
         )
+        const memberEmail = value =>
+            ec.service.sync().name("update#moqui.security.UserAccount").parameters({userId: users.none, emailAddress: value}).call()
+        memberEmail("sign-in-rules@example.invalid")
+        out.previewMailed = as(users.access, () =>
+            invoke(A + "preview#GroupSignInRules", {userGroupId: groups.staff, requireAuthcFactor: "Y"})
+        )
+        ec.artifactExecution.disableAuthz()
+        memberEmail(null)
         out.previewBad = as(users.access, () =>
             invoke(A + "preview#GroupSignInRules", {userGroupId: groups.staff, ipAllowed: "not an address"})
         )
@@ -445,8 +485,8 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.config.settingList.find(row => row.settingKey === "signin.minLength").editable == false
         out.config.settingList.find(row => row.settingKey === "signin.sessionMinutes").value == "60"
         out.config.settingList.every(row => !row.masked)
-        out.config.settingList.length == 13
-        out.access.settingList.length == 13
+        out.config.settingList.length == 21
+        out.access.settingList.length == 21
         out.accessAll.settingList.every(row => ["Sign-in", "Sign-in policy"].includes(row.settingGroup))
         out.none.error.includes("ADMIN_SETTINGS_VIEW")
         out.change.reasonCode == "NOT_REGISTERED"
@@ -454,6 +494,10 @@ feature("the sign-in policy the server runs with is read only, and a group's sig
         out.preview.memberCount == 0
         out.previewMember.memberCount == 1
         out.previewMember.membersWithoutFactor == 1
+        out.previewMember.membersWithNoWay == 1
+        out.previewMember.summary.includes("1 of 1 member has neither a confirmed factor nor an email address and could not sign in")
+        out.previewMailed.membersWithNoWay == 0
+        out.previewMailed.summary.includes("1 of 1 member has no confirmed factor and would sign in with a code sent by email")
         out.previewMember.changed == true
         out.previewBad.reasonCode == "IP_INVALID"
         out.previewPlain.reasonCode == "UNREGISTERED_BUNDLE"

@@ -4,7 +4,7 @@
 //     moqui test basic-comms --spec CallClientFixtures --db existing
 // The row is made only when it is missing. Not demo data, so no production load reaches it.
 const USERNAME = "calls.client.b"
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()

@@ -118,7 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
             the device's key and keep no session to hold a sign-in in (plans/archive/Terminal-Fancy.md §12). codeNeeded,
             with codeText, while the code is still to come. A wrong password or code counts as a failed login.</description>
         <in-parameters>
-            <parameter name="password" required="true"/>
+            <parameter name="password" required="true" allow-html="any"/>
             <parameter name="code"/>
         </in-parameters>
         <out-parameters>

@@ -27,7 +27,9 @@ use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use serde_json::json;
 
-use super::fake_servers::{fake_dns_with_mx, fake_http, FakeCode, FakeImap, FakePop, FakeProvider, FakeSmtp};
+use super::fake_servers::{
+    b64url, fake_dns_with_mx, fake_http, FakeCode, FakeImap, FakePop, FakeProvider, FakeSmtp, ProviderKeys,
+};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::crypto::CryptConfig;
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -38,7 +40,9 @@ const PROVIDER: &str = "moqui.basic.email.EmailOAuthProvider";
 const ACCOUNT: &str = "moqui.basic.email.EmailAccount";
 const SERVER: &str = "moqui.basic.email.EmailServer";
 const TOKEN: &str = "moqui.basic.email.EmailServerAccessToken";
-const REDIRECT: &str = "https://mail.example.test/emailOAuth/callback";
+/// The conf's `oauth-redirect-uri`, and what is registered at the tests' provider.
+const REDIRECT_BASE: &str = "https://mail.example.test/emailOAuth/callback";
+const REDIRECT: &str = "https://mail.example.test/emailOAuth/callback/EopTest";
 const CLIENT: &str = "client-1";
 const SECRET: &str = "secret-1";
 const PENDING: &str = "moqui.email.oauth";
@@ -52,7 +56,7 @@ const CLIENT_SECRET_SETTING: &str = "moqui_conf__email_client__oauth_provider__T
 
 impl Properties {
     fn set() -> Self {
-        moqui_lib::env::set_property(REDIRECT_SETTING, REDIRECT);
+        moqui_lib::env::set_property(REDIRECT_SETTING, REDIRECT_BASE);
         moqui_lib::env::set_property(CLIENT_ID_SETTING, CLIENT);
         moqui_lib::env::set_property(CLIENT_SECRET_SETTING, SECRET);
         Properties
@@ -221,6 +225,7 @@ fn provider_row(facade: &EntityFacade, id: &str, fake: &FakeProvider, servers: (
         ("mailScope", text("https://mail.google.com/")),
         ("authParams", text("access_type=offline&prompt=consent")),
         ("issuer", text("https://accounts.google.com")),
+        ("keysUrl", text(&fake.url("/keys"))),
         ("addressClaims", text("email")),
         ("addressDomains", text("gmail.test")),
         ("storeHost", text("127.0.0.1")),
@@ -276,8 +281,15 @@ fn code_for(fake: &FakeProvider, started: &HashMap<String, String>, claims: serd
 
 const MAIL_SCOPE: &str = "https://mail.google.com/ openid https://www.googleapis.com/auth/userinfo.email";
 
+/// The provider's answer at the address of `EopTest`.
 fn callback(parameters: &[(&str, &str)]) -> BTreeMap<String, Value> {
-    let parameters: Vec<(&str, Value)> = parameters.iter().map(|(name, value)| (*name, text(value))).collect();
+    callback_at("EopTest", parameters)
+}
+
+fn callback_at(provider: &str, parameters: &[(&str, &str)]) -> BTreeMap<String, Value> {
+    let parameters: Vec<(&str, Value)> = std::iter::once(("oauthProviderEnumId", text(provider)))
+        .chain(parameters.iter().map(|(name, value)| (*name, text(value))))
+        .collect();
     ok("complete#OAuthSignIn", &parameters)
 }
 
@@ -330,11 +342,11 @@ fn the_code_exchange_checks_state_pkce_scope_nonce_and_address() {
     provider_row(&facade, "EopTest", &fake, (993, 465), true);
 
     let providers = ok("get#OAuthProviders", &[]);
-    assert_eq!(out_text(&providers, "redirectUri"), REDIRECT);
     assert!(
         format!("{:?}", providers.get("providerList")).contains("configured\": Bool(true)"),
         "{providers:?}"
     );
+    assert!(format!("{providers:?}").contains(REDIRECT), "{providers:?}");
 
     // the authorization request: the deployment's client and redirect URI, PKCE S256, state, nonce, the address
     let (started, sign_in_id) = begin(&[
@@ -1687,6 +1699,174 @@ fn a_mail_id_token_for_another_client_is_refused() {
         "nothing was stored"
     );
     let taken = exchange(json!(["another-client", CLIENT]));
+    assert_eq!(out_text(&taken, "status"), "success", "{taken:?}");
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-6.8.2 (docs/security/proofs/V6-Authentication.md) for the mail client's
+/// sign-in, in-process (single sign-on has its own in moqui-host's `sso_tests.rs`): the ID token is taken only when a key
+/// the provider publishes at its `keysUrl` signed it, with RS256 or ES256. Against a provider the test plays, with the
+/// claims of a good token each time: one signed by another key under the provider's key id, one whose claims were
+/// changed after it was signed, an unsigned one (`none`), one signed with the client secret (HS256), one whose key id is
+/// unknown and an answer with no ID token are refused before anything is stored; those signed with either of the
+/// provider's keys are taken. A provider with no `keysUrl` signs nobody in.
+#[test]
+fn a_mail_id_token_is_taken_only_with_a_signature_of_the_providers_key() {
+    let _serial = serial();
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let _properties = Properties::set();
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    install();
+    user(&facade, "alice");
+    login("alice");
+    let fake = FakeProvider::start(CLIENT, SECRET, REDIRECT);
+    provider_row(&facade, "EopTest", &fake, (993, 465), true);
+    let exchange = |make: &dyn Fn(&serde_json::Value) -> String| {
+        let (started, _) = begin(&[("emailAddress", text("alice@gmail.test"))]);
+        let claims = claims(&started, "alice@gmail.test");
+        lock(&fake.state).id_token = Some(make(&claims));
+        let code = code_for(&fake, &started, claims, MAIL_SCOPE);
+        callback(&[("state", &started["state"]), ("code", &code)])
+    };
+    let own = ProviderKeys::of_the_provider();
+    let other = ProviderKeys::new();
+    let es = json!({"alg": "ES256", "kid": "es"});
+    let rs = json!({"alg": "RS256", "kid": "rs"});
+    let parts = |token: &str| -> Vec<String> { token.split('.').map(str::to_string).collect() };
+    let hmac = |claims: &serde_json::Value| {
+        let signed = format!(
+            "{}.{}",
+            b64url(json!({"alg": "HS256", "kid": "es"}).to_string()),
+            b64url(claims.to_string())
+        );
+        let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, SECRET.as_bytes());
+        format!("{signed}.{}", b64url(aws_lc_rs::hmac::sign(&key, signed.as_bytes())))
+    };
+    type Make<'a> = Box<dyn Fn(&serde_json::Value) -> String + 'a>;
+    let refusals: Vec<(&str, Make<'_>, &str)> = vec![
+        (
+            "another ES256 key",
+            Box::new(|claims| other.sign(&es, claims)),
+            "not signed with a key",
+        ),
+        (
+            "another RS256 key",
+            Box::new(|claims| other.sign(&rs, claims)),
+            "not signed with a key",
+        ),
+        (
+            "claims changed after",
+            Box::new(|claims| {
+                let mut first = claims.clone();
+                first["email"] = json!("mallory@gmail.test");
+                let signed = parts(&own.sign(&es, &first));
+                format!("{}.{}.{}", signed[0], b64url(claims.to_string()), signed[2])
+            }),
+            "not signed with a key",
+        ),
+        (
+            "none",
+            Box::new(|claims| {
+                format!(
+                    "{}.{}.",
+                    b64url(json!({"alg": "none"}).to_string()),
+                    b64url(claims.to_string())
+                )
+            }),
+            "not signed with RS256 or ES256",
+        ),
+        ("HS256", Box::new(hmac), "not signed with RS256 or ES256"),
+        (
+            "an unknown key id",
+            Box::new(|claims| own.sign(&json!({"alg": "ES256", "kid": "gone"}), claims)),
+            "not signed with a key",
+        ),
+        ("no ID token", Box::new(|_| String::new()), "sent no ID token"),
+    ];
+    for (what, make, says) in &refusals {
+        let refused = exchange(make.as_ref());
+        assert_eq!(out_text(&refused, "errorCode"), "exchangeFailed", "{what}: {refused:?}");
+        assert!(out_text(&refused, "message").contains(says), "{what}: {refused:?}");
+    }
+    assert!(
+        facade.find(ACCOUNT).unwrap().list().unwrap().is_empty(),
+        "nothing was stored"
+    );
+    for header in [&es, &rs] {
+        let taken = exchange(&|claims| own.sign(header, claims));
+        assert_eq!(out_text(&taken, "status"), "success", "{header}: {taken:?}");
+    }
+    // while the provider's keys cannot be read, those read last go on for a day, and no longer
+    let keys_url = fake.url("/keys");
+    lock(&fake.state).keys_down = true;
+    let hour = 60 * 60 * 1000;
+    for (hours, status) in [(2, "success"), (20, "success"), (3, "error")] {
+        super::oauth::age_provider_keys(&keys_url, hours * hour);
+        let taken = exchange(&|claims| own.sign(&es, claims));
+        assert_eq!(out_text(&taken, "status"), status, "{hours} hours on: {taken:?}");
+    }
+    lock(&fake.state).keys_down = false;
+    // an answer with none is an answer: the keys read last are withdrawn with it, at once and while they cannot be read
+    let by_the_providers = |what: &str, status: &str| {
+        let taken = exchange(&|claims| own.sign(&es, claims));
+        assert_eq!(out_text(&taken, "status"), status, "{what}: {taken:?}");
+    };
+    super::oauth::age_provider_keys(&keys_url, hour);
+    by_the_providers("read again", "success");
+    lock(&fake.state).keys_withdrawn = true;
+    super::oauth::age_provider_keys(&keys_url, 2 * hour);
+    by_the_providers("withdrawn", "error");
+    lock(&fake.state).keys_down = true;
+    super::oauth::age_provider_keys(&keys_url, 2 * hour);
+    by_the_providers("withdrawn, then not read", "error");
+    lock(&fake.state).keys_down = false;
+    lock(&fake.state).keys_withdrawn = false;
+    super::oauth::age_provider_keys(&keys_url, hour);
+    // no keys, nobody
+    update(
+        &facade,
+        PROVIDER,
+        ("oauthProviderEnumId", "EopTest"),
+        &[("keysUrl", Value::Null)],
+    );
+    let refused = exchange(&|claims| own.sign(&es, claims));
+    assert!(out_text(&refused, "message").contains("keysUrl"), "{refused:?}");
+}
+
+/// ASVS 10.2.2 for the mail client's sign-in: the session says which provider the browser was sent to, and each answers at
+/// an address of its own. An answer at another one's or at none's, or that names another issuer (RFC 9207), is refused and
+/// its code is sent to no token endpoint; the same answer at its own address, naming the provider, signs in.
+#[test]
+fn a_mail_sign_in_answered_by_another_provider_is_refused() {
+    let _serial = serial();
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let _properties = Properties::set();
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    install();
+    user(&facade, "alice");
+    login("alice");
+    let fake = FakeProvider::start(CLIENT, SECRET, REDIRECT);
+    provider_row(&facade, "EopTest", &fake, (993, 465), true);
+    provider_row(&facade, "EopOther", &fake, (993, 465), true);
+    let answer = |at: &str, issuer: &str| {
+        let (started, _) = begin(&[
+            ("oauthProviderEnumId", text("EopTest")),
+            ("emailAddress", text("alice@gmail.test")),
+        ]);
+        let code = code_for(&fake, &started, claims(&started, "alice@gmail.test"), MAIL_SCOPE);
+        callback_at(at, &[("state", &started["state"]), ("code", &code), ("issuer", issuer)])
+    };
+    for (at, issuer) in [("EopOther", ""), ("", ""), ("EopTest", "https://login.example.com")] {
+        let refused = answer(at, issuer);
+        assert_eq!(
+            out_text(&refused, "errorCode"),
+            "otherProvider",
+            "{at} {issuer}: {refused:?}"
+        );
+    }
+    assert_eq!(lock(&fake.state).count("/token", ""), 0, "no code was sent on");
+    let taken = answer("EopTest", "https://accounts.google.com");
     assert_eq!(out_text(&taken, "status"), "success", "{taken:?}");
 }
 

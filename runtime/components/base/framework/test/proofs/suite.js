@@ -6,7 +6,7 @@
 // (proofs.json, proofs.md) joins its results to, relative to this component's directory.
 suite(["V1Encoding", "V2Validation", "V3WebFrontend", "V4ApiWebService", "V5FileHandling", "V6Authentication", "V7SessionManagement",
     "V8Authorization", "V9SelfContainedTokens", "V10OAuth", "V12SecureCommunication", "V13Configuration", "V14DataProtection", "V15SecureCoding",
-    "V16Logging"], {
+    "V16Logging", "V17WebRTC"], {
     server: { components: ["framework"], specs: ["ClientFixtures"], conf: "conf/MoquiLoadTestConf.xml",
         properties: { moqui_conf__llm_facade__mcp__server_enabled: "true", moqui_conf__llm_facade__mcp__oauth_enabled: "true" } },
     matrix: "../../../../docs/security/proofs",

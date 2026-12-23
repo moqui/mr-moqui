@@ -276,7 +276,11 @@ async fn as_user(
 }
 
 /// Whether the socket's user is still signed in. A busy pool or a failed read is not a logout.
-async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &Credential, user_id: &str) -> bool {
+async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &mut Credential, user_id: &str) -> bool {
+    // a re-authentication gives the session a new id, which the socket stands on from then
+    if let Credential::Session(id) = credential {
+        *id = moqui_core::user::session::current_id(factory, id);
+    }
     let current = match credential.clone() {
         Credential::KeyHash(hash) => {
             crate::worker::on_pool(&Arc::downgrade(factory), move |_| {
@@ -337,7 +341,7 @@ async fn run_socket(
     mut socket: WebSocket,
     factory: Arc<ExecutionContextFactory>,
     session: Session,
-    credential: Credential,
+    mut credential: Credential,
     slot: SocketSlot,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -432,7 +436,7 @@ async fn run_socket(
                 }
             }
             _ = session_check.tick() => {
-                if still_signed_in(&factory, &credential, &user_id).await {
+                if still_signed_in(&factory, &mut credential, &user_id).await {
                     continue;
                 }
                 Step::Close("signed out".to_string())

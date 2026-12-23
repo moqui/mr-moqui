@@ -60,7 +60,7 @@
     <transition name="removePanel" method="post" authz-action="update">
         <actions><script>ec.resource.script('component://tools/template/DashboardTools.js').press('remove', definitionId, panelId)</script></actions><default-response type="none"/>
     </transition>
-    <transition name="edit"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
+    <transition name="edit" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
     <!-- the owner shares this dashboard with a group offered here, or makes it private: refused without the mount's share
         feature, and the engine's save checks the owner, the version and the group (template/ReportShare.js) -->
     <transition name="share" method="post">

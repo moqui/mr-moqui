@@ -109,7 +109,8 @@ along with this software (see the LICENSE.md file). If not, see
             service call).</description>
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="parameterName" type="text-short" is-pk="true"/>
-        <field name="parameterValue" type="text-medium"/>
+        <field name="parameterValue" type="text-medium" enable-audit-log="true"><description>Audited on a create too, so a
+            period a purge job keeps is not shortened unseen.</description></field>
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
     </entity>
     <!-- hemp: framework:data-statement/ServiceJobRecord#dlp2g -->

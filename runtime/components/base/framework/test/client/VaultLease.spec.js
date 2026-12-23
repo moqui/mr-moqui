@@ -13,8 +13,8 @@ const RUN = String(Date.now())
 // test/ClientFixtures.spec.js makes them, each with a second factor and one single-use code, so their sign-ins are
 // strong ones; sec.vault.d holds VAULT_ADMIN
 const USERS = [
-    ["d", "sec.vault.d", "SecVaultD1!!", "70318004"],
-    ["e", "sec.vault.e", "SecVaultE1!!", "70318005"],
+    ["d", "sec.vault.d", "Clover-ridge-78!", "70318004"],
+    ["e", "sec.vault.e", "Drift-ridge-79!", "70318005"],
 ]
 const BINDING = `AppInstance:lease-${RUN}:dbPassword`
 const BODY = { v: 1, type: "login", name: "Demo database", fields: { username: "demo", password: "lease-spec-db-password" } }

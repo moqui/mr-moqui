@@ -959,7 +959,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authParams" type="text-medium"><description>More query parameters of the authorization request, such
             as access_type=offline&amp;prompt=consent</description></field>
         <field name="refreshParams" type="text-medium"><description>More form parameters of a refresh; {scope} is the scope</description></field>
-        <field name="issuer" type="text-medium"><description>The ID token's iss</description></field>
+        <field name="issuer" type="text-medium"><description>The ID token's iss, {tenantid} in it any tenant; with none no
+            ID token is taken</description></field>
+        <field name="keysUrl" type="text-medium"><description>Where the provider publishes the keys its ID tokens are signed
+            with (the jwks_uri of its discovery document); an ID token none of them signed, with RS256 or ES256, is
+            refused</description></field>
         <field name="addressClaims" type="text-medium"><description>The ID token (or user info) claims that may hold the
             address, comma separated, the first present wins; an email_verified of false refuses it</description></field>
         <field name="addressDomains" type="text-long"><description>The address domains of the provider's own mail, comma
@@ -986,7 +990,8 @@ along with this software (see the LICENSE.md file). If not, see
                     authorizeUrl="https://accounts.google.com/o/oauth2/v2/auth" tokenUrl="https://oauth2.googleapis.com/token"
                     revokeUrl="https://oauth2.googleapis.com/revoke" userInfoUrl="https://openidconnect.googleapis.com/v1/userinfo"
                     scope="https://mail.google.com/ openid email" mailScope="https://mail.google.com/"
-                    authParams="access_type=offline&amp;prompt=consent" issuer="https://accounts.google.com" addressClaims="email"
+                    authParams="access_type=offline&amp;prompt=consent" issuer="https://accounts.google.com"
+                    keysUrl="https://www.googleapis.com/oauth2/v3/certs" addressClaims="email"
                     addressDomains="gmail.com,googlemail.com" hostSuffixes="gmail.com,googlemail.com"
                     mxSuffixes="google.com,googlemail.com"
                     storeHost="imap.gmail.com" storePort="993" storeProtocol="imaps"
@@ -1001,7 +1006,8 @@ along with this software (see the LICENSE.md file). If not, see
                     mailScope="https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
                     popScope="https://outlook.office.com/POP.AccessAsUser.All"
                     authParams="response_mode=query&amp;prompt=select_account" refreshParams="scope={scope}"
-                    issuer="https://login.microsoftonline.com/{tenantid}/v2.0" addressClaims="email,preferred_username"
+                    issuer="https://login.microsoftonline.com/{tenantid}/v2.0"
+                    keysUrl="https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys" addressClaims="email,preferred_username"
                     addressDomains="outlook.com,hotmail.com,live.com,msn.com,passport.com,windowslive.com,outlook.co.uk,hotmail.co.uk,live.co.uk,outlook.fr,hotmail.fr,live.fr,outlook.de,hotmail.de,live.de,outlook.it,hotmail.it,live.it,outlook.es,hotmail.es,live.ca,hotmail.ca,outlook.com.au,live.com.au,hotmail.com.au,outlook.jp,hotmail.co.jp,live.jp,outlook.com.br,hotmail.com.br,live.nl,hotmail.nl,outlook.be,hotmail.be,live.be,outlook.at,live.at,outlook.ie,live.ie,outlook.in,live.in,outlook.dk,live.dk,hotmail.dk,outlook.se,live.se,hotmail.se,outlook.cl,outlook.com.ar,live.com.ar,outlook.kr,outlook.sg,outlook.my,outlook.ph,outlook.co.id,outlook.co.th,outlook.com.vn,outlook.com.tr,outlook.sa,outlook.co.il,outlook.cz,outlook.sk,outlook.pt,outlook.com.gr,outlook.hu,outlook.lv,live.ru,live.cn,live.no,live.com.mx,hotmail.com.mx,live.com.pt,live.co.za"
                     hostSuffixes="office365.com,outlook.office.com,outlook.com"
                     mxSuffixes="protection.outlook.com,mx.microsoft"

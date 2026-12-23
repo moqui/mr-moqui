@@ -1249,6 +1249,7 @@ pub(super) fn connect_tcp(host: &str, port: u16, deny_internal: bool) -> Result<
     // every mail service checks the fence; this is the one place each mail connection goes through
     moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Mail, &format!("{host}:{port}"))
         .map_err(|err| Error::new(err.message()))?;
+    super::implementation::check_listed(host, port)?;
     let found = if deny_internal {
         moqui_lib::net::public_addresses(host, port)
     } else {

@@ -78,6 +78,12 @@ const SERVICES: &str = r#"<services>
                 result = {changed: true, user: ec.user.username}
             } else if (operation === 'account.whoami') {
                 result = {user: ec.user.username || null}
+            } else if (['account.session', 'account.code', 'account.challenge'].includes(operation)) {
+                // the framework's own, which a real authority calls for these actions (mr-mantle PassAuthority.js)
+                const service = {session: 'start#Session', code: 'send#SessionCode', challenge: 'complete#Session'}
+                result = ec.service.sync().name('org.moqui.public.AccountServices.' + service[operation.slice(8)])
+                    .parameters({input}).call().result || {refused: ec.message.errors.length}
+                ec.message.clearErrors()
             } else if (operation === 'fail') {
                 error = {code: 'Conflict', message: 'State changed; reload and compare', fieldErrors: [], correlationId: 'c1', status: 409}
             } else if (operation === 'getAttachment') {
@@ -132,6 +138,15 @@ const SERVICES: &str = r#"<services>
     </service>
 </services>"#;
 
+/// The provider of a text message, which takes every one: a component's own `send#SmsMessage` is the one called.
+const TEXTS: &str = r#"<services>
+    <service verb="send" noun="SmsMessage" authenticate="anonymous-view" allow-remote="false">
+        <in-parameters><parameter name="contactNumber" required="true"/><parameter name="message"/></in-parameters>
+        <out-parameters><parameter name="successful" type="Boolean"/></out-parameters>
+        <actions><set field="successful" from="true"/></actions>
+    </service>
+</services>"#;
+
 /// A file of several download chunks (64 KiB each), its bytes known.
 fn big_file() -> String {
     (0..200_000).map(|i| char::from(b'a' + (i % 26) as u8)).collect()
@@ -152,6 +167,7 @@ fn files<'a>(big: &'a str, extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a st
             "components/addon/passtest/service/passtest/PassTestServices.xml",
             SERVICES,
         ),
+        ("components/addon/passtest/service/org/moqui/SmsServices.xml", TEXTS),
         ("pass-test/big.bin", big),
     ];
     files.extend_from_slice(extra);
@@ -205,6 +221,120 @@ fn call(gate: &Gate, name: &str, parameters: &[(&str, Value)]) -> (BTreeMap<Stri
     let errors =
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
     (out, errors)
+}
+
+/// A PASS sign-in with a code the server sent, by the framework's own services behind the authority: the password and the
+/// code are two calls, and the code is taken in the authority session that asked for it, in no other.
+fn sent_code_completes_its_session(gate: &Gate, endpoint: &str) {
+    let account = |operation: &str, input: serde_json::Value, handle: &str| {
+        let answer = client(gate, endpoint, "call", operation, input, handle);
+        let next = answer["sessionHandle"].as_str().unwrap_or_default().to_string();
+        (
+            answer["result"].clone(),
+            if next.is_empty() { handle.to_string() } else { next },
+        )
+    };
+    let password = || serde_json::json!({"username": "mail.user", "password": "moqui"});
+    crate::common::add_mail_user(gate.server.factory());
+
+    let (started, handle) = account("account.session", password(), "");
+    assert_eq!(started["secondFactorRequired"], true, "{started}");
+    let offered = &started["sendableFactors"][0];
+    assert_eq!(offered["factorId"], "MAIL_FACTOR", "{started}");
+    assert!(
+        offered["address"].as_str().unwrap_or_default().contains("•••@"),
+        "the address is not shown whole: {started}"
+    );
+    let factor = serde_json::json!({"factorId": offered["factorId"]});
+    let (sent, handle) = account("account.code", factor.clone(), &handle);
+    let (nobody, _) = account("account.code", factor, "");
+    assert_eq!(sent, nobody, "the answer does not tell whether a code was sent");
+    crate::common::know_sent_code(gate.server.factory(), "MAIL_USER", "135790");
+
+    let code = || serde_json::json!({"code": "135790"});
+    let (_, beside) = account("account.session", password(), "");
+    let (refused, _) = account("account.challenge", code(), &beside);
+    assert_ne!(
+        refused["authenticated"], true,
+        "another session of the account: {refused}"
+    );
+    let (done, _) = account("account.challenge", code(), &handle);
+    assert_eq!(done["authenticated"], true, "{done}");
+}
+
+/// Every kind of second factor in date finishes a PASS sign-in over the authority (OWASP ASVS v5.0.0-6.3.3): an
+/// authenticator by its own code; a verified phone, an email address and, where the only factor is a phone never verified,
+/// the account's own address by a code the authority sends.
+fn every_kind_of_factor_signs_in(gate: &Gate, endpoint: &str) {
+    let factory = gate.server.factory();
+    let secret = moqui_core::user::totp_secret();
+    for (user, kind, option, unverified, sendable, shown) in [
+        ("edge.totp", "UafTotp", secret.as_str(), "N", None, ""),
+        (
+            "edge.phone",
+            "UafSms",
+            "+15555550142",
+            "N",
+            Some("edge.phone.1"),
+            "•••42",
+        ),
+        (
+            "edge.email",
+            "UafEmail",
+            "second@example.com",
+            "N",
+            Some("edge.email.1"),
+            "s•••@example.com",
+        ),
+        (
+            "edge.unverified",
+            "UafSms",
+            "+15555550143",
+            "Y",
+            Some("UserAccountEmail"),
+            "o•••@example.com",
+        ),
+    ] {
+        {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            let _authz = context.disable_authz();
+            let facade = factory.entity().unwrap();
+            crate::common::add_user_like_john(&facade, user, user);
+            let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+            account.set("userId", Value::string(user));
+            account.set("emailAddress", Value::string(format!("own.{user}@example.com")));
+            account.update(&facade).unwrap();
+            let mut factor = facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+            factor.set("factorId", Value::string(format!("{user}.1")));
+            factor.set("userId", Value::string(user));
+            factor.set("factorTypeEnumId", Value::string(kind));
+            factor.set("factorOption", Value::string(option));
+            factor.set("needsValidation", Value::string(unverified));
+            factor.set("fromDate", Value::I64(0));
+            factor.create(&facade).unwrap();
+        }
+        let account = |operation: &str, input: serde_json::Value, handle: &str| {
+            let answer = client(gate, endpoint, "call", operation, input, handle);
+            let next = answer["sessionHandle"].as_str().unwrap_or(handle).to_string();
+            (answer["result"].clone(), next)
+        };
+        let password = serde_json::json!({"username": user, "password": "moqui"});
+        let (started, handle) = account("account.session", password, "");
+        assert_eq!(started["secondFactorRequired"], true, "{user}: {started}");
+        let offered = &started["sendableFactors"][0];
+        assert_eq!(offered["factorId"].as_str(), sendable, "{user}: {started}");
+        let (code, handle) = if let Some(factor) = sendable {
+            assert_eq!(offered["address"], shown, "{user}: {started}");
+            let (_, handle) = account("account.code", serde_json::json!({"factorId": factor}), &handle);
+            crate::common::know_sent_code(factory, user, "864210");
+            ("864210".to_string(), handle)
+        } else {
+            (moqui_core::user::totp_code_now(&secret), handle)
+        };
+        let (done, _) = account("account.challenge", serde_json::json!({"code": code}), &handle);
+        assert_eq!(done["authenticated"], true, "{user}: {done}");
+    }
 }
 
 /// The binding's answer to a call (`kind` call or download) from a script on `gate`'s server, as JSON.
@@ -517,6 +647,8 @@ fn pass_authority_calls_round_trip_direct_and_on_the_edge_link() {
     // the client secret goes only to the authority the settings name (SEC-OUT-83)
     moqui_lib::env::set_property(&crate::common::property_name("pass@backend-grpc-url"), direct.clone());
     let direct_handle = round_trips(&local, &direct, "front", &big);
+    sent_code_completes_its_session(&local, &direct);
+    every_kind_of_factor_signs_in(&local, &direct);
     // a file over the limit is refused by the authority, as the REST API's multipart limit
     let large = upload(&direct, vec![b'x'; 10 * 1024 * 1024 + 1]).unwrap();
     assert_eq!(large["error"]["status"], 422, "{large}");

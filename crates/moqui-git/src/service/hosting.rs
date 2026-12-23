@@ -1880,13 +1880,13 @@ fn shown_remote_url(row: &EntityValue, id: &str) -> Value {
 }
 
 /// POST a webhook's body. The status, or why it was not sent.
-fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
+pub(crate) fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
     webhook_url_allowed(url).map_err(|why| format!("{}: {why}", moqui_lib::http::redacted(url)))?;
     let private = crate::setting("webhook-private-network") == "true";
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
     let client = moqui_lib::http::RestClient::new()
-        .deny_internal_addresses(!private)
+        .private_network(private)
         .timeout(WEBHOOK_TIMEOUT)
         .max_response_bytes(64 * 1024)
         .truncate_body(true)
