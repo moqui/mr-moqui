@@ -2711,6 +2711,24 @@ fn parse_message_reads_headers_bodies_and_files() {
     assert_eq!(reply.references, "<o@x> <p@x>");
     assert_eq!(reply.snippet, "Hello there friend");
     assert_eq!(reply.header("list-id"), "<l.x>");
+    // of a long References field the nearest 20 are looked up, after In-Reply-To
+    let ids: Vec<String> = (1..=30).map(|at| format!("<{at}@x>")).collect();
+    let long = super::store::parse_message(
+        mail(
+            "<r@x>",
+            "a@x",
+            "b@x",
+            "Re",
+            &format!("In-Reply-To: <p@x>\nReferences: {}\n", ids.join("\n ")),
+            "Hello",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let candidates = long.parent_candidates();
+    assert_eq!(candidates.len(), 21);
+    assert_eq!(candidates[..2], ["<p@x>", "<30@x>"]);
+    assert_eq!(candidates[20], "<11@x>");
     assert!(super::store::parse_message(b"\x00\x01 not mail").is_err());
     assert!(super::store::parse_message(b"   \r\n").is_err());
 }

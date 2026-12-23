@@ -42,6 +42,12 @@ const SNIPPET_LENGTH: usize = 140;
 /// The most of the raw header block kept in `headersString`.
 pub(super) const HEADERS_MAX: usize = 65_536;
 
+/// The most References looked up for a message's thread, the nearest ones: more than a mail client writes for a long
+/// thread, which holds every message between too.
+const REFERENCES_MAX: usize = 20;
+/// The most stored messages with one of those ids read to find the parent (an id may be stored more than once).
+const PARENTS_MAX: i64 = 500;
+
 /// A file of a message: an attachment, or an inline part the HTML refers to by `cid:`.
 pub(super) struct PartFile {
     pub(super) file_name: String,
@@ -77,13 +83,14 @@ pub(super) struct Parsed {
 }
 
 impl Parsed {
-    /// The ids this message answers, nearest first: In-Reply-To, then the References from the last.
-    fn parent_candidates(&self) -> Vec<String> {
+    /// The ids this message answers, nearest first: In-Reply-To, then the last [`REFERENCES_MAX`] References from the
+    /// last.
+    pub(super) fn parent_candidates(&self) -> Vec<String> {
         let mut out = Vec::new();
         if !self.in_reply_to.is_empty() {
             out.push(self.in_reply_to.clone());
         }
-        for id in self.references.split_whitespace().rev() {
+        for id in self.references.split_whitespace().rev().take(REFERENCES_MAX) {
             if !out.iter().any(|known| known == id) {
                 out.push(id.to_string());
             }
@@ -473,24 +480,42 @@ fn find_thread(
     account_id: &str,
     parsed: &Parsed,
 ) -> Result<(Option<String>, Option<String>), LibError> {
-    for candidate in parsed.parent_candidates() {
-        let rows = facade
-            .find(MESSAGE)?
-            .eq("emailAccountId", Value::string(account_id))
-            .eq("messageId", Value::string(&candidate))
-            .select_field("emailMessageId")
-            .select_field("rootEmailMessageId")
-            .order_by("messageDate", true)
-            .limit(1)
-            .list()?;
-        if let Some(parent) = rows.values().first() {
-            let parent_id = field_text(parent, "emailMessageId");
-            let root = field_text(parent, "rootEmailMessageId");
-            let root = if root.is_empty() { parent_id.clone() } else { root };
-            return Ok((Some(parent_id), Some(root)));
-        }
+    let candidates = parsed.parent_candidates();
+    if candidates.is_empty() {
+        return Ok((None, None));
     }
-    Ok((None, None))
+    // one query for them all; the rows are newest first, so the first of the nearest id is its newest
+    let rows = facade
+        .find(MESSAGE)?
+        .eq("emailAccountId", Value::string(account_id))
+        .condition(Condition::is_in(
+            "messageId",
+            candidates.iter().map(Value::string).collect(),
+        ))
+        .select_field("emailMessageId")
+        .select_field("messageId")
+        .select_field("rootEmailMessageId")
+        .order_by("messageDate", true)
+        .limit(PARENTS_MAX)
+        .list()?;
+    let nearest = rows
+        .values()
+        .iter()
+        .filter_map(|row| {
+            let id = field_text(row, "messageId");
+            candidates
+                .iter()
+                .position(|candidate| *candidate == id)
+                .map(|at| (at, row))
+        })
+        .min_by_key(|(at, _)| *at);
+    let Some((_, parent)) = nearest else {
+        return Ok((None, None));
+    };
+    let parent_id = field_text(parent, "emailMessageId");
+    let root = field_text(parent, "rootEmailMessageId");
+    let root = if root.is_empty() { parent_id.clone() } else { root };
+    Ok((Some(parent_id), Some(root)))
 }
 
 /// Replies stored before the message they answer: each that starts a thread of its own joins this message's thread,

@@ -157,7 +157,7 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 - How the mail client shows a message whose stored verdict is `dmarc=none` with `spf=pass` and `dkim=pass` of another domain was not traced.
 - Who can call `get#DkimRecord` was not traced.
 - `moqui_lib::net::internal_address` for mapped and translated IPv6 forms was not read.
-- `store.rs` `store_message` (attachment count and size, the rows one message makes) was not read for limits.
+- `store.rs` `store_message` (attachment count and size, the rows one message makes) was not read for limits; the parent of a message is found by one query for its In-Reply-To and its last 20 References.
 - Whether `transfer#EmailAccountOwner` should accept a new owner who is disabled with a `disabledDateTime`, and whether `add#EmailAccountUser` should refuse an external or disabled user as the transfer does, is not settled.
 - The `EmailOAuthProvider` seed rows were not found: whether each has a `storeHost`, an `issuer` (an empty one accepts any issuer) and which `addressClaims` (a provider claim that is not a verified address would become the account's address and `mailUsername`).
 - Whether the take of a pending OAuth sign-in from the session (`update_session_attribute`) is atomic across two requests of one session at the same moment was not read.
