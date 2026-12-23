@@ -1314,7 +1314,7 @@ feed a share where there is no other network: a MeshCore advert carries its radi
 hears it. The owner turns it on for a share ("Also use my mesh radio's position (to everyone who sees this share)" in
 My location shares; `takeMeshLocation` on `create#Share` and `update#Share`, audited, off by default; the audience is
 the same, so the version stays). Over a trusted link to the radio only (a serial radio, a loopback TCP address, or one
-whose network an administrator trusts), since anyone who can take a radio over could send a position for any address.
+whose network an administrator trusts), since a radio on TCP is only as safe as its network.
 The adapter passes an advert from a registered address to `report#MeshPosition` as its
 user, and each such share takes it under its own rules (the rate, the values, staleness, an approximate share's cell)
 as it takes a position from the device: its latest position (`LocationLatest.positionSource` `mesh`), its trail, its

@@ -309,7 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label type="p" text="${radio.utilLine}" style="text-caption q-mb-xs" condition="radio.utilLine"/>
                     <label type="p" text="${radio.errorLine}" style="text-caption text-negative q-mb-xs" condition="radio.errorLine"/>
                     <label type="p" text="Anyone on this radio's network can use it: a TCP radio has no password." style="text-caption text-warning q-mb-xs" condition="radio.tcpWarning"/>
-                    <label type="p" text="They can take it over, and then post as any user linked to a radio of its kind, and follow and read the rooms that user is in (none that is encrypted or whose messages disappear), whether or not this network is trusted." style="text-caption text-warning q-mb-xs" condition="radio.takeoverWarning"/>
+                    <label type="p" text="What comes from this radio is taken as its users', whether or not this network is trusted: keep it on a network of its own, or attach it by USB." style="text-caption text-warning q-mb-xs" condition="radio.takeoverWarning"/>
                     <container style="row items-center q-gutter-x-sm q-mb-sm">
                         <label type="span" text="${radio.strangerText}" style="text-caption"/>
                         <link url="storeRadio" link-type="hidden-form-link" text="${radio.strangerToggle}" parameter-map="{meshRadioId:radio.meshRadioId, strangersEnabled:radio.strangerFlag}"/>
@@ -318,7 +318,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="row items-center q-gutter-x-sm q-mb-sm">
                             <label type="span" text="${radio.trustText}" style="text-caption"/>
                             <link url="storeRadio" link-type="hidden-form-link" text="${radio.trustToggle}" condition="radio.trustAllowed" parameter-map="{meshRadioId:radio.meshRadioId, trustNetwork:radio.trustFlag}"
-                                    confirmation="Anyone on this radio's network can take the radio over and act as any of its linked users. Change whether their lines count as verified (server commands)?"/>
+                                    confirmation="With this network trusted, what comes from this radio counts as verified and may be a server command: trust only a network of its own. Change it?"/>
                         </container>
                     </widgets></section>
                     <section name="RadioClock" condition="radio.clockShown"><widgets>
@@ -413,7 +413,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="AddRadioDialog" button-text="Add a radio" icon="sym_o_add" width="560" title="Add a mesh radio">
                 <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000); or a radio running Meshtastic on USB or its network port (4403), which needs moqui-gpl-helper on this server (GPL-3.0, beside moqui in the packages; otherwise cargo install --git https://github.com/moqui/mr-gpl-helper). Mesh is for the unlicensed bands the radio's firmware uses."
                         style="text-caption m-muted"/>
-                <label type="p" text="A radio on the network has no password: anyone on that network can take it over, post as the users linked to radios, and read the rooms they follow. Keep it on a network of its own, or attach it by USB."
+                <label type="p" text="A radio on the network has no password, and what comes from it is taken as its users'. Keep it on a network of its own, or attach it by USB."
                         style="text-caption text-warning"/>
                 <!-- hemp: basic-comms:outline/ChatNetworks#eaapz -->
                 <form-single name="AddRadio" transition="storeRadio" map="newRadio">

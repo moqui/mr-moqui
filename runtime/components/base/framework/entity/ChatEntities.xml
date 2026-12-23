@@ -1294,8 +1294,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="strangersEnabled" type="text-indicator"/>
         <field name="trustNetwork" type="text-indicator"><description>Y: an administrator trusts the network of this TCP
             radio, so its registered addresses' lines count as verified senders (a chat command), as a serial radio's and
-            one on a loopback address do; anyone on that network can take the radio over and post as any registered
-            user</description></field>
+            one on a loopback address do. A radio on TCP has no password, so it is only as safe as its network</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="MeshNetwork" related="moqui.basic.Enumeration" short-alias="network">

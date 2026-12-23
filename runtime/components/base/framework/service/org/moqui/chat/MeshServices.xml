@@ -336,7 +336,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="Radio">
         <description>Add a radio or change one (ChatBridgeAdmin): name, connectionKind serial (serialPath: /dev/ttyACM0,
             COM5) or tcp (tcpHost, tcpPort, 5000 by default), strangersEnabled (Y or N), trustNetwork (Y or N: its
-            registered addresses' lines count as verified senders though anyone on its network could take it over; turned
+            registered addresses' lines count as verified senders, so it is for a network of the radio's own; turned
             on by a holder of the sealed MESH_ADMIN_TRUST after a recent sign-in: reasonCode notAllowed, reauthRequired),
             airtimeBudgetPct (above 0, never above the region's limit for the radio's channel: reasonCode overLegal),
             airtimeWindowMinutes (1 to 60) and queueCap (1 to 10000), each empty for its default (half the region's duty

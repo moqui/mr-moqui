@@ -24,8 +24,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   health, the helper's report, a test send) is its `MeshRadioState`, so the driver never writes the radio's own row.
 - **TCP on the local network** is reached at the addresses it was checked at: each connect resolves the host, checks
   every address, and connects to those, so a name that answers otherwise in between is never reached.
-- **TCP is local only.** A TCP companion has no password or encryption, and a new client takes the radio from the one
-  connected (CM0): anyone on its network can use it. Its host is a loopback or private address, or a name on the local
+- **TCP is local only.** A TCP companion has no password or encryption (CM0), so it is only as safe as the network it is
+  on. Its host is a loopback or private address, or a name on the local
   network (`.local`, `.lan`, `.home.arpa`, `.internal`, or one with no dot), checked when it is saved and, resolved,
   at each connect; `chat/mesh@tcp-public-hosts="true"` allows any ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 - **What the section shows**, as the radio last said: its status, last error, last frame and battery; its name and key
@@ -124,7 +124,7 @@ for `0 <command>`) reaches CM5's command dispatch as a bridged sender. It is a v
 radio is trusted, as the adapter's `sender_verified` says for each bridge: a radio on USB, or on TCP at a loopback
 address (`127.0.0.1`, `::1`, written as such); a TCP radio on another host only when an administrator turns on Trust
 this network for it (`MeshRadio.trustNetwork`, off by default; turning it on takes the sealed `MESH_ADMIN_TRUST` and a
-sign-in within 5 minutes), since anyone on that network can take the radio over (CM0). Otherwise a command is refused,
+sign-in within 5 minutes), since such a radio is only as safe as its network (CM0). Otherwise a command is refused,
 as from SMS. Only a registered
 address's direct message posts as a local user; a channel's sender is never one. A user without
 `CHAT_COMMAND` or `SSH_SHELL` gets the vague refusal. Every command over the mesh waits on `chat/mesh@admin-commands`
@@ -134,11 +134,9 @@ Each command line from a registered address passes the replay checks before it i
 hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
 event id it was accepted with, by which the node finds it.
 
-**What the switch does not cover.** It is about commands and positions only. A TCP radio's other lines are taken as
-its registered addresses' with the switch off too, so whoever takes the radio over can post as any of those users,
-follow a room such a user is in and read it from then on (not an encrypted one, nor one whose messages disappear), and
-open a direct room as them. An address is a user's on every radio of its network, not only the one it was linked through.
-Keep such a radio on a network of its own, or attach it by USB.
+**What the switch does not cover.** It is about commands and positions only. The other lines of a radio on TCP are taken
+as its users' whether or not its network is trusted, so such a radio is only as safe as the network it is on. Keep it on a
+network of its own, or attach it by USB.
 
 A person without a registered address reaches only what an external user may: the rooms they were added to.
 
@@ -346,8 +344,8 @@ otherwise means a new address to all of them.
 ## Positions
 
 - **In.** A MeshCore advert can carry its radio's position. Over a trusted link only (as a verified sender's command:
-  a serial radio, a loopback TCP address, or Trust this network): elsewhere anyone could take the radio over and send a
-  position for any registered address. An advert from a registered address goes to
+  a serial radio, a loopback TCP address, or Trust this network), since a radio on TCP is only as safe as its network.
+  An advert from a registered address goes to
   `LocationServices.report#MeshPosition` as its user, and is filed only by a share of theirs that takes it ("Also use my
   mesh radio's position", `LocationShare.takeMeshLocation`, off by default), under the same rules as any position, to
   the share's whole audience, marked as from the mesh with the advert's age

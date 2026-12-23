@@ -845,7 +845,7 @@ fn a_registered_keys_command_reaches_the_command_dispatch_as_its_user() {
     // verified: the radio is on a loopback address; one on another host only when its network is trusted
     assert!(bed.verified());
     bed.set_radio(&[("tcpHost", text("192.168.7.40"))]);
-    assert!(!bed.verified(), "anyone on that network could take the radio over");
+    assert!(!bed.verified(), "a radio on TCP is only as safe as its network");
     bed.set_radio(&[("trustNetwork", text("Y"))]);
     assert!(bed.verified());
     bed.set_radio(&[("tcpHost", text("127.0.0.1")), ("trustNetwork", text("N"))]);
