@@ -178,9 +178,9 @@ struct PanicNote {
 ///
 /// A panic in the hook ends the process, and the panicking thread may hold any lock or borrow (the session's, the log's
 /// own). So the hook takes none: it copies what the line says and hands it to a thread of its own, which masks, formats
-/// and writes it and may itself panic with no harm. The hook before, which writes the message to stderr as it is, stays for
-/// a panic of that thread, for a line that did not come in time, for a debug build (a test's output) and for
-/// `RUST_BACKTRACE`.
+/// and writes it and may itself panic with no harm. One it did not take in time (a burst past [`PANICS_WAITING`], a panic of
+/// that thread) has its place and thread on stderr, not its message, which nothing has masked. The hook before, which
+/// writes the message as it is, stays for a debug build (a test's output) and for `RUST_BACKTRACE`.
 fn log_panics(color: bool) {
     thread_local! {
         /// Set on the thread that writes the lines.
@@ -203,24 +203,34 @@ fn log_panics(color: bool) {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let (written, done) = std::sync::mpsc::sync_channel(1);
+        let place = info
+            .location()
+            .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
+        let thread = living_thread_name();
         let in_log = !WRITER.try_with(std::cell::Cell::get).unwrap_or(true)
             && notes
                 .try_send(PanicNote {
                     message: info.payload_as_str().unwrap_or("no message").to_string(),
-                    place: info
-                        .location()
-                        .map_or_else(|| "an unknown place".to_string(), ToString::to_string),
-                    thread: living_thread_name(),
+                    place: place.clone(),
+                    thread: thread.clone(),
                     actor: moqui_core::user::try_current_log_actor(),
                     suppressed: moqui_core::telemetry::is_suppressed(),
                     written,
                 })
                 .is_ok()
             && done.recv_timeout(PANIC_LINE_WAIT).is_ok();
-        if !in_log || cfg!(debug_assertions) || std::env::var_os("RUST_BACKTRACE").is_some_and(|value| value != "0") {
+        if cfg!(debug_assertions) || std::env::var_os("RUST_BACKTRACE").is_some_and(|value| value != "0") {
             before(info);
+        } else if !in_log {
+            let _ = writeln!(std::io::stderr(), "{}", unlogged_panic(&place, thread.as_deref()));
         }
     }));
+}
+
+/// What stderr says of a panic the log did not take in time.
+fn unlogged_panic(place: &str, thread: Option<&str>) -> String {
+    let thread = thread.unwrap_or("unnamed");
+    format!("Panic at {place} in thread {thread}: its message is not shown, as the log did not take it in time")
 }
 
 /// The name of the current thread, none while its thread locals are being destroyed: `std::thread::current` panics once

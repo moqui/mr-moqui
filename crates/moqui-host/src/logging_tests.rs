@@ -501,6 +501,17 @@ fn a_panic_that_holds_the_log_or_comes_as_its_thread_ends_is_logged_too() {
     }
 }
 
+/// What the hook writes to stderr itself, with nothing masked, says where and never what.
+#[test]
+fn a_panic_the_log_did_not_take_is_on_stderr_without_its_message() {
+    let line = unlogged_panic("src/a.rs:7:9", Some("worker-3"));
+    assert!(
+        line.contains("src/a.rs:7:9") && line.contains("thread worker-3"),
+        "{line}"
+    );
+    assert!(unlogged_panic("src/a.rs:7:9", None).contains("thread unnamed"));
+}
+
 #[test]
 fn color_follows_the_mode_the_terminal_and_no_color() {
     assert!(color_enabled("auto", false, true));
