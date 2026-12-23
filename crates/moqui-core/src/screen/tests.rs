@@ -372,6 +372,11 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
     explicit.set_header("api_key", "current-key");
     explicit.set_header("authorization", basic("other"));
     statuses.push(serve_at(&world.factory, explicit, &root).status);
+    // With no explicit credential the existing cookie is still the browser's normal authority, while the key that began
+    // its session is in date.
+    let mut ambient = request("GET", path);
+    ambient.session_cookie = Some(cookie.clone());
+    statuses.push(serve_at(&world.factory, ambient.clone(), &root).status);
     world
         .facade
         .find("moqui.security.UserLoginKey")
@@ -392,13 +397,10 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
     anonymous.set_header("login_key", "revoked-key");
     let response = serve_at(&world.factory, anonymous, &root);
     assert_eq!(response.status, 405, "{}", response.body_text());
-    // With no explicit credential the existing cookie is still the browser's normal authority.
-    let mut ambient = request("GET", path);
-    ambient.session_cookie = Some(cookie);
     statuses.push(serve_at(&world.factory, ambient, &root).status);
     assert_eq!(
         statuses,
-        [200, 401, 401, 200, 401, 200],
+        [200, 401, 401, 200, 200, 401, 401],
         "valid write: {}",
         valid.body_text()
     );

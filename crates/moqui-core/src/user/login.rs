@@ -74,7 +74,24 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
     }
     // a password login of its own (the login form) is a person's; a header login marks the session again after it
     session::set_session_attribute(HEADER_LOGIN, None);
+    session::set_session_attribute(KEY_LOGIN, None);
     Ok(())
+}
+
+/// The session attribute that holds the stored hash of the login key that began the session's login. The login goes on
+/// by the session's cookie only while the key is in date ([`key_login_stands`]). A sign-in by a person takes it off.
+pub(crate) const KEY_LOGIN: &str = "moquiKeyLogin";
+
+/// Whether the bound session's login of `user_id` still stands by the key that began it; one no key began does.
+///
+/// # Errors
+///
+/// Returns a storage error when the key cannot be read.
+pub(super) fn key_login_stands(user_id: &str) -> Result<bool, Error> {
+    match session::session_attribute(KEY_LOGIN).filter(|hashed| !hashed.is_empty()) {
+        Some(hashed) => Ok(login_key_user_by_hash(&hashed)?.as_deref() == Some(user_id)),
+        None => Ok(true),
+    }
 }
 
 /// The session attribute that marks a session whose user came by a request header (Basic, `api_key`, `login_key`,
@@ -959,6 +976,9 @@ fn internal_login(
     let result = post_password(&account, now, credential)
         .and_then(|()| finish_login(&facade, &account, None, false, person, address, credential))
         .and_then(|()| {
+            if person && !session::identity_held() {
+                session::set_session_attribute(KEY_LOGIN, None);
+            }
             // A bound web session that now holds another user moves to a new id, whatever signed the user in (the
             // code of a second factor, a forced password change, a key, an identity provider), so an id planted
             // before the sign-in does not carry it (SEC-WEB-05). A queued worker has no session of its own, and a
@@ -1225,6 +1245,9 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     // cookie or token from it, so a later request by cookie is not the account's. Held only for the login itself, after
     // the key's own checks; a login that fails puts the session's identity back
     let held = !key_scope.is_empty() && session_user.is_none() && session::hold_for_scoped_key();
+    // the key began the session's login when the session had no login of this user, or one a key began
+    let began = session::current_user_id()?.as_deref() != Some(user_id.as_str())
+        || session::session_attribute(KEY_LOGIN).is_some();
     if let Err(err) = recorded_login(&text_field(&account, "username"), false, Credential::Key) {
         if held {
             session::release_scoped_hold();
@@ -1233,6 +1256,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     }
     if held {
         session::note_scoped_login();
+    } else if began && key_scope.is_empty() {
+        session::set_session_attribute(KEY_LOGIN, Some(&hashed));
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
