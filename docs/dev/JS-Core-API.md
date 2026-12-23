@@ -162,7 +162,7 @@ the user services call.
 | `endVisit(visitId)` | Ends another session of the signed-in user; how many web sessions ended. An error for the current visit or another user's |
 | `getClientIp()` | The request's client address; empty outside a request |
 | `loginUser(username, password)` | Whether the user is logged in. A failure adds its message to `ec.message` and returns false; false with no message when a second factor is still needed |
-| `internalLoginUser(username, secondFactorVerified)` | Logs the user in without a password; a failure is a message and false. A job's login borrows the account: it leaves `UserAccount.hasLoggedOut` as it is (a person's sign-in, a second factor's code, clears it). `secondFactorVerified` true, from a screen that has just verified the second factor's code of a sign-in whose password this session checked, makes it a strong sign-in (the vault's wrapped key needs one) |
+| `internalLoginUser(username, secondFactorVerified)` | Logs the user in without a password; a failure is a message and false. A job's login borrows the account: it leaves `UserAccount.hasLoggedOut` as it is (a person's sign-in, a second factor's code, clears it). A user who was narrowed in this context (an access token's scope, what they turned off for agents) is as narrow again; any other is whole. `secondFactorVerified` true, from a screen that has just verified the second factor's code of a sign-in whose password this session checked, makes it a strong sign-in (the vault's wrapped key needs one) |
 | `loginUserKey(loginKey, scope)` | Whether the login key logged its user in; a key that does not adds an error message. With `scope` (`git`), a key made for that scope logs in too, as that scope's own login takes it, and a key of another scope does not: Smithy's Forgejo API signs in its access tokens so |
 | `loginAnonymousIfNoUser()` | With nobody logged in the session becomes anonymous; whether this call did that |
 | `logoutUser()` | Logs out; true unless it failed. It marks the account `hasLoggedOut`, which ends its sessions in every browser |
@@ -517,8 +517,8 @@ context.
 | `disableTarpit()` | No hit of this execution context is counted against a tarpit until `enableTarpit()`. Returns whether it was already disabled |
 | `enableTarpit()` | Counts hits again |
 | `setAnonymousAuthorizedAll()`, `setAnonymousAuthorizedView()` | What runs under the top frame is authorized for an anonymous user, for every action or for view |
-| `runAsSystem(body)` | `body()` with no user and authorization off, in a fresh execution context that shares the transaction; the caller's user and authorization come back after. Only a service's own code may call it ([Attack-Surface](../security/Attack-Surface-Web.md#the-system-scope)) |
-| `runAsLogin(username, body)` | `body()` logged in as the user, in a fresh execution context that shares the transaction, with authorization on whatever the caller disabled and nothing inherited from the artifacts above (an `anonymous-all` service's grant): for a job that works on a user's behalf. Throws an `AuthenticationRequired` error (its `moquiErrorKind`) when the user cannot log in, and `body` does not run. The shared map is the scope's own, so return what the caller needs of it. Only a service's own code may call it, as `runAsSystem` |
+| `runAsSystem(body)` | `body()` with no user and authorization off, in a fresh execution context that shares the transaction; the caller's user and authorization come back after. A login of the caller in `body` is as narrow as the caller is (an access token's scope, what they turned off for agents); of another user, whole. Only a service's own code may call it ([Attack-Surface](../security/Attack-Surface-Web.md#the-system-scope)) |
+| `runAsLogin(username, body)` | `body()` logged in as the user, in a fresh execution context that shares the transaction, with authorization on whatever the caller disabled and nothing inherited from the artifacts above (an `anonymous-all` service's grant): for a job that works on a user's behalf. The caller themselves is as narrow there as in their session, as in `runAsSystem`. Throws an `AuthenticationRequired` error (its `moquiErrorKind`) when the user cannot log in, and `body` does not run. The shared map is the scope's own, so return what the caller needs of it. Only a service's own code may call it, as `runAsSystem` |
 | `runAsUser(location, body)` | `body()` as the current user with authorization on, whatever disabled it, with the screen at `location` checked for all actions and pushed under it |
 | `getFindFiltersForUser(entityName)` | The `EntityFilter` records that apply to a find on the entity; null when none do |
 
@@ -1025,6 +1025,7 @@ A future:
 | `parameters(map)`, `parameter(name, value)` | Its parameters |
 | `registerOnCommit()` | The service runs asynchronously when the transaction commits |
 | `registerOnRollback()` | The service runs asynchronously when the transaction rolls back |
+| `runOnCommit()` | The service runs on this thread as soon as the transaction has committed, before the caller goes on, in a context and a transaction of its own as an async call does. The messages it adds go to `ec.message`; its failure is logged and is no error of the caller's, whose change is committed. For work that follows a change and must not undo it, of which the user is told with the change |
 
 `ec.service.job(jobName)` runs a `ServiceJob` outside its schedule:
 

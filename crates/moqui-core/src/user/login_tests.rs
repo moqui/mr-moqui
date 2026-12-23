@@ -400,6 +400,66 @@ fn an_ssh_key_sign_in_checks_ip_allowed_and_is_recorded() {
     session::reset_session();
 }
 
+/// What a user turned off for agents stays off over a logout and another user's login when an internal login signs them in
+/// again (user/withhold.rs), so a service that works as someone else widens nothing. A sign-in with a credential after a
+/// sign-out is whole, but for what its own credential withholds; a local login puts back what was kept.
+#[test]
+fn a_sign_in_with_a_credential_is_whole_and_an_internal_login_as_narrow_as_before() {
+    use super::super::withhold::{floor_scope, set_withheld, withheld, Withheld};
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "narrow.user", "Secret1!", |_| {});
+    create_user(&facade, "other.user", "Secret1!", |_| {});
+    login_user("narrow.user", "Secret1!").unwrap();
+    let key = get_login_key(None).unwrap();
+    let off = Some(Arc::new(Withheld {
+        permissions: ["P1".to_string()].into(),
+        ..Withheld::default()
+    }));
+    let narrow = || {
+        logout().unwrap();
+        internal_login_user("narrow.user").unwrap();
+        set_withheld(off.clone());
+        internal_login_user("other.user").unwrap();
+        assert_eq!(withheld(), None, "another user is whole");
+        internal_login_user("narrow.user").unwrap();
+        assert_eq!(withheld(), off, "the user again, by an internal login");
+        logout().unwrap();
+        internal_login_user("narrow.user").unwrap();
+        assert_eq!(withheld(), off, "and after a sign-out");
+        drop(login_user_local("other.user", "Secret1!").unwrap());
+        logout_local().unwrap();
+        drop(login_user_local("other.user", "Secret1!").unwrap());
+        internal_login_user("narrow.user").unwrap();
+        assert_eq!(withheld(), off, "and after a local login of another user");
+        logout().unwrap();
+    };
+    let whole = |how: &str| {
+        assert_eq!(session::current_username().unwrap().as_deref(), Some("narrow.user"));
+        assert!(withheld().is_none_or(|held| !held.permissions.contains("P1")), "{how}");
+        logout().unwrap();
+        internal_login_user("narrow.user").unwrap();
+        assert!(
+            withheld().is_none_or(|held| !held.permissions.contains("P1")),
+            "{how}, then an internal login"
+        );
+    };
+    narrow();
+    login_user("narrow.user", "Secret1!").unwrap();
+    whole("a password");
+    narrow();
+    login_user_key(&key).unwrap();
+    whole("a login key");
+    narrow();
+    login_external_user("narrow.user", None).unwrap();
+    whole("an identity provider");
+    narrow();
+    login_ssh_key_user("narrow.user", "").unwrap();
+    whole("an SSH key");
+    assert_eq!(floor_scope(), None);
+    session::reset_session();
+}
+
 /// SEC-WEB-06: a request by a login key or an app password after a sign-out elsewhere signs the request in but leaves
 /// `hasLoggedOut` set, so a session that made no request since the sign-out still ends at its next one; only an
 /// interactive sign-in (a password, an identity provider) clears it.

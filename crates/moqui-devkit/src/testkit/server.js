@@ -109,6 +109,18 @@
         }
     });
 
+    // withWithheld({permissions, artifactGroups}, fn): fn with the signed-in user's session narrowed by what they would have
+    // turned off for agents in Assist settings, as a drawer or terminal run of theirs is. Another user's login in fn is
+    // whole, and a login of theirs again as narrow (internalLoginUser) or whole (a password, a key), as in such a run.
+    define("withWithheld", (withheld, fn) => {
+        const before = __moquiTestHost.setWithheld(JSON.stringify(T.plain(withheld, 0)));
+        try {
+            return fn();
+        } finally {
+            __moquiTestHost.setWithheld(before == null ? null : before);
+        }
+    });
+
     // A pause of the spec's thread for ms milliseconds (Atomics.wait on a buffer of its own, which nothing notifies), as
     // a client spec's sleep: a spec polling work on another thread, such as a ServiceJob's run, pauses between looks.
     // ec.factory.waitWorkerPoolEmpty is no pause there: it waits for the service worker pool only, and returns at once

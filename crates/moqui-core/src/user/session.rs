@@ -76,7 +76,56 @@ pub(crate) struct AuthzCache {
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
 }
 
+/// What narrows a user's authority in a session, of their [`AuthzCache`]: what they turned off for agents and what the
+/// narrow credential they signed in by withholds. It is of one user.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Narrowing {
+    withheld: Option<Arc<Withheld>>,
+    floor: Option<Arc<Withheld>>,
+    floor_scope: Option<String>,
+    floor_added: std::collections::BTreeSet<String>,
+}
+
+impl Narrowing {
+    /// The narrowing that withholds `withheld`, by a narrow credential of `floor_scope` when there is one: what
+    /// [`Narrowing::carried`] gave, on the context of the work it was carried with.
+    pub(crate) fn of(withheld: Option<Arc<Withheld>>, floor_scope: Option<String>) -> Self {
+        let floor = floor_scope.as_deref().map(super::withhold::credential_floor);
+        Self {
+            withheld,
+            floor: floor.map(Arc::new),
+            floor_scope,
+            floor_added: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// What is withheld, the credential's scope included, and that scope.
+    pub(crate) fn carried(&self) -> (Option<&Arc<Withheld>>, Option<&str>) {
+        (self.withheld.as_ref(), self.floor_scope.as_deref())
+    }
+}
+
 impl AuthzCache {
+    /// Nothing read yet, narrowed by `narrowing`: what a login of its user starts from.
+    fn narrowed(narrowing: Narrowing) -> Self {
+        Self {
+            withheld: narrowing.withheld,
+            floor: narrowing.floor,
+            floor_scope: narrowing.floor_scope,
+            floor_added: narrowing.floor_added,
+            ..Self::default()
+        }
+    }
+
+    fn narrowing(&self) -> Narrowing {
+        Narrowing {
+            withheld: self.withheld.clone(),
+            floor: self.floor.clone(),
+            floor_scope: self.floor_scope.clone(),
+            floor_added: self.floor_added.clone(),
+        }
+    }
+
     /// Keep the earliest of `dates`, each a start or end of a membership, and the one noted before.
     pub(crate) fn note_boundaries(&mut self, dates: Vec<Value>) {
         for date in dates {
@@ -369,6 +418,11 @@ struct Merged {
 #[derive(Clone, Default)]
 pub(crate) struct Memory {
     pub(crate) authz: AuthzCache,
+    /// The narrowed users this context has worked for, beside its own user: those signed in before on it, and in a scope
+    /// of its own ([`super::system`]) or async work the ones it was made for, each with what narrowed them. An internal
+    /// login of one of them here is as narrow ([`set_user`]). A sign-in with a credential drops it
+    /// ([`forget_narrowed_callers`]); no web session stores it, so a request starts with none.
+    narrowed_callers: Vec<(String, Narrowing)>,
     user_id: Option<String>,
     username: Option<String>,
     visit_id: Option<String>,
@@ -437,6 +491,28 @@ impl Memory {
     /// The session's user, for the thread's activity mirror (`context/activity.rs`).
     pub(crate) fn user_id(&self) -> Option<&str> {
         self.user_id.as_deref()
+    }
+
+    /// The narrowed users this session works or worked for: its own, when narrowed, and those before them. What a scope
+    /// made from it is for ([`Memory::enter_scope`]), and what it keeps when its user changes ([`set_user`]).
+    pub(crate) fn narrowed_callers(&self) -> Vec<(String, Narrowing)> {
+        let own = self
+            .user_id
+            .iter()
+            .map(|user_id| (user_id.clone(), self.authz.narrowing()));
+        let outer = self.narrowed_callers.iter();
+        own.chain(
+            outer
+                .filter(|(user_id, _)| self.user_id.as_ref() != Some(user_id))
+                .cloned(),
+        )
+        .filter(|(_, narrowing)| narrowing.withheld.is_some() || narrowing.floor.is_some())
+        .collect()
+    }
+
+    /// This session is of a scope, or of async work, made for `narrowed_callers`.
+    pub(crate) fn enter_scope(&mut self, narrowed_callers: Vec<(String, Narrowing)>) {
+        self.narrowed_callers = narrowed_callers;
     }
 }
 
@@ -1896,34 +1972,30 @@ pub fn remove_screen_last_parameters(to_saved: bool) {
 }
 
 /// A new login starts a new session view: the CSRF token and cached authorization data are dropped.
+///
+/// What narrows a user stays with them (user/withhold.rs), so a service that works as another user, or as none, and then
+/// signs its caller in again does not widen the credential or the agent run it works for. A login again as the session's
+/// user keeps it, and so does a login as a user who was signed in here before, or for whom the scope
+/// ([`super::system`]) or the async work this context runs was made, whoever was signed in between. Any other login is
+/// whole, and so is one with a credential, which first drops what is kept of others ([`forget_narrowed_callers`]).
 pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
-        // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
-        // would widen an agent run that logs its user in again
-        let (withheld, floor, floor_scope, floor_added) = if session.user_id.as_deref() == Some(user_id) {
-            (
-                session.authz.withheld.take(),
-                session.authz.floor.take(),
-                session.authz.floor_scope.take(),
-                std::mem::take(&mut session.authz.floor_added),
-            )
+        let narrowing = if session.user_id.as_deref() == Some(user_id) {
+            session.authz.narrowing()
         } else {
-            (None, None, None, std::collections::BTreeSet::new())
-        };
-        if session.user_id.as_deref() != Some(user_id) {
             ExecutionContext::with_current(|ctx| ctx.spec_login(user_id));
-        }
+            session.narrowed_callers = session.narrowed_callers();
+            let mut callers = session.narrowed_callers.iter();
+            callers
+                .find(|(caller, _)| caller == user_id)
+                .map(|(_, narrowing)| narrowing.clone())
+                .unwrap_or_default()
+        };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
         session.csrf_token = None;
-        session.authz = AuthzCache {
-            withheld,
-            floor,
-            floor_scope,
-            floor_added,
-            ..AuthzCache::default()
-        };
+        session.authz = AuthzCache::narrowed(narrowing);
         session.login_key_kind = None;
         session.login_key_id = None;
         session.device_key = None;
@@ -1932,6 +2004,13 @@ pub fn set_user(user_id: &str, username: &str) {
         session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
+}
+
+/// Drop what narrowed the users this context worked for before ([`Memory::narrowed_callers`]): a sign-in with a
+/// credential of its own (a password, a key, an identity provider) starts whole, narrowed by that credential alone.
+#[doc(hidden)]
+pub fn forget_narrowed_callers() {
+    with_session(|session| session.narrowed_callers.clear());
 }
 
 /// Note the kind of login key the user just signed in with ([`super::login::LoginKeyKind`]).
@@ -2027,7 +2106,8 @@ pub(crate) fn set_visit(visit_id: &str, visitor_id: &str) {
 }
 
 /// Clears the user and the anonymous flag. Visit ids and screen state stay. The CSRF token and
-/// cached authorization data go, so a later login cannot reuse them.
+/// cached authorization data go, so a later login cannot reuse them. What narrowed the user is kept for an internal login
+/// of them ([`set_user`]).
 pub fn clear_login() {
     ExecutionContext::with_current(ExecutionContext::end_spec_fixture);
     with_session(|session| {
@@ -2037,6 +2117,7 @@ pub fn clear_login() {
             hold.username = None;
             hold.anonymous = false;
         }
+        session.narrowed_callers = session.narrowed_callers();
         session.user_id = None;
         session.username = None;
         session.anonymous = false;
@@ -2191,6 +2272,7 @@ pub struct Identity {
     time_zone: Option<String>,
     csrf_token: Option<String>,
     authz: AuthzCache,
+    narrowed_callers: Vec<(String, Narrowing)>,
     pre_authc: Option<Json>,
     pre_authc_username: Option<Json>,
     factor_required: Option<Json>,
@@ -2219,6 +2301,7 @@ pub fn identity() -> Identity {
         time_zone: session.time_zone.clone(),
         csrf_token: session.csrf_token.clone(),
         authz: session.authz.clone(),
+        narrowed_callers: session.narrowed_callers.clone(),
         pre_authc: session.attributes.get(super::pre_authc::PRE_AUTHC).cloned(),
         pre_authc_username: session.attributes.get(super::pre_authc::PRE_AUTHC_USERNAME).cloned(),
         factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
@@ -2245,6 +2328,7 @@ pub fn restore_identity(identity: &Identity) {
         session.time_zone.clone_from(&identity.time_zone);
         session.csrf_token.clone_from(&identity.csrf_token);
         session.authz = identity.authz.clone();
+        session.narrowed_callers.clone_from(&identity.narrowed_callers);
         session.login_key_kind = identity.login_key_kind;
         session.login_key_id.clone_from(&identity.login_key_id);
         session.device_key.clone_from(&identity.device_key);
