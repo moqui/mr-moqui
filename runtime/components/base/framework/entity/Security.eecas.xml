@@ -179,6 +179,10 @@ along with this software (see the LICENSE.md file). If not, see
                 UserSecurityChecks.assertStoredTemplate(fromName, "EmailTemplate.fromName")
             if (!updating || subject != originalValue?.subject)
                 UserSecurityChecks.assertStoredTemplate(subject, "EmailTemplate.subject")
+            // the body is a screen, run where the mail is sent: any but a component's as the locations below
+            if ((!updating || bodyScreenLocation != originalValue?.bodyScreenLocation) &amp;&amp; bodyScreenLocation
+                    &amp;&amp; !/^(component|classpath):\/\//.test(String(bodyScreenLocation)))
+                UserSecurityChecks.assertStoredExpression(bodyScreenLocation, "EmailTemplate.bodyScreenLocation")
         </script></actions>
     </eeca>
     <eeca id="EmailTemplateAttachmentScript" entity="moqui.basic.email.EmailTemplateAttachment"
@@ -191,6 +195,11 @@ along with this software (see the LICENSE.md file). If not, see
                 UserSecurityChecks.assertStoredExpression(attachmentCondition, "EmailTemplateAttachment.attachmentCondition")
             if (!updating || forEachIn != originalValue?.forEachIn)
                 UserSecurityChecks.assertStoredExpression(forEachIn, "EmailTemplateAttachment.forEachIn")
+            // with a render mode the attachment is a screen, run where the mail is sent
+            if ((!updating || attachmentLocation != originalValue?.attachmentLocation
+                    || screenRenderMode != originalValue?.screenRenderMode) &amp;&amp; screenRenderMode &amp;&amp; attachmentLocation
+                    &amp;&amp; !/^(component|classpath):\/\//.test(String(attachmentLocation)))
+                UserSecurityChecks.assertStoredExpression(attachmentLocation, "EmailTemplateAttachment.attachmentLocation")
         </script></actions>
     </eeca>
     <eeca id="SystemMessageRemoteScript" entity="moqui.service.message.SystemMessageRemote"
