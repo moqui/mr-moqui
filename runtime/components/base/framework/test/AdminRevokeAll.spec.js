@@ -76,6 +76,8 @@ spec({
         make("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_RVA_FAST", userId: targetId, appPasswordId: "SPEC_RVA_APP",
             userAgentId: "spec-agent", mechanism: "HT-SHA-256-NONE", token: "x", createdDate: now,
             expireDate: later})
+        make("moqui.agent.AgentMcpOAuthGrant", {mcpOAuthGrantId: "SPEC_RVA_GRANT", userId: targetId, loginKey: "SPEC_RVA_KEY",
+            refreshHash: "spec-refresh", approvedDate: now, refreshExpireDate: later})
         make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_RVA_INGEST", userId: targetId, source: "spec", createdDate: now, revoked: "N"})
         make("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_RVA_DELEGATION", userId: targetId, tokenHash: "spec-rva",
             createdDate: now, expireDate: later})
@@ -88,6 +90,7 @@ spec({
             ["moqui.service.job.ServiceJob", "jobName", JOB],
             ["moqui.security.public.DelegatedSession", "delegatedSessionId", "SPEC_RVA_DELEGATION"],
             ["moqui.monitor.IngestKey", "ingestKeyId", "SPEC_RVA_INGEST"],
+            ["moqui.agent.AgentMcpOAuthGrant", "mcpOAuthGrantId", "SPEC_RVA_GRANT"],
             ["moqui.xmpp.XmppFastToken", "fastTokenId", "SPEC_RVA_FAST"],
             ["moqui.security.UserSshKey", "sshKeyId", "SPEC_RVA_SSH"],
             ["moqui.security.UserAppPassword", "appPasswordId", "SPEC_RVA_APP"],
@@ -116,6 +119,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
                 app: one("moqui.security.UserAppPassword", {appPasswordId: "SPEC_RVA_APP"}).revokedDate != null,
                 ssh: one("moqui.security.UserSshKey", {sshKeyId: "SPEC_RVA_SSH"}).thruDate != null,
                 fast: Number(one("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_RVA_FAST"}).expireDate) <= Date.now(),
+                grant: one("moqui.agent.AgentMcpOAuthGrant", {mcpOAuthGrantId: "SPEC_RVA_GRANT"}).revokedDate != null,
                 ingest: one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_RVA_INGEST"}).revoked == "Y",
                 delegation: one("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_RVA_DELEGATION"}).revokedDate != null,
                 job: one("moqui.service.job.ServiceJob", {jobName: JOB}).paused == "Y",
@@ -136,7 +140,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
             "ciTokens", "ingestKeys", "shareLinks", "callLinks", "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
         revoked.revokedCounts.loginKeys >= 1 && revoked.revokedCounts.jobs >= 1
         revoked.pausedJobNames.includes(JOB)
-        after.key && after.app && after.ssh && after.fast && after.ingest && after.delegation && after.job
+        after.key && after.grant && after.app && after.ssh && after.fast && after.ingest && after.delegation && after.job
         // the web session itself is ended at commit (end_user_sessions), which the spec rolls back: counted here
         revoked.revokedCounts.sessions >= 1
         after.loggedOut && after.operatorIn

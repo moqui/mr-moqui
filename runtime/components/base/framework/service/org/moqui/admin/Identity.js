@@ -24,7 +24,8 @@
 // F4, F42): find#Sessions and revoke#Sessions over Visit and HttpSession, for the caller's own sessions (Commons Account) or,
 // with ADMIN_IDENTITY_VIEW and ADMIN_IDENTITY_MANAGE, another user's; get#AccountCredentials (metadata only, never a secret,
 // hash or session token); and revoke#AccountAccess, which ends another user's sessions on every server, the login keys
-// (access tokens, device keys and session keys, so a notification socket on a key closes at its next check), app passwords
+// (access tokens, device keys and session keys, so a notification socket on a key closes at its next check; with the grants
+// of the account's MCP clients, so none refreshes its access token), app passwords
 // (XMPP's sign-in), SSH keys and SIP phones (each live SIP engine drops the phone), pauses the agent triggers that run as the
 // user and asks the user's open agent runs to cancel. The framework knows no organization: a caller that scopes identities
 // (Mantle's IdentityServices, an app's screens) checks the target first and asks for ADMIN_IDENTITY_GLOBAL where the identity
@@ -179,6 +180,11 @@ const VISIT = "moqui.server.Visit"
 const SESSION = "moqui.server.HttpSession"
 const LOGIN_KEY = "moqui.security.UserLoginKey"
 const APP_PASSWORD = "moqui.security.UserAppPassword"
+const MCP_GRANT = "moqui.agent.AgentMcpOAuthGrant"
+// the description of an MCP access token names its grant, and that of a device's key a renewal replaced the new key's
+// stored hash (MCP_GRANT_MARK and RENEWED_MARK in user/login.rs)
+const mcpGrantMark = "mcp-grant:"
+const renewedMark = "renewed:"
 const SSH_KEY = "moqui.security.UserSshKey"
 const SIP_DEVICE = "moqui.call.SipDevice"
 const FACTOR = "moqui.security.UserAuthcFactor"
@@ -396,8 +402,8 @@ function accessEvidence(userId, fieldName, summary, reason) {
 }
 
 // get#AccountCredentials: an account's credentials, metadata only (never a secret, hash, verifier or factor option): the
-// sign-in factors, access tokens, app and device keys, app passwords, SSH keys and phones, current ones (with includeEnded
-// the ended too). The caller's own, or another's with ADMIN_IDENTITY_VIEW.
+// sign-in factors, access tokens, app and device keys (an MCP client's connection too), app passwords, SSH keys and phones,
+// current ones (with includeEnded the ended too). The caller's own, or another's with ADMIN_IDENTITY_VIEW.
 function accountCredentials(p) {
     const {userId} = target(p, IDENTITY_VIEW)
     const all = !!p.includeEnded
@@ -423,7 +429,11 @@ function accountCredentials(p) {
         row => (ms(row.thruDate) ?? Infinity) > now
     ).length
     const credentials = []
-    for (const row of rows(LOGIN_KEY, {userId}).filter(live)) {
+    // an MCP client's connection is its access token's row for as long as its grant lasts, past the token's own hour
+    const grants = new Map(liveMcpGrants({userId}).filter(row => row.loginKey).map(row => [row.loginKey, row]))
+    for (const row of rows(LOGIN_KEY, {userId}).filter(row => live(row) || grants.has(row.loginKey))) {
+        const grant = grants.get(row.loginKey)
+        grants.delete(row.loginKey)
         const kind = row.deviceName ? "deviceKey" : row.description ? "accessToken" : "loginKey"
         credentials.push({
             kind,
@@ -431,9 +441,21 @@ function accountCredentials(p) {
             description: row.deviceName || row.description || ec.l10n.localize("Sign-in key"),
             fromDate: ms(row.fromDate),
             lastUsedDate: ms(row.lastUsedDate),
-            thruDate: ms(row.thruDate)
+            thruDate: ms(grant ? grant.refreshExpireDate : row.thruDate)
         })
     }
+    // the grants whose last access token's row the upkeep deleted (clean#McpOAuth)
+    for (const grant of grants.values())
+        credentials.push({
+            kind: "deviceKey",
+            credentialId: grant.loginKey,
+            description:
+                (one("moqui.agent.AgentMcpOAuthClient", {mcpOAuthClientId: grant.mcpOAuthClientId})?.clientName || "An MCP client") +
+                " (MCP)",
+            fromDate: ms(grant.approvedDate),
+            lastUsedDate: ms(grant.lastUsedDate),
+            thruDate: ms(grant.refreshExpireDate)
+        })
     for (const row of rows(APP_PASSWORD, {userId}).filter(row => all || !row.revokedDate))
         credentials.push({
             kind: "appPassword",
@@ -490,7 +512,66 @@ function stopKeyShares(loginKey, userId) {
     }
 }
 
-// End one credential of the account, or every one of its kind: true when one was current.
+// The MCP OAuth grants (an MCP client's connection, crates/moqui-llm/src/mcp/oauth) that can still give an access token: not
+// revoked, and before their end or, with their code not exchanged yet, the code's.
+const liveMcpGrants = conditions =>
+    rows(MCP_GRANT, conditions).filter(row => !row.revokedDate && (ms(row.refreshExpireDate ?? row.codeExpireDate) ?? 0) > nowMs())
+
+// End the live MCP OAuth grants that conditions and isMeant hold, as revoke_grant (token.rs there) does: no refresh token of
+// one makes an access token again. Their access tokens are login keys, ended after this as the others are, so one a refresh
+// makes meanwhile is among them or is refused by its revoked grant. The grants ended; with onError one that cannot be written
+// is given to it and the rest go on.
+function endMcpGrants(conditions, isMeant = () => true, onError = null) {
+    const ended = []
+    for (const grant of liveMcpGrants(conditions).filter(isMeant)) {
+        try {
+            grant.set("revokedDate", ec.user.nowTimestamp)
+            grant.set("refreshHash", null)
+            grant.update()
+            ended.push(grant)
+        } catch (error) {
+            if (!onError) throw error
+            onError(grant, error)
+        }
+    }
+    return ended
+}
+
+// The number of login key credentials ended: the keys, and the grants none of those keys was the access token of.
+function endedKeyCount(endedKeys, endedGrants) {
+    const keys = new Set(endedKeys)
+    return keys.size + endedGrants.filter(grant => !keys.has(grant.loginKey)).length
+}
+
+// End the account's login keys, all or the one credentialId (its stored hash): with the MCP OAuth grant the one belongs to
+// and every key of it, so its client cannot refresh, and with the keys a renewal of it replaced, still in their grace.
+function endLoginKeys(userId, credentialId) {
+    const given = credentialId ? one(LOGIN_KEY, {loginKey: credentialId}) : null
+    const grants = endMcpGrants(
+        {userId},
+        grant =>
+            !credentialId || grant.loginKey === credentialId || given?.description === mcpGrantMark + grant.mcpOAuthGrantId
+    )
+    const meant = new Set(credentialId ? [credentialId] : [])
+    const marks = new Set(grants.map(grant => mcpGrantMark + grant.mcpOAuthGrantId))
+    const ended = []
+    // read again after the grants ended (endMcpGrants), newest first so a chain of renewals is followed in one pass
+    for (const row of rows(LOGIN_KEY, {userId}).sort((a, b) => (ms(b.fromDate) ?? 0) - (ms(a.fromDate) ?? 0))) {
+        const description = row.description || ""
+        const isMeant = !credentialId || meant.has(row.loginKey) || marks.has(description) ||
+            (description.startsWith(renewedMark) && meant.has(description.slice(renewedMark.length)))
+        if (!isMeant) continue
+        meant.add(row.loginKey)
+        if ((ms(row.thruDate) ?? Infinity) <= nowMs()) continue
+        row.set("thruDate", ec.user.nowTimestamp)
+        row.update()
+        ended.push(row.loginKey)
+        stopKeyShares(row.loginKey, userId)
+    }
+    return endedKeyCount(ended, grants)
+}
+
+// End one credential of the account, or every one of its kind: the number that were current.
 function endCredential(userId, kind, credentialId) {
     const now = ec.user.nowTimestamp
     const byId = (entity, idField, conditions = {}) => {
@@ -500,12 +581,7 @@ function endCredential(userId, kind, credentialId) {
     }
     let ended = 0
     if (kind === "loginKeys" || kind === "accessToken" || kind === "deviceKey" || kind === "loginKey") {
-        for (const row of byId(LOGIN_KEY, "loginKey").filter(row => (ms(row.thruDate) ?? Infinity) > nowMs())) {
-            row.set("thruDate", now)
-            row.update()
-            ended++
-            stopKeyShares(row.loginKey, userId)
-        }
+        ended += endLoginKeys(userId, credentialId)
     } else if (kind === "appPasswords" || kind === "appPassword") {
         for (const row of byId(APP_PASSWORD, "appPasswordId").filter(row => !row.revokedDate)) {
             row.set("revokedDate", now)
@@ -665,8 +741,8 @@ function revokeOwnAccess(p) {
 // ===== revoke#AllAccess (plans/archive/Sealed-Secrets.md §3.12, S15) =====
 // Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
 // The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
-// that asks kept so its operator can go on), loginKeys (access tokens, device and sign-in keys), appPasswords (XMPP's
-// sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
+// that asks kept so its operator can go on), loginKeys (access tokens, device and sign-in keys, MCP clients' grants),
+// appPasswords (XMPP's sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
 // delegated sessions), ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
 // (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
 // job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
@@ -726,18 +802,21 @@ function endEverywhere(kind, me, pausedJobNames) {
         return ended
     }
     if (kind === "loginKeys") {
-        let ended = 0
+        const grants = endMcpGrants({}, () => true, (grant, error) =>
+            ec.logger.error("revoke#AllAccess: an MCP OAuth grant of " + grant.userId + " was not revoked: " + error.message)
+        )
+        const ended = []
         for (const row of rows(LOGIN_KEY, {}).filter(open("thruDate"))) {
             try {
                 row.set("thruDate", now)
                 row.update()
                 stopKeyShares(row.loginKey, row.userId)
-                ended++
+                ended.push(row.loginKey)
             } catch (error) {
                 ec.logger.error("revoke#AllAccess: a login key of " + row.userId + " was not ended: " + error.message)
             }
         }
-        return ended
+        return endedKeyCount(ended, grants)
     }
     if (kind === "appPasswords") return endRows(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})
     if (kind === "sshKeys") return endRows(SSH_KEY, open("thruDate"), {thruDate: now})

@@ -154,7 +154,11 @@ live and OAuth is on; then the grant's access level goes with each call.
 key names (or the row's `grantId`) ends with every key of it, so the client cannot refresh, also when a refresh
 replaced the listed key in the meantime. A live grant whose access token ran out between refreshes is still listed
 there; an MCP key is not renewed as a device's (`renew#UserDeviceKey`), and no REST `key-scope` can name `mcp`. An admin lists the clients and grants in System › LLM › MCP OAuth (`AgentAdmin`), revokes a grant or deletes a
-client with its grants. The job `clean_McpOAuth_hourly` removes grants that ended a day ago, the `mcp` access tokens that
+client with its grants. Whatever ends the account's login keys ends its grants with them: its own sign out everywhere
+(`revoke#OwnAccess`), an administrator's `revoke#AccountAccess` (all of it, or the one key of a client), `revoke#AllAccess`,
+and `revoke#UserAccessToken` for a client's token; an administrator's list of the account's credentials
+(`get#AccountCredentials`) shows a live grant until its own end. A password change leaves it, as it leaves the other login
+keys. The job `clean_McpOAuth_hourly` removes grants that ended a day ago, the `mcp` access tokens that
 ended a day ago (a refresh or a revoke ends them; they are kept that long so a device list read before still names
 their grant), and clients no grant uses a day after they were made or last used.
 

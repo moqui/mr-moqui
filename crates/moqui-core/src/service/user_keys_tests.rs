@@ -792,4 +792,29 @@ fn an_mcp_access_token_is_not_renewed_as_a_device_and_names_its_grant() {
     assert_eq!(devices.len(), 1, "{devices:?}");
     assert_eq!(devices[0]["deviceName"], "Claude (MCP)");
     assert_eq!(devices[0]["grantId"], "GRANT_1");
+
+    // ended as an access token, by its stored hash, it ends its grant too, so the client's refresh token is of no use
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.agent.AgentMcpOAuthGrant").unwrap();
+        row.set("mcpOAuthGrantId", Value::string("GRANT_1"));
+        row.set("userId", Value::string("keys.mcp"));
+        row.set("refreshHash", Value::string("a refresh token's hash"));
+        row.create(&facade).unwrap();
+    }
+    let (_, errors) = call_as(
+        "keys.mcp",
+        "revoke#UserAccessToken",
+        &[("loginKey", Value::string(&devices[0]["loginKey"]))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    let _authz = context.disable_authz();
+    let grant = facade.find("moqui.agent.AgentMcpOAuthGrant").unwrap();
+    let grant = grant
+        .eq("mcpOAuthGrantId", Value::string("GRANT_1"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(grant.get("revokedDate").is_some_and(|date| !date.is_null()));
+    assert!(grant.get("refreshHash").is_none_or(Value::is_null));
 }

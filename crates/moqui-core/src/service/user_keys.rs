@@ -377,7 +377,8 @@ fn find_access_tokens(
 }
 
 /// `revoke#UserAccessToken`: end one of the current user's access tokens, by its `tokenId` (as `find#UserAccessTokens`
-/// gives it) or its `loginKey` (the stored hash, as `create#UserAccessToken` gives it).
+/// gives it) or its `loginKey` (the stored hash, as `create#UserAccessToken` gives it). An MCP client's access token ends
+/// its grant too, as [`revoke_device_key`] does.
 fn revoke_access_token(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -403,6 +404,8 @@ fn revoke_access_token(
         .update_all([("thruDate".to_string(), crate::user::now_value())])?;
     if updated == 0 {
         add_error("you have no such access token");
+    } else {
+        revoke_mcp_grants(facade, &user_id, &key, None)?;
     }
     Ok(BTreeMap::new())
 }

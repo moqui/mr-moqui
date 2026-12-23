@@ -136,6 +136,10 @@ spec({
             fromDate: ec.user.nowTimestamp,
             description: "Spec token"
         })
+        // an MCP client the target approved, whose current access token is that key
+        make("moqui.agent.AgentMcpOAuthGrant", {mcpOAuthGrantId: "SPEC_SES_GRANT", userId: targetId,
+            loginKey: "SPEC_SES_KEY_HASH", refreshHash: "spec-refresh", approvedDate: ec.user.nowTimestamp,
+            refreshExpireDate: Number(ec.user.nowTimestamp) + 86400000})
         make("moqui.security.UserAppPassword", {
             appPasswordId: "SPEC_SES_APP",
             userId: targetId,
@@ -166,6 +170,7 @@ spec({
         ec.artifactExecution.disableAuthz()
         for (const [entityName, conditions] of [
             ["moqui.agent.AgentTrigger", {triggerId: "SPEC_SES_TRIGGER"}],
+            ["moqui.agent.AgentMcpOAuthGrant", {userId: targetId}],
             ["moqui.call.SipDeviceState", {sipDeviceId: "SPEC_SES_PHONE"}],
             ["moqui.call.SipDevice", {sipDeviceId: "SPEC_SES_PHONE"}],
             ["moqui.security.UserSshKey", {userId: targetId}],
@@ -285,6 +290,8 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         revoked.revokedCounts.loginKeys == 1 && revoked.revokedCounts.appPasswords == 1 && revoked.revokedCounts.sshKeys == 1
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_1"}) == null
         one("moqui.security.UserLoginKey", {loginKey: "SPEC_SES_KEY_HASH"}).thruDate != null
+        // with its access token the MCP client's grant ends
+        one("moqui.agent.AgentMcpOAuthGrant", {mcpOAuthGrantId: "SPEC_SES_GRANT"}).revokedDate != null
         one("moqui.security.UserAppPassword", {appPasswordId: "SPEC_SES_APP"}).revokedDate != null
         one("moqui.security.UserSshKey", {sshKeyId: "SPEC_SES_SSH"}).thruDate != null
         one("moqui.agent.AgentTrigger", {triggerId: "SPEC_SES_TRIGGER"}).paused == "Y"
