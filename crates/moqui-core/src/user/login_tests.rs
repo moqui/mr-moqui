@@ -253,14 +253,6 @@ fn a_code_is_taken_by_a_conditional_update() {
         !take_factor_code("TWICE_1", None).unwrap(),
         "a single-use code ended is not taken again"
     );
-    assert!(
-        !take_factor_code("TWICE_T", Some(5)).unwrap(),
-        "nor an authenticator ended"
-    );
-    let mut row = facade.make_value(USER_AUTHC_FACTOR).unwrap();
-    row.set("factorId", Value::string("TWICE_T"));
-    row.set("thruDate", Value::Null);
-    row.update(&facade).unwrap();
     assert!(take_factor_code("TWICE_T", Some(5)).unwrap());
     assert!(!take_factor_code("TWICE_T", Some(5)).unwrap(), "the same step");
     assert!(!take_factor_code("TWICE_T", Some(4)).unwrap(), "an earlier step");
@@ -409,9 +401,9 @@ fn an_ssh_key_sign_in_checks_ip_allowed_and_is_recorded() {
 }
 
 /// ASVS v5.0.0-11.5.1: an app password, and the first administrator's setup secret made as one, has 128 random bits or
-/// more; the shorter ones made before are still told from an account's password.
+/// more, and is told from an account's password by its form.
 #[test]
-fn an_app_password_has_at_least_128_random_bits_and_the_older_form_is_still_known() {
+fn an_app_password_has_at_least_128_random_bits() {
     let password = new_app_password().unwrap();
     let key = app_password_key(&password);
     let symbols: std::collections::BTreeSet<char> = (0..40)
@@ -425,8 +417,7 @@ fn an_app_password_has_at_least_128_random_bits_and_the_older_form_is_still_know
     assert!(bits >= 128.0, "{bits} bits: {} of {} symbols", key.len(), symbols.len());
     assert!(password.split('-').all(|group| group.len() == 4), "groups of four");
     assert!(looks_like_app_password(&password));
-    assert!(looks_like_app_password("abcd-efgh-jkmn-pqrs-tuvw"), "one made before");
-    assert!(!looks_like_app_password("abcd-efgh-jkmn-pqrs-tuv"));
+    assert!(!looks_like_app_password(&password[1..]));
 }
 
 /// SEC-WEB-06: a request by a login key or an app password after a sign-out elsewhere signs the request in but leaves

@@ -415,10 +415,8 @@ function accountCredentials(p) {
             row.description || row.enumId
         ])
     )
-    // one past an end date that nobody gave it is still asked for (crates/moqui-core/src/user/factor.rs sign_in_factors)
-    const lapsed = new Set(ec.user.signInFactors(userId).lapsedIds)
     const factors = rows(FACTOR, {userId})
-        .filter(row => (live(row) || lapsed.has(row.factorId)) && row.factorTypeEnumId !== "UafSingleUse")
+        .filter(row => live(row) && row.factorTypeEnumId !== "UafSingleUse")
         .map(row => ({
             factorId: row.factorId,
             kind: factorNames.get(row.factorTypeEnumId) || row.factorTypeEnumId || "",

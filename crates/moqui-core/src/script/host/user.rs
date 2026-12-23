@@ -851,7 +851,7 @@ fn second_factor_required(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
-/// `ec.user.signInFactors(userId)`: `{required, factorIds, accountEmail, lapsedIds}`
+/// `ec.user.signInFactors(userId)`: `{required, factorIds, accountEmail}`
 /// ([`crate::user::sign_in_factors`]).
 fn sign_in_factors(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let factors = crate::user::sign_in_factors(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
@@ -860,7 +860,6 @@ fn sign_in_factors(call: &mut Call<'_>) -> Result<Ret, HostError> {
         ("required", Value::Bool(factors.required)),
         ("factorIds", list(factors.factor_ids)),
         ("accountEmail", Value::Bool(factors.account_email)),
-        ("lapsedIds", list(factors.lapsed_ids)),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_string(), value))

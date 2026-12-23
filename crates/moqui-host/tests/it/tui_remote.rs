@@ -163,18 +163,6 @@ fn sent_codes_sign_in(gate: &crate::common::Gate, server: &str) {
     let signed = sign_in(&app, server, user, password, "246801", Some("Laptop")).unwrap();
     assert!(matches!(signed, SignIn::Key(_)), "{signed:?}");
 
-    // a terminal client from before codes belonged to a session: it names no session, but its cookies are kept
-    let older = moqui_lib::dev_ca::builder(false)
-        .unwrap()
-        .cookie_store(true)
-        .build()
-        .unwrap();
-    send_code(&older, server, user, password, "MAIL_FACTOR").unwrap();
-    mailed("864209");
-    let form = [("username", user), ("password", password), ("code", "864209")];
-    let (_, signed) = moqui_lib::remote_login::post_form(&older, &format!("{server}/rest/login"), &form, &[]).unwrap();
-    assert_eq!(signed["loggedIn"], true, "{signed}");
-
     let dialog = moqui_host::tui::HostLink::new(factory).from_address("192.0.2.7");
     dialog.send_code(user, password, "MAIL_FACTOR").unwrap();
     mailed("357913");

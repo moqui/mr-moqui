@@ -115,34 +115,25 @@ set before still signs in, and is checked when it is next changed.
 
 ### Which factor a sign-in asks for
 
-One function answers it for every pathway and page: `sign_in_factors` (`crates/moqui-core/src/user/factor.rs`,
+One function answers it for every pathway, page and report: `sign_in_factors` (`crates/moqui-core/src/user/factor.rs`,
 `ec.user.signInFactors`).
 
 | The account has | A sign-in asks for |
 |---|---|
 | a factor in date (a phone only once it was verified; an authenticator or an email also before) | one of those, and no other |
-| none in date, and one that only passed its end date (printed codes left over from a year ago too) | that one again, or a code sent to the account's email address, for whoever lost the device since |
-| the same, and no email address | that one; an administrator ends it |
-| only one that nobody confirmed: a phone never verified, or a factor that passed its end date before it was | a code sent to the account's email address |
-| the same, and no email address | the password alone, and the server logs a warning |
+| only a phone never verified, or a phone while `login@phone-codes` is `false` | a code sent to the account's email address |
 | none, in a group with `requireAuthcFactor` | a code sent to the account's email address |
+| none | the password alone |
 
-A factor passes its end date with nobody deciding it because each used to be given a year at its setup without a word to
-its owner. When its code is right it stays, with no end date, and the account's owner is told by the notice of a sign-in
-from a new device (in the notification list and by email), since the device may be in other hands now. Until then the
-account pages list it, and removing it there ends it. New factors have no end date unless one is given.
+A factor has no end unless one is given where it is set up; from that day it counts as removed. A printed code ends when
+it is used, when a newer batch is printed, or after a year.
 
-A factor that somebody ended never returns: one removed, a printed code used or replaced by a newer batch, and one given
-an end date other than that year. The rows do not say who set a date, so two cases read wrong. An end of exactly a year
-that somebody chose reads as nobody's, and the sign-in asks for a factor too many. An authenticator last used in the final
-minute of its year reads as removed.
+These accounts sign in with the password alone, unless a group of theirs has `requireAuthcFactor`:
 
-These accounts sign in with the password alone, though they once had a factor:
+- one with no factor: none was set up, its last was removed or is past the end given to it, or its printed codes are all
+  used (add an authenticator beside them);
+- one whose only factor is a phone never verified and that has no email address; the server logs a warning at each sign-in.
 
-- one whose printed codes are all used, with no other factor: add an authenticator beside them;
-- one whose last factor was removed, by its owner or an administrator, or was given an end date that has passed;
-- one whose only factor was never confirmed, with no email address;
-- one whose authenticator was used in the last minute of its year, as above.
-
-A group with `requireAuthcFactor` asks each of them for a code by email. Where a code by email stands in for a factor, the
-mailbox also gets a reset password, so the two proofs are then only as far apart as the password and that mailbox.
+An account that owes a code and has no email address to send it to cannot sign in until an administrator sets up a factor.
+Where a code by email stands in for a factor, whoever holds the mailbox can reset the password and read the code: the one
+mailbox is both proofs.

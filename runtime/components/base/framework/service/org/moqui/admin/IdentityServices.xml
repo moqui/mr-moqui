@@ -320,17 +320,4 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/IdentityNewDevice.js').execute('notifyNewDeviceSignIn', context))</script></actions>
     </service>
-    <!-- hemp: framework:process/SignInUser -->
-    <service verb="notify" noun="LapsedFactorUsed" authenticate="false" allow-remote="false">
-        <description>Tells an account's owner that a sign-in took a code of a second factor past its end date, and that the
-            factor goes on with no end (crates/moqui-core/src/user/factor.rs keep_lapsed, which calls this once the code's
-            transaction commits): whoever has a device they gave away since would sign in with it. One notice on the
-            private topic AccountSignIn, in the notification list and by email, with the time and the kind of
-            factor.</description>
-        <in-parameters>
-            <parameter name="userId" required="true"/>
-            <parameter name="factorTypeEnumId"/>
-        </in-parameters>
-        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/IdentityNewDevice.js').execute('notifyLapsedFactorUsed', context)</script></actions>
-    </service>
 </services>

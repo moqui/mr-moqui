@@ -445,9 +445,6 @@ fn counted_code(user_id: &str, code: &str) -> Result<Option<String>, Error> {
 /// submissions of one code only one takes it: the database holds the second's update until the first's transaction
 /// ends, and then it matches no row. A caller that rolls back gives the code back. True when this call took it.
 ///
-/// A factor past its end date is taken only when the sign-in asks for it ([`super::factor::sign_in_factors`]), and then
-/// it is kept: its end date goes and the account's owner is told.
-///
 /// # Errors
 ///
 /// Returns a storage error.
@@ -458,40 +455,25 @@ pub fn take_factor_code(factor_id: &str, step: Option<i64>) -> Result<bool, Erro
     // the caller's entity writes held in a transaction-cache frame go first, and its reads are forgotten, as for any
     // raw SQL in a frame (plans/archive/TX-Cache.md D1)
     crate::entity::cache::flush_before_sql(&facade, &tx)?;
-    let Some(row) = facade
-        .find(USER_AUTHC_FACTOR)?
-        .eq("factorId", Value::string(factor_id))
-        .one()?
-    else {
-        return Ok(false);
+    let Some(step) = step else {
+        let Some(row) = facade
+            .find(USER_AUTHC_FACTOR)?
+            .eq("factorId", Value::string(factor_id))
+            .one()?
+        else {
+            return Ok(false);
+        };
+        let read = row.get("thruDate").cloned().unwrap_or(Value::Null);
+        return take_single_use(&facade, &tx, factor_id, &read, now_millis());
     };
-    let read = row.get("thruDate").cloned().unwrap_or(Value::Null);
-    // the factor the code is of: a sent code's is the one it was sent from
-    let sent_from = text_field(&row, "fromFactorId");
-    let of_factor = if sent_from.is_empty() { factor_id } else { &sent_from };
-    // before the take, which writes the row
-    let lapsed = super::factor::lapsed_and_offered(&text_field(&row, "userId"), of_factor)?;
-    let taken = if let Some(step) = step {
-        let ended = value_millis(&read).is_some_and(|thru| thru <= now_millis());
-        let condition = Condition::and(vec![
-            Condition::equals("factorId", Value::string(factor_id)),
-            Condition::or(vec![
-                Condition::is_null("lastTotpStep"),
-                Condition::less("lastTotpStep", Value::I64(step)),
-            ]),
-        ]);
-        (lapsed || !ended) && update_factor(&facade, &tx, "lastTotpStep", Value::I64(step), &condition)?
-    } else if lapsed && sent_from.is_empty() {
-        // a printed code past its year: it is in date again for this use, which ends it
-        super::factor::keep_lapsed(&facade, &tx, factor_id)?;
-        return take_single_use(&facade, &tx, factor_id, &Value::Null, now_millis());
-    } else {
-        take_single_use(&facade, &tx, factor_id, &read, now_millis())?
-    };
-    if taken && lapsed {
-        super::factor::keep_lapsed(&facade, &tx, of_factor)?;
-    }
-    Ok(taken)
+    let condition = Condition::and(vec![
+        Condition::equals("factorId", Value::string(factor_id)),
+        Condition::or(vec![
+            Condition::is_null("lastTotpStep"),
+            Condition::less("lastTotpStep", Value::I64(step)),
+        ]),
+    ]);
+    update_factor(&facade, &tx, "lastTotpStep", Value::I64(step), &condition)
 }
 
 /// Take a single-use code whose `thruDate` was read as `read`, at `now` (epoch millis): one already ended is not taken,
@@ -525,7 +507,7 @@ fn take_single_use(
 }
 
 /// `UPDATE` one field of a factor (and its `lastUpdatedStamp`) where `condition` holds, in `tx`: true when a row changed.
-pub(super) fn update_factor(
+fn update_factor(
     facade: &EntityFacade,
     tx: &crate::transaction::TransactionManager,
     column: &str,
@@ -1568,12 +1550,11 @@ pub fn login_app_password(username: &str, password: &str, scope: &str) -> Result
     check_app_password(username, password, scope)
 }
 
-/// Whether `password` has the form of an app password ([`new_app_password`]): as many letters and digits, or as one made
-/// before has, once the dashes and spaces are gone. A protocol server tries such a password as an app password before the
-/// account password.
+/// Whether `password` has the form of an app password ([`new_app_password`]): as many of its letters and digits once the
+/// dashes and spaces are gone. A protocol server tries such a password as an app password before the account password.
 pub fn looks_like_app_password(password: &str) -> bool {
     let key = app_password_key(password);
-    [APP_PASSWORD_LENGTH, OLDER_APP_PASSWORD_LENGTH].contains(&key.len())
+    key.len() == APP_PASSWORD_LENGTH
         && key
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
@@ -1757,10 +1738,8 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
     Ok(())
 }
 
-/// The symbols of an app password: 28 of 31 are about 138 bits (OWASP ASVS v5.0.0-11.5.1 asks 128). Those made before
-/// have 20, about 99 bits.
+/// The symbols of an app password: 28 of 31 are about 138 bits (OWASP ASVS v5.0.0-11.5.1 asks 128).
 const APP_PASSWORD_LENGTH: usize = 28;
-const OLDER_APP_PASSWORD_LENGTH: usize = 20;
 
 /// A new app password: letters and digits that are not easily mistaken for each other, in groups of four with dashes, as
 /// a device's settings screen shows it.

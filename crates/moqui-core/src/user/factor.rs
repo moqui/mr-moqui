@@ -15,13 +15,13 @@
 //! Second factor: when a user needs one, TOTP, and the random codes of the single-use factor.
 //!
 //! The authenticator app codes are the samstevens defaults the Java services use: HMAC-SHA1, six
-//! digits, a 30 second period, and one period of drift either way. The secret is 32 base32
-//! characters, 160 bits.
+//! digits, a 30 second period, and one period of drift either way (`login@authenticator-drift-steps`). The secret is
+//! 32 base32 characters, 160 bits.
 
 use moqui_db::sql::Condition;
 use moqui_lib::object::Value;
 
-use super::login::{entity_facade, now_millis};
+use super::login::{entity_facade, now_value};
 use super::password::simple_hash;
 use super::preference::user_group_ids;
 use crate::context::{Error, ExecutionContext};
@@ -57,39 +57,20 @@ pub(crate) struct SignInFactors {
     pub(crate) required: bool,
     /// The factors whose code is taken.
     pub(crate) factor_ids: Vec<String>,
-    /// A code sent to the account's own email address (`UserAccountEmail`) is taken too.
+    /// A code sent to the account's own email address (`UserAccountEmail`) is taken: no factor's is.
     pub(crate) account_email: bool,
-    /// The factors past an end date that nobody gave them, asked for or not: the account pages list them, to be removed.
-    pub(crate) lapsed_ids: Vec<String>,
-    /// The account had a factor that nobody ever confirmed, and there is no other way to ask for one.
+    /// The account's only factor is a phone that nobody confirmed, and there is no other way to ask for one.
     unconfirmed_alone: bool,
 }
 
-/// How a factor counts at a sign-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Standing {
-    /// In date: it is asked for, and no other than the ones that stand.
-    Stands,
-    /// Its owner once confirmed it and nobody ended it, but it cannot be relied on: past its end date, or a phone while
-    /// `login@phone-codes` is off. With none that stands the account still needs a second factor: this one, where
-    /// `offered`, or a code by email.
-    Held { offered: bool },
-    /// Nobody showed that its codes reach the owner: with none better, a code by email.
-    Unconfirmed,
-    /// Ended by somebody, or used.
-    Ended,
-}
-
 /// The rule for the second factor of an account, the only one: the login ([`second_factor_required`]), what it offers
-/// (`get#UserAuthcFactorInfo`), what a code is compared with (`compare#UserAuthcFactorCode`) and what a page lists all
-/// ask here.
+/// (`get#UserAuthcFactorInfo`) and the administrators' reports of who signs in with one all ask here.
 ///
-/// - A factor that stands is asked for, and then nothing else: one that lapsed may be on a phone since given away.
-/// - With none, one that only lapsed is asked for again, and beside it a code to the account's email address is taken, so
-///   whoever lost the device since is not locked out. An account with no address needs the factor; an administrator
-///   ends it.
-/// - With only an unconfirmed one (a phone never verified, a factor that lapsed before it was) a code to the account's
-///   address is asked for; an account with no address signs in by its password alone, as before, and that is logged.
+/// - A factor in date is asked for, and then nothing else. One past its end date was ended: by whoever removed it, by its
+///   use (a printed code), or on the day somebody chose when it was set up.
+/// - Two kinds in date are not: a phone never verified, since nobody showed that its codes reach the owner, and any phone
+///   while `login@phone-codes` is off. With no other factor a code to the account's email address is asked for. With no
+///   address either, a phone turned off cannot sign in, and one never verified leaves the password alone, which is logged.
 /// - A group with `requireAuthcFactor` asks for one in any case, by email when the account has none.
 ///
 /// # Errors
@@ -98,47 +79,30 @@ enum Standing {
 pub(crate) fn sign_in_factors(user_id: &str) -> Result<SignInFactors, Error> {
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
     let facade = entity_facade()?;
-    let now = now_millis();
     let rows = facade
         .find(AUTHC_FACTOR)?
         .eq("userId", Value::string(user_id))
+        .condition(date_filter(&now_value()))
         .order_by("factorTypeEnumId", false)
         .order_by("fromDate", false)
         .use_cache(false)
         .list()?;
-    // a code that was sent is a step of a sign-in, not a factor
-    let rows: Vec<_> = rows
-        .into_values()
-        .into_iter()
-        .filter(|row| text(row, "fromFactorId").is_empty() && millis(row, "fromDate").is_none_or(|from| from <= now))
-        .collect();
-    let last_printed = rows
-        .iter()
-        .filter(|row| text(row, "factorTypeEnumId") == SINGLE_USE)
-        .filter_map(|row| millis(row, "fromDate"))
-        .max();
     let phones = super::policy::phone_codes();
-    let standing: Vec<_> = rows
-        .iter()
-        .map(|row| (text(row, "factorId"), standing_of(row, now, phones, last_printed)))
-        .collect();
-    let ids = |of: &dyn Fn(Standing) -> bool| -> Vec<String> {
-        standing
-            .iter()
-            .filter(|(_, standing)| of(*standing))
-            .map(|(factor_id, _)| factor_id.clone())
-            .collect()
-    };
-    let mut factors = SignInFactors {
-        lapsed_ids: rows
-            .iter()
-            .zip(&standing)
-            .filter(|(row, (_, standing))| *standing != Standing::Ended && past_end(row, now))
-            .map(|(_, (factor_id, _))| factor_id.clone())
-            .collect(),
-        factor_ids: ids(&|standing| standing == Standing::Stands),
-        ..SignInFactors::default()
-    };
+    let mut factors = SignInFactors::default();
+    let (mut unconfirmed, mut turned_off) = (false, false);
+    for row in rows.into_values() {
+        let text = |name: &str| super::login::text_field(&row, name);
+        let phone = text("factorTypeEnumId") == "UafSms";
+        if !text("fromFactorId").is_empty() {
+            // a code that was sent is a step of a sign-in, not a factor
+        } else if phone && text("needsValidation") == "Y" {
+            unconfirmed = true;
+        } else if phone && !phones {
+            turned_off = true;
+        } else {
+            factors.factor_ids.push(text("factorId"));
+        }
+    }
     if !factors.factor_ids.is_empty() {
         factors.required = true;
         return Ok(factors);
@@ -147,75 +111,24 @@ pub(crate) fn sign_in_factors(user_id: &str) -> Result<SignInFactors, Error> {
         .find("moqui.security.UserAccount")?
         .eq("userId", Value::string(user_id))
         .one()?
-        .is_some_and(|account| !text(&account, "emailAddress").is_empty());
-    if standing
-        .iter()
-        .any(|(_, standing)| matches!(standing, Standing::Held { .. }))
-    {
-        factors.required = true;
-        factors.factor_ids = ids(&|standing| standing == Standing::Held { offered: true });
-        return Ok(factors);
-    }
-    let unconfirmed = standing.iter().any(|(_, standing)| *standing == Standing::Unconfirmed);
-    factors.required = (unconfirmed && factors.account_email) || group_requires_factor(&facade, user_id)?;
+        .is_some_and(|account| !super::login::text_field(&account, "emailAddress").is_empty());
+    factors.required = turned_off || (unconfirmed && factors.account_email) || group_requires_factor(&facade, user_id)?;
     factors.unconfirmed_alone = unconfirmed && !factors.required;
     Ok(factors)
 }
 
-const SINGLE_USE: &str = "UafSingleUse";
-/// The span the services and the account pages once gave a new factor, without anybody asking for an end: 365 days, give
-/// or take one.
-const DEFAULT_SPAN_MILLIS: i64 = 365 * DAY_MILLIS;
-const DAY_MILLIS: i64 = 24 * HOUR_MILLIS;
-/// A factor removed by hand has its end date and its row written together, a transaction's length apart at most.
-const REMOVED_WITHIN_MILLIS: i64 = 60_000;
-
-fn text(row: &crate::entity::EntityValue, name: &str) -> String {
-    row.get(name)
-        .map(moqui_lib::object::to_plain_string)
-        .unwrap_or_default()
-}
-
-fn millis(row: &crate::entity::EntityValue, name: &str) -> Option<i64> {
-    row.get(name).and_then(super::login::value_millis)
-}
-
-fn past_end(row: &crate::entity::EntityValue, now: i64) -> bool {
-    millis(row, "thruDate").is_some_and(|thru| thru <= now)
-}
-
-/// The [`Standing`] of a factor's row; `last_printed` is when the account's newest printed codes were made.
-///
-/// Rows do not say who ended them. One lapsed when its end is the year that `create#UserAuthcFactorTotp` and the account
-/// pages used to give every factor with no word to its owner, and was not written at that end: a removal
-/// (`invalidate#UserAuthcFactorEntry`, an administrator's) and the use of a printed code write the end date as they
-/// happen. Every other end was somebody's, one given for a later day included, and never returns. Two cases read wrong:
-/// a year that somebody did choose reads as lapsed, which asks for a factor too many, and an authenticator used in the
-/// last minute of its year, with no sign-in since, reads as removed.
-fn standing_of(row: &crate::entity::EntityValue, now: i64, phones: bool, last_printed: Option<i64>) -> Standing {
-    let kind = text(row, "factorTypeEnumId");
-    let (phone, printed) = (kind == "UafSms", kind == SINGLE_USE);
-    let unverified = text(row, "needsValidation") == "Y";
-    if let Some(thru) = millis(row, "thruDate").filter(|thru| *thru <= now) {
-        let from = millis(row, "fromDate");
-        let nobodys = from.is_some_and(|from| (thru - from - DEFAULT_SPAN_MILLIS).abs() <= DAY_MILLIS)
-            && millis(row, "lastUpdatedStamp").is_none_or(|at| (at - thru).abs() > REMOVED_WITHIN_MILLIS);
-        // printed codes are replaced by the ones printed after them
-        if !nobodys || (printed && from < last_printed) {
-            // An account whose printed codes are all used comes here, and its password alone signs in then. To ask it for
-            // a code by email, this line is the place: `if printed { return Standing::Unconfirmed; }` (rows do not tell
-            // a used code from one removed).
-            return Standing::Ended;
-        }
-    }
-    let lapsed = past_end(row, now);
-    match (unverified && (phone || lapsed), lapsed || (phone && !phones)) {
-        (true, _) => Standing::Unconfirmed,
-        (false, true) => Standing::Held {
-            offered: !phone || phones,
-        },
-        (false, false) => Standing::Stands,
-    }
+/// The `date-filter` of the factor finds: from is null or not after now, thru is null or after now.
+fn date_filter(now: &Value) -> Condition {
+    Condition::and(vec![
+        Condition::or(vec![
+            Condition::is_null("fromDate"),
+            Condition::less_equal("fromDate", now.clone()),
+        ]),
+        Condition::or(vec![
+            Condition::is_null("thruDate"),
+            Condition::greater("thruDate", now.clone()),
+        ]),
+    ])
 }
 
 fn group_requires_factor(facade: &crate::entity::EntityFacade, user_id: &str) -> Result<bool, Error> {
@@ -227,54 +140,6 @@ fn group_requires_factor(facade: &crate::entity::EntityFacade, user_id: &str) ->
         .count()?;
     Ok(required > 0)
 }
-
-/// Whether the sign-in takes the codes of `factor_id` although it is past its end date ([`sign_in_factors`]).
-pub(super) fn lapsed_and_offered(user_id: &str, factor_id: &str) -> Result<bool, Error> {
-    let factors = sign_in_factors(user_id)?;
-    let has = |ids: &[String]| ids.iter().any(|id| id == factor_id);
-    Ok(has(&factors.lapsed_ids) && has(&factors.factor_ids))
-}
-
-/// A code of a lapsed factor was right, so its owner still has it: its end date is taken off, and the account's owner is
-/// told (`notify#LapsedFactorUsed`, once the transaction commits), as they may have given the device away.
-pub(super) fn keep_lapsed(
-    facade: &crate::entity::EntityFacade,
-    tx: &crate::transaction::TransactionManager,
-    factor_id: &str,
-) -> Result<(), Error> {
-    let Some(row) = facade
-        .find(AUTHC_FACTOR)?
-        .eq("factorId", Value::string(factor_id))
-        .use_cache(false)
-        .one()?
-    else {
-        return Ok(());
-    };
-    let as_read = Condition::and(vec![
-        Condition::equals("factorId", Value::string(factor_id)),
-        Condition::equals("thruDate", row.get("thruDate").cloned().unwrap_or(Value::Null)),
-    ]);
-    if !super::login::update_factor(facade, tx, "thruDate", Value::Null, &as_read)? {
-        return Ok(());
-    }
-    let user_id = text(&row, "userId");
-    tracing::warn!(
-        "The second factor {factor_id} of user {user_id} was used past its end date and is kept: remove it to end it"
-    );
-    let notice = std::collections::BTreeMap::from([
-        ("userId".to_string(), Value::String(user_id)),
-        (
-            "factorTypeEnumId".to_string(),
-            Value::String(text(&row, "factorTypeEnumId")),
-        ),
-    ]);
-    if let Err(err) = crate::service::register_on_end(LAPSED_NOTICE, &notice, true) {
-        tracing::error!(error = %err, "The owner could not be told that the second factor {factor_id} was kept");
-    }
-    Ok(())
-}
-
-const LAPSED_NOTICE: &str = "org.moqui.admin.IdentityServices.notify#LapsedFactorUsed";
 
 /// A new TOTP shared secret, as `DefaultSecretGenerator` makes it: base32 of 20 random bytes.
 pub fn totp_secret() -> String {
@@ -352,8 +217,7 @@ pub(crate) fn printed_code_hashes(codes: &[String]) -> Result<Vec<String>, Error
 const PRINTED_CODE_DIGITS: usize = 8;
 
 /// The index in `stored` (single-use factors' `factorOption`) of the one `code` is the code of: a sent code's
-/// [`single_use_hash`] (a printed one's too, made before they were argon2id), or a printed code's argon2id hash, which is
-/// only made for a code that reads as one.
+/// [`single_use_hash`], or a printed code's argon2id hash, which is only made for a code that reads as one.
 ///
 /// # Errors
 ///
