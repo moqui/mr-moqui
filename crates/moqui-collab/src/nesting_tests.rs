@@ -348,4 +348,12 @@ fn a_page_uses_a_bounded_number_of_formatting_names() {
     }
     let update = mark("onemore".to_string());
     assert_eq!(take(&mut nesting, &server, &update).unwrap_err().0, 422);
+    // a stored page that has more opens with them, is edited with those it has, and takes no further one
+    let (stored, mut nesting) = (Doc::new(), Nesting::default());
+    let state = whole(&page);
+    let checked = nesting.check_server(&stored, PAGE, &state).unwrap();
+    nesting.apply(&stored, checked).unwrap();
+    take(&mut nesting, &stored, &mark("mark0".to_string())).unwrap();
+    let update = mark("another".to_string());
+    assert_eq!(take(&mut nesting, &stored, &update).unwrap_err().0, 422);
 }

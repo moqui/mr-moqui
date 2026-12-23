@@ -24,7 +24,7 @@
 //!   after a hole);
 //! - has a block or a deleted range that ends past the bound for whom it is from ([`EDITOR_CLOCK`],
 //!   [`SERVER_CLOCK`]): yrs adds and compares clocks as 32-bit numbers without a check of its own;
-//! - would take a page past [`MAX_MARKS`] names of text formatting;
+//! - is an editor's and would take a page past [`MAX_MARKS`] names of text formatting, or further past them;
 //! - has content of the old JSON kind, which Yjs no longer writes, or, in a board or a text, an item put under another
 //!   item;
 //! - adds an item whose place cannot be told from the update and the document (its parent, or the items it is put
@@ -58,8 +58,9 @@ use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, Update, WriteTxn as _, 
 /// written at most [`crate::markdown::MAX_DEPTH`] deep), and far fewer than a worker's stack takes in yrs's delete.
 pub const MAX_TYPE_DEPTH: u32 = 256;
 
-/// How many names of text formatting a page may use, those of text since deleted included: the editor has six. yrs
-/// copies the ones in force for each stretch of text it reads, so their number is a factor of what a page's text costs.
+/// How many names of text formatting an editor's update may bring a page to, those of text since deleted included: the
+/// editor has six. yrs copies the ones in force for each stretch of text it reads, so their number is a factor of what a
+/// page's text costs. A stored page that has more keeps them, and takes no further one.
 pub(crate) const MAX_MARKS: usize = 32;
 
 /// The highest clock a range of an editor's update may end at: far more than an editor's session writes.
@@ -196,10 +197,15 @@ impl Nesting {
     ///
     /// Why the update is refused (the caller answers 422), or that it does not read (400).
     pub(crate) fn check<'a>(&mut self, doc: &Doc, shape: Shape, update: &'a [u8]) -> Result<Checked<'a>, Refused> {
-        self.check_to(doc, shape, update, EDITOR_CLOCK)
+        let checked = self.check_to(doc, shape, update, EDITOR_CLOCK)?;
+        let further = checked.marks.difference(&self.marks).count();
+        if further > 0 && self.marks.len() + further > MAX_MARKS {
+            return Err((422, format!("a page uses at most {MAX_MARKS} names of text formatting")));
+        }
+        Ok(checked)
     }
 
-    /// [`Self::check`] for a stored state or another server's update.
+    /// [`Self::check`] for a stored state or another server's update, whatever names of formatting it has.
     ///
     /// # Errors
     ///
@@ -231,9 +237,6 @@ impl Nesting {
                 added: Vec::new(),
                 marks: BTreeSet::new(),
             });
-        }
-        if self.marks.union(&marks).count() > MAX_MARKS {
-            return Err((422, format!("a page uses at most {MAX_MARKS} names of text formatting")));
         }
         let state = doc.transact().state_vector();
         if items.iter().any(|item| item.id.clock < state.get(&item.id.client)) {
