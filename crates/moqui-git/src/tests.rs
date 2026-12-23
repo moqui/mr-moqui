@@ -433,13 +433,26 @@ fn write_tree_writes_a_commit_of_a_db_repository() {
 
 /// SEC-BOS-90: a mirror's fetch, a drive mirror's included, connects only to a public address: a URL that a drive's
 /// manager pointed at an internal one is refused before anything is sent, unless `git-server`
-/// `webhook-private-network` allows internal addresses, when the fetch tries to connect.
+/// `webhook-private-network` allows internal addresses, when the fetch tries to connect; and even then only to a host
+/// of the deployer's list, if there is one, as a push mirror over ssh and a webhook.
 #[test]
 fn a_mirror_fetch_connects_only_to_public_addresses_unless_private_networks_are_allowed() {
+    allow_temp_roots();
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
     for (conf, refused) in [
         ("", true),
         (
             r#"<moqui-conf><git-server webhook-private-network="true"/></moqui-conf>"#,
+            false,
+        ),
+        (
+            r#"<moqui-conf><git-server webhook-private-network="true"/>
+                <resource-facade outbound-hosts="git.example.com"/></moqui-conf>"#,
+            true,
+        ),
+        (
+            r#"<moqui-conf><git-server webhook-private-network="true"/>
+                <resource-facade outbound-hosts="127.0.0.1"/></moqui-conf>"#,
             false,
         ),
     ] {
@@ -469,15 +482,31 @@ fn a_mirror_fetch_connects_only_to_public_addresses_unless_private_networks_are_
                 let provider = crate::provider(&factory).expect("git provider");
                 provider.fetch("mirror").map_err(|err| err.to_string())
             });
-            // the client waits on the silent listener: let it connect, then close the listener's side
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            let connected = listener.accept().is_ok();
+            // the client waits on the silent listener: once it connected, or was refused, close the listener's side
+            let connected = loop {
+                let ended = fetch.is_finished();
+                if listener.accept().is_ok() {
+                    break true;
+                }
+                if ended {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
             drop(listener);
             (connected, fetch.join().unwrap())
         });
         let (connected, outcome) = fetched;
         assert!(outcome.is_err(), "nothing was fetched");
         assert_eq!(connected, !refused, "{outcome:?}");
+        if conf.contains("outbound-hosts") {
+            let named = |text: String| text.contains("resource-facade@outbound-hosts");
+            assert_eq!(named(outcome.unwrap_err()), refused, "{conf}");
+            let ssh = crate::mirror::ssh_address("127.0.0.1", true).map_err(|err| err.to_string());
+            assert_eq!(ssh.err().is_some_and(named), refused, "{conf}");
+            let hook = crate::service::hosting::deliver("http://127.0.0.1:1/hook", "push", "1", None, "{}");
+            assert_eq!(hook.err().is_some_and(named), refused, "{conf}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

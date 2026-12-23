@@ -127,6 +127,7 @@ function notifyNewDeviceSignIn(p) {
 const operations = {notifyNewDeviceSignIn}
 ;({
     network,
+    windowDays,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown new-device operation " + op)
         return operations[op](parameters)

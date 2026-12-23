@@ -73,7 +73,7 @@ spec({
             put("moqui.security.UserGroup", {userGroupId: GROUP, description: "K3 spec agent administrators"})
             put("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "AgentAdmin", fromDate: now})
             put("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: ADMIN_ID, fromDate: now})
-            put("moqui.security.UserAppPassword", {appPasswordId: APP_PASSWORD, userId: ADMIN_ID, name: "K3 spec",
+            put("moqui.security.UserAppPassword", {appPasswordId: APP_PASSWORD, userId: ADMIN_ID, name: "K3 spec", scope: "ai",
                 passwordHash: "k3-spec-not-a-hash", createdDate: now})
         })
     },

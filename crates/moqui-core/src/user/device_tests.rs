@@ -267,6 +267,7 @@ fn a_display_account_never_signs_in_and_must_stay_fit_for_its_device() {
                 Value::string(super::super::password::hash_login_key("K1").unwrap()),
             ),
             ("userId", Value::string("WALL")),
+            ("scope", Value::string(login::ACCOUNT_KEY_SCOPE)),
             ("fromDate", stamp_value(1)),
         ],
     );

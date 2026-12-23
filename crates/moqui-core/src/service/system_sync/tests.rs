@@ -27,6 +27,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::service::ServicePools;
+use crate::transaction::TransactionAttribute;
 
 const MESSAGE: &str = "moqui.service.message.SystemMessage";
 
@@ -181,6 +182,62 @@ fn entity_sync_data_keeps_login_keys_and_password_hashes_from_a_partner() {
     )]);
     let err = super::entity_sync::put_data(&job, facade).unwrap_err();
     assert!(err.to_string().contains("moqui.service.job.ServiceJob"), "{err}");
+}
+
+/// A partner's replica holds an encrypted field as the text it is stored as, also when the read joins a transaction whose
+/// cache is on (a sync that a service of XML actions runs), where a find answers with rows already opened: those were
+/// left out, so the partner's copy lost the value.
+#[test]
+fn entity_sync_data_carries_encrypted_fields_as_stored_in_a_cache_transaction() {
+    let setup = setup("entity-sync-sealed");
+    setup.facade.set_crypt(
+        crate::entity::crypto::CryptConfig {
+            pass: "entity-sync-pass".to_string(),
+            salt: "20201202".to_string(),
+            iterations: 10,
+            algorithm: "PBEWithHmacSHA256AndAES_128".to_string(),
+        },
+        Vec::new(),
+    );
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    let facade = &setup.facade;
+    seed(facade, "moqui.basic.email.EmailServer", &[("emailServerId", "SY1")]);
+    seed(
+        facade,
+        "moqui.basic.email.EmailServerAccessToken",
+        &[("emailServerId", "SY1"), ("accessToken", "the plain token")],
+    );
+    let include: BTreeMap<String, Value> = [
+        (
+            "entityName".to_string(),
+            Value::string("moqui.basic.email.EmailServerAccessToken"),
+        ),
+        ("dependents".to_string(), Value::string("Y")),
+    ]
+    .into();
+    let mut parameters = params(&[("delayBufferMillis", "-60000")]);
+    parameters.insert(
+        "entityIncludeList".to_string(),
+        Value::List(vec![Value::Map(include.into_iter().collect())]),
+    );
+    let read = |attribute| {
+        facade
+            .transactions_for("moqui.basic.email.EmailServerAccessToken")
+            .unwrap()
+            .run(attribute, None, || super::entity_sync::get_data(&parameters, facade))
+            .unwrap()
+            .get("entityData")
+            .map(to_plain_string)
+            .unwrap_or_default()
+    };
+    for attribute in [TransactionAttribute::UseOrBegin, TransactionAttribute::Cache] {
+        let data = read(attribute);
+        assert!(
+            data.contains("accessToken=\"v2:") && !data.contains("the plain token"),
+            "{data}"
+        );
+    }
 }
 
 const SPLIT: i64 = 60_000;
@@ -732,6 +789,115 @@ fn the_rest_sender_posts_the_text_with_an_hmac_header_and_reads_the_remote_id() 
     assert!(request.ends_with(body), "{request}");
     assert_eq!(message_field(facade, "SMS1", "statusId"), "SmsgSent");
     assert_eq!(message_field(facade, "SMS1", "remoteMessageId"), "REMOTE9");
+}
+
+/// A row's `allowPrivateNetwork` Y takes an internal address, never a host off the deployer's list: a system message,
+/// an SFTP remote (a backup mirror's too) and an EntitySync's push. Nothing reaches the listener here, which the
+/// same rows with its host on the list do reach (the SFTP client is only made).
+#[test]
+fn a_row_that_allows_the_private_network_is_held_to_the_outbound_list() {
+    crate::outbound::install_hosts();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reached = || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        listener.accept().is_ok()
+    };
+    let base = format!("http://127.0.0.1:{port}");
+    for (hosts, listed) in [("api.example.com", false), ("127.0.0.1", true)] {
+        let mut setup = setup("listed");
+        setup.context = ExecutionContextFactory::test_context_in(
+            &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+            ServicePools::bounded(2, 16),
+            crate::context::framework_dir(),
+        );
+        setup.context.factory().set_entity(setup.facade.clone());
+        let _entered = setup.context.enter();
+        let _authz = setup.context.disable_authz();
+        install(&setup);
+        let sync: moqui_lib::object::ValueMap = [
+            ("targetServerUrl".to_string(), Value::string(base.as_str())),
+            ("allowPrivateNetwork".to_string(), Value::string("Y")),
+        ]
+        .into_iter()
+        .collect();
+        let factory = setup.context.factory().clone();
+        let (sent, tried) = std::thread::scope(|scope| {
+            // the listener answers nothing: closing what it took ends the push
+            let push = scope.spawn(|| {
+                let context = factory.new_context();
+                let _entered = context.enter();
+                super::entity_sync::call_remote(&sync, "get", &BTreeMap::new(), false)
+                    .map(|_| ())
+                    .map_err(|err| err.message().to_string())
+            });
+            let mut tried = false;
+            while !push.is_finished() {
+                tried |= reached();
+            }
+            (push.join().unwrap(), tried || reached())
+        });
+        let refused = |text: &str| text.contains("resource-facade@outbound-hosts");
+        assert_eq!(
+            (tried, refused(&sent.unwrap_err())),
+            (listed, !listed),
+            "{hosts}: the push"
+        );
+
+        seed(
+            &setup.facade,
+            "moqui.service.message.SystemMessageType",
+            &[
+                ("systemMessageTypeId", "SmsgListed"),
+                ("contentType", "application/json"),
+            ],
+        );
+        seed(
+            &setup.facade,
+            "moqui.service.message.SystemMessageRemote",
+            &[
+                ("systemMessageRemoteId", "SmsgListedPeer"),
+                // nothing listens there: a message that goes out fails to connect
+                ("sendUrl", "http://127.0.0.1:1/sm"),
+                ("messageAuthEnumId", "SmatNone"),
+                ("allowPrivateNetwork", "Y"),
+            ],
+        );
+        seed(
+            &setup.facade,
+            MESSAGE,
+            &[
+                ("systemMessageId", "SMSL"),
+                ("systemMessageTypeId", "SmsgListed"),
+                ("systemMessageRemoteId", "SmsgListedPeer"),
+                ("statusId", "SmsgProduced"),
+                ("isOutgoing", "Y"),
+                ("messageText", "{}"),
+            ],
+        );
+        let sent = crate::service::sync(
+            "org.moqui.impl.SystemMessageServices.send#SystemMessageRest",
+            &params(&[("systemMessageId", "SMSL")]),
+        );
+        let text = sent.map_or_else(|err| err.message().to_string(), |_| String::new()) + &errors(&setup.context);
+        assert!(
+            !text.is_empty() && refused(&text) != listed,
+            "{hosts}: the message: {text}"
+        );
+
+        let mut remote = setup
+            .facade
+            .make_value("moqui.service.message.SystemMessageRemote")
+            .unwrap();
+        remote.set("allowPrivateNetwork", Value::string("Y"));
+        let sftp = crate::sftp::SftpClient::for_remote(&remote, "127.0.0.1", "joe").map(|_| ());
+        assert_eq!(
+            sftp.err().is_some_and(|err| refused(err.message())),
+            !listed,
+            "{hosts}: the SFTP remote"
+        );
+    }
 }
 
 /// SEC-RTE-86: a remote for one type delivers that type alone, and an unauthenticated remote must name its type.

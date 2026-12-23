@@ -170,6 +170,26 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="get" noun="EmailMessageAccess" allow-remote="false">
+        <description>Which mail the current user may read outside the mail client, for a screen that lists or opens an
+            EmailMessage by something else than its account (a party's addresses): a message in no account (mail the
+            applications sent; whether the user may see that is the screen's own rule) and one in an account the user reaches
+            (get#EmailAccountAccess). emailAccountIds are those accounts, for a find's condition beside an empty
+            emailAccountId; canRead is the answer for emailMessageId, false also for a message that is not there.</description>
+        <in-parameters><parameter name="emailMessageId"/></in-parameters>
+        <out-parameters>
+            <parameter name="emailAccountIds" type="List"/>
+            <parameter name="canRead" type="Boolean"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()
+            emailAccountIds = Object.keys(access?.accessMap || {})
+            const message = emailMessageId ? ec.entity.find('moqui.basic.email.EmailMessage').condition('emailMessageId', emailMessageId)
+                    .selectField('emailAccountId').disableAuthz().one() : null
+            canRead = message != null && (!message.emailAccountId || emailAccountIds.includes(message.emailAccountId))
+        ]]></script></actions>
+    </service>
+
     <service verb="ensure" noun="InternalAccount">
         <description>The user's Internal account (the current user's; another user's only with authorization disabled),
             made the first time it is asked for. It has no server and no EmailMessage rows.</description>
@@ -2343,8 +2363,8 @@ along with this software (see the LICENSE.md file). If not, see
             0 is all mail. statusId and syncWindowDays are for a new account only: an account signing in again keeps
             its status and window (one whose sign-in failed is active again). oauthProviderEnumId defaults to the account
             server's, else the address's domain. The state, the PKCE verifier (S256) and a nonce stay in the user's
-            session for ten minutes, bound to the user and the account or address; the redirect URI is the deployment's
-            (email-client@oauth-redirect-uri), never the request's. The signed-in address must be the account's, unless
+            session for ten minutes, bound to the user and the account or address; the redirect URI is the deployment's for
+            that provider (email-client@oauth-redirect-uri and the provider's id), never the request's. The signed-in address must be the account's, unless
             allowAddressChange (the user confirmed it), which then changes the account's address. Refused when this
             server is not set up for the provider (get#OAuthProviders). authUrl is what the popup opens; signInId is for
             get#OAuthStatus.</description>
@@ -2373,17 +2393,20 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/MailOAuth -->
     <service verb="complete" noun="OAuthSignIn" type="rust" location="moqui_mail::complete_oauth_sign_in"
             transaction="ignore" authenticate="anonymous-all" allow-remote="false">
-        <description>Internal: the provider's callback, run by the webroot transition /emailOAuth/callback (sendPage sends
-            the popup's page). The state is taken once from the session (unknown, used, another session's or another
-            user's, or older than ten minutes is refused), the code is exchanged with the PKCE verifier, the mail scopes
-            must be granted and the ID token (audience, issuer, expiry, nonce) names the address, which must be the
+        <description>Internal: the provider's callback, run by the webroot transition /emailOAuth/callback/{oauthProviderEnumId}
+            (sendPage sends the popup's page). The state is taken once from the session (unknown, used, another session's or another
+            user's, or older than ten minutes is refused), as is an answer at the address of another provider than the
+            browser was sent to or that names another issuer; the code is exchanged with the PKCE verifier, the mail scopes
+            must be granted and the ID token (signature, audience, issuer, expiry, nonce) names the address, which must be the
             account's (errorCode addressMismatch, unless allowed); then the refresh token is stored encrypted on the
             account's server (EatOAuth2), the account made or made active again. Every outcome is answered, none is an
-            error: status success or error with errorCode (invalidState, wrongUser, expired, denied, providerError,
+            error: status success or error with errorCode (invalidState, wrongUser, expired, otherProvider, denied, providerError,
             notConfigured, exchangeFailed, noRefreshToken, scopeNotGranted, noAddress, addressMismatch, storeFailed) and
             message. The page posts the same (never a token) to its opener on this server's own origin and on the
             BroadcastChannel moqui-email-oauth.</description>
         <in-parameters>
+            <parameter name="oauthProviderEnumId"><description>The provider whose address the answer came to</description></parameter>
+            <parameter name="issuer"><description>The answer's iss (RFC 9207), when it has one</description></parameter>
             <parameter name="state"/>
             <parameter name="code"/>
             <parameter name="error"/>
@@ -2432,14 +2455,13 @@ along with this software (see the LICENSE.md file). If not, see
             transaction="ignore" allow-remote="false">
         <description>The OAuth providers (EmailOAuthProvider) and whether this server is set up for each (a client id and
             secret, not disabled, and a redirect URI), for the wizard's account kinds, with how an address is known to be
-            the provider's mail (addressDomainList, hostSuffixList, mxSuffixList: lower case); redirectUri is the one to
-            register at the providers. No secret is answered.</description>
+            the provider's mail (addressDomainList, hostSuffixList, mxSuffixList: lower case) and redirectUri, the one to
+            register at that provider. No secret is answered.</description>
         <out-parameters>
             <parameter name="providerList" type="List"><parameter name="provider" type="Map"><description>oauthProviderEnumId,
-                description, configured, addressDomainList, hostSuffixList, mxSuffixList, and the servers of an account
+                description, configured, redirectUri, addressDomainList, hostSuffixList, mxSuffixList, and the servers of an account
                 made with it: storeHost, storePort, storeProtocol (IMAP), popHost, popPort, popProtocol (empty popHost:
                 no POP account), smtpHost, smtpPort</description></parameter></parameter>
-            <parameter name="redirectUri"/>
         </out-parameters>
     </service>
     <service verb="find" noun="OAuthProvider" type="rust" location="moqui_mail::find_oauth_provider"

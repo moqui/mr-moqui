@@ -27,12 +27,12 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | SecondFactor page | password step in this session | this is it | count; web limits | when a factor is required | `SecondFactor.xml`; `factor.rs` |
 | HTTP Basic, `authUsername` | password | left signed out when one is owed | count; ban | always on | `screen/mod.rs` `authenticate` |
 | Login changePassword | old or reset password | asked | count | always on | `Login.xml` |
-| `api_key`, `login_key` header, unscoped | key (hash, expiry) | none | ban | per key; 144 h by default | `login.rs` |
+| `api_key`, `login_key` header, scope `account` | key (hash, expiry); one with no scope is refused | none | ban | per key; 144 h by default | `login.rs` |
 | Device key | key made after a sign-in | at its making | ban | per device; 2160 h, renewed | `login.rs`; `user_keys.rs` |
 | Scoped key (Git, tasks, gateway) | key, on its declared paths, one request | none | ban | per key | `login.rs`; `key-scope` in `.rest.xml` |
-| SSO, OIDC and OAuth 2 | provider's answer, state, nonce, PKCE | left to the provider | none here | per AuthFlow | `moqui-host/src/sso.rs`; `/sso` |
+| SSO, OIDC and OAuth 2 | provider's answer, state, nonce, PKCE | left to the provider; OIDC: what the provider says of it, when the AuthFlow requires it ([below](#how-strong-a-sign-in-at-a-provider-was)) | none here | per AuthFlow | `moqui-host/src/sso.rs`; `/sso` |
 | SSO, SAML | refused in this port | not applicable | not applicable | not available | `moqui-host/src/sso.rs` |
-| Installed app's SSO | provider sign-in, challenge, confirmation, code once | left to the provider | code once, 15 minutes | `app-redirect-uris` and an AuthFlow | `service/sso_app.rs` |
+| Installed app's SSO | provider sign-in, challenge, confirmation, code once | as SSO | code once, 15 minutes | `app-redirect-uris` and an AuthFlow | `service/sso_app.rs` |
 | First administrator | loopback or setup secret, no administrator yet | none | once | `initial-admin-enabled`, off | `user/setup.rs` |
 | Login as, Tools and BOSS | administrator's session, `ADMIN_LOGIN_AS`, recent sign-in | the administrator's | not applicable | permission | `UserAccountDetail.xml`; BOSS `UserDetail.xml` |
 | Presenter window | one-time key, 60 s | none | once | presenter use | `moqui-host` `presenter/services.rs` |
@@ -75,3 +75,102 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | `/i` | invitation token, and the invited account or a new one | factor key set up at acceptance | wrong codes counted | per invitation | `Invitations.js` |
 | **Internal** | | | | | |
 | Jobs, queued work, run-as | a stored user id, through the account gate | none | not applicable | per job | `login.rs` `internal_login`; callers of `internalLoginUser` |
+
+## How strong a sign-in at a provider was
+
+An OpenID provider says in its signed ID token how it signed the user in (`acr`, the level; `amr`, the methods) and when
+(`auth_time`). Three fields of the provider's configuration (Admin or Tools; `OidcFlow`) hold a sign-in to it. All are empty,
+so not checked, until they are set:
+
+- **Sign-in level required** (`requiredAcr`): the token's `acr` must be one of these values, separated by spaces. They are
+  sent with the request (`acr_values`), so a provider that supports it asks the user for what is missing.
+- **Sign-in method required** (`requiredAmr`): the token's `amr` must have one of these, such as `mfa`.
+- **Minutes since the sign-in** (`maxSignInMinutes`): sent as `max_age`, so the provider asks a user who signed in there
+  longer ago to do it again; a token that is older or has no `auth_time` is refused, with a minute allowed for the clocks.
+
+A claim that is required and missing refuses the sign-in, and only the ID token counts, never the user info. Which values a
+provider sends, and whether it needs a setting to send them, is in its own documentation. An OAuth 2 provider (GitHub,
+Bitbucket and the others that are not OpenID) says none of it: where second factors matter, use an OpenID provider or accounts
+of this server.
+
+**For the same strength on every pathway**, require a second factor of the user groups that matter
+(`UserGroup.requireAuthcFactor`, Admin's sign-in rules) and set `requiredAmr` or `requiredAcr` on each provider, with no
+OAuth 2 provider enabled. Each password pathway then asks for the factor or refuses the password, and a key, an app password or
+a token stands for a sign-in that had it.
+
+## What a new password may not be
+
+Every place that sets an account's password (the account pages, an administrator, the first administrator, an
+invitation, a registration, a recovery) goes through `update#PasswordInternal` and asks the same check
+(`crates/moqui-core/src/user/screen.rs`). It asks for a length (`user-facade/password@min-length`, 8) and no kind of
+character, and refuses, without regard to case:
+
+- **a common or breached password**: the UK NCSC's 100,000 most used of Have I Been Pwned, kept as shortened hashes in
+  the binary;
+- **a name of the account**: a password with the username, the part of the email address before the `@`, or the person's
+  name in it, whole or any of its words of 4 letters or more;
+- **a name of the system or its organization**: `moqui`, the name in the server's domain (`acme` of
+  `shop.acme.example`; one under 4 letters, as `ibm`, belongs in the next list), and the names of the organization, which
+  an application gives through `user-facade/password@refuse-words-service` (mr-mantle answers its internal organizations'
+  names);
+- **a word of the deployment's own list**: `user-facade/password@refuse-words`, comma separated, empty as shipped; put
+  the names of products, sites and projects here.
+
+Another spelling of the same letters (full-width ones, or an accent as a letter of its own) is compared too; the password
+itself is kept as typed. The list of common passwords helps most at the shipped length: 46,483 of its entries have 8
+characters or more, 2,121 have 11, 1,197 have 12 and 329 have 15. A deployment that sets a longer `@min-length` relies on
+the length and on the last three rules, so give `@refuse-words` its own words then.
+
+`user-facade/password@screen` `false` turns off all but the last. A sign-in is never refused by any of this: a password
+set before still signs in, and is checked when it is next changed.
+
+## Second factors
+
+- A code sent by mail or text is good for `user-facade/login@sent-code-minutes` (10, and never more: a higher setting
+  counts as 10 and is logged at start), once, and only in the sign-in that asked for it: in the session where the
+  password was given, which a program that signs in at `/rest/login` has to keep. A printed code is good for a year,
+  once, anywhere. An authenticator's code is taken for its 30 seconds and the ones before and after, about 90 seconds;
+  with `user-facade/login@authenticator-drift-steps` 0 for its own 30 seconds only, and then a phone whose clock is off
+  cannot sign in.
+- One code is sent each half minute to an address or phone, and `user-facade/login@sent-codes-per-hour` (10) an hour for an
+  account, wherever it signs in: the sign-in page, a program, SSH, a PASS site. The code by email that confirms who is
+  signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`). The limit is the
+  account's, whoever asks, so it can also hold its owner up: an account that must always get in should have an
+  authenticator or printed codes, which do not count toward it
+  ([limits that can disrupt a sign-in](Attack-Surface-Web.md#limits-that-can-disrupt-a-sign-in)).
+- A PASS site sends codes too, from its own pages and for a site on another server (`send#SessionCode`): only after the
+  right password, to an address shown in part, and with the same answer whether or not a sign-in waits. A signed-in
+  visitor has one sent the same way for a form that asks for the password and a code (a new password, Git access): it is
+  good in that sign-in at the site alone (the session, or the delegation of a site on another server), and only beside the
+  password. That button does not ask for the password itself: an open session shows the account's addresses and phones in
+  part, and what it asks for counts toward the account's codes of the hour. It shows no code, and nothing changes without
+  the password.
+- A text message can be redirected to another phone, so the pages where a phone is added say so, and
+  `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
+  only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator
+  sets it up again.
+
+### Which factor a sign-in asks for
+
+One function answers it for every pathway, page and report: `sign_in_factors` (`crates/moqui-core/src/user/factor.rs`,
+`ec.user.signInFactors`).
+
+| The account has | A sign-in asks for |
+|---|---|
+| a factor in date (a phone only once it was verified; an authenticator or an email also before) | one of those, and no other |
+| only a phone never verified, or a phone while `login@phone-codes` is `false` | a code sent to the account's email address |
+| none, in a group with `requireAuthcFactor` | a code sent to the account's email address |
+| none | the password alone |
+
+A factor has no end unless one is given where it is set up; from that day it counts as removed. A printed code ends when
+it is used, when a newer batch is printed, or after a year.
+
+These accounts sign in with the password alone, unless a group of theirs has `requireAuthcFactor`:
+
+- one with no factor: none was set up, its last was removed or is past the end given to it, or its printed codes are all
+  used (add an authenticator beside them);
+- one whose only factor is a phone never verified and that has no email address; the server logs a warning at each sign-in.
+
+An account that owes a code and has no email address to send it to cannot sign in until an administrator sets up a factor.
+Where a code by email stands in for a factor, whoever holds the mailbox can reset the password and read the code: the one
+mailbox is both proofs.

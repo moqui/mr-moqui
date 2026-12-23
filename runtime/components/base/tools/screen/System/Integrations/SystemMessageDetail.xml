@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="systemMessageId" required="true"/>
     <parameter name="showContent"/>
 
-    <transition name="recoverMessage">
+    <transition name="recoverMessage" method="post">
         <actions>
             <service-call name="org.moqui.admin.OperationServices.execute#Recovery" out-map="done"
                     in-map="{targetKind:'SystemMessage', action:action, resolution:(resolution || null), targetId:systemMessageId,
@@ -58,17 +58,17 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="updateMessage">
+    <transition name="updateMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.message.SystemMessage"/>
         <default-response url="."/>
     </transition>
-    <transition name="sendMessage">
+    <transition name="sendMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage"/>
         <default-response url="."/>
     </transition>
-    <transition name="consumeMessage">
+    <transition name="consumeMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.consume#ReceivedSystemMessage" async="true"/>
         <actions>
@@ -76,22 +76,22 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="queueAckMessage">
+    <transition name="queueAckMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.queue#AckSystemMessage"/>
         <default-response url="."/>
     </transition>
-    <transition name="resetError">
+    <transition name="resetError" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.reset#SystemMessageInError"/>
         <default-response url="."/>
     </transition>
-    <transition name="cancelMessage">
+    <transition name="cancelMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="org.moqui.impl.SystemMessageServices.cancel#SystemMessage"/>
         <default-response url="."/>
     </transition>
-    <transition name="downloadMessageText" read-only="true">
+    <transition name="downloadMessageText" method="get" read-only="true">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions>
             <entity-find-one entity-name="moqui.service.message.SystemMessage" value-field="systemMessage"/>

@@ -139,7 +139,7 @@ pub struct PhoneMedia {
 
 fn random_u32() -> u32 {
     let mut bytes = [0u8; 4];
-    let _ = getrandom::fill(&mut bytes);
+    getrandom::fill(&mut bytes).expect("the system random source works");
     u32::from_be_bytes(bytes)
 }
 

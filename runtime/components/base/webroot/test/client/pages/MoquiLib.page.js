@@ -51,6 +51,29 @@ test("fieldValuesDiff finds a changed value or list", () => {
     assert.ok(!moqui.fieldChanged({ a: "1" }, { a: "1" }, "a"));
 });
 
+test("a fetch that follows no redirect asks once more after one, and then refuses", async () => {
+    const prior = window.fetch, asked = [];
+    const redirected = { type: "opaqueredirect", status: 0 }, answered = new Response("{}");
+    let answers;
+    window.fetch = async (url, options) => {
+        asked.push([url, options.method, options.redirect]);
+        const answer = answers.shift();
+        if (answer === redirected && options.redirect === "error") throw new TypeError("redirect");
+        return answer;
+    };
+    try {
+        answers = [answered];
+        assert.equal(await moqui.fetchHere("/a", { method: "POST" }), answered);
+        assert.deepEqual(asked, [["/a", "POST", "manual"]]);
+        answers = [redirected, answered];
+        assert.equal(await moqui.fetchHere("/b", { method: "POST" }), answered);
+        assert.deepEqual(asked.slice(1), [["/b", "POST", "manual"], ["/b", "POST", "error"]]);
+        answers = [redirected, redirected];
+        assert.equal(await moqui.fetchHere("/c").catch(error => error.name), "TypeError");
+        assert.equal(asked.length, 5);
+    } finally { window.fetch = prior; }
+});
+
 test("search text round trips with encoding and repeated names", () => {
     const text = moqui.objToSearch({ a: "x y&z", b: ["1", "2"], c: null, d: 0 });
     assert.equal(text, "a=x%20y%26z&b=1&b=2&d=0");

@@ -16,7 +16,7 @@
         default-menu-title="Dataset" default-menu-include="false">
     <parameter name="datasetId" required="true"/>
 
-    <transition name="storeDataset">
+    <transition name="storeDataset" method="post">
         <actions>
             <set field="request" from="ec.resource.script('component://tools/template/ReportDatasets.js').storeRequest(context)"/>
             <service-call name="org.moqui.report.ReportServices.store#BusinessDataset" in-map="request"/>
@@ -24,27 +24,27 @@
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="admitDataset">
+    <transition name="admitDataset" method="post">
         <service-call name="org.moqui.report.ReportServices.store#BusinessDataset"
                 in-map="{datasetId:datasetId, admit:true, expectedVersion:expectedVersion}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Dataset admitted</message></if></actions>
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="retireDataset">
+    <transition name="retireDataset" method="post">
         <service-call name="org.moqui.report.ReportServices.store#BusinessDataset"
                 in-map="{datasetId:datasetId, retire:true, expectedVersion:expectedVersion}"/>
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="rebuildIndex">
+    <transition name="rebuildIndex" method="post">
         <service-call name="org.moqui.report.ReportServices.index#BusinessDataset" in-map="{datasetId:datasetId}" out-map="indexed"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Index rebuilt: ${indexed.documentsIndexed} documents</message></if></actions>
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
     <!-- Tools' own (no mount): the dataset's definition in the definition editor -->
-    <transition name="definition"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
+    <transition name="definition" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
 
     <actions>
         <set field="detail" from="ec.resource.script('component://tools/template/ReportDatasets.js').detail(datasetId)"/>

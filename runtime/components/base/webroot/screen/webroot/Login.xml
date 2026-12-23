@@ -188,6 +188,11 @@ along with this software (see the LICENSE.md file). If not, see
             </else></if>
         </then></if>
 
+        <!-- why the session this browser had is gone, once, when a limit of session-config ended it -->
+        <set field="sessionEndedBy" from="ec.web.sessionAttributes.remove('moquiSessionEndedBy')"/>
+        <if condition="sessionEndedBy === 'absolute-hours'"><message type="info" public="true">You were signed out: a sign-in lasts a limited time here, however much it is used. Sign in again to go on.</message></if>
+        <if condition="sessionEndedBy === 'max-per-user'"><message type="info" public="true">You were signed out: you signed in with more browsers than an account may use at once, and this one was used longest ago.</message></if>
+
         <!-- the SSO tab: the AuthFlow logins, read with authorization off as anonymous users see them -->
         <script>
             authFlowList = ec.entity.find("moqui.security.sso.AuthFlow").disableAuthz().orderBy("sequenceNum").list()
@@ -294,7 +299,8 @@ along with this software (see the LICENSE.md file). If not, see
             "w":{"kind":"submit","text":"Create Initial Admin Account"}}
     ]},
     {"t":"text","id":"InitialAdminRules","style":"quote","text":${JSON.stringify("The password: at least " + minLength
-        + " characters, " + minDigits + (minDigits == 1 ? " digit, " : " digits, ") + minOthers + (minOthers == 1 ? " other" : " others"))}}${setupSecretRequired
+        + " characters" + (minDigits > 0 ? ", " + minDigits + (minDigits == 1 ? " digit" : " digits") : "")
+        + (minOthers > 0 ? ", " + minOthers + (minOthers == 1 ? " other" : " others") : ""))}}${setupSecretRequired
         ? ',{"t":"text","id":"InitialAdminSecretHint","style":"quote","text":' + JSON.stringify('The setup secret is in the startup log of the server (moqui.log), in the line that begins "No user account exists yet".') + '}' : ''},
     {"t":"text","id":"InitialAdminAdvancedNote","style":"quote","text":${JSON.stringify(advancedNote)}}
 ]]]></text></render-mode>

@@ -17,7 +17,8 @@
 //! that keeps it to a service's own code (docs/security/Attack-Surface-Web.md, "The system scope"). The scope of a
 //! login, `ec.artifactExecution.runAsLogin(username, body)`, is the same fresh context with authorization on
 //! ([`in_own_scope`]) and is kept to the same callers. A login of the caller in either is as narrow as the caller is (an
-//! access token's scope, what they turned off for agents); a login of another user is whole.
+//! access token's scope, what they turned off for agents). The login that `runAsLogin` makes is so for another user too;
+//! one that the body of `runAsSystem` makes of another user is whole.
 
 use crate::context::{Error, ErrorKind, ExecutionContext};
 

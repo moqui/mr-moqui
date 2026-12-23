@@ -78,6 +78,15 @@ along with this software (see the LICENSE.md file). If not, see
             <step run="./moq accept-all --junit test-results"/>
             <report junit="test-results/*/*.xml"/>
         </job>
+        <!-- the published advisories against the crates, which change with no commit of ours: any fails the first job, on
+             the night it is published; the second lists each with the day that is its patching goal and fails, to remind the
+             maintainers, when one is past it. Not on a push. The bundled programs and the git forks are in no check -->
+        <job name="advisories" image="moqui-build" pool="linux" timeout-minutes="30">
+            <step run="cargo deny --features moqui-ml-helper/vulkan check advisories sources"/>
+        </job>
+        <job name="advisory-goals" image="moqui-build" pool="linux" timeout-minutes="30">
+            <step run="./moq advisories"/>
+        </job>
     </pipeline>
 
     <!-- A tag: the release's archive and the ML helper's download (moqui-ml-helper-<version>-linux-<arch>-vulkan.tar.gz
@@ -96,8 +105,11 @@ along with this software (see the LICENSE.md file). If not, see
             <step run="./moq build-js"/>
             <step run="./moq build --release"/>
             <step run="mkdir -p dist &amp;&amp; ./moq archive --ml-helper-downloads dist/mr-moqui.zip"/>
+            <!-- what the archive holds of others: an inventory of its third-party components (CycloneDX) -->
+            <step run="./moq sbom dist/mr-moqui.cdx.json"/>
             <artifact name="mr-moqui-source" path="target/release-source/*.tar.gz" retention-days="365"/>
             <artifact name="mr-moqui" path="dist/*.zip" retention-days="365"/>
+            <artifact name="mr-moqui-sbom" path="dist/mr-moqui.cdx.json" retention-days="365"/>
             <artifact name="moqui-ml-helper" path="dist/moqui-ml-helper-*" retention-days="365"/>
         </job>
         <job name="offline-source" image="moqui-build" pool="linux-offline" needs="archive" timeout-minutes="360">

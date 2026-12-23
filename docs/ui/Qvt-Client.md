@@ -1959,7 +1959,7 @@ the selection's outline need) beside the sheet's, set by hand (`m-calc-pointing`
 `moqui.oauthPopup(start, status, options)` (`MoquiLib.js`; `docs/interfaces/Mail-OAuth.md`) runs a mail account's sign-in with Google or Microsoft in a
 popup. Call it in the click handler, so the window opens before any request and no popup blocker stops it; `start()` is the app's request
 to `EmailClientServices.start#OAuthSignIn` (a promise of `{authUrl, signInId}`), `status(signInId)` its request to `get#OAuthStatus`. The
-callback page (`/emailOAuth/callback`) posts `{type: 'moqui-email-oauth', signInId, status, errorCode, message, emailAccountId, emailAddress,
+callback page (`/emailOAuth/callback/{oauthProviderEnumId}`) posts `{type: 'moqui-email-oauth', signInId, status, errorCode, message, emailAccountId, emailAddress,
 expectedAddress}` to its opener on this page's own origin and on the BroadcastChannel `moqui-email-oauth` (a provider page may cut
 `window.opener`); the helper takes it only from that origin and that window (or the channel) and for its own `signInId`. While the sign-in
 runs `status` is asked every `statusPollMs` (2 seconds), and at once when the window closes; the first answer that is not `pending` ends

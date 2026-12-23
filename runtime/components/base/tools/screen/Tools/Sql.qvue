@@ -415,9 +415,11 @@ module.exports = {
             if (this.grid) { try { this.grid.destroy(); } catch (_) { /* gone with its element */ } this.grid = null; }
             const result = this.current;
             if (!element || !result || !window.Tabulator) return;
+            // Tabulator takes a string from a formatter, and a title it copies, as HTML: a value and a title go to it as text
             const columns = (result.columns || []).map((title, index) => ({ title: String(title), field: 'c' + index, headerSort: true,
-                formatter: (cell) => { const value = cell.getValue(); if (value == null) { cell.getElement().classList.add('m-grid-null'); return 'null'; }
-                    return typeof value === 'object' ? JSON.stringify(value) : String(value); } }));
+                titleFormatter: () => document.createTextNode(String(title)), titleClipboard: String(title).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
+                formatter: (cell) => { const value = cell.getValue(); if (value == null) { cell.getElement().classList.add('m-grid-null'); return document.createTextNode('null'); }
+                    return document.createTextNode(typeof value === 'object' ? JSON.stringify(value) : String(value)); } }));
             const data = (result.records || []).map((record, row) => {
                 const item = { _row: row };
                 record.forEach((value, index) => { item['c' + index] = value; });

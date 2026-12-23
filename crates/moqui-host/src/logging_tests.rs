@@ -56,6 +56,106 @@ fn an_app_log_carries_the_user_the_visitor_and_the_thrown_message() {
     assert!(entry.get("mdc").is_none(), "{entry:?}");
 }
 
+#[test]
+fn a_line_without_addresses_keeps_the_rest_of_its_text() {
+    for (text, expected) in [
+        ("Rejecting /status from 203.0.113.77", "Rejecting /status from hidden"),
+        (
+            "Request refused (csrf) from 2001:db8::7: POST /rest/x",
+            "Request refused (csrf) from hidden: POST /rest/x",
+        ),
+        (
+            "SSH connection from [2001:db8::7]:50122 ended",
+            "SSH connection from [hidden]:50122 ended",
+        ),
+        ("closed 203.0.113.77:50122.", "closed hidden."),
+        (
+            "203.0.113.77, ::ffff:203.0.113.78 and 2001:db8:1:2::/64",
+            "hidden, hidden and hidden/64",
+        ),
+        ("name \"203.0.113.77\", é203.0.113.77", "name \"hidden\", é203.0.113.77"),
+        (
+            "peer:203.0.113.77 node:2001:db8::7, added:203.0.113.77:50122",
+            "peer:hidden node:hidden, added:hidden",
+        ),
+        ("203.0.113.77:name 2001:db8::7:edge", "hidden:name hidden:edge"),
+    ] {
+        assert_eq!(without_addresses(text), expected, "{text}");
+    }
+    for same in [
+        "",
+        "listening on 0.0.0.0:8443, [::]:8443, 127.0.0.1 and ::1",
+        "moqui::ec at 12:34:56.789 in a::b_c, version 5.8.0, id dead:beef, peer:127.0.0.1",
+        "2026-12-23 09:02:22.805 took 1.5 s: done...",
+    ] {
+        assert!(
+            matches!(without_addresses(same), Cow::Borrowed(text) if text == same),
+            "{same}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_without_addresses_has_none_in_its_fields() {
+    let mut fields = Fields {
+        message: "from 203.0.113.77".to_string(),
+        error: Some(("error".to_string(), "203.0.113.77 closed it".to_string())),
+        extra: vec![("peer".to_string(), "203.0.113.77:50122".to_string())],
+    };
+    fields.hide_addresses();
+    assert_eq!(fields.message, "from hidden");
+    assert_eq!(fields.error.unwrap().1, "hidden closed it");
+    assert_eq!(fields.extra, [("peer".to_string(), "hidden".to_string())]);
+}
+
+/// ASVS 16.3.2: a refusal of a service's own code, one it adds to the messages (`ec.message.addError`) or one it throws,
+/// is an error line with the user it was refused to, in the file (`[user ...]`) and in the log's index (`user_id`). The
+/// two lines name no permission: what was refused is the refusal's own text and the service's name.
+#[test]
+fn a_message_error_and_a_failed_service_call_are_logged_with_the_user() {
+    install();
+    let lines = tap_at(4096, Level::ERROR);
+    let marked = format!("refused-{}", std::process::id());
+    let dir = scratch("refused");
+    let services = dir.join("ProofServices.xml");
+    std::fs::write(
+        &services,
+        format!(
+            r#"<services>
+                <service verb="refuse" noun="Added"><actions><script>ec.message.addError("{marked}-added")</script></actions></service>
+                <service verb="refuse" noun="Thrown"><actions><script>throw new Error("{marked}-thrown")</script></actions></service>
+            </services>"#
+        ),
+    )
+    .unwrap();
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(moqui_core::testing::open());
+    let _entered = context.enter();
+    let failures = moqui_core::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    moqui_core::user::set_current_log_actor("user-refused", "visitor-refused");
+    let _authz = context.disable_authz();
+    for (service, part) in [("refuse#Added", "added"), ("refuse#Thrown", "thrown")] {
+        moqui_core::service::sync(service, &std::collections::BTreeMap::new()).unwrap();
+        assert!(!context.message().errors().is_empty());
+        context.message().clear_errors();
+        let part = format!("{marked}-{part}");
+        let entry = take_app_log(&part).expect("the refusal is logged");
+        assert_eq!(entry.get("user_id").and_then(Value::as_str), Some("user-refused"));
+        assert_eq!(entry.get("level").and_then(Value::as_str), Some("ERROR"));
+        let line = lines
+            .try_iter()
+            .find(|line| line.contains(&part))
+            .expect("a line of the file");
+        assert!(line.contains("[user user-refused] "), "{line}");
+        assert!(
+            part.ends_with("added") || line.contains("refuse#Thrown failed"),
+            "{line}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-logging-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

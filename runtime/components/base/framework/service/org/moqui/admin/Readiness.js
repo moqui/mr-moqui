@@ -288,7 +288,8 @@ const instanceChecks = {
                 : ready("admin.reportAlertTopic", "Report alerts", ec.l10n.localize("Report alerts are sent to their recipients"))
         ]
     },
-    // a member of ADMIN or of a *_ADMIN group, enabled and not ended, with no authentication factor in date: counted
+    // a member of ADMIN or of a *_ADMIN group, enabled and not ended, with no second factor of their own that a sign-in asks
+    // for (crates/moqui-core/src/user/factor.rs sign_in_factors): counted
     "admin.adminFactors": () => {
         const now = nowMs()
         const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
@@ -309,22 +310,7 @@ const instanceChecks = {
                   row => row.disabled !== "Y" && (ms(row.terminateDate) ?? Infinity) > now
               )
             : []
-        const withFactor = new Set(
-            accounts.length
-                ? Array.from(
-                      find("moqui.security.UserAuthcFactor")
-                          .condition(
-                              "userId",
-                              "in",
-                              accounts.map(row => row.userId)
-                          )
-                          .list()
-                  )
-                      .filter(inDate)
-                      .map(row => row.userId)
-                : []
-        )
-        const missing = accounts.filter(row => !withFactor.has(row.userId)).length
+        const missing = accounts.filter(row => !ec.user.signInFactors(row.userId).factorIds.length).length
         return [
             missing
                 ? check(

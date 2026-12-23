@@ -925,7 +925,9 @@ def check_payments(values):
 
 def check_roles(rows):
     assert [r["amount_percentage"] for r in rows["gl_account_category_member"]] == [25]
-    assert [r["party_tax_id"] for r in rows["tax_authority_party"]] == ["SYNTHETIC"]
+    # plain in the Java database, ciphertext here (TaxAuthorityParty.partyTaxId is encrypted)
+    tax_id, = [r["party_tax_id"] for r in rows["tax_authority_party"]]
+    assert tax_id.startswith("v2:") and "SYNTHETIC" not in tax_id
     assert [r["role_type_id"] for r in rows["requirement_party"]] == ["OrgInternal"]
     assert len(rows["request_party"]) == 4
     for table, role in [("request_party", "Assignee"), ("sales_opportunity_party", "SalesRepresentative")]:

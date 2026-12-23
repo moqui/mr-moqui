@@ -1583,6 +1583,12 @@ pub(super) struct FakeProviderState {
     pub(super) refresh_delay_ms: u64,
     /// The user info endpoint's answer.
     pub(super) user_info: Option<serde_json::Value>,
+    /// Sent instead of an ID token with the code's claims.
+    pub(super) id_token: Option<String>,
+    /// `GET /keys` answers 503.
+    pub(super) keys_down: bool,
+    /// `GET /keys` answers with an empty list.
+    pub(super) keys_withdrawn: bool,
     next: u32,
 }
 
@@ -1610,21 +1616,76 @@ impl FakeProviderState {
 }
 
 /// A fake OAuth 2.0 provider on 127.0.0.1: `POST /token` (authorization_code with PKCE S256, refresh_token),
-/// `POST /revoke` and `GET /userinfo`, with client authentication in the form.
+/// `POST /revoke`, `GET /keys` and `GET /userinfo`, with client authentication in the form.
 pub(super) struct FakeProvider {
     pub(super) port: u16,
     pub(super) state: Arc<Mutex<FakeProviderState>>,
 }
 
-/// An unsigned JWT with `claims`, as a token endpoint's ID token (its signature is not checked).
-pub(super) fn fake_jwt(claims: &serde_json::Value) -> String {
+/// The fake provider's keys, `es` (ES256) and `rs` (RS256), which `GET /keys` publishes. One pair for the process.
+pub(super) struct ProviderKeys {
+    es: aws_lc_rs::signature::EcdsaKeyPair,
+    rs: aws_lc_rs::rsa::KeyPair,
+}
+
+pub(super) fn b64url(bytes: impl AsRef<[u8]>) -> String {
     use base64::Engine;
-    let encode = |value: &serde_json::Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string());
-    format!(
-        "{}.{}.c2ln",
-        encode(&serde_json::json!({"alg": "RS256", "typ": "JWT"})),
-        encode(claims)
-    )
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+impl ProviderKeys {
+    pub(super) fn new() -> Self {
+        Self {
+            es: aws_lc_rs::signature::EcdsaKeyPair::generate(&aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING)
+                .unwrap(),
+            rs: aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).unwrap(),
+        }
+    }
+
+    pub(super) fn of_the_provider() -> &'static Self {
+        static KEYS: std::sync::OnceLock<ProviderKeys> = std::sync::OnceLock::new();
+        KEYS.get_or_init(Self::new)
+    }
+
+    /// The key set a provider publishes.
+    pub(super) fn published(&self) -> serde_json::Value {
+        use aws_lc_rs::signature::KeyPair;
+        let point = self.es.public_key().as_ref();
+        let rsa = self.rs.public_key();
+        serde_json::json!({"keys": [
+            {"kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": "es",
+                "x": b64url(&point[1..33]), "y": b64url(&point[33..])},
+            {"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "rs",
+                "n": b64url(rsa.modulus().big_endian_without_leading_zero()),
+                "e": b64url(rsa.exponent().big_endian_without_leading_zero())},
+        ]})
+    }
+
+    /// `claims` as a JWT with `header`, signed by the key of its `alg` (RS256, else ES256).
+    pub(super) fn sign(&self, header: &serde_json::Value, claims: &serde_json::Value) -> String {
+        let signed = format!("{}.{}", b64url(header.to_string()), b64url(claims.to_string()));
+        let random = aws_lc_rs::rand::SystemRandom::new();
+        let signature = if header["alg"] == "RS256" {
+            let mut signature = vec![0; self.rs.public_modulus_len()];
+            self.rs
+                .sign(
+                    &aws_lc_rs::signature::RSA_PKCS1_SHA256,
+                    &random,
+                    signed.as_bytes(),
+                    &mut signature,
+                )
+                .unwrap();
+            signature
+        } else {
+            self.es.sign(&random, signed.as_bytes()).unwrap().as_ref().to_vec()
+        };
+        format!("{signed}.{}", b64url(signature))
+    }
+}
+
+/// A JWT with `claims`, as the fake provider's token endpoint answers it.
+pub(super) fn fake_jwt(claims: &serde_json::Value) -> String {
+    ProviderKeys::of_the_provider().sign(&serde_json::json!({"alg": "ES256", "kid": "es", "typ": "JWT"}), claims)
 }
 
 impl FakeProvider {
@@ -1757,7 +1818,8 @@ fn serve_provider(stream: TcpStream, shared: &Mutex<FakeProviderState>) -> std::
                     state.access_tokens.push(access.clone());
                     let mut answer = json!({
                         "access_token": access, "token_type": "Bearer", "expires_in": 3599,
-                        "scope": code.scope, "id_token": fake_jwt(&code.claims),
+                        "scope": code.scope,
+                        "id_token": state.id_token.clone().unwrap_or_else(|| fake_jwt(&code.claims)),
                     });
                     if code.refresh {
                         let refresh = state.next_id("rt");
@@ -1785,6 +1847,9 @@ fn serve_provider(stream: TcpStream, shared: &Mutex<FakeProviderState>) -> std::
             state.refresh_tokens.retain(|known| *known != token);
             json_response(&mut writer, 200, &json!({}))
         }
+        "/keys" if state.keys_down => json_response(&mut writer, 503, &json!({})),
+        "/keys" if state.keys_withdrawn => json_response(&mut writer, 200, &json!({"keys": []})),
+        "/keys" => json_response(&mut writer, 200, &ProviderKeys::of_the_provider().published()),
         "/userinfo" => match (&state.user_info, state.access_tokens.contains(&bearer)) {
             (Some(info), true) => {
                 let info = info.clone();

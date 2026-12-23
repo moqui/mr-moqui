@@ -90,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
                     if (place == null) return
                     if (context.output == "file") edw.file(place)
                     else edw.directory(place)
+                    if (edw.getLeftOut()) ec.message.addMessage(edw.getLeftOut(), "danger")
                 } else if (context.output == "browser") {
                     // The data writer has no writer(Writer): it answers the text, which is sent as a download
                     const stamp = ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd_HHmm')
@@ -119,6 +120,9 @@ along with this software (see the LICENSE.md file). If not, see
                             `EntityExport_${stamp}.${fileType == 'JSON' ? 'json' : fileType == 'CSV' ? 'csv' : 'xml'}`)
                     }
                     if (ec.message.hasError()) return
+                    // the file is sent all the same, and the answer is the file: what it is without comes as a notification
+                    if (edw.getLeftOut()) ec.makeNotificationMessage().topic("EntityExportIncomplete").userId(ec.user.userId)
+                        .message({leftOut: edw.getLeftOut()}).send()
                     ec.web.response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
                     noResponse = true
                 }
@@ -136,7 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize("No Data Document specified, not exporting anything."))
                 return
             }
-            // The document query reads with authorization off, and a report screen that includes this (Marble's
+            // The document query of a Tools user reads with authorization off, and a report screen that includes this (Marble's
             // QuickViewReport, granted to every Marble group) is no administrator's: a document no group of the user
             // reads (DataDocumentUserGroup, as the report screens show the list) is refused, unless the user may use Tools
             // (its root, which this screen inherits from, or this screen) by their own grant (Big-Reviews1 NEW-5); a business
@@ -171,6 +175,12 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.addError(ec.resource.expand("RECORD_UNAVAILABLE: Report ${dataDocumentId} is not available", ""))
                     return
                 }
+                // of another document such a reader gets the rows their own find reads, as the report screens list them
+                const problem = ec.resource.script("component://framework/service/org/moqui/impl/DataDocumentChange.js").readProblem(dataDocumentId)
+                if (problem) {
+                    ec.message.addError(problem)
+                    return
+                }
             }
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
@@ -184,7 +194,8 @@ along with this software (see the LICENSE.md file). If not, see
             response.setHeader("Content-Disposition", `attachment; filename="${filename}"; filename*=utf-8''${StringUtilities.encodeAsciiFilename(filename)}`)
             response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
             response.getWriter().write("[\n")
-            edd.writeDocumentsToWriter(response.getWriter(), [String(dataDocumentId)], null, fromUpdateStamp, thruUpdateStamp, prettyPrint)
+            const write = toolsUser ? edd.writeDocumentsToWriter : edd.writeUserDocumentsToWriter
+            write(response.getWriter(), [String(dataDocumentId)], null, fromUpdateStamp, thruUpdateStamp, prettyPrint)
             response.getWriter().write("]\n")
             noResponse = true
         ]]></script></actions>

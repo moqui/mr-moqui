@@ -94,11 +94,13 @@ impl Withheld {
 ///   another user's login ([`super::session::set_user`]). A sign-in with a credential (a password, a key, an identity
 ///   provider) after either is whole.
 /// - A shared device's display account (`enter_device`, `leave_device`) and the end of a scoped key's hold
-///   (`release_scoped_hold`) drop it; neither is reached from an agent step today.
+///   (`release_scoped_hold`) drop it. A step of an agent run signs its user in again, narrowed, after a tool whose service
+///   left another user or no narrowing there.
 /// - The async and queued work of the context carries it (in its agent origin, or an origin of its own,
 ///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login; what
 ///   narrowed users the context worked for before goes with it too. A context the caller makes itself (a parallel tool
-///   call) is narrowed by setting the same origin on it, with the narrowing, after its login.
+///   call) is narrowed by setting the same origin on it, with the narrowing, after its login, and the scope of
+///   `ec.artifactExecution.runAsLogin` is so too, whoever is signed in there.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
     ExecutionContext::with_current(|ec| narrow_context(ec, withheld));
 }

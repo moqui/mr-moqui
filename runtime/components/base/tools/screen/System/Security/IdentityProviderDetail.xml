@@ -36,8 +36,9 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.admin.ConfigurationServices.store#IdentityProvider" out-map="stored"
                     in-map="{authFlowId:authFlowId, expectedRevision:expectedRevision, description:(description ?? null),
                         sequenceNum:(sequenceNum ?? null), clientTypeEnumId:(clientTypeEnumId ?? null), clientId:(clientId ?? null),
-                        secret:(secretPassword || null), discoveryUri:(discoveryUri ?? null), realm:(realm ?? null), baseUri:(baseUri ?? null),
+                        secret:(secretPassword || null), discoveryUri:(discoveryUri ?? null), issuer:(issuer ?? null), realm:(realm ?? null), baseUri:(baseUri ?? null),
                         preferredJwsAlgorithmEnumId:(preferredJwsAlgorithmEnumId ?? null), useNonce:(useNonce ?? null),
+                        requiredAcr:(requiredAcr ?? null), requiredAmr:(requiredAmr ?? null), maxSignInMinutes:(maxSignInMinutes ?? null),
                         appleTeamId:(appleTeamId ?? null), appleKeyId:(appleKeyId ?? null), authorizeUrl:(authorizeUrl ?? null),
                         tokenUrl:(tokenUrl ?? null), userInfoUrl:(userInfoUrl ?? null), scope:(scope ?? null), reauthPrompts:(reauthPrompts ?? null),
                         serviceProviderEntityId:(serviceProviderEntityId ?? null),
@@ -279,6 +280,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="clientId"><default-field title="Client ID"><text-line size="50"/></default-field></field>
                                     <field name="secretPassword"><default-field title="Client secret" tooltip="${secretText} For Apple, the private key."><password size="50"/></default-field></field>
                                     <field name="discoveryUri"><default-field title="Discovery URL" tooltip="The issuer's .well-known/openid-configuration; empty for Google, Apple and Azure AD, which have their own"><text-line size="70"/></default-field></field>
+                                    <field name="issuer"><default-field title="Issuer" tooltip="Who the provider must say it is. Empty takes the discovery URL without /.well-known/openid-configuration. Azure AD needs the tenant's own, https://login.microsoftonline.com/{tenant id}/v2.0, when the discovery URL is for more than one tenant or has the tenant's domain name or consumers in place of its id. When it is another one than the provider says, Test says which"><text-line size="70"/></default-field></field>
                                     <field name="baseUri"><default-field title="Keycloak base URL"><text-line size="50"/></default-field></field>
                                     <field name="realm"><default-field title="Keycloak realm"><text-line size="30"/></default-field></field>
                                     <field name="preferredJwsAlgorithmEnumId">
@@ -289,6 +291,9 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="useNonce">
                                         <default-field title="Nonce"><drop-down><option key="N" text="Not used"/><option key="Y" text="Used"/></drop-down></default-field>
                                     </field>
+                                    <field name="requiredAcr"><default-field title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></default-field></field>
+                                    <field name="requiredAmr"><default-field title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></default-field></field>
+                                    <field name="maxSignInMinutes"><default-field title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></default-field></field>
                                     <field name="appleTeamId"><default-field title="Apple team ID"><text-line size="20"/></default-field></field>
                                     <field name="appleKeyId"><default-field title="Apple key ID"><text-line size="20"/></default-field></field>
                                     <field name="reason"><default-field title="Reason" tooltip="Kept in the audit log beside the change"><text-line size="50"/></default-field></field>
@@ -298,8 +303,11 @@ along with this software (see the LICENSE.md file). If not, see
                                         <field-row><field-ref name="clientTypeEnumId"/><field-ref name="clientId"/></field-row>
                                         <field-ref name="secretPassword"/>
                                         <field-ref name="discoveryUri"/>
+                                        <field-ref name="issuer"/>
                                         <field-row><field-ref name="baseUri"/><field-ref name="realm"/></field-row>
                                         <field-row><field-ref name="preferredJwsAlgorithmEnumId"/><field-ref name="useNonce"/></field-row>
+                                        <field-ref name="requiredAcr"/>
+                                        <field-row><field-ref name="requiredAmr"/><field-ref name="maxSignInMinutes"/></field-row>
                                         <field-row><field-ref name="appleTeamId"/><field-ref name="appleKeyId"/></field-row>
                                         <field-ref name="reason"/>
                                         <field-ref name="submitButton"/>

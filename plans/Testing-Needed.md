@@ -77,6 +77,18 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 | Shop payments | Before production, an Authorize.Net sandbox check of the stored-credential indicators and renewals (F106, F115) | mr-pass `plan/impl-shop.md` |
 | Mantle | Not called by `moqui test mr-mantle` because they need a network: the three Google services (`GooglePartyServices`) and `create#ContactRequestReCaptcha` | [ConvertProcess](archive/ConvertProcess.md), [MantleFlowTests](archive/MantleFlowTests.md) |
 
+### Payment gateways, by the first adopters
+
+The specs send to HTTP fixtures and a test gateway; no request has reached Authorize.Net or PayTrace. The first sites that use one
+are likely to run these, in a sandbox account and before they take real payments. Guides: mr-mantle `docs/AuthorizeNet.md`
+and `docs/PayTrace.md`.
+
+| Area | Item | Source |
+|---|---|---|
+| Authorize.Net API | In a sandbox account: authorize, capture, void and refund, in full and in part; a declined card and a held transaction; the look-up after an answer is lost (cut the network after the send: one transaction, found again); a customer payment profile made, charged and deleted | mr-mantle `service/mantle/ext/account/gateway/AuthorizeNet.js` |
+| PayTrace API | The same in a PayTrace sandbox, with its vault customers, the enhanced data of a business card and the settlement look-up | mr-mantle `service/mantle/ext/account/gateway/PayTrace.js` |
+| New card on an order | Once batch 15 of the order screens is merged, BOSS on https: a new card kept for later, and one for this order only (gone from the vault when the order is paid); the same card twice, a refused card, a window closed halfway or left for 20 minutes; an iPhone and an Android phone, a password manager, a popup blocker. PayTrace's card entry stays off until a site has checked it: whether its fields work in the window, and which addresses its script calls (the browser's console names a refused one) | [Order-Task-Screens](Order-Task-Screens.md) |
+
 ### Java import
 
 The whole rehearsal passed on a real Java database (the mantle-usl demo and test data, 37,376 rows:
@@ -112,7 +124,7 @@ runs under 15 s with the add-ons since 2026-11-26.
 |---|---|---|
 | Zoom | Real 200% browser zoom of the framework apps, left pending by the UI review | [UI-Refinement, Coverage ledger](archive/UI-Refinement.md#coverage-ledger) |
 | Terminal | The browser terminal's keys and paste in Chrome and Firefox; the mouse (clicks, the wheel and drag to copy in kitty and GNOME Terminal over SSH, in local mode, and OSC 52 in the browser terminal in Chrome and Firefox); F-keys, Alt and paste in xterm, kitty, GNOME Terminal, tmux and the Linux console | [Screen-TUI-Impl](archive/Screen-TUI-Impl.md) §5 Phase 4 findings, §7 |
-| Terminal OS accounts | Host sessions as people's own OS accounts (`terminal@run-as="person"`) on a real shared Linux server: accounts from NSS (LDAP, SSSD), the site's own sudo policy, and the root-owned binary through an upgrade. `scripts/test-runas-docker.sh` proved local accounts in an Ubuntu 26.04 container, Nov 28, 2026; on the server, the opt-in `termws::a_host_session_runs_as_another_account` with `MOQUI_RUNAS_TEST_ACCOUNT` and `MOQUI_RUNAS_TEST_EXEC` | [Terminal-Fancy2](archive/Terminal-Fancy2.md#46-tf6-os-accounts-per-person-and-agent-codes-run-as), [Run-Deploy](../docs/Run-Deploy.md#host-sessions-as-peoples-own-accounts) |
+| Terminal OS accounts | Host sessions as people's own OS accounts (`terminal@run-as="person"`) on a real shared Linux server: accounts from NSS (LDAP, SSSD), the site's own sudo policy, and the root-owned binary through an upgrade. `scripts/test-runas-docker.sh` proved local accounts in an Ubuntu 26.04 container, Nov 28, 2026; since then the program, its environment and its directory go to the root helper in a file and not in the command line (Dec 23, 2026), which the script has not yet run: run it again first; on the server, the opt-in `termws::a_host_session_runs_as_another_account` with `MOQUI_RUNAS_TEST_ACCOUNT` and `MOQUI_RUNAS_TEST_EXEC` | [Terminal-Fancy2](archive/Terminal-Fancy2.md#46-tf6-os-accounts-per-person-and-agent-codes-run-as), [Run-Deploy](../docs/Run-Deploy.md#host-sessions-as-peoples-own-accounts) |
 | Wasm host | The WebSocket check is `cargo test -p moqui-host --test it -- wasm_browser`, against that test's `/notws` mock, not moqui-host. A live-host mode needs the package served from moqui-host's origin, a signed-in session, and checks of what the real `/notws` does (the mock's `echo:`, `drop` and `Ack` replies are its own) | [Wasm, Status](archive/Wasm.md) |
 
 ### Maps

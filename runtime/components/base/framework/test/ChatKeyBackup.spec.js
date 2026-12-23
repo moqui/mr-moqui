@@ -62,7 +62,7 @@ function makeUser(userId) {
         account.update()
     })
 }
-const PASSWORD = "Trust-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 /** as, signed in with the password just now (a recent sign-in, check#RecentAuth), not by an internal login. */
 function asFresh(userId, name, parameters) {
     ec.user.loginUser(username(userId), PASSWORD)

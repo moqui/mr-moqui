@@ -425,7 +425,8 @@ fn write_records(
     xml: &mut String,
 ) -> Result<(), LibError> {
     let beside = levels == 0 || facade.streams_beside_queries(entity_name);
-    let mut cursor = find.iterator()?;
+    // as stored, or a service's transaction cache would give the rows opened and every encrypted field be left out
+    let mut cursor = find.stored().iterator()?;
     let mut held = Vec::new();
     while let Some(value) = cursor.next_value()? {
         if beside {
@@ -501,7 +502,7 @@ fn remote_or_error(
     }
 }
 
-fn call_remote(
+pub(super) fn call_remote(
     sync: &moqui_lib::object::ValueMap,
     operation: &str,
     parameters: &BTreeMap<String, Value>,
@@ -537,6 +538,7 @@ fn call_remote(
             format!("Basic {}", STANDARD.encode(credentials)),
         ));
     }
+    crate::outbound::check_listed(&url)?;
     let response = crate::outbound::send(crate::outbound::Request {
         method: crate::outbound::Method::Post,
         url,

@@ -43,7 +43,7 @@ pub(crate) mod fetch_refs;
 pub(crate) mod file_commit;
 pub(crate) mod fork;
 pub(crate) mod fs;
-pub use fs::{deny_internal, pinned_ssh_command, DenyInternal};
+pub use fs::{deny_internal, header_setting, operator_ssh, pinned_ssh_command, unknown_ssh_host, DenyInternal};
 pub mod gc;
 pub(crate) mod hosting;
 pub(crate) mod index;
@@ -573,14 +573,22 @@ impl GitProvider {
     ///
     /// # Errors
     ///
-    /// The `localPath` is not a name under `runtime/git` or a path under a listed root.
+    /// The `localPath`, or with none the id, is not a name under `runtime/git` or a path under a listed root.
     pub(crate) fn path_of(&self, repository_id: &str, local_path: Option<String>) -> Result<PathBuf, Error> {
         let git = self.inner.runtime_dir.join("git");
         let Some(path) = local_path
             .map(|path| path.trim().to_string())
             .filter(|path| !path.is_empty())
         else {
-            return Ok(git.join(repository_id));
+            // the id as it is: name_under trims a name, and a location takes the id as one part of its path
+            if repository_id.trim() != repository_id || repository_id.contains('/') {
+                return Err(Error::new(format!(
+                    "the id of git repository {repository_id} is no name of a directory: it has a / in it, or a space at \
+                     an end"
+                )));
+            }
+            return moqui_lib::write_root::name_under(&git, repository_id)
+                .map_err(|reason| Error::new(format!("the id of git repository {repository_id}: {reason}")));
         };
         let given = Path::new(&path);
         if given.is_absolute() {

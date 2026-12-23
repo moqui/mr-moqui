@@ -208,7 +208,7 @@ pub struct Registrar {
 
 fn random_id() -> String {
     let mut bytes = [0u8; 12];
-    let _ = getrandom::fill(&mut bytes);
+    getrandom::fill(&mut bytes).expect("the system random source works");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

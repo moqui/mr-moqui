@@ -548,15 +548,17 @@ fn scrape_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> Result
         headers.push(("Authorization".into(), format!("Bearer {token}")));
     }
     let started = Instant::now();
-    let response = crate::outbound::send(crate::outbound::Request {
-        method: crate::outbound::Method::Get,
-        url: url.to_string(),
-        headers,
-        body: None,
-        timeout: Some(seconds(row, "timeoutSeconds", 10, 60)),
-        // An exporter on this host or network needs the row's allowPrivateNetwork Y, which only a holder of
-        // MONITOR_PRIVATE_NETWORK sets (Monitor/Checks); a link-local or metadata address is refused always.
-        deny_internal: crate::outbound::deny_private_network(text(row, "allowPrivateNetwork")),
+    let response = crate::outbound::check_listed(url).and_then(|()| {
+        crate::outbound::send(crate::outbound::Request {
+            method: crate::outbound::Method::Get,
+            url: url.to_string(),
+            headers,
+            body: None,
+            timeout: Some(seconds(row, "timeoutSeconds", 10, 60)),
+            // An exporter on this host or network needs the row's allowPrivateNetwork Y, which only a holder of
+            // MONITOR_PRIVATE_NETWORK sets (Monitor/Checks); a link-local or metadata address is refused always.
+            deny_internal: crate::outbound::deny_private_network(text(row, "allowPrivateNetwork")),
+        })
     });
     let elapsed = started.elapsed().as_secs_f64();
     let (mut exposition, failure) = match &response {
@@ -710,14 +712,16 @@ fn check_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> (Result
     let started = Instant::now();
     let response = {
         let _child = super::attach(span.context());
-        crate::outbound::send(crate::outbound::Request {
-            method,
-            url: url.to_string(),
-            headers: Vec::new(),
-            body: None,
-            timeout: Some(seconds(row, "timeoutSeconds", 10, 60)),
-            // as a scrape target's
-            deny_internal: crate::outbound::deny_private_network(text(row, "allowPrivateNetwork")),
+        crate::outbound::check_listed(url).and_then(|()| {
+            crate::outbound::send(crate::outbound::Request {
+                method,
+                url: url.to_string(),
+                headers: Vec::new(),
+                body: None,
+                timeout: Some(seconds(row, "timeoutSeconds", 10, 60)),
+                // as a scrape target's
+                deny_internal: crate::outbound::deny_private_network(text(row, "allowPrivateNetwork")),
+            })
         })
     };
     let millis = started.elapsed().as_millis();
@@ -955,6 +959,43 @@ after_eof 1
         // A counter that went down is a reset: a new baseline, still not a loss.
         let third = decode(&text(5, 15), 180_000_000_000);
         assert_eq!(third.rejected, third.baselines);
+    }
+
+    /// A scrape target and a synthetic check with `allowPrivateNetwork` Y may reach this machine, and still only a host
+    /// of the deployer's list.
+    #[cfg(feature = "telemetry")] // without it a scrape has nowhere to write and says only that
+    #[test]
+    fn a_target_and_a_check_go_only_to_a_listed_host() {
+        crate::outbound::install_hosts();
+        let facade = crate::testing::open();
+        for (hosts, listed) in [("api.example.com", false), ("127.0.0.1", true)] {
+            let context = crate::context::ExecutionContextFactory::test_context_in(
+                &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+                crate::service::ServicePools::idle(),
+                crate::context::framework_dir(),
+            );
+            context.factory().set_entity(facade.clone());
+            let _entered = context.enter();
+            let row = |entity: &str| {
+                let mut row = facade.make_value(entity).unwrap();
+                // nothing listens there: a request that goes out fails to connect
+                row.set("url", Value::string("http://127.0.0.1:1/metrics"));
+                row.set("allowPrivateNetwork", Value::string("Y"));
+                row
+            };
+            let scraped = match scrape_one(&context, &row("moqui.monitor.ScrapeTarget")) {
+                Ok((_, status)) => status,
+                Err(err) => err.message().to_string(),
+            };
+            let checked = check_one(&context, &row("moqui.monitor.SyntheticCheck")).0.unwrap_err();
+            for text in [scraped, checked] {
+                assert_eq!(
+                    text.contains("resource-facade@outbound-hosts"),
+                    !listed,
+                    "{hosts}: {text}"
+                );
+            }
+        }
     }
 
     #[test]

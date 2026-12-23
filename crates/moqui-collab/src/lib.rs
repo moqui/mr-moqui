@@ -68,7 +68,7 @@ use moqui_lib::sync::lock;
 use sha2::Digest;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, ReadTxn, StateVector, Transact};
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{fence, Condition};
@@ -519,29 +519,30 @@ fn stamp_of(row: &moqui_core::entity::EntityValue) -> Option<i64> {
     }
 }
 
-/// Merge a stored state into `doc`. Out: the update of what `doc` lacked, for its clients; `None` when it had it all
-/// or the state is not one.
-fn merge_into(key: &str, doc: &Doc, state: &[u8]) -> Option<Vec<u8>> {
-    merge_checked(key, doc, state).ok().flatten()
+/// Merge a state of `doc`'s own kind into it (a board's copy of itself). Out: the update of what `doc` lacked; `None`
+/// when it had it all or the state is not one.
+fn merge_into(key: &str, codec: Codec, doc: &Doc, state: &[u8]) -> Option<Vec<u8>> {
+    let mut nesting = nesting::Nesting::for_room(key);
+    merge_checked(key, codec, (doc, &mut nesting), state).ok().flatten()
 }
 
-/// [`merge_into`], with an error when the state was not merged (it does not read, or was not applied).
-fn merge_checked(key: &str, doc: &Doc, state: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+/// Merge a stored state into a document, held to the same roots, kinds, clocks and depth as an update (SEC-TLS-118).
+/// Out: the update of what the document lacked, for its clients; `None` when it had it all. An error when the state
+/// was refused or not applied, which is logged.
+fn merge_checked(
+    key: &str,
+    codec: Codec,
+    (doc, nesting): (&Doc, &mut nesting::Nesting),
+    state: &[u8],
+) -> Result<Option<Vec<u8>>, ()> {
     if state.is_empty() {
         return Ok(None);
     }
-    let update = match Update::decode_v1(state) {
-        Ok(update) => update,
-        Err(err) => {
-            tracing::warn!("co-edited {key}: its stored state is not a Yjs update and was not merged: {err}");
-            return Err(());
-        }
-    };
     let before = doc.transact().state_vector();
-    if let Err(err) = doc.transact_mut().apply_update(update) {
-        tracing::warn!("co-edited {key}: its stored state was not merged: {err}");
-        return Err(());
-    }
+    nesting
+        .check_server(doc, codec.shape(), state)
+        .and_then(|checked| nesting.apply(doc, checked))
+        .map_err(|(_, why)| tracing::error!("co-edited {key}: its stored state is refused and not merged: {why}"))?;
     let txn = doc.transact();
     Ok((txn.state_vector() != before).then(|| txn.encode_state_as_update_v1(&before)))
 }
@@ -549,28 +550,8 @@ fn merge_checked(key: &str, doc: &Doc, state: &[u8]) -> Result<Option<Vec<u8>>, 
 /// What another server stored: merged into the room, and what the room lacked queued for its clients.
 fn merge_stored(key: &str, room: &mut Room, row: &moqui_core::entity::EntityValue) {
     room.board_candidate = None;
-    let state = bytes_of(row, "stateData");
-    if state.is_empty() {
-        room.stamp = stamp_of(row);
-        return;
-    }
-    // held to the same roots, kinds and depth as an update (SEC-TLS-118); a state refused is not merged
-    let shape = room.target.codec.shape();
-    let checked = {
-        let Room { doc, nesting, .. } = &mut *room;
-        match nesting.check(doc, shape, &state) {
-            Ok(checked) => checked,
-            Err((_, why)) => {
-                tracing::error!("co-edited {key}: the state another server stored is refused: {why}");
-                room.stamp = stamp_of(row);
-                return;
-            }
-        }
-    };
-    let merged = merge_checked(key, &room.doc, &state);
-    if merged.is_ok() {
-        room.nesting.keep(checked);
-    }
+    let codec = room.target.codec;
+    let merged = merge_checked(key, codec, (&room.doc, &mut room.nesting), &bytes_of(row, "stateData"));
     if let Ok(Some(update)) = merged {
         lock(events()).push(Event::Update {
             document_key: key.to_string(),
@@ -673,7 +654,7 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
     let (target, page_text, version) = read_page(page_id, on_database)?;
     let hash = text_hash(&page_text);
     let row = stored(key)?;
-    let doc = Doc::new();
+    let mut doc = Doc::new();
     let mut nesting = nesting::Nesting::for_room(key);
     let mut unsaved = BTreeSet::new();
     let mut meeting_names = BTreeSet::new();
@@ -688,37 +669,27 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
             let state = bytes_of(row, "stateData");
             // a state stored before its updates were checked (SEC-TLS-118) may nest types past the bound, which a
             // delete would overflow the stack on: it is checked as an update, and one refused is not opened
-            let checked = if state.is_empty() {
-                None
-            } else {
-                match nesting.check(&doc, target.codec.shape(), &state) {
-                    Ok(checked) => Some(checked),
+            if !state.is_empty() {
+                let read = nesting
+                    .check_server(&doc, target.codec.shape(), &state)
+                    .and_then(|checked| nesting.apply(&doc, checked));
+                match read {
+                    Ok(()) => {
+                        seed = false;
+                        unsaved = editors;
+                        meeting_names = row
+                            .get("meetingEditorNames")
+                            .and_then(|v| serde_json::from_str(&to_plain_string(v)).ok())
+                            .unwrap_or_default();
+                    }
                     Err((_, why)) => {
                         tracing::error!(
                             "co-edited {key}: its stored state is refused ({why}), the page's text is read again"
                         );
-                        None
+                        // nothing of a state that was applied in part stays below the page's text
+                        doc = Doc::new();
+                        nesting = nesting::Nesting::for_room(key);
                     }
-                }
-            };
-            if let Some(checked) = checked {
-                match Update::decode_v1(&state) {
-                    Ok(update) => {
-                        if let Err(err) = doc.transact_mut().apply_update(update) {
-                            tracing::error!("co-edited {key}: its stored state was not applied, the page's text is read again: {err}");
-                        } else {
-                            nesting.keep(checked);
-                            seed = false;
-                            unsaved = editors;
-                            meeting_names = row
-                                .get("meetingEditorNames")
-                                .and_then(|v| serde_json::from_str(&to_plain_string(v)).ok())
-                                .unwrap_or_default();
-                        }
-                    }
-                    Err(err) => tracing::error!(
-                        "co-edited {key}: its stored state is not a Yjs update, the page's text is read again: {err}"
-                    ),
                 }
             }
         }
@@ -748,7 +719,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     let Kept {
         target,
         doc,
-        nesting,
+        mut nesting,
         unsaved,
         meeting_names,
         seeded,
@@ -760,7 +731,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     if seeded {
         let written = write_row(
             key,
-            (target.codec, &doc),
+            (target.codec, &doc, &mut nesting),
             if stored { Stored::Replace } else { Stored::Insert },
             Some(&text_hash),
             version.as_deref(),
@@ -824,7 +795,7 @@ struct Written {
 /// Write the document's state and snapshot.
 fn write_row(
     key: &str,
-    (codec, doc): (Codec, &Doc),
+    (codec, doc, nesting): (Codec, &Doc, &mut nesting::Nesting),
     stored: Stored,
     base_hash: Option<&str>,
     base_version: Option<&str>,
@@ -865,7 +836,9 @@ fn write_row(
         let mut merged = None;
         if let Some(row) = existing.as_ref().filter(|_| merge) {
             // another server's edits: into this document too, so nothing either wrote is lost
-            merged = merge_into(key, doc, &bytes_of(row, "stateData"));
+            merged = merge_checked(key, codec, (doc, &mut *nesting), &bytes_of(row, "stateData"))
+                .ok()
+                .flatten();
         }
         // the stamp the write gets: when this transaction began, as the entity facade sets it
         let stamp = facade
@@ -1103,7 +1076,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
 }
 
 /// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
-/// and of what a board may hold. A refusal changes nothing.
+/// and of what a board may hold. A refusal by these checks changes nothing.
 fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
     // the whole state is held in memory and written again at each flush: bounded (SEC-TLS-113)
     let max = match room.target.codec {
@@ -1132,17 +1105,12 @@ fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
         } = room;
         board::validate_update(doc, board_candidate, update)?;
     }
-    let size = update.len();
-    let update = Update::decode_v1(update).map_err(|err| Refusal::new(400, format!("not a Yjs update: {err}")))?;
-    room.doc
-        .transact_mut()
-        .apply_update(update)
-        .map_err(|err| Refusal::new(400, format!("the update was not applied: {err}")))?;
-    room.nesting.keep(checked);
-    room.state_bytes = room.state_bytes.saturating_add(size);
+    let applied = room.nesting.apply(&room.doc, checked);
+    // counted and written also when yrs stopped part way: what it took before that is in the document
+    room.state_bytes = room.state_bytes.saturating_add(update.len());
     room.dirty = true;
     room.changed_at = Instant::now();
-    Ok(())
+    applied.map_err(|(status, why)| Refusal::new(status, why))
 }
 
 /// Append `markdown` to the page of `key` (`WikiPage:<id>`) while it is open on this server, as `user_id`, who may
@@ -1212,25 +1180,12 @@ pub fn apply_remote(key: &str, update: &[u8]) {
     // held to the same roots, kinds and depth as an editor's update, so a cluster member does not get past them
     // (SEC-TLS-118)
     let shape = room.target.codec.shape();
-    let checked = {
-        let Room { doc, nesting, .. } = &mut *room;
-        match nesting.check(doc, shape, update) {
-            Ok(checked) => checked,
-            Err((_, why)) => {
-                tracing::error!("co-edited {key}: an update from another server is refused: {why}");
-                return;
-            }
-        }
-    };
-    match Update::decode_v1(update) {
-        Ok(update) => {
-            let applied = room.doc.transact_mut().apply_update(update);
-            match applied {
-                Ok(()) => room.nesting.keep(checked),
-                Err(err) => tracing::warn!("co-edited {key}: an update from another server was not applied: {err}"),
-            }
-        }
-        Err(err) => tracing::warn!("co-edited {key}: an update from another server is not a Yjs update: {err}"),
+    let Room { doc, nesting, .. } = &mut *room;
+    let applied = nesting
+        .check_server(doc, shape, update)
+        .and_then(|checked| nesting.apply(doc, checked));
+    if let Err((_, why)) = applied {
+        tracing::error!("co-edited {key}: an update from another server is refused: {why}");
     }
 }
 
@@ -1565,19 +1520,20 @@ fn compact_row(key: &str, stamp: Option<i64>) -> Result<(), Error> {
 /// Write the room's state now.
 fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
     let mut guard = lock(room);
-    let unsaved = guard.unsaved.clone();
-    let editor = guard.last_editor.clone();
+    let room = &mut *guard;
+    let unsaved = room.unsaved.clone();
+    let editor = room.last_editor.clone();
     let written = write_row(
         key,
-        (guard.target.codec, &guard.doc),
+        (room.target.codec, &room.doc, &mut room.nesting),
         Stored::Merge,
         None,
         None,
-        (&unsaved, &guard.meeting_names),
+        (&unsaved, &room.meeting_names),
         editor.as_deref(),
     )?;
-    wrote(key, &mut guard, written);
-    guard.dirty = false;
+    wrote(key, room, written);
+    room.dirty = false;
     Ok(())
 }
 
@@ -1673,7 +1629,8 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
     let out = result?;
     let version_name = Some(text(&out, "versionName")).filter(|name| !name.is_empty());
     {
-        let mut room = lock(room);
+        let mut guard = lock(room);
+        let room = &mut *guard;
         // The page service ran without the room lock. A stroke made meanwhile belongs
         // to the following version, even when it came from the same editor.
         let unsaved = if room.changed_at == saved_at {
@@ -1688,7 +1645,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         };
         let written = write_row(
             key,
-            (room.target.codec, &room.doc),
+            (room.target.codec, &room.doc, &mut room.nesting),
             Stored::Save,
             Some(&text_hash(&page_text)),
             version_name.as_deref(),
@@ -1698,7 +1655,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         room.meeting_names = names;
         room.unsaved = unsaved;
         room.dirty = false;
-        wrote(key, &mut room, written);
+        wrote(key, room, written);
     }
     lock(events()).push(Event::Saved {
         document_key: key.to_string(),

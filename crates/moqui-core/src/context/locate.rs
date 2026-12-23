@@ -21,7 +21,7 @@
 //! `classpath://` is a compatibility alias for `service/`, `entity/`, `data/`, `screen/`, and
 //! `template/` under the framework component. New locations use `component://framework/`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
 use super::{Error, ExecutionContext};
@@ -91,7 +91,7 @@ pub fn framework_dir() -> PathBuf {
 ///
 /// # Errors
 ///
-/// Returns an error when a `component://` location has no name or names an unknown component, and
+/// Returns an error when a `component://` location has no name, names an unknown component or has a `..`, and
 /// for a `content://` location: JCR is not part of this port, and the location is not remapped.
 pub fn locate(location: &str) -> Result<PathBuf, Error> {
     if location.starts_with("content:") {
@@ -99,7 +99,7 @@ pub fn locate(location: &str) -> Result<PathBuf, Error> {
     }
     let roots = roots();
     if let Some(rest) = strip_prefix(location, &["classpath://", "classpath:"]) {
-        return Ok(roots.framework.join(rest.trim_start_matches('/')));
+        return join(roots.framework, rest.trim_start_matches('/'), location, false);
     }
     if let Some(rest) = strip_prefix(location, &["component://", "component:"]) {
         let rest = rest.trim_start_matches('/');
@@ -111,12 +111,31 @@ pub fn locate(location: &str) -> Result<PathBuf, Error> {
             return Err(Error::new(format!("component location has no name: {location}")));
         }
         let root = component_root(&roots, name).ok_or_else(|| Error::new(format!("component {name} was not found")))?;
-        return Ok(if relative.is_empty() { root } else { root.join(relative) });
+        return join(root, relative, location, false);
     }
     if location.starts_with("file:") {
         return file_path(location);
     }
     Ok(PathBuf::from(location))
+}
+
+/// `relative`, of `location`, under `root`. A `..` after a named folder is refused, so a file name joined to a folder's
+/// location never leaves the folder, whoever checked the name; `leading` takes a single one before any name, as
+/// `runtime://../docs` has: the folder that holds `root` (the repository, for the runtime), and nothing past it.
+pub(super) fn join(root: PathBuf, relative: &str, location: &str, leading: bool) -> Result<PathBuf, Error> {
+    let mut parts = Path::new(relative)
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .peekable();
+    if leading {
+        parts.next_if_eq(&Component::ParentDir);
+    }
+    if parts.any(|part| part == Component::ParentDir) {
+        return Err(Error::new(format!(
+            "location {location} has a '..' where none may be: name the folder it means"
+        )));
+    }
+    Ok(if relative.is_empty() { root } else { root.join(relative) })
 }
 
 pub(super) use moqui_entity::resource::file_path;
