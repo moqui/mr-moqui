@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 
 use super::client::VaultClient;
 use super::remote::Remote;
-use super::{ask, new_id, open_key, segment, sign_in, text, vault_err};
+use super::{ask, new_id, open_key, segment, shown, shown_field, sign_in, text, vault_err};
 
 /// How long `start` waits for the other holders' shares.
 const WAIT: Duration = Duration::from_secs(30 * 60);
@@ -117,13 +117,13 @@ fn list(remote: &mut Remote) -> Result<(), Error> {
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
-            .map(|holder| text(holder, "userId"))
+            .map(|holder| shown_field(holder, "userId"))
             .collect();
         println!(
             "key  {}  {} of {}  holders {}",
-            text(&key, "recoveryKeyId"),
-            text(&key["record"], "k"),
-            text(&key["record"], "n"),
+            shown_field(&key, "recoveryKeyId"),
+            shown_field(&key["record"], "k"),
+            shown_field(&key["record"], "n"),
             holders.join(", ")
         );
     }
@@ -137,12 +137,12 @@ fn list(remote: &mut Remote) -> Result<(), Error> {
     {
         println!(
             "recovery  {}  vault {}  for {}  by {}  new key {}  shares from {}",
-            text(session, "recoverySessionId"),
-            text(&session["session"], "vault_id"),
-            text(&session["session"], "subject_user_id"),
-            text(&session["session"], "holder_user_id"),
-            text(session, "subjectFingerprint"),
-            session["deliveredBy"]
+            shown_field(session, "recoverySessionId"),
+            shown_field(&session["session"], "vault_id"),
+            shown_field(&session["session"], "subject_user_id"),
+            shown_field(&session["session"], "holder_user_id"),
+            shown_field(session, "subjectFingerprint"),
+            shown(&session["deliveredBy"].to_string())
         );
     }
     Ok(())
@@ -265,7 +265,10 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
                  "headerCipher": rotated["header_cipher"], "deposit": rotated["deposit"]["deposit"],
                  "depositWrappedPrivate": rotated["deposit"]["wrapped_private"] }),
     )?;
-    println!("Recovery key {key} replaces {old} in {vault_id}; the vault key was rotated.");
+    println!(
+        "Recovery key {key} replaces {} in {vault_id}; the vault key was rotated.",
+        shown(&old)
+    );
     Ok(())
 }
 
@@ -341,7 +344,7 @@ fn turn_on(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
     state.write(&path)?;
     println!(
         "Recovery is on for {vault_id} with recovery key {}.",
-        text(&chosen, "recoveryKeyId")
+        shown_field(&chosen, "recoveryKeyId")
     );
     Ok(())
 }
@@ -379,7 +382,10 @@ fn start(
             "{username} has no personal vault key: they make a new one first"
         )));
     }
-    println!("{username}'s new key fingerprint:\n  {}", text(&subject, "fingerprint"));
+    println!(
+        "{username}'s new key fingerprint:\n  {}",
+        shown_field(&subject, "fingerprint")
+    );
     let session_id = new_id("rs");
     let session = client
         .call(
@@ -476,10 +482,10 @@ fn share(remote: &mut Remote, client: &mut VaultClient, session_id: &str) -> Res
     let session = &row["session"];
     println!(
         "Recovery {session_id}: vault {} for {}, to their new key\n  {}\nstarted by {}.",
-        text(session, "vault_id"),
-        text(session, "subject_user_id"),
-        text(&row, "subjectFingerprint"),
-        text(session, "holder_user_id")
+        shown_field(session, "vault_id"),
+        shown_field(session, "subject_user_id"),
+        shown_field(&row, "subjectFingerprint"),
+        shown_field(session, "holder_user_id")
     );
     let yes = ask("Seal your share to this recovery? [y/N]", false)?;
     if !matches!(yes.trim(), "y" | "Y" | "yes") {
@@ -501,7 +507,7 @@ fn share(remote: &mut Remote, client: &mut VaultClient, session_id: &str) -> Res
         .map_err(|err| {
             Error::new(format!(
                 "{err} (check the keys of {}, of the member recovered and of the recovery key's maker first: moqui vault key check)",
-                text(session, "holder_user_id")
+                shown_field(session, "holder_user_id")
             ))
         })?;
     remote.post(
