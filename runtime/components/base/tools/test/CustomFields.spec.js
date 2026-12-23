@@ -161,6 +161,28 @@ feature("a new record gets the defaults, and what its screen requires must be gi
     }
 })
 
+feature("a list finds and sorts by a custom field as its type, and shows a list field's labels", {
+    when() {
+        // what an html form posts of a list field: its values and their operator, or with none chosen the operator alone
+        const posted = [save("CF1", {"customFields.tags": ["red", "blue"], "customFields.tags_op": "in"}).errors, record("CF1").customFields.tags,
+            save("CF2", {"customFields.tags": "blue"}).errors, save("CF2", {"customFields.tags_op": "in"}).errors, record("CF2").customFields.tags]
+        define({customFieldId: ids.weight, showInList: "Y", isFilter: "Y"})
+        define({customFieldId: ids.tags, showInList: "Y", isFilter: "Y"})
+        save("CF2", {"customFields.weight": 10})
+        const list = parameters => sys(() => ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").renderMode("csv")
+            .render("apps/customFieldsTest/Record", parameters, null).output).replace("\uFEFF", "").trim().split("\n").join(" ")
+        return {posted, all: list({orderByField: "-customFields.weight"}), least: list({"customFields.weight_from": "9.5"}),
+            tagged: list({"customFields.tags": "blue"})}
+    },
+    then({posted, all, least, tagged}) {
+        posted[0] == "" && posted[1].join() == "red,blue"
+        posted[2] == "" && posted[3] == "" && posted[4] == null
+        all == 'Record,Weight,Tags CF2,10, CF1,2.5,"Red, Blue"'
+        least == "Record,Weight,Tags CF2,10,"
+        tagged == 'Record,Weight,Tags CF1,2.5,"Red, Blue"'
+    }
+})
+
 feature("with values, the type stays, an option left out ends, and an ended field keeps its values and can come back", {
     when() {
         const type = define({customFieldId: ids.weight, fieldTypeEnumId: "CftText"}).fields

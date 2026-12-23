@@ -1575,6 +1575,7 @@ mod always_errors;
 mod anonymous;
 mod authc;
 mod boxes;
+mod custom_fields;
 mod db_forms;
 mod decimal;
 mod files;

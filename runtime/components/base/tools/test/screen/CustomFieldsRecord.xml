@@ -16,5 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Record">
     <parameter name="testId"/>
-    <widgets><label text="Record"/></widgets>
+    <widgets>
+        <form-list name="Records" list="records" header-dialog="true">
+            <entity-find entity-name="moqui.test.TestCustomLocked" list="records"><search-form-inputs default-order-by="testId"/></entity-find>
+            <field name="testId"><header-field title="Record"/><default-field><display/></default-field></field>
+            <auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>
+        </form-list>
+    </widgets>
 </screen>

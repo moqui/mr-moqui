@@ -139,7 +139,7 @@ fn titles(html: &str) -> Vec<&'static str> {
     found.into_iter().map(|(_, title)| title).collect()
 }
 
-fn encode(text: &str) -> String {
+pub(super) fn encode(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (byte as char).to_string(),

@@ -14,8 +14,18 @@
 
 //! The custom fields of a screen (docs/data/Custom-Fields.md, On screens).
 
-use crate::entity::custom_fields::CustomFieldType;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::context::Error;
+use crate::entity::custom_fields::{custom_field_access, custom_fields, CustomField, CustomFieldType, CustomFields};
+use crate::script;
+use moqui_db::json_field::{JsonKey, CUSTOM_FIELDS as FIELD};
 use moqui_lib::node::MNode;
+use moqui_lib::object::{to_plain_string, Value, ValueMap};
+
+use super::form::FormInstance;
+use super::saved_finds::template_literal;
+use super::sri::NodeLit;
 
 /// What a custom field of a user or a party is a record of (`screen-facade/custom-field-record`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,4 +69,761 @@ pub fn record_of(field_type: CustomFieldType) -> Option<RecordType> {
         .iter()
         .find(|record| record.field_type == field_type)
         .cloned()
+}
+
+/// An `auto-fields-custom` element of a form, taken out of it when it is assembled: its fields are the ones defined for
+/// the entity that the user of a render sees, so they are merged for each render ([`merged`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AutoFields {
+    entity_name: String,
+    /// `edit`, `display` or `find-display`; empty for the form's own default.
+    field_type: String,
+    /// The screen the fields are chosen for, a path under the apps root; empty for the one rendered.
+    screen_path: String,
+    /// The transition that finds the users and parties of a drop-down.
+    options_transition: String,
+    /// The form's field the new ones go after.
+    after: String,
+}
+
+pub(crate) const ELEMENT: &str = "auto-fields-custom";
+
+/// Keep `element` on the form `assembled` until its instance is made, after the fields the form has now. One for the
+/// same entity, of the form this one extends, is replaced.
+pub(super) fn keep_element(assembled: &MNode, element: &MNode, entity_name: &str) {
+    let copy = element.deep_copy();
+    copy.set_attribute("entity-name", entity_name);
+    if copy.attribute("after").is_none_or(|after| after.is_empty()) {
+        if let Some(name) = assembled
+            .children_named("field")
+            .last()
+            .and_then(|field| field.attribute("name"))
+        {
+            copy.set_attribute("after", name);
+        }
+    }
+    assembled.remove_where(|child| child.has_name(ELEMENT) && child.attribute_is("entity-name", entity_name));
+    assembled.append_node(copy);
+}
+
+/// The `auto-fields-custom` elements of an assembled form, removed from it.
+pub(super) fn take_elements(form: &MNode) -> Vec<AutoFields> {
+    let found: Vec<AutoFields> = form
+        .children_named(ELEMENT)
+        .iter()
+        .map(|element| {
+            let text = |name: &str| element.attribute(name).unwrap_or_default();
+            AutoFields {
+                entity_name: text("entity-name"),
+                field_type: text("field-type"),
+                screen_path: text("screen-path"),
+                options_transition: text("options-transition"),
+                after: text("after"),
+            }
+        })
+        .collect();
+    if !found.is_empty() {
+        form.remove_where(|child| child.has_name(ELEMENT));
+    }
+    found
+}
+
+/// The path under the apps root of the screen that has `names` from the root screen.
+pub(super) fn path_under_apps(names: &[String]) -> String {
+    match names.split_first() {
+        Some((first, rest)) if first == "apps" || first == "qapps" => rest.join("/"),
+        _ => names.join("/"),
+    }
+}
+
+/// `form` with the custom fields of its `auto-fields-custom` elements that the user sees on the screen at `path`, or on
+/// any screen when it is not known, as `make` makes it of its element; `None` when there are none, and the form is as its
+/// screen has it. A failure is logged, and the form goes without them.
+///
+/// A form-list is the same for all who see the same fields, so it is kept ([`MergedLists`]). A form-single is of its
+/// record: the fields of its type, the defaults of a new one, an ended option it holds.
+pub(super) fn merged(
+    form: &FormInstance,
+    path: Option<&str>,
+    make: &dyn Fn(&MNode) -> Result<FormInstance, Error>,
+) -> Result<Option<Arc<FormInstance>>, Error> {
+    let mut shown = Vec::new();
+    for auto in &form.custom_fields {
+        match shown_fields(auto, path) {
+            Ok(fields) if fields.shown.is_empty() => {}
+            Ok(fields) => shown.push((auto, fields)),
+            Err(err) => tracing::error!("Form {} has no custom fields of {}: {err}", form.name, auto.entity_name),
+        }
+    }
+    if shown.is_empty() {
+        return Ok(None);
+    }
+    if form.list {
+        if let Some(kept) = form.merged_lists.get(&shown) {
+            return Ok(Some(kept));
+        }
+    }
+    let node = form.node()?;
+    for (auto, fields) in &shown {
+        add_fields(&node, auto, fields);
+    }
+    let made = Arc::new(make(&node)?);
+    if form.list {
+        form.merged_lists.put(shown, &made);
+    }
+    Ok(Some(made))
+}
+
+/// The fields of one element that a form shows, by their place in the definitions, each with whether the user may change
+/// it.
+#[derive(Debug)]
+struct ShownFields {
+    defined: Arc<CustomFields>,
+    shown: Vec<(usize, bool)>,
+}
+
+impl ShownFields {
+    fn is_as(&self, other: &Self) -> bool {
+        // a change of a definition makes new ones
+        Arc::ptr_eq(&self.defined, &other.defined) && self.shown == other.shown
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&CustomField, bool)> {
+        self.shown
+            .iter()
+            .filter_map(|(at, may_change)| Some((self.defined.fields.get(*at)?, *may_change)))
+    }
+}
+
+/// How many sets of fields a form-list is kept with: users in different groups, and the screens that include it.
+const MERGED_LISTS: usize = 8;
+
+/// A form-list with custom fields merged into it, by the fields: the last [`MERGED_LISTS`], the latest used at the end.
+#[derive(Debug, Default)]
+pub(crate) struct MergedLists(Mutex<Vec<(Vec<ShownFields>, Arc<FormInstance>)>>);
+
+impl MergedLists {
+    fn get(&self, shown: &[(&AutoFields, ShownFields)]) -> Option<Arc<FormInstance>> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = kept.iter().position(|(fields, _)| {
+            fields.len() == shown.len() && fields.iter().zip(shown).all(|(kept, (_, now))| kept.is_as(now))
+        })?;
+        let found = kept.remove(at);
+        let form = Arc::clone(&found.1);
+        kept.push(found);
+        Some(form)
+    }
+
+    fn put(&self, shown: Vec<(&AutoFields, ShownFields)>, form: &Arc<FormInstance>) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.len() >= MERGED_LISTS {
+            kept.remove(0);
+        }
+        kept.push((shown.into_iter().map(|(_, fields)| fields).collect(), Arc::clone(form)));
+    }
+}
+
+fn shown_fields(auto: &AutoFields, path: Option<&str>) -> Result<ShownFields, Error> {
+    let facade = super::saved_finds::facade()?;
+    let full_name = facade.with_entity(&auto.entity_name, |entity, _, _| Ok(entity.full_name.clone()))?;
+    let Some(defined) = custom_fields(&facade, &full_name).map_err(|err| Error::new(err.to_string()))? else {
+        return Ok(ShownFields {
+            defined: Arc::default(),
+            shown: Vec::new(),
+        });
+    };
+    let path = if auto.screen_path.is_empty() {
+        path
+    } else {
+        Some(auto.screen_path.as_str())
+    };
+    let access = custom_field_access(&facade, &full_name);
+    let shown = defined
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| {
+            !field.ended() && path.is_none_or(|path| field.on_screen(path)) && access.may_see(&field.key)
+        })
+        .map(|(at, field)| (at, access.may_change(&field.key)))
+        .collect();
+    Ok(ShownFields { defined, shown })
+}
+
+/// Add the fields the form does not have of its own.
+fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) {
+    let is_list = form.has_name("form-list");
+    let record = if is_list { None } else { Some(Record::of(form)) };
+    let mut after = auto.after.clone();
+    let mut columns: Vec<String> = Vec::new();
+    // the form's own columns, which it may leave to its fields
+    let own_columns = is_list.then(|| super::form::list_column_fields(form, None));
+    for (field, may_change) in fields.iter() {
+        let name = field.name();
+        if form
+            .named_iter("field")
+            .any(|own| own.attribute("name").is_some_and(|own| own == name))
+        {
+            continue;
+        }
+        let made = match &record {
+            Some(record) => match single_field(auto, field, may_change, record) {
+                Some(made) => made,
+                None => continue,
+            },
+            None => list_field(auto, field),
+        };
+        insert_after(form, &after, made);
+        if is_list {
+            if field.show_in_list {
+                columns.push(name.clone());
+            }
+        } else {
+            add_to_layout(form, &after, &name);
+        }
+        after = name;
+    }
+    if let Some(own_columns) = own_columns {
+        add_columns(form, &auto.after, &own_columns, &columns);
+    }
+}
+
+fn insert_after(form: &MNode, after: &str, field: MNode) {
+    let at = form
+        .children()
+        .iter()
+        .position(|child| child.has_name("field") && child.attribute_is("name", after));
+    match at {
+        Some(index) => form.insert_node(index + 1, field),
+        None => form.append_node(field),
+    }
+}
+
+/// The record of a form-single: what its `map` holds.
+struct Record {
+    map: String,
+    value: Value,
+    /// The names of the fields the form lets the user change.
+    inputs: Vec<String>,
+}
+
+impl Record {
+    fn of(form: &MNode) -> Self {
+        let map = form
+            .attribute("map")
+            .filter(|map| !map.is_empty())
+            .unwrap_or_else(|| "fieldValues".to_string());
+        let value = script::eval_value(&map).unwrap_or(Value::Null);
+        let inputs = form
+            .named_iter("field")
+            .filter(|field| {
+                field
+                    .first_named("default-field")
+                    .and_then(|sub| sub.first_child())
+                    .is_some_and(|widget| {
+                        !matches!(
+                            &*widget.name_rc(),
+                            "display" | "display-entity" | "hidden" | "ignored" | "label"
+                        )
+                    })
+            })
+            .filter_map(|field| field.attribute("name"))
+            .collect();
+        Self { map, value, inputs }
+    }
+
+    fn is_new(&self) -> bool {
+        match &self.value {
+            Value::Null => true,
+            Value::Map(entries) => entries.is_empty(),
+            _ => false,
+        }
+    }
+
+    fn text(&self, name: &str) -> String {
+        script::value_field(&self.value, name)
+            .filter(|value| !value.is_null())
+            .or_else(|| script::context_value(name))
+            .map(|value| to_plain_string(&value))
+            .unwrap_or_default()
+    }
+}
+
+/// The `field` element of a custom field, with what [`value_of`] reads its value by.
+fn field_node(auto: &AutoFields, field: &CustomField) -> MNode {
+    let node = MNode::new("field");
+    node.set_attribute("name", field.name());
+    node.set_attribute(KEY_ATTRIBUTE, format!("{}:{}", field.key, field.field_type.key_type()));
+    node.set_attribute(ENTITY_ATTRIBUTE, auto.entity_name.clone());
+    node
+}
+
+const KEY_ATTRIBUTE: &str = "custom-key";
+const ENTITY_ATTRIBUTE: &str = "custom-entity";
+
+fn sub_field(node: &MNode, name: &str, field: &CustomField) -> MNode {
+    let sub = node.append(name);
+    sub.set_attribute("title", template_literal(&field.label));
+    if let Some(help) = field.help.as_deref().filter(|help| !help.is_empty()) {
+        sub.set_attribute("tooltip", template_literal(help));
+    }
+    sub
+}
+
+/// The field on a form of one record; `None` for one that is for another type of record.
+fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record: &Record) -> Option<MNode> {
+    let edit = may_change && !auto.field_type.contains("display");
+    // the types it is for: the form's own type field shows and hides it, else the record's type decides
+    let mut when = None;
+    if let Some(type_field) = field
+        .type_field_name
+        .as_deref()
+        .filter(|_| !field.record_types.is_empty())
+    {
+        if edit && record.inputs.iter().any(|input| input == type_field) {
+            when = Some(type_field);
+        } else if !field.for_type(&record.text(type_field)) {
+            return None;
+        }
+    }
+    let node = field_node(auto, field);
+    let sub = sub_field(&node, "default-field", field);
+    if !edit {
+        add_display(auto, &node, &sub, field, Some(record));
+        return Some(node);
+    }
+    add_input(&sub, auto, field, record);
+    if let Some(type_field) = when {
+        let types = field.record_types.join(",");
+        let conditions: &[&str] = if field.required {
+            &["visible-when", "require-when"]
+        } else {
+            &["visible-when"]
+        };
+        for name in conditions {
+            let condition = sub.append(*name);
+            condition.set_attribute("field", type_field);
+            condition.set_attribute("value", types.clone());
+        }
+    } else if field.required {
+        sub.set_attribute("required", "true");
+    }
+    Some(node)
+}
+
+fn add_input(sub: &MNode, auto: &AutoFields, field: &CustomField, record: &Record) {
+    // the default is for a new record: one that has no value is not given it by being opened
+    let default = field
+        .default_value
+        .as_deref()
+        .filter(|_| record.is_new())
+        .map(template_literal);
+    let set_default = |widget: &MNode, name: &str| {
+        if let Some(default) = &default {
+            widget.set_attribute(name, default.clone());
+        }
+    };
+    match field.field_type {
+        CustomFieldType::LongText => {
+            let area = sub.append("text-area");
+            area.set_attribute("rows", "3");
+            area.set_attribute("autogrow", "true");
+            if let Some(length) = field.max_length {
+                area.set_attribute("maxlength", length.to_string());
+            }
+            set_default(&area, "default-value");
+        }
+        CustomFieldType::Date | CustomFieldType::DateTime => {
+            let date = sub.append("date-time");
+            date.set_attribute("type", date_type(field.field_type));
+            set_default(&date, "default-value");
+        }
+        CustomFieldType::YesNo | CustomFieldType::Choice | CustomFieldType::Choices => {
+            let drop = sub.append("drop-down");
+            drop.set_attribute(
+                "allow-empty",
+                if field.required && default.is_none() {
+                    "false"
+                } else {
+                    "true"
+                },
+            );
+            if field.field_type == CustomFieldType::Choices {
+                drop.set_attribute("allow-multiple", "true");
+            }
+            if field.required {
+                // the user chooses: the first option is not the value of a record that has none
+                drop.set_attribute("required-manual-select", "true");
+            }
+            set_default(&drop, "no-current-selected-key");
+            add_options(&drop, field, Some(record));
+        }
+        CustomFieldType::User | CustomFieldType::Party if !auto.options_transition.is_empty() => {
+            let drop = sub.append("drop-down");
+            drop.set_attribute("allow-empty", "true");
+            add_record_options(&drop, auto, field);
+            if let Some(shown) = record_of(field.field_type) {
+                // the record the value names, which the search has not found yet
+                let current = drop.append("entity-options");
+                current.set_attribute("text", shown.text.clone());
+                let find = current.append("entity-find");
+                find.set_attribute("entity-name", shown.entity_name.clone());
+                find.set_attribute("cache", "true");
+                if let Some(key) = single_key(&shown.entity_name) {
+                    let condition = find.append("econdition");
+                    condition.set_attribute("field-name", key);
+                    condition.set_attribute("from", value_expression(field, Some(record)));
+                }
+            }
+        }
+        kind => {
+            let line = sub.append("text-line");
+            let number = matches!(kind, CustomFieldType::Integer | CustomFieldType::Decimal);
+            line.set_attribute("size", if number { "10" } else { "30" });
+            if let Some(length) = field.max_length.filter(|_| !number) {
+                line.set_attribute("maxlength", length.to_string());
+            }
+            set_default(&line, "default-value");
+        }
+    }
+}
+
+/// The field's value in an expression: of the form's record, or of a list's row ([`fill_row`]).
+fn value_expression(field: &CustomField, record: Option<&Record>) -> String {
+    let key = &field.key;
+    match record {
+        Some(record) => format!("(({})?.{FIELD}?.{key} || '')", record.map),
+        None => format!("(ec.context['{FIELD}.{key}'] || '')"),
+    }
+}
+
+/// The options a record may be given: those that have not ended, and an ended one while the record has it.
+fn add_options(drop: &MNode, field: &CustomField, record: Option<&Record>) {
+    if field.field_type == CustomFieldType::YesNo {
+        for (key, text) in YES_NO {
+            let option = drop.append("option");
+            option.set_attribute("key", key);
+            option.set_attribute("text", text);
+        }
+        return;
+    }
+    let held: Vec<String> = record
+        .and_then(|record| script::value_field(&record.value, FIELD))
+        .and_then(|document| match document {
+            Value::Map(entries) => entries.get(&field.key).map(items_of),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for option in &field.options {
+        // a list's find takes the ended ones too, as records have them
+        if option.ended() && record.is_some() && !held.contains(&option.value) {
+            continue;
+        }
+        let node = drop.append("option");
+        node.set_attribute("key", template_literal(&option.value));
+        node.set_attribute("text", template_literal(&option.label));
+    }
+}
+
+/// The options of a user or party field, found by the screen's transition as the user types.
+fn add_record_options(drop: &MNode, auto: &AutoFields, field: &CustomField) {
+    let options = drop.append("dynamic-options");
+    options.set_attribute("transition", auto.options_transition.clone());
+    options.set_attribute("server-search", "true");
+    options.set_attribute("min-length", "0");
+    options.set_attribute(
+        "parameter-map",
+        format!(
+            "{{customFieldId: '{}', type: '{}'}}",
+            field.id.replace(['\\', '\''], ""),
+            field.field_type.enum_id()
+        ),
+    );
+}
+
+const YES_NO: [(&str, &str); 2] = [("Y", "Yes"), ("N", "No")];
+
+fn date_type(kind: CustomFieldType) -> &'static str {
+    if kind == CustomFieldType::Date {
+        "date"
+    } else {
+        "timestamp"
+    }
+}
+
+fn single_key(entity_name: &str) -> Option<String> {
+    let shape = super::form::entity_shape(entity_name).ok()?;
+    shape.pk_fields.first().cloned()
+}
+
+/// The value as text: a list's by its labels, a user or party by its name, a link as one.
+fn add_display(auto: &AutoFields, node: &MNode, sub: &MNode, field: &CustomField, record: Option<&Record>) {
+    match field.field_type {
+        CustomFieldType::User | CustomFieldType::Party => {
+            if let Some(record) = record_of(field.field_type) {
+                let display = sub.append("display-entity");
+                display.set_attribute("entity-name", record.entity_name);
+                if !record.text.is_empty() {
+                    display.set_attribute("text", record.text);
+                }
+                display.set_attribute("also-hidden", "false");
+                return;
+            }
+        }
+        CustomFieldType::Link => {
+            let link = sub.append("link");
+            let value = value_expression(field, record);
+            link.set_attribute("condition", value.clone());
+            let value = format!("${{{value}}}");
+            link.set_attribute("url", value.clone());
+            link.set_attribute("url-type", "plain");
+            link.set_attribute("link-type", "anchor");
+            link.set_attribute("target-window", "_blank");
+            link.set_attribute("text", value);
+            return;
+        }
+        CustomFieldType::YesNo | CustomFieldType::Choice | CustomFieldType::Choices => {
+            let display = sub.append("display");
+            let value = value_expression(field, record);
+            let of = format!("'{}', '{}'", auto.entity_name.replace(['\\', '\''], ""), field.key);
+            display.set_attribute("text", format!("${{sri.customFieldText({of}, {value})}}"));
+            display.set_attribute("also-hidden", "false");
+            return;
+        }
+        CustomFieldType::Integer | CustomFieldType::Decimal if record.is_none() => {
+            node.set_attribute("align", "right");
+        }
+        _ => {}
+    }
+    sub.append("display").set_attribute("also-hidden", "false");
+}
+
+/// The field of a list: a column, and with a definition that says so a condition of its find.
+fn list_field(auto: &AutoFields, field: &CustomField) -> MNode {
+    let node = field_node(auto, field);
+    let header = sub_field(&node, "header-field", field);
+    match field.field_type {
+        // no order says anything of these
+        CustomFieldType::Choices | CustomFieldType::LongText => {}
+        CustomFieldType::Text | CustomFieldType::Link => header.set_attribute("show-order-by", "case-insensitive"),
+        _ => header.set_attribute("show-order-by", "true"),
+    }
+    if field.is_filter && auto.field_type != "display" {
+        match field.field_type {
+            CustomFieldType::Integer | CustomFieldType::Decimal => {
+                header.append("range-find").set_attribute("size", "10");
+            }
+            CustomFieldType::Date => header.append("date-find").set_attribute("type", "date"),
+            CustomFieldType::DateTime => header.append("date-period").set_attribute("time", "true"),
+            CustomFieldType::YesNo | CustomFieldType::Choice | CustomFieldType::Choices => {
+                let drop = header.append("drop-down");
+                drop.set_attribute("allow-empty", "true");
+                add_options(&drop, field, None);
+            }
+            CustomFieldType::User | CustomFieldType::Party if !auto.options_transition.is_empty() => {
+                let drop = header.append("drop-down");
+                drop.set_attribute("allow-empty", "true");
+                add_record_options(&drop, auto, field);
+            }
+            CustomFieldType::User | CustomFieldType::Party => {
+                header.append("text-line").set_attribute("size", "20");
+            }
+            CustomFieldType::Text | CustomFieldType::LongText | CustomFieldType::Link => {
+                let find = header.append("text-find");
+                find.set_attribute("size", "30");
+                find.set_attribute("hide-options", "true");
+            }
+        }
+    }
+    let sub = node.append("default-field");
+    sub.set_attribute("title", template_literal(&field.label));
+    add_display(auto, &node, &sub, field, None);
+    node
+}
+
+/// A `field-ref` for the new field in the form's `field-layout`, on a line of its own below the one that has the field it
+/// goes after; else last. A layout with `fields-not-referenced` shows it there.
+fn add_to_layout(form: &MNode, after: &str, name: &str) {
+    let Some(layout) = form.first_named("field-layout") else {
+        return;
+    };
+    if descendant(&layout, &|node| node.has_name("fields-not-referenced")).is_some() {
+        return;
+    }
+    let reference = MNode::new("field-ref");
+    reference.set_attribute("name", name);
+    let anchor = descendant(&layout, &|node| {
+        node.has_name("field-ref") && node.attribute_is("name", after)
+    });
+    let Some(mut anchor) = anchor else {
+        layout.append_node(reference);
+        return;
+    };
+    // out of a row, which has as many fields as it was laid out for
+    while let Some(parent) = anchor.parent() {
+        if !matches!(&*parent.name_rc(), "field-row" | "field-row-big") {
+            break;
+        }
+        anchor = parent;
+    }
+    match anchor
+        .parent()
+        .and_then(|parent| Some((parent.index_of(&anchor)?, parent)))
+    {
+        Some((index, parent)) => parent.insert_node(index + 1, reference),
+        None => layout.append_node(reference),
+    }
+}
+
+fn descendant(node: &MNode, found: &dyn Fn(&MNode) -> bool) -> Option<MNode> {
+    node.child_iter().find_map(|child| {
+        if found(&child) {
+            Some(child)
+        } else {
+            descendant(&child, found)
+        }
+    })
+}
+
+/// Columns for the custom fields shown in lists, after the column of the field `after`, else last. Fields that are not
+/// columns can be chosen by the user, so a list that leaves its columns to its fields gets `columns` of them. A `columns`
+/// of a type (a phone's) is as its screen has it.
+fn add_columns(form: &MNode, after: &str, own: &[(String, Option<String>)], added: &[String]) {
+    let untyped = form
+        .children_named("columns")
+        .into_iter()
+        .find(|columns| columns.attribute("type").is_none_or(|kind| kind.is_empty()));
+    let (parent, element) = if let Some(columns) = untyped {
+        (columns, "column")
+    } else if form.first_named("form-list-column").is_some() {
+        (form.clone(), "form-list-column")
+    } else {
+        let columns = form.append("columns");
+        for (name, _) in own {
+            columns
+                .append("column")
+                .append("field-ref")
+                .set_attribute("name", name.clone());
+        }
+        (columns, "column")
+    };
+    let holds = |column: &MNode, name: &str| {
+        column.has_name(element)
+            && column
+                .children_named("field-ref")
+                .iter()
+                .any(|reference| reference.attribute_is("name", name))
+    };
+    let children = parent.children();
+    let first = children
+        .iter()
+        .position(|column| holds(column, after))
+        .or_else(|| children.iter().rposition(|column| column.has_name(element)))
+        .map_or(parent.child_count(), |index| index + 1);
+    for (at, name) in added.iter().enumerate() {
+        let column = MNode::new(element);
+        column.append("field-ref").set_attribute("name", name.clone());
+        parent.insert_node(first + at, column);
+    }
+}
+
+/// The name a find selects a form's field by: a custom field's with its type.
+pub(super) fn select_name(field: &MNode, name: String) -> String {
+    match field.attribute(KEY_ATTRIBUTE) {
+        Some(key) if !key.is_empty() => format!("{FIELD}.{key}"),
+        _ => name,
+    }
+}
+
+/// The value of a custom field in the record of a form-single, as the type of its definition. `None` for a field that is
+/// not one, or that the record has no value of.
+pub(super) fn value_of(field: &NodeLit, record: &Value) -> Option<Value> {
+    let key = JsonKey::of(FIELD, field.attr(KEY_ATTRIBUTE)).ok()?;
+    match script::value_field(record, FIELD)? {
+        Value::Map(entries) => typed(&key, entries.get(key.key())?),
+        _ => None,
+    }
+}
+
+fn typed(key: &JsonKey, value: &Value) -> Option<Value> {
+    match value {
+        Value::Null => None,
+        Value::List(_) => Some(value.clone()),
+        other => Some(key.selected(other)),
+    }
+}
+
+/// The custom fields of a form-list: the name of each one's field, and its key with the type of its definition.
+pub(super) fn keys_of(form: &MNode) -> Vec<(String, JsonKey)> {
+    if !form.has_name("form-list") {
+        return Vec::new();
+    }
+    form.named_iter("field")
+        .filter_map(|field| {
+            let key = field.attribute(KEY_ATTRIBUTE)?;
+            Some((field.attribute("name")?, JsonKey::of(FIELD, &key).ok()?))
+        })
+        .collect()
+}
+
+/// Give a list's row the value of each of its custom fields by the field's name: a find selected it, or the row has the
+/// whole `customFields`. One it has no value of is null there, as a find option of the same name is in the context.
+pub(super) fn fill_row(keys: &[(String, JsonKey)], row: &mut ValueMap) {
+    for (name, key) in keys {
+        let value = match (row.get(name), row.get(FIELD)) {
+            (Some(own), _) if !own.is_null() => typed(key, own),
+            (_, Some(Value::Map(entries))) => entries.get(key.key()).and_then(|value| typed(key, value)),
+            _ => None,
+        };
+        row.insert(name.clone(), value.unwrap_or(Value::Null));
+    }
+}
+
+/// The values of a list field: its list, the JSON text a find selects of one, or the one value.
+fn items_of(value: &Value) -> Vec<String> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::List(items) => items.iter().map(to_plain_string).collect(),
+        other => {
+            let text = to_plain_string(other);
+            if text.starts_with('[') {
+                if let Ok(items) = serde_json::from_str::<Vec<String>>(&text) {
+                    return items;
+                }
+            }
+            vec![text]
+        }
+    }
+}
+
+/// `sri.customFieldText(entityName, key, value)`: the value of a list or yes/no field as people read it, the labels of its
+/// options. A value with no option is itself.
+pub fn custom_field_text(entity_name: &str, key: &str, value: &Value) -> String {
+    let localized = |text: &str| crate::l10n::localize(text).unwrap_or_else(|_| text.to_string());
+    let defined = super::saved_finds::facade()
+        .ok()
+        .and_then(|facade| {
+            let full_name = facade
+                .with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))
+                .ok()?;
+            custom_fields(&facade, &full_name).ok()
+        })
+        .flatten();
+    let field = defined.as_ref().and_then(|defined| defined.field(key));
+    let label = |item: String| {
+        let found = match field {
+            Some(field) if field.field_type == CustomFieldType::YesNo => YES_NO
+                .iter()
+                .find(|(key, _)| *key == item)
+                .map(|(_, text)| localized(text)),
+            Some(field) => field
+                .options
+                .iter()
+                .find(|option| option.value == item)
+                .map(|option| localized(&option.label)),
+            None => None,
+        };
+        found.unwrap_or(item)
+    };
+    items_of(value).into_iter().map(label).collect::<Vec<_>>().join(", ")
 }

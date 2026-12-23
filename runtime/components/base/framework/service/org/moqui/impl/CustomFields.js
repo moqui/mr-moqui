@@ -605,10 +605,17 @@ function storeValues(p) {
 
     // what a form posts, and a map of keys; any other name is the caller's own
     const given = new Map()
+    const names = new Set(Object.keys(p.values || {}))
     for (const [name, value] of Object.entries(p.values || {})) {
         if (name === "customFields" && value !== null && typeof value === "object") {
             for (const [key, found] of Object.entries(value)) given.set(key.split(":")[0], found)
-        } else if (name.startsWith(PREFIX)) given.set(name.slice(PREFIX.length).split(":")[0], value)
+        } else if (name.startsWith(PREFIX)) {
+            const key = name.slice(PREFIX.length).split(":")[0]
+            const [, widgetKey, suffix] = /^([A-Za-z0-9]+)_(op|not|ic|display)$/.exec(key) || []
+            if (!widgetKey) given.set(key, value)
+            // what a widget posts beside the value; the operator alone is a list with nothing chosen
+            else if (suffix === "op" && !names.has(PREFIX + widgetKey)) given.set(widgetKey, null)
+        }
     }
     const fields = new Map(fieldsFor(entityName, p.screenPath, record).map(field => [field.key, field]))
     const values = record.customFields || {}

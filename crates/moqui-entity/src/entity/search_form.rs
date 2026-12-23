@@ -39,9 +39,11 @@ pub struct SearchFormResult {
     pub context: BTreeMap<String, Value>,
 }
 
-/// A field a search can name: its name, Java type, and whether it is an aggregate of a view.
+/// A field a search can name: its name, the name the find compares it by (a custom field's with the type of its
+/// definition), its Java type, and whether it is an aggregate of a view.
 struct SearchField {
     name: String,
+    on: String,
     java_type: String,
     aggregate: bool,
 }
@@ -79,8 +81,8 @@ impl EntityFind {
             .filter(|name| !name.is_empty())
             .map(str::to_string)
             .collect();
-        let (fields, json) = self.search_fields(input, defaults)?;
         let access = super::sensitive::generic_access(&self.facade, self.entity_name());
+        let (fields, json) = self.search_fields(input, defaults, &access.custom)?;
         self = self.read_input(json.into_iter().find(|field| !skip.contains(field)));
         // a custom field the user may not see is a name the entity does not have: a read leaves it out, a bulk change is
         // refused
@@ -158,6 +160,13 @@ impl EntityFind {
                         let name = order_field_name(part);
                         !access.hidden(&name) && !skip.contains(&name) && !skips_key(&skip, &name)
                     })
+                    .map(|part| {
+                        let name = order_field_name(part);
+                        match access.custom.typed_name(&name) {
+                            Some(typed) => part.replace(&name, &typed),
+                            None => part.to_string(),
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(",")
             })
@@ -232,6 +241,7 @@ impl EntityFind {
         &self,
         input: &BTreeMap<String, Value>,
         defaults: &BTreeMap<String, Value>,
+        custom: &super::custom_fields::CustomFieldLimits,
     ) -> Result<(Vec<SearchField>, Vec<String>), Error> {
         let mut fields = self.entity_search_fields()?;
         let given = |name: &str| {
@@ -259,9 +269,11 @@ impl EntityFind {
         }
         self.facade.with_entity(self.entity_name(), |entity, _, _| {
             fields.extend(names.into_iter().filter_map(|name| {
-                let key = entity.json_key(name).ok().flatten()?;
+                let on = custom.typed_name(name).unwrap_or_else(|| name.to_string());
+                let key = entity.json_key(&on).ok().flatten()?;
                 Some(SearchField {
                     name: name.to_string(),
+                    on,
                     java_type: key.java_type().to_string(),
                     aggregate: false,
                 })
@@ -289,6 +301,7 @@ impl EntityFind {
                     .map(|(name, java_type)| SearchField {
                         aggregate: aggregates.contains(&*name),
                         name: name.to_string(),
+                        on: name.to_string(),
                         java_type,
                     })
                     .collect());
@@ -297,6 +310,7 @@ impl EntityFind {
                 .into_iter()
                 .map(|(name, java_type)| SearchField {
                     name: name.to_string(),
+                    on: name.to_string(),
                     java_type,
                     aggregate: false,
                 })
@@ -337,7 +351,7 @@ impl EntityFind {
     ) -> Result<bool, Error> {
         let mut added = false;
         for field in fields {
-            let name = field.name.as_str();
+            let (name, on) = (field.name.as_str(), field.on.as_str());
             if skip.contains(name) {
                 continue;
             }
@@ -348,7 +362,7 @@ impl EntityFind {
                 let op = input.get(&op_key).map(to_plain_string).unwrap_or_default();
                 let value = input.get(name).filter(|value| !is_empty(value));
                 if let Some(value) = value.filter(|_| op.is_empty() || op == "equals") {
-                    self.add(field, Condition::equals(name, Value::string(to_plain_string(value))));
+                    self.add(field, Condition::equals(on, Value::string(to_plain_string(value))));
                     added = true;
                 }
                 continue;
@@ -367,8 +381,8 @@ impl EntityFind {
                 };
                 let (from, thru) = crate::period::period_range(&text("period"), &text("poffset"), &text("pdate"))
                     .map_err(|err| Error::new(err.message().to_string()))?;
-                self.add(field, Condition::greater_equal(name, from));
-                self.add(field, Condition::less(name, thru));
+                self.add(field, Condition::greater_equal(on, from));
+                self.add(field, Condition::less(on, thru));
                 added = true;
             } else {
                 added |= self.range_conditions(name, field, input)?;
@@ -384,14 +398,15 @@ impl EntityFind {
         input: &BTreeMap<String, Value>,
     ) -> Result<bool, Error> {
         let mut added = false;
+        let on = field.on.as_str();
         if let Some(from) = reported(field, bound(input.get(&format!("{name}_from")), field, " 00:00:00.000")).flatten()
         {
-            self.add(field, Condition::greater_equal(name, from));
+            self.add(field, Condition::greater_equal(on, from));
             added = true;
         }
         if let Some(thru) = reported(field, bound(input.get(&format!("{name}_thru")), field, " 23:59:59.999")).flatten()
         {
-            self.add(field, Condition::less_equal(name, thru));
+            self.add(field, Condition::less_equal(on, thru));
             added = true;
         }
         Ok(added)
@@ -400,6 +415,7 @@ impl EntityFind {
 
 /// The condition for `name`, `name_op`, `name_not`, and `name_ic`. `None` when the value is empty.
 fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Value>) -> Option<Condition> {
+    let on = field.on.as_str();
     let value = input.get(name).cloned().unwrap_or(Value::Null);
     let value_empty = is_empty(&value);
     let op = input
@@ -432,36 +448,36 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
             if not {
                 // Java's `orNull`: "not" also finds the rows with no value. Java throws on `_ic` here (ignore case on
                 // the OR); this compares the value ignoring case.
-                or_null(name, case(Condition::not_equals(name, typed)))
+                or_null(on, case(Condition::not_equals(on, typed)))
             } else {
-                case(Condition::equals(name, typed))
+                case(Condition::equals(on, typed))
             }
         }
-        "like" if !value_empty => case(like(name, Value::string(&text), not)),
+        "like" if !value_empty => case(like(on, Value::string(&text), not)),
         // The text as typed: its `%` and `_` are escaped, where Java's are wildcards (Big-Reviews1 4.2).
-        "contains" if !value_empty && not => case(Condition::not_contains(name, Value::string(&text))),
-        "contains" if !value_empty => case(Condition::contains(name, Value::string(&text))),
-        "begins" if !value_empty && not => Condition::negate(case(Condition::begins(name, Value::string(&text)))),
-        "begins" if !value_empty => case(Condition::begins(name, Value::string(&text))),
+        "contains" if !value_empty && not => case(Condition::not_contains(on, Value::string(&text))),
+        "contains" if !value_empty => case(Condition::contains(on, Value::string(&text))),
+        "begins" if !value_empty && not => Condition::negate(case(Condition::begins(on, Value::string(&text)))),
+        "begins" if !value_empty => case(Condition::begins(on, Value::string(&text))),
         // a json key has no empty text
         "empty" if JsonKey::split(name).is_some() => {
             return Some(if not {
-                Condition::is_not_null(name)
+                Condition::is_not_null(on)
             } else {
-                Condition::is_null(name)
+                Condition::is_null(on)
             });
         }
         "empty" => {
             // Null or the empty string; "not" is neither.
             if not {
                 return Some(Condition::and(vec![
-                    Condition::is_not_null(name),
-                    Condition::not_equals(name, Value::string("")),
+                    Condition::is_not_null(on),
+                    Condition::not_equals(on, Value::string("")),
                 ]));
             }
             return Some(Condition::or(vec![
-                Condition::is_null(name),
-                Condition::equals(name, Value::string("")),
+                Condition::is_null(on),
+                Condition::equals(on, Value::string("")),
             ]));
         }
         "in" if !value_empty => {
@@ -486,9 +502,9 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
                 return None;
             }
             if not {
-                or_null(name, Condition::not_in(name, items))
+                or_null(on, Condition::not_in(on, items))
             } else {
-                Condition::is_in(name, items)
+                Condition::is_in(on, items)
             }
         }
         _ => return None,

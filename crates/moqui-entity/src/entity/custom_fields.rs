@@ -441,6 +441,7 @@ pub fn entity_names(facade: &EntityFacade) -> Vec<String> {
 pub struct CustomFieldAccess {
     entity_name: Arc<str>,
     grants: BTreeMap<String, Grant>,
+    types: BTreeMap<String, CustomFieldType>,
     /// Whether the user sees a key no definition names, once one was met.
     sees_undefined: OnceLock<bool>,
     /// The definitions could not be read, so nothing is seen.
@@ -456,6 +457,10 @@ impl CustomFieldAccess {
             grants: fields
                 .iter()
                 .map(|field| (field.key.clone(), field.grant(viewer)))
+                .collect(),
+            types: fields
+                .iter()
+                .map(|field| (field.key.clone(), field.field_type))
                 .collect(),
             sees_undefined: OnceLock::new(),
             unread: false,
@@ -962,6 +967,19 @@ impl CustomFieldLimits {
                 self.document(field)
                     .is_some_and(|access| !access.may_see(bare_key(rest)))
             })
+    }
+
+    /// The key `name` (`customFields.weight`) of a number or date field with the type of its definition, as a find compares
+    /// and sorts it by; `None` for one that has a type already, that no definition names, or that is compared as text.
+    #[must_use]
+    pub fn typed_name(&self, name: &str) -> Option<String> {
+        let (field, key) = JsonKey::split(name)?;
+        let kind = self.document(field)?.types.get(key)?;
+        let as_text = !matches!(
+            kind,
+            CustomFieldType::Integer | CustomFieldType::Decimal | CustomFieldType::Date | CustomFieldType::DateTime
+        );
+        (!as_text).then(|| format!("{name}:{}", kind.key_type()))
     }
 
     /// `value` of the field `name` as the user sees it: of a record's `customFields`, only the keys they see.

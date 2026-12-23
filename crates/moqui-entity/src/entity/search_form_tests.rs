@@ -226,6 +226,7 @@ fn text_that_does_not_convert_is_left_out_with_a_message_naming_the_field() {
     // The message, which the framework's hook adds as a validation error of the field.
     let field = |name: &str, java_type: &str| super::SearchField {
         name: name.to_string(),
+        on: name.to_string(),
         java_type: java_type.to_string(),
         aggregate: false,
     };
@@ -435,6 +436,25 @@ fn keys_of_a_json_field_are_searched_by_name() {
     );
     let refused = unseen.find.delete_all().unwrap_err();
     assert!(refused.message().contains("customFields.other"), "{refused}");
+    // a name with no type is compared and sorted by the type of its definition: 10 is after 9.5
+    let typed = search(
+        &[
+            ("customFields.weight_from", "9.5"),
+            ("orderByField", "-customFields.weight,^customFields.severity"),
+        ],
+        "",
+    );
+    assert_eq!(
+        conditions(&typed),
+        [Condition::greater_equal(
+            "customFields.weight:number-decimal",
+            moqui_lib::object::basic_convert(&Value::string("9.5"), "BigDecimal").value
+        )]
+    );
+    assert_eq!(
+        typed.context.get("orderByField").and_then(Value::as_str),
+        Some("-customFields.weight:number-decimal,^customFields.severity")
+    );
     let many = [("customFields.tags", "a,b"), ("customFields.tags_op", "in")];
     assert_eq!(
         conditions(&search(&many, "")),

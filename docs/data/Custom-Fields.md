@@ -347,6 +347,40 @@ and an audit list leaves the changes of limited fields out with `ec.entity.custo
 In Rust, `moqui_entity::entity::custom_fields` answers who sees and changes a field: `custom_field_access(facade, entity)`
 for a record's `customFields`, and `sensitive::generic_access` for any field, a view's aliases among them.
 
+### On screens
+
+`auto-fields-custom` in a form adds the fields defined for an entity that the user sees and that are on this screen, each
+named `customFields.<key>`. A field that ended is left out, and one the form has itself stays as it is.
+
+```xml
+<form-single name="EditTask" transition="updateTask" map="task">
+    <field name="workEffortId"><default-field><hidden/></default-field></field>
+    <field name="workEffortTypeEnumId"><default-field title="Type"><drop-down>...</drop-down></default-field></field>
+    <auto-fields-custom entity-name="mantle.work.effort.WorkEffort" options-transition="customFieldOptions"/>
+    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+</form-single>
+```
+
+| Attribute | |
+|---|---|
+| `field-type` | `edit` (the default): an input for each field the user may change, text for the others. `display`: text only. A list always shows text, and has no find options with `display` |
+| `screen-path` | The screen the fields are chosen for, when it is not the one rendered: a dialog's, or a tab's |
+| `options-transition` | Answers the options of a user or party field as [dynamic-options](../dev/Practices-App-Dev.md) takes them, given `term`, `customFieldId` and `type` (`CftUser`, `CftParty`), and checks what the user may search. Without it the field takes an ID |
+| `after` | The form's field the new ones follow; the one before the element when left out. In a `field-layout` they go below that field's line, or where `fields-not-referenced` is |
+
+- **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. An empty or
+  null map is a new record, which gets the defaults; opening a record that has no value gives it none. A field for some
+  types of record shows and is required by the form's own type field when that is an input, else by the record's type. The
+  transition's service passes its parameters to `store#CustomFieldValues`, as [above](#the-values-of-a-record).
+- **In a `form-list`** the fields marked `showInList` are columns and those marked `isFilter` are find options; the user can
+  choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
+  compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with
+  `searchFormMap`.
+
+A label, a help text and an option are shown as written: nothing in them is run. The fields are added for each render, as
+who sees them is the user's; a form that gets none is the one its screen has, and costs what it did. In the qvt mode such a
+screen is not one with a static template.
+
 ## Tests
 
 `moqui_entity::testing::json_fields` holds the checks every database runs: the browser's SQLite in `cargo test -p

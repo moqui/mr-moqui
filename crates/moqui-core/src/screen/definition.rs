@@ -718,9 +718,12 @@ impl FormChain {
     /// The names of the `field` elements of every level; None when they are not known.
     fn fields(&self) -> Option<BTreeSet<String>> {
         let assembles = |node: &MNode| {
-            node.children()
-                .iter()
-                .any(|child| child.has_name("auto-fields-service") || child.has_name("auto-fields-entity"))
+            node.children().iter().any(|child| {
+                matches!(
+                    &*child.name_rc(),
+                    "auto-fields-service" | "auto-fields-entity" | super::custom_fields::ELEMENT
+                )
+            })
         };
         if self.open || self.levels.iter().flatten().any(assembles) {
             return None;

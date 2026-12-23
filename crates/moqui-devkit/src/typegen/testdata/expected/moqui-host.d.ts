@@ -2094,6 +2094,8 @@ interface MoquiScreenRenderer {
     getFieldValueClass(field: MoquiElement): string;
     getNamedValuePlain(name: string, form: MoquiElement): string;
     getFieldEntityValue(widget: MoquiElement): string;
+    /** The value of a custom list or yes/no field as people read it: the labels of its options. */
+    customFieldText(entityName: string, key: string, value: unknown): string;
     getFieldOptions(widget: MoquiElement): Map<string, string>;
     getFieldValidation(subNode: MoquiElement): { classes: string; regexp?: string; message?: string };
     getFormNode(name: string): MoquiElement;

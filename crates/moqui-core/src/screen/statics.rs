@@ -138,6 +138,11 @@ fn structure_reasons(
                             "form {name} takes its fields from an entity named by an expression"
                         ));
                     }
+                    super::custom_fields::ELEMENT => {
+                        reasons.push(format!(
+                            "form {name} takes the custom fields that the user of a render sees"
+                        ));
+                    }
                     "auto-fields-service" | "auto-widget-service" if expression(child.attribute("service-name")) => {
                         reasons.push(format!(
                             "form {name} takes its fields from a service named by an expression"
