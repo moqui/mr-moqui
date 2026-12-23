@@ -78,6 +78,22 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// [`login_user`] for a request that gives the second factor's code beside the password, as the Desktop, Mobile and remote
+/// terminal clients do at `/rest/login`: a session whose sign-in already waits for this account's code stays in that
+/// attempt, so the code that was sent for it is taken. A wrong password ends the attempt.
+///
+/// # Errors
+///
+/// Returns the [`login_user`] errors.
+pub fn login_user_with_code_to_come(username: &str, password: &str) -> Result<(), Error> {
+    let waiting = pre_authc::waiting_attempt()?;
+    login_user(username, password)?;
+    if let Some(waiting) = waiting {
+        pre_authc::keep_attempt(&waiting);
+    }
+    Ok(())
+}
+
 /// The session attribute that holds the stored hash of the login key that began the session's login. The login goes on
 /// by the session's cookie only while the key is in date ([`key_login_stands`]). A sign-in by a person takes it off.
 pub(crate) const KEY_LOGIN: &str = "moquiKeyLogin";

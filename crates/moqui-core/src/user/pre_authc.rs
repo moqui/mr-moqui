@@ -122,6 +122,23 @@ pub(super) fn attempt() -> Option<String> {
     marker.get("attempt").and_then(Json::as_str).map(str::to_string)
 }
 
+/// The account whose sign-in this session waits to finish, by its id, with the attempt: what [`keep_attempt`] takes.
+pub(super) fn waiting_attempt() -> Result<Option<(String, String)>, Error> {
+    let waiting = pre_authenticated(Step::SignIn)?;
+    Ok(waiting.and_then(|waiting| Some((waiting.user_id, attempt()?))))
+}
+
+/// The session proved the password again, to give a code beside it: when its sign-in waited for the code of the same
+/// account, it is still that attempt, whose code it is. Another account's sign-in is an attempt of its own.
+pub(super) fn keep_attempt((user_id, attempt): &(String, String)) {
+    let same = session::session_attribute_values()
+        .get(PRE_AUTHC)
+        .is_some_and(|marker| marker.get("userId").and_then(Json::as_str) == Some(user_id));
+    if same {
+        resume_attempt(attempt);
+    }
+}
+
 /// Make the session's marker one of `attempt`: a dialog with no session of its own proves the password again to give the
 /// code that was sent for it before ([`super::login_with_code`]).
 pub(super) fn resume_attempt(attempt: &str) {

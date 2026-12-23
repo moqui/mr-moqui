@@ -78,6 +78,15 @@ const SERVICES: &str = r#"<services>
                 result = {changed: true, user: ec.user.username}
             } else if (operation === 'account.whoami') {
                 result = {user: ec.user.username || null}
+            } else if (operation === 'account.session' || operation === 'account.challenge') {
+                // the framework's own, which a real authority calls
+                result = ec.service.sync().name('org.moqui.public.AccountServices.' +
+                    (operation === 'account.session' ? 'start#Session' : 'complete#Session')).parameters({input}).call().result
+                    || {refused: ec.message.errors.length}
+                ec.message.clearErrors()
+            } else if (operation === 'account.send') {
+                ec.service.sync().name('org.moqui.impl.UserServices.send#ExternalAuthcCode').parameters(input).call()
+                result = {errors: ec.message.errors.length}
             } else if (operation === 'fail') {
                 error = {code: 'Conflict', message: 'State changed; reload and compare', fieldErrors: [], correlationId: 'c1', status: 409}
             } else if (operation === 'getAttachment') {
@@ -205,6 +214,37 @@ fn call(gate: &Gate, name: &str, parameters: &[(&str, Value)]) -> (BTreeMap<Stri
     let errors =
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
     (out, errors)
+}
+
+/// A PASS sign-in with a code the server sent, by the framework's own services behind the authority: the password and the
+/// code are two calls, and the code is taken in the authority session that asked for it, in no other.
+fn sent_code_completes_its_session(gate: &Gate, endpoint: &str) {
+    let account = |operation: &str, input: serde_json::Value, handle: &str| {
+        let answer = client(gate, endpoint, "call", operation, input, handle);
+        let next = answer["sessionHandle"].as_str().unwrap_or_default().to_string();
+        (
+            answer["result"].clone(),
+            if next.is_empty() { handle.to_string() } else { next },
+        )
+    };
+    let password = || serde_json::json!({"username": "mail.user", "password": "moqui"});
+    crate::common::add_mail_user(gate.server.factory());
+
+    let (started, handle) = account("account.session", password(), "");
+    assert_eq!(started["secondFactorRequired"], true, "{started}");
+    let (sent, handle) = account("account.send", serde_json::json!({"factorId": "MAIL_FACTOR"}), &handle);
+    assert_eq!(sent["errors"], 0, "{sent}");
+    crate::common::know_sent_code(gate.server.factory(), "MAIL_USER", "135790");
+
+    let code = || serde_json::json!({"code": "135790"});
+    let (_, beside) = account("account.session", password(), "");
+    let (refused, _) = account("account.challenge", code(), &beside);
+    assert_ne!(
+        refused["authenticated"], true,
+        "another session of the account: {refused}"
+    );
+    let (done, _) = account("account.challenge", code(), &handle);
+    assert_eq!(done["authenticated"], true, "{done}");
 }
 
 /// The binding's answer to a call (`kind` call or download) from a script on `gate`'s server, as JSON.
@@ -517,6 +557,7 @@ fn pass_authority_calls_round_trip_direct_and_on_the_edge_link() {
     // the client secret goes only to the authority the settings name (SEC-OUT-83)
     moqui_lib::env::set_property(&crate::common::property_name("pass@backend-grpc-url"), direct.clone());
     let direct_handle = round_trips(&local, &direct, "front", &big);
+    sent_code_completes_its_session(&local, &direct);
     // a file over the limit is refused by the authority, as the REST API's multipart limit
     let large = upload(&direct, vec![b'x'; 10 * 1024 * 1024 + 1]).unwrap();
     assert_eq!(large["error"]["status"], 422, "{large}");
