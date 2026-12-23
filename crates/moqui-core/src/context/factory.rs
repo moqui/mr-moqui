@@ -612,6 +612,7 @@ impl ExecutionContextFactory {
                 spec_fixture: server_spec.then(RefCell::default),
                 agent_origin: RefCell::new(None),
                 listener_origin: RefCell::new(None),
+                operator: std::cell::Cell::new(None),
                 shared_map: RefCell::new(indexmap::IndexMap::default()),
                 #[cfg(feature = "telemetry")]
                 telemetry: std::cell::OnceCell::new(),
@@ -1383,6 +1384,9 @@ struct ContextState {
     /// The listener this context's work came over when no request of its own says so: the SSH server's terminal
     /// client, whose renders and services each run in a context of their own ([`crate::listeners::origin`]).
     listener_origin: RefCell<Option<String>>,
+    /// The system user of the `moqui operator` command this context runs a service for
+    /// ([`ExecutionContext::operator`]).
+    operator: std::cell::Cell<Option<u32>>,
     /// `ec.context.sharedMap`: one map for the execution context, shared by every service call and script in it.
     shared_map: RefCell<moqui_lib::object::ValueMap>,
     #[cfg(feature = "telemetry")]
@@ -1442,6 +1446,17 @@ impl ExecutionContext {
             }
         }
         Install(&self.state.install_worker, self.state.install_worker.replace(true))
+    }
+
+    /// The system user of the `moqui operator` command this context runs a service for
+    /// ([`crate::service::call_as_operator`], the one place that sets it); none for a request, a job, a queued call or a
+    /// script, which have no way to set it.
+    pub(crate) fn operator(&self) -> Option<u32> {
+        self.state.operator.get()
+    }
+
+    pub(crate) fn set_operator(&self, uid: u32) {
+        self.state.operator.set(Some(uid));
     }
 
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity

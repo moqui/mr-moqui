@@ -62,6 +62,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "hasPermission", [Value], None, has_permission),
         method!("ec.user", "isInGroup", [Value], None, is_in_group),
         method!("ec.user", "heldBeyond", [Text], None, held_beyond),
+        method!("ec.user", "operatorUid", [], None, leaf, operator_uid),
         method!("ec.user", "isPermissionWithheld", [Text], None, is_permission_withheld),
         method!(
             "ec.user",
@@ -614,6 +615,13 @@ fn held_beyond(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
+/// `ec.user.operatorUid()`: the system user of the `moqui operator` command this service runs for, or null. Nothing but
+/// that command's own call sets it ([`crate::service::call_as_operator`]).
+fn operator_uid(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let uid = ExecutionContext::with_current(ExecutionContext::operator).flatten();
+    Ok(uid.map_or(Ret::Value(Value::Null), |uid| Ret::from(f64::from(uid))))
+}
+
 /// The group ids as a list, so the result works as the `from` of an `in` condition.
 fn group_id_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = if call.passed(0) {
@@ -761,7 +769,7 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     text_or_null(crate::user::check_counted_code(&user_id, &code))
 }
 
-/// `ec.user.checkCountedRecoveryCode(userId, code, siteId)`: the code of a recovery of a lost factor, taken once, behind
+/// `ec.user.checkCountedRecoveryCode(userId, code, siteId)`: the code of a recovery of a lost factor, behind
 /// the same gate and counted when wrong ([`crate::user::check_counted_recovery_code`]): the recovery's id, else null.
 fn check_counted_recovery_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     // a preview's proposed text takes no code (SEC-AI-102)

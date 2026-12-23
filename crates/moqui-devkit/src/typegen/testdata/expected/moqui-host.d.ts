@@ -1073,8 +1073,10 @@ interface MoquiUserFacade {
     keepPasswordProof(userId: string, proof: "password" | "resetPassword"): void;
     /** A second factor's code that stands in for a login (validate#UserAuthcFactorCode with countFailure), behind the login gate: the id of the factor it verified, else null. A still disabled account is counted and its code not checked, no more of a user's codes are compared at once than the failures the account has left (one past them is counted and not compared), and a wrong code counts as a failed login. */
     checkCountedCode(userId: string | null, code: string | null): string | null;
-    /** The code of a recovery of a lost second factor (moqui.security.FactorRecovery), taken once, behind the gate of checkCountedCode and counted as a failed login when wrong: the recovery's id, else null. siteId is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in: openFactorEnrolment follows. */
+    /** The code of a recovery of a lost second factor (moqui.security.FactorRecovery), behind the gate of checkCountedCode and counted as a failed login when wrong: the recovery's id, else null. siteId is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in: openFactorEnrolment follows, and the code is good until the new factor is confirmed. */
     checkCountedRecoveryCode(userId: string | null, code: string | null, siteId?: string | null): string | null;
+    /** The system user (uid) of the moqui operator command that runs this service, else null: a job, a queued call or a request has none, whoever wrote it. */
+    operatorUid(): number | null;
     /** Once the code of a recovery was taken, turn the session's sign-in of that account, which waits for its second factor, into the setting up of a new one (preAuthenticated("enrol")). An error when no sign-in of it waits. */
     openFactorEnrolment(userId: string): void;
     /** Count a failed login of the account as a wrong password is counted: committed at once, and failures counted at once each counted; past the login rules' maxFailures the account locks. */
