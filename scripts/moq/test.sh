@@ -838,12 +838,12 @@ task_test_limits() {
     if [ ${#LIMITS_UNSHARE[@]} -gt 0 ]; then
         info "The test server runs in a network namespace of its own: nothing else reaches it."
         # shellcheck disable=SC2016 # the inner shell expands "$@"
-        run_cmd "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP && exec \"\$@\"" sh \
+        exec_cmd "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP && exec \"\$@\"" sh \
             bash scripts/test-limits.sh "$bin" "$LIMITS_PRIVATE_ADDRESS" ${report[@]+"${report[@]}"}
-        return
     fi
+    # in place of this process, so that a signal to it reaches the script, which stops the server
     info "The test server listens at $address, which other machines may reach, and closes every connection that does not come from that address."
-    run_cmd bash scripts/test-limits.sh "$bin" "$address" ${report[@]+"${report[@]}"}
+    exec_cmd bash scripts/test-limits.sh "$bin" "$address" ${report[@]+"${report[@]}"}
 }
 
 # The client crates test-clients runs, in its order: name|directory. moqui-client is a workspace member; the others are

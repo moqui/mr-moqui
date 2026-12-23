@@ -50,19 +50,51 @@ server=
 # The command this script waits for: in the background, since bash runs a trap only when a foreground command has ended.
 child=
 
-# stop <pid> <seconds>: TERM, and KILL when it is still there after the seconds.
-stop() {
+# running <pid>: a job of this shell that has not ended. The process id alone may be another program's by then.
+running() {
+    case " $(jobs -pr | tr '\n' ' ') " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+# ended <pid> <seconds>: waits that long for it to end.
+ended() {
     local waited=0
-    kill "$1" 2>/dev/null
-    while kill -0 "$1" 2>/dev/null && [ $waited -lt $(($2 * 5)) ]; do
+    while running "$1"; do
+        [ $waited -lt $(($2 * 5)) ] || return 1
         sleep 0.2
         waited=$((waited + 1))
     done
-    if kill -0 "$1" 2>/dev/null; then
+}
+
+# stop <pid> <seconds>: TERM, and KILL when it is still there after the seconds, which is the status 1.
+stop() {
+    local status=0
+    running "$1" && kill "$1" 2>/dev/null
+    if ! ended "$1" "$2"; then
         echo "test-limits: process $1 did not stop in $2 seconds, killing it" >&2
         kill -KILL "$1" 2>/dev/null
+        status=1
     fi
     wait "$1" 2>/dev/null
+    return $status
+}
+
+# A server that was killed left its scratch runtime, with its Postgres running: only then, only what names this server,
+# and not what was marked to be kept.
+sweep() {
+    local scratch pid
+    for scratch in "${MOQUI_RUNTIME:-$ROOT/runtime}/tmp/mt-$1-"*; do
+        [ -d "$scratch" ] && [ ! -e "$scratch/.moqui-test-keep" ] || continue
+        pid=$(head -n 1 "$scratch/db/embedded/data/postmaster.pid" 2>/dev/null)
+        case $pid in
+            '' | *[!0-9]*) ;;
+            *)
+                case $(ps -o command= -p "$pid" 2>/dev/null) in
+                    *"/${scratch##*/}/"*) kill -QUIT "$pid" 2>/dev/null && sleep 1 ;;
+                esac
+                ;;
+        esac
+        rm -rf "$scratch"
+    done
 }
 
 # The server stops when its standard input closes, so it stops too when this script is killed outright.
@@ -71,19 +103,7 @@ cleanup() {
     [ -z "$child" ] || stop "$child" 3
     exec 8>&-
     if [ -n "$server" ]; then
-        local waited=0 scratch pid
-        while kill -0 "$server" 2>/dev/null && [ $waited -lt 100 ]; do
-            sleep 0.2
-            waited=$((waited + 1))
-        done
-        stop "$server" 10
-        # a server that was killed left its scratch runtime, with its Postgres running
-        for scratch in "${MOQUI_RUNTIME:-$ROOT/runtime}/tmp/mt-$server-"*; do
-            [ -d "$scratch" ] || continue
-            pid=$(head -n 1 "$scratch/db/embedded/data/postmaster.pid" 2>/dev/null)
-            case $pid in '' | *[!0-9]*) ;; *) kill -QUIT "$pid" 2>/dev/null && sleep 1 ;; esac
-            rm -rf "$scratch"
-        done
+        ended "$server" 20 || stop "$server" 10 || sweep "$server"
     fi
     [ -z "$work" ] || rm -rf "$work"
 }
@@ -130,7 +150,7 @@ MOQUI_CONF=conf/MoquiLimitTestConf.xml \
 server=$!
 waited=0
 while [ ! -s "$work/ready" ]; do
-    if ! kill -0 "$server" 2>/dev/null || [ $waited -ge 900 ]; then
+    if ! running "$server" || [ $waited -ge 900 ]; then
         echo "test-limits: the server did not start; the end of its log:" >&2
         tail -n 20 "$out/server.log" >&2
         exit 1
@@ -152,11 +172,11 @@ own_addresses() {
 # and end with no answer (curl's 52, 55 or 56).
 check_closed() {
     local source status answer refused=
-    answer=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$url/Login")
+    answer=$(curl -q --noproxy '*' -s -o /dev/null -m 10 -w '%{http_code}' "$url/Login")
     [ "$answer" = 200 ] || fail "the server does not answer this machine ($url/Login: $answer)"
     for source in $(own_addresses | sort -u); do
         [ "$source" != "$address" ] || continue
-        answer=$(curl -s -o /dev/null -m 5 --interface "$source" -w '%{http_code} %{local_ip} %{time_connect}' "$url/Login")
+        answer=$(curl -q --noproxy '*' -s -o /dev/null -m 5 --interface "$source" -w '%{http_code} %{local_ip} %{time_connect}' "$url/Login")
         status=$?
         case $answer in *' 0' | *' 0.000000') continue ;; esac # no connection from this address: it shows nothing
         case $status/$answer in
