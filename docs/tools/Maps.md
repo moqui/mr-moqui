@@ -384,7 +384,8 @@ dependencies for what a few hundred lines do. The rules every format shares:
 - Large files are read in turns, for reading one may take many times its size in memory: of the files of a MiB or more
   (a zip of 64 KiB or more) two at once on a server, of different users. The others wait up to 20 seconds; past that, or
   with six of one user's or ten in all already read or waiting, adding one is refused (`BUSY`, try again) and showing one
-  is a 503.
+  is a 503: the map says that the server is busy with other large files, asks again up to four times with a longer pause
+  each time (from 5 to 40 seconds, `map.busyPauses`), and leaves Retry.
 - Coordinates WGS84 (GPX and KML always are), Web Mercator or a [registered projection](#projections), converted: a GeoJSON or TopoJSON file's pre-2016 `crs`, an
   EsriJSON `spatialReference` (WKID 4326, or 3857, 102100 and Web Mercator's other codes; none is WGS84, noted), a GML
   geometry's `srsName` or the nearest one above it (EPSG:4326 as a URN or an `opengis.net/def/crs` URL is latitude first,

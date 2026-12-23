@@ -915,11 +915,17 @@ function overlayContent(p, memo) {
         reasonCode: "TOO_LARGE_TO_DRAW",
         reason: L("The overlay's file has grown past what a map draws at once: simplify it or split it")
     }
-    const hit = cache.get(key)
-    if (hit) return String(hit) === TOO_LARGE ? tooLarge : {ok: true, status: 200, geojson: String(hit)}
+    const kept = () => {
+        const hit = cache.get(key)
+        if (!hit) return null
+        return String(hit) === TOO_LARGE ? tooLarge : {ok: true, status: 200, geojson: String(hit)}
+    }
+    const known = kept()
+    if (known) return known
     const reading = quietly(() => convert({location, format: row.formatEnumId}))
     if (!reading.valid)
-        return {
+        // one that got no turn may have been read for someone else while it waited
+        return (text(reading.reasonCode) === "BUSY" && kept()) || {
             ok: false,
             status: text(reading.reasonCode) === "BUSY" ? 503 : 422,
             reasonCode: text(reading.reasonCode) || "NOT_READ",
