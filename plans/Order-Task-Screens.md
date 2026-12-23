@@ -27,6 +27,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O7. Releasing a hold sends no message twice (the user, 2026-12-23). The order confirmation goes out again only when what it tells the
   customer (lines, prices, delivery, totals) has changed since the last one sent, and goes out if none was sent yet. The notices that an
   order was placed or approved follow the same rule. A person can still resend a confirmation.
+- O8. A copy of an order cancelled as a whole has the quantities it was ordered with (the user, 2026-12-23), since it is copied to
+  order again. A copy of any other order leaves out the lines cancelled whole.
 
 **Custom fields**
 
@@ -45,6 +47,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
   A record made from one of another kind (an invoice from an order, a task from a request) does not: carrying values
   between kinds is for later ([Future-Plans](Future-Plans.md#custom-fields)). Batch 11 brings the copies in line.
+- F8. A bulk delete, update or purge is refused when a map given as its condition names a field the entity does not have (the user,
+  2026-12-23), so a mistyped name cannot take every row. Finds, counts and lists drop such a name, as before. Moqui Java drops it
+  everywhere.
 
 **Tasks**
 
