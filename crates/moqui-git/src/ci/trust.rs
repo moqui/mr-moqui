@@ -41,7 +41,8 @@ pub struct Origin<'a> {
     pub schedule_own_ref: bool,
 }
 
-/// Whether `user_id` has the update right on the repository, decided as that user with authorization on.
+/// Whether `user_id` has the update right on the repository, decided as that user with authorization on; a closed
+/// account has none.
 pub(crate) fn has_update(repository_id: &str, user_id: &str) -> bool {
     let id = repository_id.to_string();
     moqui_core::user::as_user(user_id, move || crate::server::permitted(&id, "update")).unwrap_or(false)

@@ -44,25 +44,61 @@ object AutofillRules {
         return null
     }
 
-    /** A sign-in a save request holds: its username ("" for none) and password, a char array the caller clears. */
-    class Picked(val username: String, val password: CharArray)
+    /** A page's site as the browser names it: its domain in lower case, and its scheme when it is told. */
+    data class Site(val domain: String, val scheme: String?)
+
+    /** The site a node names, null when it names none. */
+    fun site(domain: String?, scheme: String?): Site? =
+        domain?.trim()?.takeIf { it.isNotEmpty() }?.let { Site(it.lowercase(), scheme?.lowercase()) }
+
+    /** A field of a screen: its [kind], the site of its own page (null in an app's own screen), and what is read of it. */
+    class Field<T>(val kind: String, val site: Site?, val focused: Boolean, val value: T)
+
+    /**
+     * The fields of the page the person is in: those of the site of the field in focus, else of the first field, so a
+     * frame of another site in a page neither gets nor gives a value of it.
+     */
+    fun <T> inFocus(fields: List<Field<T>>): List<Field<T>> {
+        val at = fields.lastOrNull { it.focused } ?: fields.firstOrNull() ?: return emptyList()
+        return fields.filter { it.site == at.site }
+    }
+
+    /** Whether a sign-in goes on from a page of [one] to one of [other]: the same domain, or one under the other (`www.` aside). */
+    private fun goesOn(one: Site?, other: Site?): Boolean {
+        if (one == null || other == null) return one == other
+        val a = one.domain.removePrefix("www.")
+        val b = other.domain.removePrefix("www.")
+        return a == b || a.endsWith(".$b") || b.endsWith(".$a")
+    }
+
+    /**
+     * A sign-in a save request holds: its username ("" for none), its password, a char array the caller clears, and the
+     * site it was typed in.
+     */
+    class Picked(val username: String, val password: CharArray, val site: Site?)
 
     /** The most characters of a username and a password a save takes (src/autofill.rs clips and refuses past these). */
     const val USERNAME_MAX = 300
     const val PASSWORD_MAX = 1000
 
     /**
-     * The sign-in of a save request's fields (each a kind and its text, in the order of the screens and their views):
-     * the last new password, else the last password; the last username. Null with no password, or one too long.
+     * The sign-in of a save request's fields (each with its text, in the order of the screens and their views): of the
+     * last screen's page in focus ([inFocus]) the last new password, else the last password, for that page's site; the
+     * last username typed there, or on a screen before it that the sign-in goes on from ([goesOn]). Null with no password, or
+     * one too long.
      */
-    fun pick(fields: List<Pair<String, CharSequence?>>): Picked? {
-        val filled = fields.filter { !it.second.isNullOrEmpty() }
-        val password = filled.lastOrNull { it.first == NEW_PASSWORD }?.second
-            ?: filled.lastOrNull { it.first == PASSWORD }?.second
-            ?: return null
-        if (password.length > PASSWORD_MAX) return null
-        val username = filled.lastOrNull { it.first == USERNAME }?.second?.toString()?.trim()?.take(USERNAME_MAX) ?: ""
-        return Picked(username, CharArray(password.length) { password[it] })
+    fun pick(screens: List<List<Field<CharSequence?>>>): Picked? {
+        val typedIn = { field: Field<CharSequence?> -> !field.value.isNullOrEmpty() }
+        for (at in screens.indices.reversed()) {
+            val page = inFocus(screens[at]).filter(typedIn)
+            val typed = page.lastOrNull { it.kind == NEW_PASSWORD } ?: page.lastOrNull { it.kind == PASSWORD } ?: continue
+            val password = typed.value ?: continue
+            if (password.length > PASSWORD_MAX) return null
+            val before = screens.subList(0, at).flatten().filter { typedIn(it) && goesOn(it.site, typed.site) }
+            val username = (before + page).lastOrNull { it.kind == USERNAME }?.value?.toString()?.trim()?.take(USERNAME_MAX) ?: ""
+            return Picked(username, CharArray(password.length) { password[it] }, typed.site)
+        }
+        return null
     }
 
     /**

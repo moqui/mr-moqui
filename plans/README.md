@@ -24,6 +24,10 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   records the [foreign key decisions](archive/Relationship-Changes.tsv) and the
   [rules for new references](../docs/dev/Practices-App-Dev.md#relationships-and-foreign-keys).
 
+**Under way for 0.1.0**
+- [Order-Task-Screens.md](Order-Task-Screens.md): the Order and Task screens of BOSS (gaps against Marble and Redmine, layouts for wide
+  windows) and custom fields on the main entities, approved 2026-12-23.
+
 **Three reviews of December 14 and 15**
 - [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the
   [redundancy](proposals/Redundancy-Review.md), [gotcha](proposals/Gotcha-Review.md) and

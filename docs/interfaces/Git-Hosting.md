@@ -901,7 +901,8 @@ authorization disabled):
   same host too, where the same token reaches the editor's own repositories), of `username`, or of
   `hostKeyFingerprint` needs the credential again in the same call, or `clearCredential`.
 - **Whose.** The credential rides on the delete right of who gave it (`createdByUserId`, set when the mirror is made
-  and each time a credential is given): a push of a mirror whose giver no longer has that right pauses it (`enabled`
+  and each time a credential is given): a push of a mirror whose giver no longer has that right, or whose account is
+  closed (disabled for good or past its end date; a lock after failed sign-ins is not), pauses it (`enabled`
   N, `lastResult` `paused`, `lastError` says why) without using the credential, until an administrator gives the
   credential again and enables it. A mirror stored with authorization disabled (`storedAuthzDisabled` Y, the
   application's) is not held to it.
@@ -989,7 +990,7 @@ read.
 | `set#MergeRequestReviewers` | replace, add or remove reviewers (not the author) |
 | `submit#MergeRequestReview` | approve, request changes or comment, at the current head; only a user who may push (update) approves, a viewer comments or requests changes; the author does not approve their own; an approval that names the head its reviewer read (`expectedHeadCommitId`) is refused (`GitStaleRef`) once the head is another |
 | `close#`, `reopen#MergeRequest` | |
-| `merge#MergeRequest` | by its method (given, its own, else the repository's default) once the target's branch rules are met: the approvals (of the current head when stale ones are dismissed; only those of users who may push now count, each decided as its reviewer), the required checks successful on the head, a method they allow; update right (an application with roles of its own checks them before it calls). What merges is the head the approvals and checks were counted for, by its id: a source that moves meanwhile is not merged, nor is a branch or tag named as that id. With `expectedHeadCommitId` (the head the caller showed) a merge request whose head is another now is refused with `GitStaleRef` before anything is written. The target moves as every ref a service writes does, so a [pre rule](#the-pre-events-of-every-write) sees the merge's commits and its refusal is the error. It writes the target only; the source branch is deleted when asked (`deleteSourceBranch`): one of the same repository when its branch rules allow, one of another repository (a fork) only when the calling user holds the delete right there, with authorization disabled too, unless the call has authorization disabled and `forceDeleteSourceBranch` |
+| `merge#MergeRequest` | by its method (given, its own, else the repository's default) once the target's branch rules are met: the approvals (of the current head when stale ones are dismissed; only those of users who may push now count, each decided as its reviewer, and none of a closed account), the required checks successful on the head, a method they allow; update right (an application with roles of its own checks them before it calls). What merges is the head the approvals and checks were counted for, by its id: a source that moves meanwhile is not merged, nor is a branch or tag named as that id. With `expectedHeadCommitId` (the head the caller showed) a merge request whose head is another now is refused with `GitStaleRef` before anything is written. The target moves as every ref a service writes does, so a [pre rule](#the-pre-events-of-every-write) sees the merge's commits and its refusal is the error. It writes the target only; the source branch is deleted when asked (`deleteSourceBranch`): one of the same repository when its branch rules allow, one of another repository (a fork) only when the calling user holds the delete right there, with authorization disabled too, unless the call has authorization disabled and `forceDeleteSourceBranch` |
 | `get#MergeRequest` | the request, its reviewers, the head's checks, the target's rules and what keeps it from merging now (`missingList`), and what the user may do |
 | `find#MergeRequests` | of the repositories the user may view: by repository, status, author, reviewer, waiting for a user's review, target, title |
 | `get#MergeRequestApprovals` | the approvals that count toward the branch rules, as `merge#MergeRequest` counts them |
@@ -1076,7 +1077,7 @@ has and who sees the fork are the application's, checked before the call and set
   ([Merge request refs](#merge-request-refs)), so opening it is what shows those commits to the target's readers,
   and with `review-start-hidden` it starts hidden as a push for review does. A push to the fork's branch moves it
   while the author still has the update right on the fork. It stops following and keeps its head
-  (`sourceDetachedDate`) when the author has lost that right, when the fork's owner detaches it
+  (`sourceDetachedDate`) when the author has lost that right or their account is closed, when the fork's owner detaches it
   (`detach#MergeRequestSource`: the delete right on the fork, or the author), and when the fork is deleted (so a
   repository made later with its id feeds nothing). The LFS objects of the files it adds become the target's too,
   through the target's upload check (`lfs-upload-check-service`), so the merged files read as their content and the

@@ -29,7 +29,7 @@ use serde_json::Value as Json;
 use crate::common::start_with_files;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <simsteps.Widget widgetId="W_PROD" widgetName="Production"/>
+    <simsteps.Widget widgetId="W_PROD" widgetName="Production" customFields='{"colour":"red","weight":"2"}'/>
     <moqui.security.UserAccount userId="SIM_PLAIN" username="sim.plain" userFullName="Plain User"/>
     <moqui.security.ArtifactGroup artifactGroupId="SIM_STEPS" description="Sim steps test"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="SIM_STEPS" artifactName="simsteps\..*" nameIsPattern="Y"
@@ -45,7 +45,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
 
 const COMPONENT: &str = r#"<component name="sim-steps"/>"#;
 const ENTITIES: &str = r#"<entities>
-    <entity entity-name="Widget" package="simsteps">
+    <entity entity-name="Widget" package="simsteps" custom-fields="true">
         <field name="widgetId" type="id" is-pk="true"/>
         <field name="widgetName" type="text-medium"/>
     </entity>
@@ -65,7 +65,8 @@ const SERVICES: &str = r#"<services>
         </actions>
     </service>
     <service verb="rename" noun="Widget">
-        <in-parameters><parameter name="widgetId" required="true"/><parameter name="widgetName"/></in-parameters>
+        <in-parameters><parameter name="widgetId" required="true"/><parameter name="widgetName"/>
+            <parameter name="customFields" type="Map"/></in-parameters>
         <actions><service-call name="update#simsteps.Widget" in-map="context"/></actions>
     </service>
     <service verb="count" noun="Widgets">
@@ -159,12 +160,12 @@ fn steps_run_in_one_sim_each_under_its_own_savepoint() {
                 step("fail#Widget", serde_json::json!({"widgetName": "Failed"})),
                 step(
                     "rename#Widget",
-                    serde_json::json!({"widgetId": "W_PROD", "widgetName": "Renamed"}),
+                    serde_json::json!({"widgetId": "W_PROD", "widgetName": "Renamed", "customFields": {"size": "L"}}),
                 ),
                 Value::string("not a step"),
                 step(
                     "rename#Widget",
-                    serde_json::json!({"widgetId": "W_PROD", "widgetName": "Again"}),
+                    serde_json::json!({"widgetId": "W_PROD", "widgetName": "Again", "customFields": {"colour": null}}),
                 ),
             ]),
         ),
@@ -203,7 +204,9 @@ fn steps_run_in_one_sim_each_under_its_own_savepoint() {
     let rows = ran[2]["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "only this step's row: {out}");
     assert_eq!(rows[0]["action"], "update");
-    let field = &rows[0]["fields"].as_array().unwrap()[0];
+    let custom = serde_json::json!({"field": "customFields.size", "before": null, "after": "L"});
+    assert_eq!(rows[0]["fields"][0], custom, "{out}");
+    let field = &rows[0]["fields"].as_array().unwrap()[1];
     assert_eq!(field["field"], "widgetName");
     assert_eq!(field["before"], "Production");
     assert_eq!(field["after"], "Renamed");
@@ -216,11 +219,29 @@ fn steps_run_in_one_sim_each_under_its_own_savepoint() {
 
     // 5: the same row again, before from the sim this time.
     assert_eq!(ran[4]["ok"], true, "{out}");
-    let field = &ran[4]["rows"][0]["fields"][0];
+    let field = &ran[4]["rows"][0]["fields"][1];
     assert_eq!(field["before"], "Renamed", "{out}");
     assert_eq!(field["after"], "Again", "{out}");
 
     assert_eq!(read_names(&out), ["Again", "First"], "{out}");
+    // each step's custom fields are merged with the row the sim has, first production's
+    let custom = |read: &Json| {
+        read["readResult"]["widgetList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|row| (row["widgetId"] == "W_PROD").then(|| row["customFields"].clone()))
+    };
+    assert_eq!(
+        custom(&ran[2]),
+        Some(serde_json::json!({"colour": "red", "size": "L", "weight": "2"})),
+        "{out}"
+    );
+    assert_eq!(
+        custom(&out),
+        Some(serde_json::json!({"size": "L", "weight": "2"})),
+        "{out}"
+    );
     assert_eq!(names(&factory), ["Production"], "production keeps none of it");
 
     // Each step's service checks its own authorization.

@@ -51,6 +51,8 @@ const TILE_FEATURES = 250000
 const TILES_JOB = "MapOverlayTiles"
 const TILE_SUFFIX = ".tiles.pmtiles"
 const TILES_BUSY = ["pending", "running"]
+// the most of a user's files simplified or waiting for it at once
+const MAX_TILING = 2
 // a run older than the MapOverlayTiles job's transaction (an hour), with a margin, has ended whatever its row says
 const TILES_STALE_MS = 90 * 60 * 1000
 const millisOf = value => {
@@ -300,6 +302,11 @@ function storeOverlay(p) {
                   }),
                   {canGeneralize: true}
               )
+    if (tiling && tilingCount(userId) >= MAX_TILING)
+        return refused(
+            "TILES_RUNNING",
+            say("${count} of your files are being simplified: wait for one to end, or stop it under Layers", {count: MAX_TILING})
+        )
     if (tiling) {
         const parameters = {summaryOnly: true, maxFeatures: TILE_FEATURES, format}
         if (file) parameters.bytes = file.getInputStream().readAllBytes()
@@ -533,6 +540,15 @@ function endStale(tiles) {
         tilesCancel: "N"
     })
     return true
+}
+
+// The user's overlays being simplified or waiting for it, a run that ended without saying so ended here first
+function tilingCount(userId) {
+    const busy = ec.entity
+        .find(OVERLAY_TILES)
+        .condition("ownerUserId", userId)
+        .condition("tilesStatusId", "in", TILES_BUSY.map(code => TILES_STATUS[code]))
+    return Array.from(busy.disableAuthz().list()).filter(row => !endStale(row)).length
 }
 
 // ===== cancel#OverlayTiles: the user's own run stops at its next zoom =====
@@ -899,13 +915,19 @@ function overlayContent(p, memo) {
         reasonCode: "TOO_LARGE_TO_DRAW",
         reason: L("The overlay's file has grown past what a map draws at once: simplify it or split it")
     }
-    const hit = cache.get(key)
-    if (hit) return String(hit) === TOO_LARGE ? tooLarge : {ok: true, status: 200, geojson: String(hit)}
+    const kept = () => {
+        const hit = cache.get(key)
+        if (!hit) return null
+        return String(hit) === TOO_LARGE ? tooLarge : {ok: true, status: 200, geojson: String(hit)}
+    }
+    const known = kept()
+    if (known) return known
     const reading = quietly(() => convert({location, format: row.formatEnumId}))
     if (!reading.valid)
-        return {
+        // one that got no turn may have been read for someone else while it waited
+        return (text(reading.reasonCode) === "BUSY" && kept()) || {
             ok: false,
-            status: 422,
+            status: text(reading.reasonCode) === "BUSY" ? 503 : 422,
             reasonCode: text(reading.reasonCode) || "NOT_READ",
             reason: text(reading.reason) || L("The overlay's file cannot be drawn")
         }

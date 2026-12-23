@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use base64::Engine;
 use moqui_client::assets::{asset, Asset, Assets};
 use moqui_client::proxy::site_by_origin;
-use moqui_client_tauri::scheme::{answer, answered, plain, run, SchemeHooks};
+use moqui_client_tauri::scheme::{answer, answered, plain, run, SchemeHooks, MAIN_FRAME_HEADER};
 use moqui_client_tauri::{ClientState, ShellFiles, APP_ORIGIN, SHELL_ORIGIN};
 use serde_json::{json, Value};
 use tauri::http::{HeaderMap, Response, StatusCode};
@@ -64,10 +64,6 @@ impl ShellFiles for EmbeddedShell {
         Some(asset(path, &file, body.into_owned()))
     }
 }
-
-/// The header wry's binding sets on the main frame's own document request, and only there (the patch's
-/// `MAIN_FRAME_HEADER`, `patches/wry/src/android/binding.rs`, from the WebView's `isForMainFrame`).
-pub(crate) const MAIN_FRAME_HEADER: &str = "x-moqui-main-frame";
 
 /// The header the bridge adds to the page's own GET and HEAD `fetch` and `XMLHttpRequest` on its own origin
 /// (`bridge.js`). A frame of another origin cannot send it: a header that is not CORS-safelisted needs a preflight,
@@ -117,10 +113,14 @@ impl SchemeHooks for FetchHooks {
 }
 
 /// The request headers a page's `fetch` through the host does not choose, the host's own to set ([`fetch_request`]):
-/// where it comes from (`Origin`, `Referer`, `Sec-Fetch-*`) and whether it is a service worker's (SEC-CLI-06).
+/// where it comes from (`Origin`, `Referer`, `Sec-Fetch-*`), whether it is a service worker's (SEC-CLI-06), and the
+/// main frame's mark ([`MAIN_FRAME_HEADER`]).
 fn hosts_header(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
-    matches!(name.as_str(), "origin" | "referer" | "service-worker") || name.starts_with("sec-fetch-")
+    matches!(
+        name.as_str(),
+        "origin" | "referer" | "service-worker" | MAIN_FRAME_HEADER
+    ) || name.starts_with("sec-fetch-")
 }
 
 /// Whether a page's [`scheme_fetch`] from `origin` is refused before it is made (SEC-CLI-06): on the shell's origin,

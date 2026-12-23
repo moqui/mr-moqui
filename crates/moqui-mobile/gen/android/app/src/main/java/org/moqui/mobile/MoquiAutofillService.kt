@@ -35,7 +35,8 @@ import java.util.UUID
  * and, for a browser, the site's domain; it answers one entry, "Sign in with MR Moqui", whose authentication is
  * [AutofillActivity]: the vault opens there (device memory, a biometric or the lock screen) and the person picks the
  * sign-in. No value is in this answer: the rules (which items fill this app or site) are Rust's (src/autofill.rs), and
- * a site is taken only from a known browser by its signature. The answer names the password field to save
+ * a site is taken only from a known browser by its signature, the one of the field in focus, whose page's fields alone
+ * are filled or saved (a frame of another site in the page has its own). The answer names the password field to save
  * ([SaveInfo]), so the OS offers to save a sign-in typed there; the save request opens [AutofillActivity] in its save
  * mode, where the person picks a vault for a new sign-in or a matching one to update.
  *
@@ -75,7 +76,7 @@ class MoquiAutofillService : AutofillService() {
         }
         val ids = listOfNotNull(found.username, found.password).toTypedArray()
         if (ids.isNotEmpty()) {
-            val requestJson = AutofillFields.requestJson(pkg, certificates, found)
+            val requestJson = AutofillFields.requestJson(pkg, certificates, found.site)
             val intent = Intent(this, AutofillActivity::class.java)
                 .putExtra(AutofillActivity.EXTRA_REQUEST, requestJson)
                 .putExtra(AutofillActivity.EXTRA_USERNAME_ID, found.username)
@@ -126,18 +127,16 @@ class MoquiAutofillService : AutofillService() {
             callback.onSuccess()
             return
         }
-        val picked = AutofillRules.pick(contexts.flatMap { AutofillFields.values(it.structure) })
+        val picked = AutofillRules.pick(contexts.map { AutofillFields.values(it.structure) })
         val certificates = AutofillFields.certificates(packageManager, pkg)
         if (picked == null || certificates.isEmpty()) {
             picked?.password?.fill('\u0000')
             callback.onSuccess()
             return
         }
-        val found = contexts.asReversed().map { AutofillFields.find(it.structure) }.firstOrNull { it.webDomain != null }
-            ?: AutofillFields.find(structure)
         val token = AutofillSave.hold(picked)
         val intent = Intent(this, AutofillActivity::class.java)
-            .putExtra(AutofillActivity.EXTRA_REQUEST, AutofillFields.requestJson(pkg, certificates, found))
+            .putExtra(AutofillActivity.EXTRA_REQUEST, AutofillFields.requestJson(pkg, certificates, picked.site))
             .putExtra(AutofillActivity.EXTRA_SAVE, token)
         val sender = PendingIntent.getActivity(
             this, token.hashCode(), intent,
@@ -226,64 +225,52 @@ object AutofillSave {
     }
 }
 
-/** The fields of an autofill request: a username, a password, a new password, and the site a browser shows. */
+/** The fields of an autofill request: a username, a password, a new password, and the site their page names. */
 object AutofillFields {
     class Found(
         val username: AutofillId?,
         val password: AutofillId?,
         val newPassword: AutofillId?,
-        val webDomain: String?,
-        val webScheme: String?,
+        val site: AutofillRules.Site?,
     )
 
+    /** The fields to fill: those of the site in focus alone ([AutofillRules.inFocus]). */
     fun find(structure: AssistStructure): Found {
-        var username: AutofillId? = null
-        var password: AutofillId? = null
-        var newPassword: AutofillId? = null
-        var domain: String? = null
-        var scheme: String? = null
-        walk(structure) { node ->
-            node.webDomain?.takeIf { it.isNotBlank() && domain == null }?.let {
-                domain = it
-                scheme = node.webScheme
-            }
-            val id = node.autofillId
-            if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT) {
-                when (kindOf(node)) {
-                    AutofillRules.PASSWORD -> if (password == null) password = id
-                    AutofillRules.NEW_PASSWORD -> if (newPassword == null) newPassword = id
-                    AutofillRules.USERNAME -> if (username == null) username = id
-                }
-            }
-        }
-        return Found(username, password, newPassword, domain, scheme)
+        val fields = AutofillRules.inFocus(fields(structure) { it.autofillId }.filter { it.value != null })
+        fun first(kind: String) = fields.firstOrNull { it.kind == kind }?.value
+        return Found(
+            first(AutofillRules.USERNAME), first(AutofillRules.PASSWORD), first(AutofillRules.NEW_PASSWORD),
+            fields.firstOrNull()?.site,
+        )
     }
 
     /** Each username and password field of a save request's screen with the text it holds, in the views' order. */
-    fun values(structure: AssistStructure): List<Pair<String, CharSequence?>> {
-        val out = ArrayList<Pair<String, CharSequence?>>()
-        walk(structure) { node ->
-            if (node.autofillType == View.AUTOFILL_TYPE_TEXT) {
-                kindOf(node)?.let { kind -> out.add(kind to node.autofillValue?.takeIf { it.isText }?.textValue) }
-            }
-        }
-        return out
-    }
+    fun values(structure: AssistStructure): List<AutofillRules.Field<CharSequence?>> =
+        fields(structure) { node -> node.autofillValue?.takeIf { it.isText }?.textValue }
 
     /** The request Rust reads (src/autofill.rs `Request::of`): the package, its certificates, a browser's site. */
-    fun requestJson(pkg: String, certificates: List<String>, found: Found): String = JSONObject()
+    fun requestJson(pkg: String, certificates: List<String>, site: AutofillRules.Site?): String = JSONObject()
         .put("package", pkg)
         .put("certificates", JSONArray(certificates))
-        .put("webDomain", found.webDomain ?: JSONObject.NULL)
-        .put("webScheme", found.webScheme ?: JSONObject.NULL)
+        .put("webDomain", site?.domain ?: JSONObject.NULL)
+        .put("webScheme", site?.scheme ?: JSONObject.NULL)
         .toString()
 
-    private fun walk(structure: AssistStructure, visit: (AssistStructure.ViewNode) -> Unit) {
-        fun node(view: AssistStructure.ViewNode) {
-            visit(view)
-            for (i in 0 until view.childCount) node(view.getChildAt(i))
+    /**
+     * The username and password fields of a screen, in the views' order, each with the site of its own page: the
+     * domain its node names, else the nearest node above it, as a page's frames each name theirs.
+     */
+    private fun <T> fields(structure: AssistStructure, value: (AssistStructure.ViewNode) -> T): List<AutofillRules.Field<T>> {
+        val out = ArrayList<AutofillRules.Field<T>>()
+        fun node(view: AssistStructure.ViewNode, above: AutofillRules.Site?) {
+            val site = AutofillRules.site(view.webDomain, view.webScheme) ?: above
+            if (view.autofillType == View.AUTOFILL_TYPE_TEXT) {
+                kindOf(view)?.let { kind -> out.add(AutofillRules.Field(kind, site, view.isFocused, value(view))) }
+            }
+            for (i in 0 until view.childCount) node(view.getChildAt(i), site)
         }
-        for (i in 0 until structure.windowNodeCount) node(structure.getWindowNodeAt(i).rootViewNode)
+        for (i in 0 until structure.windowNodeCount) node(structure.getWindowNodeAt(i).rootViewNode, null)
+        return out
     }
 
     /** A field's kind ([AutofillRules.kind]). */

@@ -2325,6 +2325,11 @@
             write of the entity carries it. -->
         <dictionary-type type="vector" java-type="String" default-sql-type="TEXT"/>
 
+        <!-- json is a flat map of named values (docs/data/Custom-Fields.md): a JSON document where the database has the
+            type, else its text, which only stores and reads it. A find compares one key of it, as customFields.severity,
+            on Postgres, MySQL, MariaDB and SQLite. -->
+        <dictionary-type type="json" java-type="Map" default-sql-type="CLOB"/>
+
         <dictionary-type type="binary-very-long" java-type="Blob" default-sql-type="BLOB"/>
 
         <!--
@@ -2407,6 +2412,7 @@
             <database-type type="text-long" sql-type="NVARCHAR(4000)"/>
             <database-type type="text-very-long" sql-type="TEXT"/>
             <database-type type="text-fts" sql-type="TEXT"/>
+            <database-type type="json" sql-type="TEXT"/>
 
             <database-type type="binary-very-long" sql-type="IMAGE"/>
         </database>
@@ -2452,6 +2458,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="LONGTEXT"/>
             <database-type type="text-fts" sql-type="LONGTEXT"/>
+            <database-type type="json" sql-type="JSON"/>
             <database-type type="binary-very-long" sql-type="LONGBLOB"/>
 
             <name-replace original="CONDITION" replace="THE_CONDITION"/>
@@ -2491,6 +2498,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="LONGTEXT"/>
             <database-type type="text-fts" sql-type="LONGTEXT"/>
+            <database-type type="json" sql-type="JSON"/>
             <database-type type="binary-very-long" sql-type="LONGBLOB"/>
 
             <name-replace original="CONDITION" replace="THE_CONDITION"/>
@@ -2530,6 +2538,7 @@
             <database-type type="text-long" sql-type="VARCHAR2(4000)"/>
             <database-type type="text-very-long" sql-type="CLOB"/>
             <database-type type="text-fts" sql-type="CLOB"/>
+            <database-type type="json" sql-type="CLOB"/>
         </database>
 
         <!-- for future reference (OrientDB with JDBC driver): <database name="orientdb"
@@ -2570,6 +2579,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="TEXT"/>
             <database-type type="text-fts" sql-type="TEXT"/>
+            <database-type type="json" sql-type="JSONB"/>
 
             <database-type type="binary-very-long" sql-type="BYTEA"/>
 
@@ -2609,6 +2619,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="TEXT"/>
             <database-type type="text-fts" sql-type="TEXT"/>
+            <database-type type="json" sql-type="TEXT"/>
 
             <database-type type="binary-very-long" sql-type="BLOB"/>
         </database>

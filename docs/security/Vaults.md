@@ -513,7 +513,8 @@ process.
   vault only while its window's top-level document was loaded at a vault screen (a path under `/qapps/` or `/apps/`
   naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`, a component file by its name without
   `.qvt`, `.qvue` or `.qjs`) and it has loaded no other app screen or frame since (WebrootVue's screen loads and frames
-  are seen by the scheme), and its current URL is still a vault screen. The page's own loads are not others: the
+  are seen by the scheme, and the window's own document by a mark the app's runtime sets on its request, any document
+  without it being a frame's), and its current URL is still a vault screen. The page's own loads are not others: the
   screens above its document on its path (the app's root first, as WebrootVue loads them) and the header's components,
   which are no app's screens (`/ssstatic/lib/`).
   Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. A vault
@@ -621,7 +622,8 @@ Public Suffix List, or the host, the origin, a prefix, or never, per URI.
 The web tabs fill a sign-in from the same session (§3.6, `src/browser/fill.rs`): on the user's act the host finds the
 fields in an isolated world of the frames of the page's own site, reads the top document's and the frame's origins from
 Chromium, and fills only an item one of whose URIs matches the frame; at the fill it reads the frame again and fills
-only the document it checked. A site no item names is filled only after the user adds it to the item, a new revision
+only the document it checked, each value set by the script that finds its field there, whatever has the focus. A site
+no item names is filled only after the user adds it to the item, a new revision
 (`host_add_uri`). A fill or a copy of an item of a vault someone else holds too is an event, `record#VaultItemUse`
 (`VeItemFill`, `VeItemCopy`, the item and its own URI that matched, never the page's URL); for a vault the user holds
 alone the app sends nothing, and the service refuses it (D8). An identity, a contact or a card fills the fields a form
@@ -637,7 +639,8 @@ its code, then dropped (`host_reveal`). An item is never changed from here.
 
 On Android (§3.12) the autofill service asks the same session through `src/autofill.rs`: an app matches an item only
 by a URI `androidapp://<package>#sha256=<signing certificate>`, and a site only when a known browser, by its release
-signature, names it (`moqui_vault::fill::app`). A sign-in the OS asks to save is saved only on the person's pick
+signature, names it (`moqui_vault::fill::app`). The site is that of the page of the field in focus, and only that page's
+fields are filled or saved: a frame of another site in it has its own (`AutofillRules.kt`). A sign-in the OS asks to save is saved only on the person's pick
 after the unlock, as a new item for that site or app or as a matching item's new password; its password stays in the
 app's process (never in an intent) and is cleared once saved.
 

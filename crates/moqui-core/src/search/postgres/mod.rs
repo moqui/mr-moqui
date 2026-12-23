@@ -1946,18 +1946,16 @@ pub fn search_sql(
         } else {
             match compiler.rank_query(&request.query) {
                 // Cover density over the weighted vector when the document has weights, else all text.
-                Some(rank) if request.rank == Rank::CoverDensity => {
-                    let vector = if mapping.display.weights.is_empty() {
-                        "all_text"
-                    } else {
-                        RANKED_TEXT
-                    };
-                    part.push(&format!("ts_rank_cd({vector}, "));
-                    part.append(rank);
-                    part.push(")");
-                }
                 Some(rank) => {
-                    part.push("ts_rank(all_text, ");
+                    let function = if request.rank == Rank::CoverDensity {
+                        "ts_rank_cd"
+                    } else {
+                        "ts_rank"
+                    };
+                    part.push(&format!(
+                        "{function}({}, ",
+                        compiler.rank_vector(&request.query, request.rank)
+                    ));
                     part.append(rank);
                     part.push(")");
                 }

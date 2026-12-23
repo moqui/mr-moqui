@@ -24,6 +24,7 @@
 //!   after a hole);
 //! - has a block or a deleted range that ends past the bound for whom it is from ([`EDITOR_CLOCK`],
 //!   [`SERVER_CLOCK`]): yrs adds and compares clocks as 32-bit numbers without a check of its own;
+//! - is an editor's and would take a page past [`MAX_MARKS`] names of text formatting, or further past them;
 //! - has content of the old JSON kind, which Yjs no longer writes, or, in a board or a text, an item put under another
 //!   item;
 //! - adds an item whose place cannot be told from the update and the document (its parent, or the items it is put
@@ -40,7 +41,8 @@
 //! is applied ([`Nesting::apply`]).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use yrs::block::{
     ItemContent, BLOCK_GC_REF_NUMBER, BLOCK_ITEM_JSON_REF_NUMBER, BLOCK_SKIP_REF_NUMBER, HAS_ORIGIN, HAS_PARENT_SUB,
@@ -55,6 +57,11 @@ use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, Update, WriteTxn as _, 
 /// How many levels a shared type may be below its root: far more than an editor nests (a page's quotes and lists are
 /// written at most [`crate::markdown::MAX_DEPTH`] deep), and far fewer than a worker's stack takes in yrs's delete.
 pub const MAX_TYPE_DEPTH: u32 = 256;
+
+/// How many names of text formatting an editor's update may bring a page to, those of text since deleted included: the
+/// editor has six. yrs copies the ones in force for each stretch of text it reads, so their number is a factor of what a
+/// page's text costs. A stored page that has more keeps them, and takes no further one.
+pub(crate) const MAX_MARKS: usize = 32;
 
 /// The highest clock a range of an editor's update may end at: far more than an editor's session writes.
 pub(crate) const EDITOR_CLOCK: u32 = 1 << 30;
@@ -118,6 +125,8 @@ pub(crate) struct Checked<'a> {
     /// Whether all of it is integrated at once (a page's): nothing may be left waiting.
     whole: bool,
     added: Vec<(ID, u32, u32)>,
+    /// The names of formatting its texts use ([`MAX_MARKS`]).
+    marks: BTreeSet<Arc<str>>,
 }
 
 /// The parent depth of each known item of one room's document (0 for a root's children, [`GONE`] for a collected one).
@@ -128,6 +137,8 @@ pub(crate) struct Nesting {
     /// The state the depths were last made complete for, encoded: a miss at this state is an item the document does
     /// not have.
     complete_at: Option<Vec<u8>>,
+    /// The names of formatting the updates applied use, a page's.
+    marks: BTreeSet<Arc<str>>,
     /// The room's document key, for the error a read of the whole state logs.
     key: String,
 }
@@ -186,10 +197,15 @@ impl Nesting {
     ///
     /// Why the update is refused (the caller answers 422), or that it does not read (400).
     pub(crate) fn check<'a>(&mut self, doc: &Doc, shape: Shape, update: &'a [u8]) -> Result<Checked<'a>, Refused> {
-        self.check_to(doc, shape, update, EDITOR_CLOCK)
+        let checked = self.check_to(doc, shape, update, EDITOR_CLOCK)?;
+        let further = checked.marks.difference(&self.marks).count();
+        if further > 0 && self.marks.len() + further > MAX_MARKS {
+            return Err((422, format!("a page uses at most {MAX_MARKS} names of text formatting")));
+        }
+        Ok(checked)
     }
 
-    /// [`Self::check`] for a stored state or another server's update.
+    /// [`Self::check`] for a stored state or another server's update, whatever names of formatting it has.
     ///
     /// # Errors
     ///
@@ -210,7 +226,7 @@ impl Nesting {
         update: &'a [u8],
         max_clock: u32,
     ) -> Result<Checked<'a>, Refused> {
-        let mut items = scan(update, shape, max_clock)?;
+        let Scanned { mut items, marks } = scan(update, shape, max_clock)?;
         let mut update = Cow::Borrowed(update);
         if shape.nested == Nested::None {
             // no nested type is taken at all ([`scan`]), so nothing nests, and an item after a hole (an update sent
@@ -219,6 +235,7 @@ impl Nesting {
                 update,
                 whole: false,
                 added: Vec::new(),
+                marks: BTreeSet::new(),
             });
         }
         let state = doc.transact().state_vector();
@@ -227,7 +244,7 @@ impl Nesting {
             // block that begins there goes beside its own part before it
             let rest = yrs::diff_updates_v1(&update, &state.encode_v1())
                 .map_err(|err| (400, format!("not a Yjs update: {err}")))?;
-            items = scan(&rest, shape, max_clock)?;
+            items = scan(&rest, shape, max_clock)?.items;
             update = Cow::Owned(rest);
         }
         no_skipped_clocks(&items, &state)?;
@@ -259,6 +276,7 @@ impl Nesting {
             update,
             whole: true,
             added,
+            marks,
         })
     }
 
@@ -285,6 +303,7 @@ impl Nesting {
         for (id, len, depth) in checked.added {
             self.insert(&id, len, depth);
         }
+        self.marks.extend(checked.marks);
         Ok(())
     }
 
@@ -441,10 +460,18 @@ fn no_skipped_clocks(items: &[Item], state: &StateVector) -> Result<(), Refused>
     Ok(())
 }
 
-/// The items of an encoded update, checked against `shape`: a root it does not have, a nested type of a kind it does
-/// not use, an item under another where no type nests, or a sub-document refuses the update.
-fn scan(update: &[u8], shape: Shape, max_clock: u32) -> Result<Vec<Item>, Refused> {
+/// What [`scan`] reads of an update.
+struct Scanned {
+    items: Vec<Item>,
+    marks: BTreeSet<Arc<str>>,
+}
+
+/// The items of an encoded update and the names of formatting it uses, checked against `shape`: a root it does not
+/// have, a nested type of a kind it does not use, an item under another where no type nests, or a sub-document refuses
+/// the update.
+fn scan(update: &[u8], shape: Shape, max_clock: u32) -> Result<Scanned, Refused> {
     let mut items = Vec::new();
+    let mut marks = BTreeSet::new();
     read_items(update, max_clock, |item, root, kind| {
         if let Some(root) = root {
             if !shape.roots.contains(&root) {
@@ -456,6 +483,9 @@ fn scan(update: &[u8], shape: Shape, max_clock: u32) -> Result<Vec<Item>, Refuse
         }
         match kind {
             Kind::Plain => {}
+            Kind::Mark(name) => {
+                marks.insert(name);
+            }
             Kind::Doc => return Err((422, "a co-edited document holds no sub-documents".into())),
             Kind::Type(allowed_xml) => {
                 if shape.nested == Nested::None || !allowed_xml {
@@ -469,12 +499,14 @@ fn scan(update: &[u8], shape: Shape, max_clock: u32) -> Result<Vec<Item>, Refuse
         items.push(item);
         Ok(())
     })?;
-    Ok(items)
+    Ok(Scanned { items, marks })
 }
 
 /// What an item's content is, for [`scan`].
 enum Kind {
     Plain,
+    /// Formatting of text, by its name.
+    Mark(Arc<str>),
     Doc,
     /// A nested type; true for an XML element or an XML text.
     Type(bool),
@@ -569,6 +601,7 @@ fn read_items(
                             Kind::Type(matches!(branch.type_ref(), TypeRef::XmlElement(_) | TypeRef::XmlText))
                         }
                         ItemContent::Doc(..) => Kind::Doc,
+                        ItemContent::Format(name, _) => Kind::Mark(Arc::clone(name)),
                         _ => Kind::Plain,
                     };
                     // an empty block takes no clock, as yrs skips it

@@ -197,7 +197,8 @@ fn page(parameters: &Parameters) -> (usize, usize) {
 /// `canUpdate`, `canDelete`, `archived`.
 ///
 /// `userId`, another user, is asked for only with authorization disabled (else an error): the rights are decided as
-/// that user with authorization on ([`moqui_core::user::as_user`]); a user who is not found may do nothing.
+/// that user with authorization on ([`moqui_core::user::as_user`]); a user who is not found, or whose account is
+/// closed, may do nothing.
 fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = provider_and_id(parameters, true) else {
         return none();
