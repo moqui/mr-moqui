@@ -88,10 +88,16 @@ character, and refuses, without regard to case:
 - **a name of the account**: a password with the username, the part of the email address before the `@`, or the person's
   name in it, whole or any of its words of 4 letters or more;
 - **a name of the system or its organization**: `moqui`, the name in the server's domain (`acme` of
-  `shop.acme.example`), and the names of the organization, which an application gives through
-  `user-facade/password@refuse-words-service` (mr-mantle answers its internal organizations' names);
+  `shop.acme.example`; one under 4 letters, as `ibm`, belongs in the next list), and the names of the organization, which
+  an application gives through `user-facade/password@refuse-words-service` (mr-mantle answers its internal organizations'
+  names);
 - **a word of the deployment's own list**: `user-facade/password@refuse-words`, comma separated, empty as shipped; put
   the names of products, sites and projects here.
+
+Another spelling of the same letters (full-width ones, or an accent as a letter of its own) is compared too; the password
+itself is kept as typed. The list of common passwords helps most at the shipped length: 46,483 of its entries have 8
+characters or more, 2,121 have 11, 1,197 have 12 and 329 have 15. A deployment that sets a longer `@min-length` relies on
+the length and on the last three rules, so give `@refuse-words` its own words then.
 
 `user-facade/password@screen` `false` turns off all but the last. A sign-in is never refused by any of this: a password
 set before still signs in, and is checked when it is next changed.

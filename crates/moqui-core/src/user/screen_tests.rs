@@ -37,6 +37,37 @@ fn the_common_list_is_sorted_and_finds_common_passwords_in_any_case() {
     }
 }
 
+/// ASVS v5.0.0-6.2.4, 6.2.11: another spelling of the same letters (full-width, or an accent as a letter of its own) is
+/// as easy to guess, so it is refused too, for the list, the names and the deployment's words.
+#[test]
+fn another_spelling_of_the_same_letters_is_refused_too() {
+    crate::user::session::reset_session();
+    let ctx = crate::context::ExecutionContextFactory::test_context_with_conf(
+        "<moqui-conf><user-facade><password refuse-words=\"Café-Nord\"/></user-facade></moqui-conf>",
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("zoe"));
+    account.set("username", Value::string("zoe.müller"));
+    account.create(&facade).unwrap();
+    let refused = |password: &str| password_refused(password, "zoe").unwrap();
+    for (password, why) in [
+        (
+            "\u{ff30}\u{ff41}\u{ff53}\u{ff53}\u{ff57}\u{ff4f}\u{ff52}\u{ff44}\u{ff11}",
+            REFUSED_COMMON,
+        ),
+        ("Quartz-Mu\u{308}ller-41", REFUSED_OWN),
+        ("Quartz-\u{ff2d}\u{ff4f}\u{ff31}\u{ff35}\u{ff29}-41", REFUSED_SYSTEM),
+        ("Quartz-Cafe\u{301}-Nord-41", REFUSED_WORD),
+    ] {
+        assert_eq!(refused(password).as_deref(), Some(why), "{password}");
+    }
+    assert_eq!(refused("Lantern-qua\u{308}rtz-\u{ff14}\u{ff11}"), None);
+    crate::user::session::reset_session();
+}
+
 /// ASVS v5.0.0-6.2.11: the words taken from names: the whole and its parts, none so short that it would refuse most
 /// passwords.
 #[test]
@@ -53,6 +84,11 @@ fn names_give_their_words_and_short_ones_none() {
         ("erp.acme.example", Some("acme")),
         ("shop.acme.co.uk", Some("acme")),
         ("Acme.example", Some("acme")),
+        // the domain's own name decides, never a name in front of it
+        ("shop.ibm.com", None),
+        ("shop.ibm.de", None),
+        ("shop.ibm.co.uk", None),
+        ("acme.co", Some("acme")),
         ("localhost", None),
         ("pass.localhost", None),
         ("10.20.30.40", None),

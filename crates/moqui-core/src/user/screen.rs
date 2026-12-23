@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_lib::object::{to_plain_string, Value};
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 
 use super::login::entity_facade;
 use super::policy;
@@ -53,15 +54,20 @@ const REFUSED_WORD: &str = "The password contains a word that is not allowed in 
 ///
 /// Returns a storage error when the account cannot be read.
 pub fn password_refused(password: &str, user_id: &str) -> Result<Option<String>, Error> {
-    let lower = password.to_lowercase();
-    let contains = |words: &BTreeSet<String>| words.iter().any(|word| lower.contains(word.as_str()));
+    // as written, and as the same letters are spelled plainly: full-width ones, or an accent apart from its letter
+    let spellings = [password.to_lowercase(), folded(password)];
+    let contains = |words: &BTreeSet<String>| {
+        words
+            .iter()
+            .any(|word| spellings.iter().any(|password| password.contains(word.as_str())))
+    };
     let refused = |message: &str| {
         Ok(Some(
             crate::l10n::localize(message).unwrap_or_else(|_| message.to_string()),
         ))
     };
     if policy::password_screen() {
-        if common(&lower) {
+        if spellings.iter().any(|password| common(password)) {
             return refused(REFUSED_COMMON);
         }
         if contains(&account_words(user_id)?) {
@@ -77,6 +83,11 @@ pub fn password_refused(password: &str, user_id: &str) -> Result<Option<String>,
     Ok(None)
 }
 
+/// `text` in lower case with one spelling for the same letters (NFKC), for the comparisons alone.
+fn folded(text: &str) -> String {
+    text.nfkc().collect::<String>().to_lowercase().nfkc().collect()
+}
+
 /// Whether `lower`, a lower-cased password, is in the list ([`COMMON`]).
 fn common(lower: &str) -> bool {
     let digest = Sha256::digest(lower.as_bytes());
@@ -89,7 +100,7 @@ fn common(lower: &str) -> bool {
 /// The names in `text` (a user name, a full name): the whole, and each run of letters and digits, of [`MIN_NAME`]
 /// characters or more, lower-cased.
 fn names_in(text: &str) -> BTreeSet<String> {
-    let lower = text.trim().to_lowercase();
+    let lower = folded(text.trim());
     let mut names: BTreeSet<String> = lower
         .split(|ch: char| !ch.is_alphanumeric())
         .map(str::to_string)
@@ -102,7 +113,7 @@ fn names_in(text: &str) -> BTreeSet<String> {
 /// The names of an organization: the whole as written and without its separators, and its first word that counts, so
 /// "Ironstone Supply Company" refuses "ironstone" and not every password with "company" in it.
 fn organization_names(text: &str) -> BTreeSet<String> {
-    let lower = text.trim().to_lowercase();
+    let lower = folded(text.trim());
     let mut words = lower.split(|ch: char| !ch.is_alphanumeric());
     let first = words.clone().find(|word| word.chars().count() >= MIN_NAME);
     let mut names = BTreeSet::from([words.by_ref().collect::<String>()]);
@@ -115,7 +126,7 @@ fn organization_names(text: &str) -> BTreeSet<String> {
 /// The words of `password@refuse-words`, comma separated.
 fn conf_words(text: &str) -> BTreeSet<String> {
     text.split(',')
-        .map(|word| word.trim().to_lowercase())
+        .map(|word| folded(word.trim()))
         .filter(|word| word.chars().count() >= MIN_WORD)
         .collect()
 }
@@ -169,9 +180,14 @@ fn system_words(user_id: &str) -> BTreeSet<String> {
     words
 }
 
-/// The name in a host name: its last label of [`MIN_NAME`] characters or more before the top-level domain, so
-/// `shop.acme.co.uk` gives `acme`, and not every password with "shop" in it is refused. None of an address or a local
-/// host.
+/// The labels that countries sell names under, before their own (`acme.co.uk`).
+const SECOND_LEVEL: [&str; 13] = [
+    "ac", "co", "com", "edu", "go", "gob", "gov", "mil", "ne", "net", "nom", "or", "org",
+];
+
+/// The name in a host name: the label the domain was registered by, so `shop.acme.co.uk` gives `acme`, and not every
+/// password with "shop" in it is refused. None when it is under [`MIN_NAME`] characters (`shop.ibm.com`), nor of an
+/// address or a local host.
 fn host_word(host: &str) -> Option<String> {
     let host = host.trim().to_lowercase();
     if host.parse::<std::net::IpAddr>().is_ok() {
@@ -181,10 +197,13 @@ fn host_word(host: &str) -> Option<String> {
     if top == "localhost" || labels == "localhost" {
         return None;
     }
-    labels
-        .rsplit('.')
-        .find(|label| label.chars().count() >= MIN_NAME)
-        .map(str::to_string)
+    let mut labels = labels.rsplit('.');
+    let last = labels.next()?;
+    let own = match labels.next() {
+        Some(before) if top.len() == 2 && SECOND_LEVEL.contains(&last) => before,
+        _ => last,
+    };
+    (own.chars().count() >= MIN_NAME).then(|| own.to_string())
 }
 
 /// The `words` the conf's `password@refuse-words-service` answers for `user_id`, with authorization disabled. A failure

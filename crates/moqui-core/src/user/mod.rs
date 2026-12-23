@@ -87,11 +87,11 @@ pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::{log_sign_in_settings, password_acceptable};
 pub(crate) use pre_authc::{keep_password_proof, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
 pub use pre_authc::{PreAuthenticated, Proof};
-pub use screen::password_refused;
 pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,
     is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER, EXTERNAL_WITHHELD,
 };
+pub use screen::password_refused;
 pub(crate) use session::Memory;
 pub use session::{
     bind, csrf_token, current_log_actor, current_user_id, current_username, end_marked_sessions, end_request,
