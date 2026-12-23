@@ -1468,7 +1468,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="create" noun="UserAppPassword" type="rust" location="moqui_core::service::user_keys::create_app_password">
         <description>A new app password for the current user, for one device or app and one protocol (scope): only that
             protocol's server takes it, with the username; the web login does not. It is shown only in the out parameters
-            (20 letters and digits in groups of four); only its hash is stored. Needs a sign-in in the last five minutes
+            (28 letters and digits in groups of four); only its hash is stored. Needs a sign-in in the last five minutes
             (require#RecentAuth).</description>
         <in-parameters>
             <parameter name="name" required="true"><description>The device or app, such as "Pat's iPhone"</description></parameter>

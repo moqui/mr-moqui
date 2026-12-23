@@ -400,6 +400,27 @@ fn an_ssh_key_sign_in_checks_ip_allowed_and_is_recorded() {
     session::reset_session();
 }
 
+/// ASVS v5.0.0-11.5.1: an app password, and the first administrator's setup secret made as one, has 128 random bits or
+/// more; the shorter ones made before are still told from an account's password.
+#[test]
+fn an_app_password_has_at_least_128_random_bits_and_the_older_form_is_still_known() {
+    let password = new_app_password().unwrap();
+    let key = app_password_key(&password);
+    let symbols: std::collections::BTreeSet<char> = (0..40)
+        .flat_map(|_| {
+            app_password_key(&new_app_password().unwrap())
+                .chars()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let bits = (symbols.len() as f64).log2() * key.len() as f64;
+    assert!(bits >= 128.0, "{bits} bits: {} of {} symbols", key.len(), symbols.len());
+    assert!(password.split('-').all(|group| group.len() == 4), "groups of four");
+    assert!(looks_like_app_password(&password));
+    assert!(looks_like_app_password("abcd-efgh-jkmn-pqrs-tuvw"), "one made before");
+    assert!(!looks_like_app_password("abcd-efgh-jkmn-pqrs-tuv"));
+}
+
 /// SEC-WEB-06: a request by a login key or an app password after a sign-out elsewhere signs the request in but leaves
 /// `hasLoggedOut` set, so a session that made no request since the sign-out still ends at its next one; only an
 /// interactive sign-in (a password, an identity provider) clears it.

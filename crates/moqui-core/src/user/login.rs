@@ -1461,11 +1461,12 @@ pub fn login_app_password(username: &str, password: &str, scope: &str) -> Result
     check_app_password(username, password, scope)
 }
 
-/// Whether `password` has the form of an app password ([`new_app_password`]): 20 of its letters and digits once the
-/// dashes and spaces are gone. A protocol server tries such a password as an app password before the account password.
+/// Whether `password` has the form of an app password ([`new_app_password`]): as many letters and digits, or as one made
+/// before has, once the dashes and spaces are gone. A protocol server tries such a password as an app password before the
+/// account password.
 pub fn looks_like_app_password(password: &str) -> bool {
     let key = app_password_key(password);
-    key.len() == 20
+    [APP_PASSWORD_LENGTH, OLDER_APP_PASSWORD_LENGTH].contains(&key.len())
         && key
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
@@ -1649,17 +1650,27 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
     Ok(())
 }
 
-/// A new app password: 20 letters and digits that are not easily mistaken for each other (about 99 bits), in groups of
-/// four with dashes, as a device's settings screen shows it.
+/// The symbols of an app password: 28 of 31 are about 138 bits (OWASP ASVS v5.0.0-11.5.1 asks 128). Those made before
+/// have 20, about 99 bits.
+const APP_PASSWORD_LENGTH: usize = 28;
+const OLDER_APP_PASSWORD_LENGTH: usize = 20;
+
+/// A new app password: letters and digits that are not easily mistaken for each other, in groups of four with dashes, as
+/// a device's settings screen shows it.
 ///
 /// # Errors
 ///
 /// Returns an error when the system random source fails.
 pub fn new_app_password() -> Result<String, Error> {
+    readable_secret(APP_PASSWORD_LENGTH)
+}
+
+/// `length` random letters and digits that are not easily mistaken for each other, in groups of four with dashes.
+pub(super) fn readable_secret(length: usize) -> Result<String, Error> {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    let mut out = String::with_capacity(24);
+    let mut out = String::with_capacity(length + length / 4);
     let mut count = 0;
-    while count < 20 {
+    while count < length {
         let mut byte = [0_u8; 1];
         getrandom::fill(&mut byte).map_err(|err| Error::new(format!("random source failed: {err}")))?;
         // 248 is the largest multiple of 31 under 256, so every symbol is equally likely
