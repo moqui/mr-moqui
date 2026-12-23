@@ -102,6 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.dev.InstanceLinkServices.get#InstanceLink" in-map="{appInstanceId:appInstanceId}"
                     out-map="link" ignore-error="true" transaction="force-new"/>
             <set field="linkError" from="ec.message.hasError() ? ec.message.getErrorsString() : null"/>
+            <set field="confirmHours" from="Number(ec.factory.getConfValue('manage@address-confirm-hours')) || 0"/>
             <script>ec.message.clearErrors()</script>
         </if>
     </actions>
@@ -205,7 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- hemp: tools:outline/ManagedInstances#ep0n1 -->
                 <form-single name="ConfirmLinkAddress" transition="confirmLinkAddress">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
-                    <field name="submitButton"><default-field title="Allow a new address"><submit confirmation="Let the next link of ${appInstanceId} come from another address? A holder of its stolen link key could take its place."/></default-field></field>
+                    <field name="submitButton"><default-field title="Allow a new address"><submit confirmation="Let the next link of ${appInstanceId} come from another address? A holder of its stolen link key could take its place.${confirmHours ? ' Unused, this ends after ' + confirmHours + ' hours.' : ''}"/></default-field></field>
                 </form-single>
                 <!-- hemp: tools:outline/ManagedInstances#ep0n1 -->
                 <form-single name="RevokeLink" transition="revokeLink">
@@ -214,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </box-toolbar><box-body>
                 <label text="${linkError}" type="div" style="text-danger" condition="linkError"/>
-                <label text="${link?.linked ? 'Linked (generation ' + link.generation + ', from ' + link.remote + '), ' + (link.sealState || 'state not reported') + (link.serving ? ', taking commands' : '') : 'Not linked: ' + (link?.linkState || 'never paired')}" type="div" condition="link"/>
+                <label text="${link?.linked ? 'Linked (generation ' + link.generation + ', from ' + link.remote + '), ' + (link.sealState || 'state not reported') + (link.serving ? ', taking commands' : '') : (link?.linkState == 'linked' &amp;&amp; appInstance.linkMember ? 'Linked at cluster member ' + appInstance.linkMember : 'Not linked: ' + (link?.linkState || 'never paired'))}" type="div" condition="link"/>
                 <label text="Health ${link?.health}, version ${link?.binaryVersion}, schema ${link?.schemaHash || '(sealed)'}, members ${link?.clusterMembers || '-'}" type="div" condition="link?.linked"/>
                 <label text="Its link key: ${link?.linkKeyHash || '(not paired)'}" type="div" condition="link"/>
                 <label text="Paired ${appInstance.linkPairedDate ? ec.l10n.format(appInstance.linkPairedDate, 'yyyy-MM-dd HH:mm') : '-'}; bootstrap bundle taken ${appInstance.bootstrapDate ? ec.l10n.format(appInstance.bootstrapDate, 'yyyy-MM-dd HH:mm') : '-'}; last from ${appInstance.linkAddress || '-'}" type="div" condition="link"/>

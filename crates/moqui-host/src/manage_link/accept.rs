@@ -38,8 +38,9 @@
 //! **A link from a new address.** A new link of an instance from another address than its live link's, or than its
 //! last link's within `manage@address-change-wait-seconds` of that link going down, is refused and told to the
 //! administrators, until an operator confirms the move (`confirm#InstanceLinkAddress`) or the wait passes; a pairing
-//! confirms it too ([`admit_address`]). The address, the state and the confirmation are on the instance's row, so they
-//! hold on every cluster member and over a restart. With M6 a holder of a stolen link key gets no command from a claim
+//! confirms it too ([`admit_address`]), and a confirmation no link uses ends after `manage@address-confirm-hours`. The
+//! address, the state, the member that holds the link and the confirmation are on the instance's row, so they hold on
+//! every cluster member and over a restart; when that member is gone, the wait counts from its last heartbeat. With M6 a holder of a stolen link key gets no command from a claim
 //! of unsealed; under the automatic policy it still gets the root key from transit until the instance is revoked
 //! (plans/Vault-Instances.md §4.4, the limit of that key), and that unseal from a new address raises Monitor's alert.
 
@@ -203,7 +204,7 @@ pub fn admit_address(
 }
 
 /// What [`admit_address`] takes as the instance's live link and its last: `here`, the address of the link this process
-/// holds, else the instance's `row`, whose link another member holds when it says linked.
+/// holds, else the instance's `row`, whose link another live member holds when it says linked.
 fn last_of(here: Option<IpAddr>, row: &moqui_instance::link::LastLink) -> (Option<IpAddr>, Option<(IpAddr, Duration)>) {
     match (here, row.address, row.down_millis) {
         (Some(here), ..) => (Some(here), None),

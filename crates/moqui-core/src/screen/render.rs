@@ -851,7 +851,12 @@ impl Drop for SampleFlush<'_> {
 /// a proposed screen shows does not leave with no click (plans/archive/Security-Review-Low.md SEC-AI-102). Scripts and styles
 /// of the page's own origin and inline ones run as on any page.
 pub(crate) const PREVIEW_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; form-action 'self';";
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; \
+     frame-ancestors 'self'; form-action 'self';";
+
+/// The policy of a page stamped for the screen builder's canvas: the shipped one, framed by the app.
+const STAMPED_POLICY: &str = "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+     script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:";
 
 pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<(), Error> {
     let _profile = crate::telemetry::profile::request(job.path);
@@ -873,10 +878,7 @@ pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> 
             .is_some_and(|user| crate::devtools::dev_aide_user(factory, &user));
     let run = || {
         if stamped {
-            web::set_header(
-                "Content-Security-Policy",
-                Some("frame-ancestors 'self'; form-action 'self';"),
-            );
+            web::set_header("Content-Security-Policy", Some(STAMPED_POLICY));
             super::stamp::with(|| run_job_now(factory, job))
         } else {
             run_job_now(factory, job)
@@ -1726,7 +1728,9 @@ pub(super) fn check_web_settings(info: &ScreenUrlInfo) -> Result<(), Error> {
 }
 
 /// A screen to render that does not say `require-encryption="false"`, asked for over http when the webapp has https
-/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`).
+/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`). Only a page read by GET or HEAD does, as
+/// a person's browser asks for: anything else (a transition, REST, a write) is refused with 403, since a program that is
+/// redirected goes on sending its credentials and data over http without anyone noticing (ASVS 4.1.2).
 fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &ScreenUrlInfo) -> bool {
     if job.request.https || !info.render_defs().iter().any(|def| def.web.require_encryption) {
         return false;
@@ -1734,6 +1738,12 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     let Some((host, port)) = factory.webapp_https(WEBAPP) else {
         return false;
     };
+    let page = info.target_transition_name.is_none()
+        && (job.method.eq_ignore_ascii_case("get") || job.method.eq_ignore_ascii_case("head"));
+    if !page {
+        web::send_json_error(403, "This address is served over https only");
+        return true;
+    }
     let host = if host.is_empty() {
         web::host_without_port(job.request.header("host").unwrap_or("localhost")).to_string()
     } else {
@@ -2070,6 +2080,7 @@ fn run_transition(
             return Ok(());
         }
         if !job.header_authenticated && !job.new_session && csrf_rejected(job, &transition)? {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CSRF);
             web::send_json_error(401, "Session token is missing or is not valid");
             return Ok(());
         }
@@ -2083,6 +2094,7 @@ fn run_transition(
                 .is_some_and(|site| !site.trim().is_empty());
         if ((!job.header_authenticated && !job.new_session) || page_of_a_program) && cross_site_write(job, &transition)?
         {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CROSS_SITE);
             web::send_json_error(
                 403,
                 "A screen transition that changes data does not run on a GET another site started; use the page's button",
@@ -3167,6 +3179,16 @@ pub(super) fn is_empty(value: Option<&Value>) -> bool {
         Some(Value::String(text)) => text.is_empty(),
         Some(_) => false,
     }
+}
+
+/// Log a write refused because it may not be the page's own (`kind` of [`crate::security_events`]).
+fn log_refused_write(factory: &ExecutionContextFactory, job: &Job<'_>, kind: &'static str) {
+    let detail = format!(
+        "{} {}",
+        job.method.to_ascii_uppercase(),
+        super::token_route::redact(factory, &job.request.path)
+    );
+    crate::security_events::note_refusal(kind, &web::current_client_ip(), &detail);
 }
 
 /// A GET (or HEAD) of a transition that runs actions and is not read-only, started by another site

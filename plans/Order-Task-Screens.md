@@ -24,6 +24,11 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   so a hold is no way round one. The same holds for each part of an order approved part by part.
 - O6. Releasing a hold never authorizes a payment again that was authorized before it (the user, 2026-12-23). One not authorized yet
   is, as when the order is placed.
+- O7. Releasing a hold sends no message twice (the user, 2026-12-23). The order confirmation goes out again only when what it tells the
+  customer (lines, prices, delivery, totals) has changed since the last one sent, and goes out if none was sent yet. The notices that an
+  order was placed or approved follow the same rule. A person can still resend a confirmation.
+- O8. A copy of an order cancelled as a whole has the quantities it was ordered with (the user, 2026-12-23), since it is copied to
+  order again. A copy of any other order leaves out the lines cancelled whole.
 
 **Custom fields**
 
@@ -42,6 +47,9 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
   A record made from one of another kind (an invoice from an order, a task from a request) does not: carrying values
   between kinds is for later ([Future-Plans](Future-Plans.md#custom-fields)). Batch 11 brings the copies in line.
+- F8. A bulk delete, update or purge is refused when a map given as its condition names a field the entity does not have (the user,
+  2026-12-23), so a mistyped name cannot take every row. Finds, counts and lists drop such a name, as before. Moqui Java drops it
+  everywhere.
 
 **Tasks**
 
@@ -325,18 +333,18 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 
 | Batch | Lane | State |
 |---|---|---|
-| 1 | Framework | review 1 done, fixing |
+| 1 | Framework | review 2 done, fixing |
 | 2 | Framework | |
-| 3 | Orders | review 1 done, fixing |
+| 3 | Orders | review 2 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | review 1 done, fixing |
+| 6 | Tasks | review 2 done, fixing |
 | 7 | Tasks | |
 | 8 | Tasks | |
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
-| 12 | Quantity | building |
+| 12 | Quantity | merged 2026-12-23 |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its
 `quantity` as it raises `quantityCancelled`, and some modules subtract the cancelled quantity again. Every use in Mantle and the

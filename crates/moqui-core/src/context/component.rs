@@ -657,6 +657,29 @@ mod tests {
         (root, conf)
     }
 
+    /// v5.0.0-13.4.2: the shipped default conf is a production one, so an instance that names no purpose is; and there the
+    /// development components are left out, as on any purpose but `dev`.
+    #[test]
+    fn an_instance_that_names_no_purpose_is_production_with_no_development_component() {
+        let conf = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../runtime/components/base/framework/conf/MoquiDefaultConf.xml"),
+        )
+        .unwrap();
+        let shipped = MNode::parse_text("MoquiDefaultConf.xml", &conf).unwrap();
+        let purpose = shipped
+            .first_named("instance")
+            .and_then(|instance| instance.attribute("purpose"))
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(purpose, "production");
+        let (root, conf) = runtime("purpose-default");
+        component(&root.0.join("components/dev"), "dev-tools", "", &[]);
+        component(&root.0.join("components/addon"), "app", "", &[]);
+        assert_eq!(names(&root.0, &conf, &purpose), ["framework", "app"]);
+        assert!(names(&root.0, &conf, "dev").contains(&"dev-tools".to_string()));
+    }
+
     fn names(root: &Path, conf: &MNode, purpose: &str) -> Vec<String> {
         discover_for(root, &root.join("framework"), conf, purpose.to_string())
             .unwrap()

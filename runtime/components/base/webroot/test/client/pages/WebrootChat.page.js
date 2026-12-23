@@ -402,6 +402,7 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
     const off = chat.on("sent", (payload) => sent.push(payload.clientRef));
     chat.state = freshState();
     chat.me = "ann";
+    moqui.claimUnsent("ann");
     chat.started = true;
     const item = (clientRef, more) => Object.assign({ clientRef, chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>hi</p>" }, text: "hi" }, more);
     try {
@@ -452,6 +453,13 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
         // its push came first (another tab sent it): it waits no more
         chat.receive(push("chatRoom:R1", { kind: "event", chatRoomId: "R1", event: event({ eventSeq: 11, senderUserId: "ann", clientRef: "c4" }) }));
         assert.deepEqual(chat.state.outbox, []);
+        // v5.0.0-14.3.1: another user signed in from another tab: this page alone has what is written here, its storage nothing
+        stored.set("moqui.unsent.user", "bob");
+        await chat.send(item("c6"));
+        assert.equal(chat.pendingIn("R1", null).length, 1);
+        assert.equal(stored.has("moqui.chat.outbox.ann"), false);
+        chat.dropOutbox("c6");
+        stored.set("moqui.unsent.user", "ann");
         chat.state.online = true;
         // too large for the outbox: refused
         await assert.rejects(chat.send(item("c5", { params: { body: "x".repeat(70 * 1024) } })), (err) => err.outbox === true);

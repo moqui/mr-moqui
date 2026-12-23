@@ -239,10 +239,14 @@ pub fn serve_at_to(
         );
     }
     if let Some(origin) = web::refused_origin(factory, &request) {
-        tracing::warn!(
-            "Origin not allowed: {origin} for {} {}",
-            request.method,
-            token_route::redact(factory, &request.path)
+        crate::security_events::note_refusal(
+            crate::security_events::REFUSED_ORIGIN,
+            &web::client_ip(&request),
+            &format!(
+                "origin {origin}, {} {}",
+                request.method,
+                token_route::redact(factory, &request.path)
+            ),
         );
         return web::early_error(factory, &request, 401, "Origin not allowed");
     }

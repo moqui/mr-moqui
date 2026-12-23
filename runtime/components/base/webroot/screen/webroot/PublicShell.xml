@@ -55,6 +55,14 @@ along with this software (see the LICENSE.md file). If not, see
                 "connect-src 'self' " + tiles, "font-src 'self' data: " + theme('STRT_STYLESHEET'), "worker-src 'self' blob:",
                 "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'"].map((part) => part.trim()).join('; '))
         }
+        // a page that asks for a reCAPTCHA (its check put the site key in the context: mr-boss's request form): this page alone
+        // may run Google's script, and show its frame where the site's policy names frames
+        if (tokenRoute.context && tokenRoute.context.captchaSiteKey) {
+            const site = ec.factory.getConfValue('webapp-list/webapp[webroot]/response-header[screen-render,Content-Security-Policy]@value')
+            const google = ' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/'
+            if (site) ec.web.response.setHeader('Content-Security-Policy', String(site).split(';').map((part) => part.trim()).filter(Boolean)
+                .map((part) => /^(script-src|frame-src)\s/i.test(part) ? part + google : part).join('; '))
+        }
         footer_scripts.add('/js/WebrootVue.qvt.render.js')
         // loaded for its components: it mounts nothing on a page without the moqui-config block
         footer_scripts.add('/js/WebrootVue.qvt.js')

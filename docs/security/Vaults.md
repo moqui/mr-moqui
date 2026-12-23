@@ -465,7 +465,8 @@ to instead (`crates/moqui-core/src/web/vault_policy.rs`): a request whose path n
 default subscreens, never an extra-path name such as a Knowledge page called `Vault`, gets the site's `screen-render`
 policy with `vault@screen-policy`'s directives added, when the response sets no policy of its own. The `/qapps` page is
 resolved as the same path under `/apps`, and a host's own root screen is resolved for its host. A directive the site
-sets is kept and given only the worker's `blob:` and `'wasm-unsafe-eval'`; a fetch directive the site leaves to its
+sets is kept and given only the worker's `blob:` and `'wasm-unsafe-eval'`, less each `unsafe` word this one does not name
+(the default site policy allows inline script, a vault page does not); a fetch directive the site leaves to its
 `default-src` starts from it. The site's other headers, `X-Frame-Options` among them, stay. By default the added
 directives are:
 

@@ -293,7 +293,8 @@ impl Drop for SuppressionGuard {
 }
 
 pub fn is_suppressed() -> bool {
-    SUPPRESSED.with(|depth| depth.get() != 0)
+    // asked in the panic hook too, which may run while the thread ends
+    SUPPRESSED.try_with(|depth| depth.get() != 0).unwrap_or(false)
 }
 
 #[derive(Clone, Debug)]

@@ -642,7 +642,11 @@ fn send_page(status: u16, title: &str, text: &str, form: Option<&str>) {
 fn page_headers() -> Vec<(String, String)> {
     [
         ("Content-Type", "text/html; charset=utf-8"),
-        ("Content-Security-Policy", "frame-ancestors 'none'"),
+        // no form-action: a browser would hold the form's redirect to the program's own address to it
+        (
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
         ("X-Frame-Options", "DENY"),
         ("Cache-Control", "no-store"),
     ]

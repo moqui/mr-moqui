@@ -1139,6 +1139,8 @@ pub struct CallOptions<'a> {
     /// it is suspended for the call and the call's deadline is cut to the time the transaction has left. Without it a
     /// call with a transaction open is refused ([`call`]).
     pub allow_in_transaction: bool,
+    /// The content log may keep the call's bodies; false for words that are to be kept nowhere.
+    pub log_content: bool,
 }
 
 impl<'a> CallOptions<'a> {
@@ -1162,6 +1164,7 @@ impl<'a> CallOptions<'a> {
             cached: None,
             room: None,
             allow_in_transaction: false,
+            log_content: true,
         }
     }
 
@@ -1562,6 +1565,7 @@ fn exchange(
         .recorder
         .as_ref()
         .is_some_and(|recorder| recorder.llm.conf().content_log.enabled)
+        && options.log_content
         && !crate::tools::documents::private(request);
     let mut events_log = EventsLog::default();
     let mut first_token: Option<i64> = None;

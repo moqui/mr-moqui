@@ -152,7 +152,124 @@ fn install_subscriber(console: Option<Option<Level>>) {
             next_span: AtomicU64::new(1),
             color,
         });
+        log_panics(color);
     });
+}
+
+/// The panics that may wait for the thread that writes them ([`log_panics`]). One more is on stderr alone.
+const PANICS_WAITING: usize = 256;
+/// How long a panicking thread waits for its line, so a panic that ends the process is in the files. The writer takes
+/// longer only when the log itself is held, by this thread or by a stuck disk; the line then comes after.
+const PANIC_LINE_WAIT: Duration = Duration::from_secs(1);
+
+/// What [`log_panics`] hands to the thread that writes the lines.
+struct PanicNote {
+    message: String,
+    place: String,
+    thread: Option<String>,
+    actor: Option<Actor>,
+    /// The panicking thread exports telemetry, whose own trouble is never exported.
+    suppressed: bool,
+    written: std::sync::mpsc::SyncSender<()>,
+}
+
+/// Write each panic as an ERROR line, with its place and with what reads as a credential masked, so it is in the log files
+/// and the telemetry and not on stderr alone. Whoever catches the panic answers for the work; this only records it.
+///
+/// A panic in the hook ends the process, and the panicking thread may hold any lock or borrow (the session's, the log's
+/// own). So the hook takes none: it copies what the line says and hands it to a thread of its own, which masks, formats
+/// and writes it and may itself panic with no harm. One it did not take in time (a burst past [`PANICS_WAITING`], a panic of
+/// that thread) has its place and thread on stderr, not its message, which nothing has masked. The hook before, which
+/// writes the message as it is, stays for a debug build (a test's output) and for `RUST_BACKTRACE`.
+fn log_panics(color: bool) {
+    thread_local! {
+        /// Set on the thread that writes the lines.
+        static WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let (notes, waiting) = std::sync::mpsc::sync_channel::<PanicNote>(PANICS_WAITING);
+    let writer = std::thread::Builder::new()
+        .name("moqui-panic-log".to_string())
+        .spawn(move || {
+            WRITER.set(true);
+            for note in waiting {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_panic(&note, color)));
+                let _ = note.written.try_send(());
+            }
+        });
+    if let Err(err) = writer {
+        tracing::error!("Panics are written to stderr alone: {err}");
+        return;
+    }
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let (written, done) = std::sync::mpsc::sync_channel(1);
+        let place = info
+            .location()
+            .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
+        let thread = living_thread_name();
+        let in_log = !WRITER.try_with(std::cell::Cell::get).unwrap_or(true)
+            && notes
+                .try_send(PanicNote {
+                    message: info.payload_as_str().unwrap_or("no message").to_string(),
+                    place: place.clone(),
+                    thread: thread.clone(),
+                    actor: moqui_core::user::try_current_log_actor(),
+                    suppressed: moqui_core::telemetry::is_suppressed(),
+                    written,
+                })
+                .is_ok()
+            && done.recv_timeout(PANIC_LINE_WAIT).is_ok();
+        if cfg!(debug_assertions) || std::env::var_os("RUST_BACKTRACE").is_some_and(|value| value != "0") {
+            before(info);
+        } else if !in_log {
+            let _ = writeln!(std::io::stderr(), "{}", unlogged_panic(&place, thread.as_deref()));
+        }
+    }));
+}
+
+/// What stderr says of a panic the log did not take in time.
+fn unlogged_panic(place: &str, thread: Option<&str>) -> String {
+    let thread = thread.unwrap_or("unnamed");
+    format!("Panic at {place} in thread {thread}: its message is not shown, as the log did not take it in time")
+}
+
+/// The name of the current thread, none while its thread locals are being destroyed: `std::thread::current` panics once
+/// they are gone.
+fn living_thread_name() -> Option<String> {
+    /// With a destructor, so it is gone before the thread's own handle is.
+    struct Living;
+    impl Drop for Living {
+        fn drop(&mut self) {}
+    }
+    thread_local!(static LIVING: Living = const { Living });
+    LIVING
+        .try_with(|_| std::thread::current().name().map(str::to_string))
+        .ok()
+        .flatten()
+}
+
+fn write_panic(note: &PanicNote, color: bool) {
+    const TARGET: &str = "moqui::panic";
+    let filter = log_filter::current();
+    if !filter.enabled(TARGET, Level::ERROR) {
+        return;
+    }
+    let fields = Fields {
+        message: format!(
+            "Panic at {}: {}",
+            note.place,
+            moqui_core::telemetry::redact_text(&note.message)
+        ),
+        ..Fields::default()
+    };
+    let origin = Origin {
+        thread_name: note.thread.clone().unwrap_or_else(|| "unnamed".to_string()),
+        // the panicking thread's own number is not read in the hook
+        thread_id: None,
+        actor: note.actor.clone(),
+        suppressed: note.suppressed,
+    };
+    write_entry(Level::ERROR, TARGET, fields, origin, color);
 }
 
 /// The receivers of [`tap`], each with the least level it takes. A full one drops lines rather than block the thread
@@ -542,82 +659,111 @@ impl Subscriber for LineSubscriber {
         let mut fields = Fields::default();
         event.record(&mut fields);
         let thread = std::thread::current();
-        let thread_name = thread.name().unwrap_or("unnamed").to_string();
-        let millis = now_millis();
-        let stamp = jiff::Timestamp::from_millisecond(millis)
-            .map(|at| at.strftime("%Y-%m-%d %H:%M:%S%.3f").to_string())
-            .unwrap_or_default();
-        let level = *metadata.level();
-        let text = LogText {
-            stamp: &stamp,
-            level,
-            thread: &thread_name,
-            target: metadata.target(),
-            message: &fields.message,
-            extra: &fields.extra,
-            error: fields.error.as_ref().map(|(_, message)| message.as_str()),
+        let origin = Origin {
+            thread_name: thread.name().unwrap_or("unnamed").to_string(),
+            thread_id: Some(thread_number(&thread)),
+            actor: moqui_core::user::try_current_log_actor(),
+            suppressed: moqui_core::telemetry::is_suppressed(),
         };
-        if log_filter::current().to_console(level) {
-            let _ = writeln!(std::io::stderr(), "{}", console_line(&text, self.color));
-        }
-        let plain = plain_line(&text);
-        feed_taps(level, &plain);
-        // a run that keeps its own log lines (a Try in sim of the dev tools)
-        moqui_core::devtools::log_capture::note(&plain);
-        write_file_line(level, &plain);
-
-        // Queued from the start, so the boot lines ship once search attaches.
-        if level == Level::DEBUG || level == Level::TRACE || moqui_core::telemetry::is_suppressed() {
-            return;
-        }
-        let mut entry = Document::default();
-        entry.insert("@timestamp".into(), Value::I64(millis));
-        entry.insert("level".into(), Value::string(level.as_str()));
-        entry.insert("thread_name".into(), Value::String(thread_name));
-        entry.insert("thread_id".into(), Value::I64(thread_number(&thread)));
-        entry.insert("logger_name".into(), Value::string(metadata.target()));
-        entry.insert("message".into(), Value::String(fields.message));
-        entry.insert("source_host".into(), Value::string(host_name()));
-        if let Some((user_id, visitor_id)) = moqui_core::user::current_log_actor() {
-            if let Some(user_id) = user_id {
-                entry.insert("user_id".into(), Value::String(user_id));
-            }
-            if let Some(visitor_id) = visitor_id {
-                entry.insert("visitor_id".into(), Value::String(visitor_id));
-            }
-        }
-        if let Some((name, message)) = fields.error {
-            let mut thrown = Document::default();
-            thrown.insert("name".into(), Value::string(name));
-            thrown.insert("message".into(), Value::string(message));
-            entry.insert("thrown".into(), Value::Map(thrown));
-        }
-        if !fields.extra.is_empty() {
-            let mdc = fields
-                .extra
-                .into_iter()
-                .map(|(name, value)| (name, Value::String(value)))
-                .collect();
-            entry.insert("mdc".into(), Value::Map(mdc));
-        }
-        let telemetry = moqui_core::context::ExecutionContext::with_current(|context| {
-            moqui_core::telemetry::for_factory(context.factory())
-        })
-        .or_else(|| lock(&TELEMETRY).as_ref().and_then(std::sync::Weak::upgrade));
-        if let Some(telemetry) = telemetry {
-            export_telemetry_log(&telemetry, &entry);
-        } else {
-            push(&APP_QUEUE, entry.clone());
-        }
-        #[cfg(test)]
-        if lock(&APP_QUEUE).iter().all(|queued| queued != &entry) {
-            push(&APP_QUEUE, entry);
-        }
+        write_entry(*metadata.level(), metadata.target(), fields, origin, self.color);
     }
 
     fn enter(&self, _span: &Id) {}
 
     fn exit(&self, _span: &Id) {}
+}
+
+/// The user id and the visitor id a line is for.
+type Actor = (Option<String>, Option<String>);
+
+/// Where a line comes from, which for a panic's is not the thread that writes it.
+struct Origin {
+    thread_name: String,
+    thread_id: Option<i64>,
+    actor: Option<Actor>,
+    /// From the export of telemetry: kept out of what is exported.
+    suppressed: bool,
+}
+
+/// Write one entry to stderr, the taps, the files and the telemetry.
+fn write_entry(level: Level, target: &str, fields: Fields, origin: Origin, color: bool) {
+    let Origin {
+        thread_name,
+        thread_id,
+        actor,
+        suppressed,
+    } = origin;
+    let millis = now_millis();
+    let stamp = jiff::Timestamp::from_millisecond(millis)
+        .map(|at| at.strftime("%Y-%m-%d %H:%M:%S%.3f").to_string())
+        .unwrap_or_default();
+    let text = LogText {
+        stamp: &stamp,
+        level,
+        thread: &thread_name,
+        target,
+        message: &fields.message,
+        extra: &fields.extra,
+        error: fields.error.as_ref().map(|(_, message)| message.as_str()),
+    };
+    if log_filter::current().to_console(level) {
+        let _ = writeln!(std::io::stderr(), "{}", console_line(&text, color));
+    }
+    let plain = plain_line(&text, actor.as_ref().and_then(|(user_id, _)| user_id.as_deref()));
+    feed_taps(level, &plain);
+    // a run that keeps its own log lines (a Try in sim of the dev tools)
+    moqui_core::devtools::log_capture::note(&plain);
+    write_file_line(level, &plain);
+
+    // Queued from the start, so the boot lines ship once search attaches.
+    if level == Level::DEBUG || level == Level::TRACE || suppressed {
+        return;
+    }
+    let mut entry = Document::default();
+    entry.insert("@timestamp".into(), Value::I64(millis));
+    entry.insert("level".into(), Value::string(level.as_str()));
+    entry.insert("thread_name".into(), Value::String(thread_name));
+    if let Some(thread_id) = thread_id {
+        entry.insert("thread_id".into(), Value::I64(thread_id));
+    }
+    entry.insert("logger_name".into(), Value::string(target));
+    entry.insert("message".into(), Value::String(fields.message));
+    entry.insert("source_host".into(), Value::string(host_name()));
+    if let Some((user_id, visitor_id)) = actor {
+        if let Some(user_id) = user_id {
+            entry.insert("user_id".into(), Value::String(user_id));
+        }
+        if let Some(visitor_id) = visitor_id {
+            entry.insert("visitor_id".into(), Value::String(visitor_id));
+        }
+    }
+    if let Some((name, message)) = fields.error {
+        let mut thrown = Document::default();
+        thrown.insert("name".into(), Value::string(name));
+        thrown.insert("message".into(), Value::string(message));
+        entry.insert("thrown".into(), Value::Map(thrown));
+    }
+    if !fields.extra.is_empty() {
+        let mdc = fields
+            .extra
+            .into_iter()
+            .map(|(name, value)| (name, Value::String(value)))
+            .collect();
+        entry.insert("mdc".into(), Value::Map(mdc));
+    }
+    let telemetry = moqui_core::context::ExecutionContext::with_current(|context| {
+        moqui_core::telemetry::for_factory(context.factory())
+    })
+    .or_else(|| lock(&TELEMETRY).as_ref().and_then(std::sync::Weak::upgrade));
+    if let Some(telemetry) = telemetry {
+        export_telemetry_log(&telemetry, &entry);
+    } else {
+        push(&APP_QUEUE, entry.clone());
+    }
+    #[cfg(test)]
+    if lock(&APP_QUEUE).iter().all(|queued| queued != &entry) {
+        push(&APP_QUEUE, entry);
+    }
 }
 
 /// The number in `ThreadId(n)`; `ThreadId::as_u64` is not stable.
@@ -683,14 +829,34 @@ struct LogText<'a> {
     error: Option<&'a str>,
 }
 
-/// The file line. Same text the files have always stored: no color, full target.
-fn plain_line(text: &LogText<'_>) -> String {
+/// Append `text` with its control characters and line separators written as escapes (`\n`, `\t`, `\u{1b}`), so a value a
+/// request sent neither starts a line of its own, which could read as another entry, nor drives the terminal that shows
+/// the log.
+fn push_escaped(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+/// The file line: one entry on one line, with no color and the full target. `user_id` is the user the work runs as,
+/// ahead of the message, where no logged value can stand for it.
+fn plain_line(text: &LogText<'_>, user_id: Option<&str>) -> String {
     let mut line = String::with_capacity(96 + text.message.len());
     let _ = write!(
         line,
-        "{} {:<5} [{}] {} - {}",
-        text.stamp, text.level, text.thread, text.target, text.message
+        "{} {:<5} [{}] {} - ",
+        text.stamp, text.level, text.thread, text.target
     );
+    if let Some(user_id) = user_id.filter(|user_id| !user_id.is_empty()) {
+        line.push_str("[user ");
+        push_escaped(&mut line, user_id);
+        line.push_str("] ");
+    }
+    push_escaped(&mut line, text.message);
     append_extra(&mut line, text.extra, text.error, false);
     line
 }
@@ -779,11 +945,11 @@ fn push_spaces(out: &mut String, count: usize) {
 }
 
 /// The first line stays on the header. Later lines indent to the message column, with a bar so a
-/// stack trace stays attached to its header.
+/// stack trace stays attached to its header and none reads as an entry; other control characters are escaped.
 fn write_console_message(out: &mut String, message: &str, message_col: usize, color: bool) {
     let mut lines = message.split('\n');
     if let Some(first) = lines.next() {
-        out.push_str(first);
+        push_escaped(out, first);
     }
     let bar_at = message_col.saturating_sub(2);
     for line in lines {
@@ -791,7 +957,7 @@ fn write_console_message(out: &mut String, message: &str, message_col: usize, co
         push_spaces(out, bar_at);
         paint(out, "2", "|", color);
         out.push(' ');
-        out.push_str(line);
+        push_escaped(out, line);
     }
 }
 
@@ -801,7 +967,7 @@ fn append_extra(out: &mut String, extra: &[(String, String)], error: Option<&str
         out.push(' ');
         paint(out, "2", name, color);
         out.push('=');
-        out.push_str(value);
+        push_escaped(out, value);
     }
 }
 

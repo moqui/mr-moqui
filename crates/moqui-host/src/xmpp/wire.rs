@@ -95,8 +95,8 @@ impl moqui_xmpp::Outbound for Wire {
 /// (the senders run on async tasks, and a queue item is a database row).
 pub(crate) struct EdgeOut {
     sender: Mutex<mpsc::Sender<String>>,
-    /// The domains this node's administrator blocked; the edge node, which has other nodes' streams too, does not know
-    /// them.
+    /// The domains this node's administrator blocked. The edge node has them too, for this node's domains alone (the
+    /// replicated set `xmppBlocks`), so what is checked here is what was on its way.
     pub(super) blocks: Arc<Blocks>,
 }
 

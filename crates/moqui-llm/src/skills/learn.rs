@@ -287,6 +287,9 @@ pub fn draft_from_run(
         .map_err(|error| error.to_string())?
         .filter(|run| run.user_id == user_id)
         .ok_or_else(|| format!("there is no run {run_id}"))?;
+    if crate::private::run_is_private(facade, run_id) {
+        return Err("this conversation is private, so no skill is made from it".to_string());
+    }
     if run.state != crate::run::state::RunState::Completed {
         return Err("only a run that completed can be saved as a skill".to_string());
     }
@@ -728,6 +731,13 @@ impl AgentTool for SaveSkillTool {
             return ToolError::new(
                 "not_permitted",
                 "This user may not save skills an agent writes (AgentSkillAuthor). Give them the steps as text instead.",
+            )
+            .outcome();
+        }
+        if crate::private::in_private(ctx) {
+            return ToolError::new(
+                "private",
+                "This conversation is private, so no skill is kept from it. Give the user the steps as text instead.",
             )
             .outcome();
         }

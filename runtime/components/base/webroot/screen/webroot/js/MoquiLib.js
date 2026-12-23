@@ -482,10 +482,14 @@
             return status === 0 || moqui.hostAnswered(err.headers);
         },
         // Drafts by key (Chat's composers, Compose's internal and offline messages): the host's store in the desktop client
-        // (window.moquiDesktop.drafts, kept with the account's data and its files), else localStorage under scopedKey. get and
-        // keys answer at once from what is read (in the desktop client nothing until ready() resolves: callers wait for it);
-        // ready() resolves once the host's drafts are read, and the drafts this browser kept before (the prefixes of
-        // IMPORTED) dropped (dropLocal). put and remove resolve when kept.
+        // (window.moquiDesktop.drafts, kept with the account's data and its files), else this browser's (localStorage under
+        // scopedKey), each sealed with a key no script can read out (draftSeal), so neither a copy of the storage nor the
+        // browser's tools show the text; a page with no Web Crypto (plain http) keeps them for its tab (sessionStorage). get
+        // and keys answer at once from what is read, nothing until ready() resolves: callers wait for it. ready() resolves
+        // once the store is read; in the desktop client the drafts this browser kept before (the prefixes of IMPORTED) are
+        // dropped (dropLocal). put and remove resolve when kept. A sign-out, and a sign-in as another user, forgets the
+        // browser's (forgetUnsent, claimUnsent), and a page of the user before keeps none from then on (keepsUnsent). Each
+        // draft names its user, in the seal or beside a text kept in the clear, and opens for no other.
         drafts: {
             IMPORTED: ["boss.chat.draft.", "ironstone.compose."],
             cache: null,
@@ -494,7 +498,7 @@
                 const host = root.moquiDesktop;
                 return host && host.drafts && typeof host.drafts.put === "function" ? host.drafts : null;
             },
-            local() { try { return root.localStorage || null; } catch (err) { return null; } },
+            local() { try { return (moqui.draftSeal.able() ? root.localStorage : root.sessionStorage) || null; } catch (err) { return null; } },
             localKeys(prefix) {
                 const out = [];
                 const storage = moqui.drafts.local();
@@ -508,9 +512,68 @@
                 } catch (err) { /* no storage */ }
                 return out;
             },
+            // The browser's drafts, opened; one kept in the clear before they were sealed is sealed now, and one this
+            // browser's key does not open (the key was forgotten) is removed. One is never removed for want of the key:
+            // with the key out of reach (IndexedDB failed) it stays, and the next ready() tries it again.
+            readLocal() {
+                const storage = moqui.drafts.local();
+                const cache = moqui.drafts.cache = moqui.drafts.cache || new Map();
+                // what is there is another user's once this page's has signed out: neither read nor removed
+                const keeps = moqui.keepsUnsent();
+                const keys = keeps ? [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix))) : [];
+                if (!moqui.drafts.listening && root.addEventListener) {
+                    moqui.drafts.listening = true;
+                    root.addEventListener("storage", moqui.drafts.onStorage);
+                }
+                let asked = null, waiting = keeps ? 0 : 1;
+                const keyed = () => asked || (asked = moqui.draftSeal.keyTried());
+                return Promise.all(keys.map((key) => {
+                    let text = null;
+                    try { text = storage.getItem(moqui.scopedKey(key)); } catch (err) { return null; }
+                    if (text === null || cache.has(key)) return null;
+                    const drop = (why) => {
+                        console.info("draft " + key + " " + why + ": removed");
+                        try { if (storage.getItem(moqui.scopedKey(key)) === text) storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ }
+                    };
+                    if (!moqui.draftSeal.isSealed(text)) {
+                        // a page that seals its drafts keeps none in the clear
+                        const value = moqui.draftSeal.able() ? null : moqui.drafts.clearText(text);
+                        if (value === null) return drop("is not this user's");
+                        cache.set(key, { value, files: [], updatedMs: 0 });
+                        return null;
+                    }
+                    return keyed().then(() => moqui.draftSeal.open(text)).then((value) => { if (!cache.has(key)) cache.set(key, { value, files: [], updatedMs: 0 }); },
+                        (err) => {
+                            if (err && err.notThisKey) return drop("does not open with this browser's key for this user");
+                            waiting++;
+                            console.info("draft " + key + " not opened now: kept", err);
+                        });
+                })).then(() => { if (waiting && moqui.drafts.cache === cache) moqui.drafts.loading = null; });
+            },
+            // A draft in the clear, as stored: its user and its text. clearText answers null for another user's or no one's.
+            clearRecord(userId, text) { return JSON.stringify({ v: 1, user: userId, text }); },
+            clearText(record) {
+                let kept = null;
+                try { kept = JSON.parse(record); } catch (err) { return null; }
+                return kept && kept.v === 1 && kept.user === moqui.unsentOwner && typeof kept.text === "string" ? kept.text : null;
+            },
+            // another tab kept or removed a draft
+            onStorage(event) {
+                const scope = moqui.scopedKey(""), cache = moqui.drafts.cache;
+                if (!event.key || !cache || moqui.drafts.host() || event.key.indexOf(scope) !== 0 || !moqui.keepsUnsent()) return;
+                const key = event.key.slice(scope.length);
+                if (!moqui.drafts.IMPORTED.some((prefix) => key.indexOf(prefix) === 0)) return;
+                if (event.newValue === null) { cache.delete(key); return; }
+                moqui.draftSeal.open(event.newValue).then((value) => {
+                    if (moqui.drafts.cache === cache) cache.set(key, { value, files: [], updatedMs: Date.now() });
+                }, () => null);
+            },
             ready() {
                 const host = moqui.drafts.host();
-                if (!host) return Promise.resolve();
+                if (!host) {
+                    if (!moqui.drafts.loading) moqui.drafts.loading = moqui.drafts.readLocal();
+                    return moqui.drafts.loading;
+                }
                 if (!moqui.drafts.loading) {
                     moqui.drafts.loading = host.list("").then((list) => {
                         const cache = new Map();
@@ -537,12 +600,8 @@
                 return keys.length;
             },
             get(key) {
-                if (moqui.drafts.host()) {
-                    const cache = moqui.drafts.cache;
-                    return cache && cache.has(key) ? cache.get(key).value : null;
-                }
-                const storage = moqui.drafts.local();
-                try { return storage ? storage.getItem(moqui.scopedKey(key)) : null; } catch (err) { return null; }
+                const cache = moqui.drafts.cache;
+                return cache && cache.has(key) ? cache.get(key).value : null;
             },
             // A draft read again from the host, for one it kept itself since the page read them (a conflict's copy of a mail
             // send): resolves to its text, or null; on the web as get.
@@ -561,11 +620,8 @@
                 return cache && cache.has(key) ? cache.get(key).files.slice() : [];
             },
             keys(prefix) {
-                if (moqui.drafts.host()) {
-                    const cache = moqui.drafts.cache;
-                    return cache ? Array.from(cache.keys()).filter((key) => key.indexOf(prefix) === 0) : [];
-                }
-                return moqui.drafts.localKeys(prefix);
+                const cache = moqui.drafts.cache;
+                return cache ? Array.from(cache.keys()).filter((key) => key.indexOf(prefix) === 0) : [];
             },
             // value: text, or empty to remove it. Always resolves: true when persisted, false on failure, so a caller
             // closing an editor can keep it open without making fire-and-forget draft updates reject.
@@ -580,9 +636,19 @@
                         (err) => { console.info("draft " + key + " not kept", err); return false; });
                 }
                 const storage = moqui.drafts.local();
-                if (!storage) return Promise.resolve(false);
-                try { storage.setItem(moqui.scopedKey(key), text); return Promise.resolve(true); }
-                catch (err) { console.info("draft " + key + " not kept", err); return Promise.resolve(false); }
+                if (!storage || !moqui.keepsUnsent()) return Promise.resolve(false);
+                if (!moqui.drafts.cache) moqui.drafts.ready();
+                const draft = { value: text, files: [], updatedMs: Date.now() };
+                const cache = moqui.drafts.cache;
+                cache.set(key, draft);
+                return (moqui.draftSeal.able() ? moqui.draftSeal.seal(text) : Promise.resolve(moqui.drafts.clearRecord(moqui.unsentOwner, text))).then((kept) => {
+                    // the user signed out, here or in another tab, while it was sealed
+                    if (!moqui.keepsUnsent()) return false;
+                    // removed or written again while it was sealed: that one stands
+                    if (moqui.drafts.cache !== cache || cache.get(key) !== draft) return true;
+                    storage.setItem(moqui.scopedKey(key), kept);
+                    return true;
+                }).catch((err) => { console.info("draft " + key + " not kept", err); return false; });
             },
             remove(key) {
                 const host = moqui.drafts.host();
@@ -591,8 +657,11 @@
                     return Promise.resolve().then(() => host.remove(key)).then(() => true,
                         (err) => { console.info("draft " + key + " not removed", err); return false; });
                 }
+                if (moqui.drafts.cache) moqui.drafts.cache.delete(key);
                 const storage = moqui.drafts.local();
                 if (!storage) return Promise.resolve(false);
+                // none of this page's user is left; another's is not this page's to remove
+                if (!moqui.keepsUnsent()) return Promise.resolve(true);
                 try { storage.removeItem(moqui.scopedKey(key)); return Promise.resolve(true); }
                 catch (err) { return Promise.resolve(false); }
             },
@@ -602,6 +671,149 @@
                 return host && typeof host.saveFile === "function" ? host.saveFile(file, file && file.name) : Promise.resolve(null);
             }
         },
+        // The key this browser seals its drafts with: AES-GCM, made at the first draft and kept in IndexedDB, where a script can
+        // use it and never read it. Every user of the browser has the same key; the user is each seal's associated data, so what
+        // one wrote does not open for the next, whichever page wrote it and when. forget() deletes it, so a sealed text left
+        // anywhere no longer opens, and marks the turn in localStorage, by which every other tab drops the key it still holds: a
+        // draft sealed with it would be lost.
+        draftSeal: {
+            TURN: "moqui.drafts.turn",
+            RETRIES_MS: [250, 1000],
+            making: null,
+            turn: null,
+            turnNow() { try { return root.localStorage.getItem(moqui.scopedKey(moqui.draftSeal.TURN)) || ""; } catch (err) { return ""; } },
+            able() { return !!(root.crypto && root.crypto.subtle && root.indexedDB); },
+            dbName() { return moqui.scopedKey("moqui-drafts"); },
+            isSealed(text) { return /^\{"v":1,"iv":"/.test(String(text)); },
+            request(req) { return new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); }); },
+            async key() {
+                const open = root.indexedDB.open(moqui.draftSeal.dbName(), 1);
+                open.onupgradeneeded = () => open.result.createObjectStore("keys");
+                const db = await moqui.draftSeal.request(open);
+                try {
+                    const kept = await moqui.draftSeal.request(db.transaction("keys").objectStore("keys").get("draft"));
+                    if (kept) return kept;
+                    const made = await root.crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+                    // another tab may have made one in between: the one kept first is every tab's
+                    const store = db.transaction("keys", "readwrite").objectStore("keys");
+                    const first = await moqui.draftSeal.request(store.get("draft"));
+                    if (first) return first;
+                    await moqui.draftSeal.request(store.put(made, "draft"));
+                    return made;
+                } finally { db.close(); }
+            },
+            keyNow() {
+                const seal = moqui.draftSeal, turn = seal.turnNow();
+                if (seal.turn !== turn) { seal.turn = turn; seal.making = null; }
+                if (!seal.making) {
+                    const making = seal.making = seal.key();
+                    making.catch(() => { if (seal.making === making) seal.making = null; });
+                }
+                return seal.making;
+            },
+            // keyNow, asked again a little later when IndexedDB fails: the page waits for its drafts that long
+            async keyTried() {
+                for (const wait of moqui.draftSeal.RETRIES_MS) {
+                    try { return await moqui.draftSeal.keyNow(); } catch (err) { await new Promise((resolve) => root.setTimeout(resolve, wait)); }
+                }
+                return moqui.draftSeal.keyNow();
+            },
+            async seal(text) {
+                for (;;) {
+                    const turn = moqui.draftSeal.turnNow(), sealed = await moqui.draftSeal.sealWith(await moqui.draftSeal.keyNow(), text);
+                    // the key was forgotten by another tab meanwhile: sealed again with the next
+                    if (turn === moqui.draftSeal.turnNow()) return sealed;
+                }
+            },
+            owner() { return new root.TextEncoder().encode(moqui.unsentOwner || ""); },
+            async sealWith(key, text) {
+                const iv = root.crypto.getRandomValues(new Uint8Array(12));
+                const data = new Uint8Array(await root.crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: moqui.draftSeal.owner() }, key, new root.TextEncoder().encode(text)));
+                const text64 = (bytes) => { let out = ""; for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]); return root.btoa(out); };
+                return JSON.stringify({ v: 1, iv: text64(iv), data: text64(data) });
+            },
+            // Rejects with notThisKey when the key is at hand and does not open the text (another key's, or another user's), and
+            // otherwise for want of the key.
+            async open(text) {
+                const key = await moqui.draftSeal.keyNow();
+                try {
+                    const sealed = JSON.parse(text);
+                    const bytes = (text64) => Uint8Array.from(root.atob(text64), (ch) => ch.charCodeAt(0));
+                    return new root.TextDecoder().decode(await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(sealed.iv), additionalData: moqui.draftSeal.owner() }, key, bytes(sealed.data)));
+                } catch (err) { throw Object.assign(new Error("not sealed with this key"), { notThisKey: true, cause: err }); }
+            },
+            async forget() {
+                moqui.draftSeal.making = null;
+                if (!moqui.draftSeal.able()) return;
+                try { await moqui.draftSeal.request(root.indexedDB.deleteDatabase(moqui.draftSeal.dbName())); } catch (err) { /* its texts are removed anyway */ }
+                // last, so a tab that sees the turn does not read the old key again
+                try { root.localStorage.setItem(moqui.scopedKey(moqui.draftSeal.TURN), Date.now().toString(36) + root.Math.random().toString(36).slice(2)); } catch (err) { /* no storage */ }
+            }
+        },
+
+        // What this browser holds of its user that was never sent: drafts (above) and the chat outbox (WebrootChat.js, one a
+        // user). In the desktop client the host keeps both with the account, and its own sign-out decides. A sign-out removes
+        // them (forgetUnsent; the shell asks first when unsentCount is not 0), and a session that ended another way leaves
+        // them for the same user's next sign-in: a sign-in as another user removes them (claimUnsent, as the shell starts).
+        // UNSENT_USER holds the user they are of: empty after a sign-out.
+        UNSENT_OUTBOX: "moqui.chat.outbox.",
+        UNSENT_USER: "moqui.unsent.user",
+        // this page's user, whoever signs in elsewhere later
+        unsentOwner: null,
+        // Whether this browser still keeps unsent text of this page's user: not once they signed out or another user signed in,
+        // in any tab. Asked before every write, read and removal: a page left open is not the browser's user any more.
+        keepsUnsent() {
+            try { return !!moqui.unsentOwner && root.localStorage.getItem(moqui.scopedKey(moqui.UNSENT_USER)) === moqui.unsentOwner; }
+            catch (err) { return false; }
+        },
+        storageKeys(storage, prefix) {
+            const out = [], scoped = moqui.scopedKey(prefix);
+            for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key && key.indexOf(scoped) === 0) out.push(key); }
+            return out;
+        },
+        unsentCount() {
+            if (moqui.drafts.host() || moqui.hostOutbox()) return 0;
+            let count = 0;
+            try {
+                const drafts = moqui.drafts.local();
+                if (drafts) moqui.drafts.IMPORTED.forEach((prefix) => { count += moqui.storageKeys(drafts, prefix).length; });
+                moqui.storageKeys(root.localStorage, moqui.UNSENT_OUTBOX).forEach((key) => {
+                    const items = JSON.parse(root.localStorage.getItem(key) || "[]");
+                    if (Array.isArray(items)) count += items.length;
+                });
+            } catch (err) { /* no storage */ }
+            return count;
+        },
+        removeUnsent(keepOutboxOf) {
+            [() => root.localStorage, () => root.sessionStorage].forEach((storageOf) => {
+                try {
+                    const storage = storageOf(), kept = keepOutboxOf ? moqui.scopedKey(moqui.UNSENT_OUTBOX + keepOutboxOf) : null;
+                    [].concat(...moqui.drafts.IMPORTED.concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
+                        .filter((key) => key !== kept).forEach((key) => storage.removeItem(key));
+                } catch (err) { /* no storage */ }
+            });
+            moqui.drafts.cache = null;
+            moqui.drafts.loading = null;
+        },
+        // For a sign-out the server has answered: resolves once all is gone; no page of the user keeps anything after it.
+        forgetUnsent() {
+            if (moqui.drafts.host() || moqui.hostOutbox()) return Promise.resolve();
+            try { root.localStorage.setItem(moqui.scopedKey(moqui.UNSENT_USER), ""); } catch (err) { /* no storage: nothing kept */ }
+            moqui.removeUnsent();
+            return moqui.draftSeal.forget();
+        },
+        claimUnsent(userId) {
+            if (!userId || moqui.drafts.host() || moqui.hostOutbox()) return;
+            if (moqui.unsentOwner !== userId) { moqui.unsentOwner = userId; moqui.drafts.cache = null; moqui.drafts.loading = null; }
+            try {
+                const key = moqui.scopedKey(moqui.UNSENT_USER), before = root.localStorage.getItem(key);
+                if (before === userId) return;
+                // first, so a page of the user before keeps nothing while theirs goes
+                root.localStorage.setItem(key, userId);
+                moqui.removeUnsent(userId);
+            } catch (err) { /* no storage: nothing kept */ }
+        },
+
         // A WebSocket to url, or the host's in its place: a page of the desktop client cannot open one to its server, whose
         // socket needs the device key, so the host holds it (window.moquiDesktop.socket returns an object with the same
         // readyState, send, close and onopen/onmessage/onclose/onerror). The NotificationClient and the call guest use it.

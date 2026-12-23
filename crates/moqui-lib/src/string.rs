@@ -181,11 +181,18 @@ fn is_url_decoder_safe(text: &str) -> bool {
     true
 }
 
-/// `URLEncoder.encode` when the text is not already decoder-safe. Space is `+`.
+/// [`url_encode`] when the text is not already decoder-safe: for text that may be encoded already, never for a value put
+/// in a URL, where a `+` or a `%41` of the value would be read back as something else.
 pub fn url_encode_if_needed(text: &str) -> String {
     if is_url_decoder_safe(text) {
         return text.to_string();
     }
+    url_encode(text)
+}
+
+/// `URLEncoder.encode`: a name or a value of a query string. Space is `+`.
+#[must_use]
+pub fn url_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.as_bytes() {
         match byte {
@@ -383,6 +390,7 @@ mod tests {
         assert_eq!(url_encode_if_needed("a-b_c.d*e"), "a-b_c.d*e");
         assert_eq!(url_encode_if_needed("%20"), "%20");
         assert_eq!(url_encode_if_needed("%2"), "%252");
+        assert_eq!(url_encode("a+b%2F é&=#"), "a%2Bb%252F+%C3%A9%26%3D%23");
         assert_eq!(camel_case_to_pretty("orderId"), "Order ID");
         assert_eq!(camel_case_to_pretty("foo.bar"), "Foo Bar");
         // The browser copy in WebrootVue.qvt.js (qvt.StringUtilities) is checked against the same vectors.

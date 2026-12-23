@@ -1269,11 +1269,13 @@
         storageFailed: false,
         saveOutbox(list) {
             chat.state.outbox = list;
+            // once the user signed out, or another signed in, in any tab: this page alone has it (moqui.keepsUnsent)
+            const text = list.length && moqui.keepsUnsent() ? JSON.stringify(list) : null;
             try {
                 if (root.localStorage) {
-                    if (list.length) root.localStorage.setItem(chat.outboxKey(), JSON.stringify(list));
+                    if (text) root.localStorage.setItem(chat.outboxKey(), text);
                     else root.localStorage.removeItem(chat.outboxKey());
-                    chat.outboxText = list.length ? JSON.stringify(list) : null;
+                    chat.outboxText = text;
                 }
                 chat.storageFailed = false;
             } catch (err) { chat.storageFailed = true; console.info("chat outbox not stored", err); }

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- What a self audit works by: the skill self-audit. The shipped text is a file; the site's own is a skill row that overrides
+    it (AgentSkill), for every audit started after. A browser shows both as a diff (InstructionsDiff), the terminal as texts. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Instructions" default-menu-index="3">
+    <transition name="storeInstructions" method="post"><service-call name="org.moqui.agent.SelfAuditServices.store#Instructions" in-map="{instructionText}"/><default-response url="."/><error-response url="."/></transition>
+    <transition name="resetInstructions" method="post"><service-call name="org.moqui.agent.SelfAuditServices.reset#Instructions"/><default-response url="."/></transition>
+    <actions><service-call name="org.moqui.agent.SelfAuditServices.get#Instructions" out-map="context"/></actions>
+    <widgets>
+        <label text="An audit works by this text, with one section for each of its steps: Facets, Groups, Findings and Report. Keep these four headings." type="p"/>
+        <label text="${isOwn ? 'This is the site\'s own text.' : 'This is the shipped text.'}" type="p"/>
+        <label condition="isNewer" text="The shipped text has changed since the site's own was saved: compare the two, and take over what you want." type="p" style="text-warning"/>
+        <!-- hemp: tools:outline/SelfAudits#ea7in -->
+        <form-single name="InstructionsForm" transition="storeInstructions">
+            <field name="instructionText"><default-field title="Instructions"><text-area rows="28" cols="110" editor-type="md"/></default-field></field>
+            <field name="submitButton"><default-field title="Save as the site's own"><submit text="Save as the site's own"/></default-field></field>
+        </form-single>
+        <section name="Own" condition="isOwn"><widgets>
+            <link url="resetInstructions" text="Back to the shipped text" icon="sym_o_undo" link-type="hidden-form" confirmation="Delete the site's own text and use the shipped one?"/>
+            <container-box><box-header title="Changes to the shipped text"/><box-body>
+                <dynamic-container id="InstructionsDiff" transition="../InstructionsDiff"/>
+                <!-- a terminal has no diff: it shows the shipped text to read beside the form's -->
+                <section name="ShippedText" condition="sri.getRenderMode() === 'tui'"><widgets><label text="${shippedText}" type="pre" encode="true"/></widgets></section>
+            </box-body></container-box>
+        </widgets></section>
+    </widgets>
+</screen>
