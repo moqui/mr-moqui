@@ -1769,8 +1769,10 @@
         resolver, or a DMARC DNS error where it matters (the domain's record not read, or its policy reject or
         quarantine), answer 451, so an instance in internet mode with no DNS defers all mail unless
         mail-delivery@dns-offline is true.
-        proxy-protocol: each connection starts with a PROXY v1 or v2 header, and
-        the address it names must be in allowed-addresses too. spam-headers: the gateway's spam verdict fields; mail one
+        proxy-protocol: each connection starts with a PROXY v1 or v2 header, and the address it names must be in
+        allowed-addresses (any, in internet mode with that list empty). proxy-addresses: the proxies' IPs and CIDRs, the
+        only peers taken then; empty for allowed-addresses, which then names the proxy too. With neither the listener
+        does not start. spam-headers: the gateway's spam verdict fields; mail one
         of them says yes to goes to Junk. plus-separator: the plus-addressing characters (sales+news@ is sales@); none
         turns it off. max-message-size is bytes; the timeouts are seconds (each command or data chunk, and a whole
         session). protocol: smtp, or lmtp (LHLO, and a reply per recipient after the data). starttls: offer STARTTLS,
@@ -1787,7 +1789,7 @@
     -->
     <smtp-server enabled="false" listen-port="2525" listen-host="127.0.0.1"
             allowed-addresses="" hostname="" authserv-id="" internet="false" rspamd-url="" arc-trusted-sealers=""
-            proxy-protocol="false" spam-headers="X-Spam-Flag,X-Spam-Status,X-Spam" plus-separator="+"
+            proxy-protocol="false" proxy-addresses="" spam-headers="X-Spam-Flag,X-Spam-Status,X-Spam" plus-separator="+"
             max-message-size="26214400" max-recipients="100" max-connections="20" command-timeout="300"
             session-timeout="1800" protocol="smtp" starttls="false" require-tls="false"
             tls-cert-file="" tls-key-file="" chunking="true" dsn="false"

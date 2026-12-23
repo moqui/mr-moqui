@@ -23,8 +23,10 @@
 //! spam and virus filtering, queueing and retries. So it is a small RFC 5321 server for that one client: EHLO or HELO,
 //! MAIL FROM (SIZE, BODY=8BITMIME, SMTPUTF8), RCPT TO, DATA, RSET, NOOP, QUIT, VRFY (252), HELP, with PIPELINING and
 //! ENHANCEDSTATUSCODES; no AUTH, no relay. A connection from an address outside `smtp-server@allowed-addresses` (IPs and
-//! CIDRs) gets 554 at connect and is closed; with `smtp-server` `proxy-protocol` each connection starts with a PROXY v1
-//! or v2 header and the address it names must be allowed too. An empty allow-list does not start the listener.
+//! CIDRs) gets 554 at connect and is closed. With `smtp-server` `proxy-protocol` each connection comes from a proxy of
+//! `proxy-addresses` (`allowed-addresses` while that is empty; any other peer gets the 554) and starts with a PROXY v1 or
+//! v2 header, and the address it names must be allowed. An empty allow-list does not start the listener, nor does
+//! `proxy-protocol` with no proxy named.
 //!
 //! The `smtp-server` options:
 //! - `protocol="lmtp"` (RFC 2033): LHLO instead of EHLO, and after the data one reply per accepted recipient, by how
@@ -126,6 +128,15 @@ pub struct AllowedNet {
 }
 
 impl AllowedNet {
+    /// The addresses and networks of `smtp-server@{name}`, whose text is `list`, separated by commas or spaces.
+    fn parse_list(name: &str, list: &str) -> Result<Vec<Self>, Error> {
+        list.split([',', ' '])
+            .filter(|entry| !entry.trim().is_empty())
+            .map(Self::parse)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|text| Error::new(format!("smtp-server@{name}: {text}")))
+    }
+
     /// # Errors
     ///
     /// Returns why when `text` is not an address or a network.
@@ -171,6 +182,14 @@ impl AllowedNet {
     }
 }
 
+/// Networks as text, for the log.
+fn nets_text(nets: &[AllowedNet]) -> String {
+    nets.iter()
+        .map(|net| format!("{}/{}", net.network, net.prefix))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The listener's settings, from the conf's `smtp-server`. The listener registry binds again for a change of what
 /// [`SmtpConfig::bind`] takes and applies the rest to new sessions, each of which keeps the settings it started with
 /// (plans/archive/Runtime-Config.md §3.1, RC8).
@@ -187,6 +206,8 @@ pub struct SmtpConfig {
     pub command_timeout: Duration,
     pub session_timeout: Duration,
     pub proxy_protocol: bool,
+    /// The proxies whose PROXY header is believed, the only peers taken while `proxy_protocol` is on.
+    pub proxies: Vec<AllowedNet>,
     /// The plus-addressing characters; empty for none.
     pub plus_separator: String,
     pub spam_headers: Vec<String>,
@@ -344,7 +365,7 @@ impl SmtpConfig {
     /// # Errors
     ///
     /// Returns why the listener cannot start: a port that does not parse, an allow-list that is empty or does not
-    /// parse, a protocol other than smtp or lmtp, `require-tls` without `starttls`.
+    /// parse, `proxy-protocol` with no proxy named, a protocol other than smtp or lmtp, `require-tls` without `starttls`.
     pub(crate) fn from_setting(
         setting: &dyn Fn(&str) -> String,
         edge_node: bool,
@@ -366,18 +387,24 @@ impl SmtpConfig {
         let Some((host, port)) = listen_target_by(setting)? else {
             return Ok(None);
         };
-        let allowed_text = setting("allowed-addresses");
-        let allowed = allowed_text
-            .split([',', ' '])
-            .filter(|entry| !entry.trim().is_empty())
-            .map(AllowedNet::parse)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|text| Error::new(format!("smtp-server@allowed-addresses: {text}")))?;
+        let allowed = AllowedNet::parse_list("allowed-addresses", &setting("allowed-addresses"))?;
         let internet = flag("internet", false);
         if allowed.is_empty() && !internet {
             return Err(Error::new(
                 "smtp-server@allowed-addresses is empty: name the edge gateway's addresses (127.0.0.1 for a gateway on \
                  this host)",
+            ));
+        }
+        let proxy_protocol = flag("proxy-protocol", false);
+        let mut proxies = AllowedNet::parse_list("proxy-addresses", &setting("proxy-addresses"))?;
+        if proxy_protocol && proxies.is_empty() {
+            // the allow-list names the proxy beside the clients
+            proxies.clone_from(&allowed);
+        }
+        if proxy_protocol && proxies.is_empty() {
+            return Err(Error::new(
+                "smtp-server@proxy-protocol is on but no proxy is named: set smtp-server@proxy-addresses to the \
+                 addresses the proxy connects from",
             ));
         }
         let hostname = match setting("hostname") {
@@ -440,7 +467,8 @@ impl SmtpConfig {
             max_connections: count("max-connections", 20),
             command_timeout: Duration::from_secs(number("command-timeout", 300)),
             session_timeout: Duration::from_secs(number("session-timeout", 1800)),
-            proxy_protocol: flag("proxy-protocol", false),
+            proxy_protocol,
+            proxies,
             plus_separator: inbound::plus_separator(&setting("plus-separator")),
             spam_headers,
             authserv_id,
@@ -455,7 +483,17 @@ impl SmtpConfig {
         }))
     }
 
-    /// Whether a connection from `address` is taken: one in `allowed-addresses`, or in internet mode with none named,
+    /// Whether a connection of `peer` to the listener's port is taken: a named proxy with `proxy-protocol` on, else a
+    /// client it allows ([`SmtpConfig::allows`]).
+    fn takes_peer(&self, peer: IpAddr) -> bool {
+        if self.proxy_protocol {
+            self.proxies.iter().any(|net| net.contains(peer))
+        } else {
+            self.allows(peer)
+        }
+    }
+
+    /// Whether mail from the client `address` is taken: one in `allowed-addresses`, or in internet mode with none named,
     /// any.
     fn allows(&self, address: IpAddr) -> bool {
         (self.internet.is_some() && self.allowed.is_empty()) || self.allowed.iter().any(|net| net.contains(address))
@@ -596,14 +634,13 @@ pub(crate) fn serve_on(
         if config.allowed.is_empty() {
             "any address".to_string()
         } else {
-            config
-                .allowed
-                .iter()
-                .map(|net| format!("{}/{}", net.network, net.prefix))
-                .collect::<Vec<_>>()
-                .join(", ")
+            nets_text(&config.allowed)
         },
-        if config.proxy_protocol { " through PROXY" } else { "" },
+        if config.proxy_protocol {
+            format!(" through PROXY of {}", nets_text(&config.proxies))
+        } else {
+            String::new()
+        },
         match (config.starttls, config.require_tls) {
             (true, true) => ", STARTTLS required",
             (true, false) => ", STARTTLS offered",
@@ -1206,8 +1243,15 @@ async fn connection<B: Backend>(
     let config = shared.config.load_full();
     // from a front link, the client is the one its PROXY header names, checked once it is read (Session::session)
     let proxied = config.proxy_protocol || via == Via::FrontLink;
-    if via == Via::Listener && !config.allows(peer_ip) {
-        tracing::warn!("SMTP connection {id} from {peer_ip} refused: not in smtp-server@allowed-addresses");
+    if via == Via::Listener && !config.takes_peer(peer_ip) {
+        tracing::warn!(
+            "SMTP connection {id} from {peer_ip} refused: not in {}",
+            if config.proxy_protocol {
+                "smtp-server@proxy-addresses (or allowed-addresses, while that is empty)"
+            } else {
+                "smtp-server@allowed-addresses"
+            }
+        );
         let _ = reply_now(
             &mut stream,
             config.command_timeout,

@@ -229,6 +229,12 @@ feature("SMTP reception is trusted only while its allowlist and authserv-id hold
             bracketed: trust({allowedAddresses: "[fd00::1]", listenHost: "fd00::2"}),
             // through a proxy on this machine, the proxy's own address must be allowed too
             proxied: trust({allowedAddresses: "203.0.113.7", listenHost: "127.0.0.1", proxyProtocol: true}),
+            namedProxy: trust({
+                allowedAddresses: "203.0.113.7",
+                listenHost: "127.0.0.1",
+                proxyProtocol: true,
+                proxyAddresses: "127.0.0.1"
+            }),
             internet: listening(Object.assign({}, gateway, {[INTERNET]: "true", [ALLOWED]: ""})),
             stopped: trust({allowedAddresses: "10.8.0.1", listening: false})
         }
@@ -255,6 +261,7 @@ feature("SMTP reception is trusted only while its allowlist and authserv-id hold
         out.halves.trusted === false
         out.bracketed.trusted === true
         out.proxied.trusted === false
+        out.namedProxy.trusted === true
         // internet mail trusts no gateway: it runs, and is never called trusted reception
         out.internet.state === "ready"
         out.internet.trusted === false

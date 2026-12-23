@@ -116,9 +116,11 @@ const loopbackHost = host => ["", "localhost", "::1", "[::1]"].includes(host) ||
 // Whether SMTP reception may be called trusted, from what it is configured with: {trusted, state (trusted, direct: it takes
 // internet mail and trusts no gateway, mismatch, off), problems: each in words}. Trusted only with no problem at all.
 function smtpTrust(configured) {
-    const allowed = text(configured.allowedAddresses)
-        .split(/[,\s]+/)
-        .filter(Boolean)
+    const entries = list =>
+        text(list)
+            .split(/[,\s]+/)
+            .filter(Boolean)
+    const allowed = entries(configured.allowedAddresses)
     const problems = []
     if (configured.internet)
         return {
@@ -135,8 +137,14 @@ function smtpTrust(configured) {
             problems.push(
                 "smtp-server@allowed-addresses allows every address, or a range too wide to be a gateway's: anyone in it who connects could write the gateway's verdict"
             )
-        // with the PROXY protocol too: the proxy itself connects from an address that must be allowed
-        if (loopbackHost(text(configured.listenHost)) && !nets.some(net => net.loopback))
+        // with the PROXY protocol the proxy is what connects, from its own list or, while that is empty, this one
+        const proxies = configured.proxyProtocol ? entries(configured.proxyAddresses).map(allowedNet) : []
+        if (proxies.some(net => !net.ok)) problems.push("smtp-server@proxy-addresses has an entry that is no address or range")
+        else if (proxies.some(net => net.every))
+            problems.push(
+                "smtp-server@proxy-addresses holds every address, or a range too wide to be a proxy's: anyone in it who connects could name the gateway as the client"
+            )
+        else if (loopbackHost(text(configured.listenHost)) && !(proxies.length ? proxies : nets).some(net => net.loopback))
             problems.push(
                 ec.l10n.localize("The listener is bound to this machine only (smtp-server@listen-host) and no allowed address is on it: the gateway cannot connect")
             )
@@ -161,6 +169,7 @@ const smtpConfigured = (facts, listening) => ({
     authservId: facts.conf("smtp-server/@authserv-id"),
     listenHost: facts.conf("smtp-server/@listen-host"),
     proxyProtocol: yes(facts.conf("smtp-server/@proxy-protocol")),
+    proxyAddresses: facts.conf("smtp-server/@proxy-addresses"),
     internet: yes(facts.conf("smtp-server/@internet")),
     edgeNode: ["front", "front_edge", "edge"].includes(text(ec.factory.getConfValue("instance@node-role")).toLowerCase())
 })

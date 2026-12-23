@@ -76,6 +76,7 @@ fn config(allowed: &str) -> SmtpConfig {
         command_timeout: Duration::from_secs(5),
         session_timeout: Duration::from_secs(30),
         proxy_protocol: false,
+        proxies: Vec::new(),
         plus_separator: "+".to_string(),
         spam_headers: Vec::new(),
         authserv_id: String::new(),
@@ -331,6 +332,7 @@ async fn connections_over_the_limit_wait_and_idle_ones_time_out() {
 async fn a_proxy_header_names_the_client_which_must_be_allowed_too() {
     let mut proxied = config("127.0.0.1, 192.0.2.10");
     proxied.proxy_protocol = true;
+    proxied.proxies = proxied.allowed.clone();
     proxied.max_connections = 10;
     let (address, fake, _stop) = start(proxied).await;
     let mut v1 = Client::connect(address).await;
@@ -362,6 +364,25 @@ async fn a_proxy_header_names_the_client_which_must_be_allowed_too() {
     let mut none = Client::connect(address).await;
     none.send("EHLO gw\r\n").await;
     assert_eq!(none.reply().await, "");
+}
+
+/// The proxies and the clients are lists of their own: a named proxy needs no place among the clients, and the client
+/// its header names is held to theirs. A peer that is no proxy is not read a header from.
+#[tokio::test]
+async fn a_named_proxy_connects_for_the_allowed_clients() {
+    let mut proxied = config("192.0.2.10");
+    proxied.proxy_protocol = true;
+    proxied.proxies = vec![AllowedNet::parse("127.0.0.1").unwrap()];
+    let (address, _fake, _stop) = start(proxied.clone()).await;
+    let mut client = Client::connect(address).await;
+    client.send("PROXY TCP4 192.0.2.10 127.0.0.1 40000 25\r\n").await;
+    assert_eq!(client.reply().await, "220 mx.test ESMTP mr-moqui");
+    assert!(proxied.takes_peer("127.0.0.1".parse().unwrap()));
+    assert!(
+        !proxied.takes_peer("192.0.2.10".parse().unwrap()),
+        "a client is no proxy"
+    );
+    assert!(!proxied.allows("127.0.0.1".parse().unwrap()), "a proxy is no client");
 }
 
 /// A STARTTLS acceptor on a generated `localhost` certificate in a runtime directory of its own, and a client
@@ -1089,6 +1110,7 @@ async fn internet_mode_limits_the_mail_of_an_hour_by_address_and_by_sender() {
     by_sender.allowed = Vec::new();
     by_sender.authserv_id = "mx.test".to_string();
     by_sender.proxy_protocol = true;
+    by_sender.proxies = vec![AllowedNet::parse("127.0.0.1").unwrap()];
     by_sender.max_connections = 10;
     by_sender.internet = Some(hourly(2, 1 << 20));
     let (address, fake, _stop) = start(by_sender).await;

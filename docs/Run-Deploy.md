@@ -615,9 +615,9 @@ while the server runs, and a new `listen-port`, `listen-host`, `protocol` (smtp 
 (`starttls`, `tls-cert-file` and `tls-key-file`, or the `runtime/cert` one found by `hostname`) binds it again, new port
 first. Turned off or moved, it takes no new connection at once and tells its open sessions `421` 5 seconds later (at
 once with "end connections now"). The rest of `smtp-server` (`allowed-addresses`, `hostname`, `internet`,
-`authserv-id`, the limits and timeouts, `proxy-protocol`, `plus-separator`, `spam-headers`, `chunking`, `dsn` and the
+`authserv-id`, the limits and timeouts, `proxy-protocol`, `proxy-addresses`, `plus-separator`, `spam-headers`, `chunking`, `dsn` and the
 internet mode's limits and Rspamd URL) applies to the next session; a session keeps the settings it started with. On but
-missing what it needs (no `allowed-addresses` outside internet mode, a `protocol` that is neither, `require-tls` without
+missing what it needs (no `allowed-addresses` outside internet mode, `proxy-protocol` with no proxy named, a `protocol` that is neither, `require-tls` without
 `starttls`) it is a Failed row naming it, and a front node never runs it. A STARTTLS certificate that does not load
 keeps the bind that runs, whose row says so, and `require-tls` is not in force on a bind that offers no STARTTLS. A new
 bind that could take the old one's place only after it closed (the same port) and then failed is not tried again by the
