@@ -22,7 +22,14 @@ fn the_common_list_is_sorted_and_finds_common_passwords_in_any_case() {
     assert!(rest.is_empty());
     assert_eq!(entries.len(), 46_483, "scripts/common-passwords.py says the count");
     assert!(entries.is_sorted_by(|one, next| one < next));
-    for known in ["password1", "Password1!", "qwerty123", "ILOVEYOU", "trustno1", "123456789"] {
+    for known in [
+        "password1",
+        "Password1!",
+        "qwerty123",
+        "ILOVEYOU",
+        "trustno1",
+        "123456789",
+    ] {
         assert!(common(&known.to_lowercase()), "{known}");
     }
     for other in ["", "correct horse battery staple", "Vq7-lantern-otter", " password1"] {
@@ -42,7 +49,16 @@ fn names_give_their_words_and_short_ones_none() {
         words(organization_names("Ironstone Supply Co.")),
         ["ironstone", "ironstone supply co.", "ironstonesupplyco"]
     );
-    assert_eq!(words(host_names("erp.acme.example")), ["acme"]);
-    assert!(host_names("localhost").is_empty() && host_names("10.20.30.40").is_empty() && host_names("").is_empty());
+    for (host, word) in [
+        ("erp.acme.example", Some("acme")),
+        ("shop.acme.co.uk", Some("acme")),
+        ("Acme.example", Some("acme")),
+        ("localhost", None),
+        ("pass.localhost", None),
+        ("10.20.30.40", None),
+        ("", None),
+    ] {
+        assert_eq!(host_word(host).as_deref(), word, "{host}");
+    }
     assert_eq!(words(conf_words("Widget, ab,,  Orchard ")), ["orchard", "widget"]);
 }

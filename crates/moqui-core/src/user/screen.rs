@@ -90,7 +90,10 @@ fn common(lower: &str) -> bool {
 /// characters or more, lower-cased.
 fn names_in(text: &str) -> BTreeSet<String> {
     let lower = text.trim().to_lowercase();
-    let mut names: BTreeSet<String> = lower.split(|ch: char| !ch.is_alphanumeric()).map(str::to_string).collect();
+    let mut names: BTreeSet<String> = lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .map(str::to_string)
+        .collect();
     names.insert(lower);
     names.retain(|name| name.chars().count() >= MIN_NAME);
     names
@@ -143,8 +146,8 @@ fn account_words(user_id: &str) -> Result<BTreeSet<String>, Error> {
     Ok(words)
 }
 
-/// The product's name, the instance's host names without their top-level domain (the conf's, else the request's), and
-/// the organization names `password@refuse-words-service` answers.
+/// The product's name, the name in each of the instance's host names (the conf's, else the request's), and the
+/// organization names `password@refuse-words-service` answers.
 fn system_words(user_id: &str) -> BTreeSet<String> {
     let hosts = ExecutionContext::with_current(|ctx| {
         ["http-host", "https-host"]
@@ -158,7 +161,7 @@ fn system_words(user_id: &str) -> BTreeSet<String> {
     }
     let mut words = BTreeSet::from([PRODUCT.to_string()]);
     for host in &hosts {
-        words.extend(host_names(host));
+        words.extend(host_word(host));
     }
     for name in organizations(user_id) {
         words.extend(organization_names(&name));
@@ -166,20 +169,22 @@ fn system_words(user_id: &str) -> BTreeSet<String> {
     words
 }
 
-/// The labels of a host name that name it: `erp.acme.example` gives `acme`; none of an address or of `localhost`.
-fn host_names(host: &str) -> BTreeSet<String> {
+/// The name in a host name: its last label of [`MIN_NAME`] characters or more before the top-level domain, so
+/// `shop.acme.co.uk` gives `acme`, and not every password with "shop" in it is refused. None of an address or a local
+/// host.
+fn host_word(host: &str) -> Option<String> {
     let host = host.trim().to_lowercase();
     if host.parse::<std::net::IpAddr>().is_ok() {
-        return BTreeSet::new();
+        return None;
     }
-    let Some((labels, _)) = host.rsplit_once('.') else {
-        return names_in(&host).into_iter().filter(|name| name != "localhost").collect();
-    };
+    let (labels, top) = host.rsplit_once('.').unwrap_or((&host, ""));
+    if top == "localhost" || labels == "localhost" {
+        return None;
+    }
     labels
-        .split('.')
-        .filter(|label| label.chars().count() >= MIN_NAME)
+        .rsplit('.')
+        .find(|label| label.chars().count() >= MIN_NAME)
         .map(str::to_string)
-        .collect()
 }
 
 /// The `words` the conf's `password@refuse-words-service` answers for `user_id`, with authorization disabled. A failure

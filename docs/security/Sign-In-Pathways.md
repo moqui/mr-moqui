@@ -87,9 +87,9 @@ character, and refuses, without regard to case:
   the binary;
 - **a name of the account**: a password with the username, the part of the email address before the `@`, or the person's
   name in it, whole or any of its words of 4 letters or more;
-- **a name of the system or its organization**: `moqui`, the words of the server's host name, and the names of the
-  organization, which an application gives through `user-facade/password@refuse-words-service` (mr-mantle answers its
-  internal organizations' names);
+- **a name of the system or its organization**: `moqui`, the name in the server's domain (`acme` of
+  `shop.acme.example`), and the names of the organization, which an application gives through
+  `user-facade/password@refuse-words-service` (mr-mantle answers its internal organizations' names);
 - **a word of the deployment's own list**: `user-facade/password@refuse-words`, comma separated, empty as shipped; put
   the names of products, sites and projects here.
 
