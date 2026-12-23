@@ -2,12 +2,11 @@
 // org.moqui.admin.IdentityServices.find#AccountFileLinks and end#AccountFileLinks. Disabling an account leaves its file
 // links working, since others may rely on what was shared, so an administrator sees which are open and ends one or all. A
 // link is named by its share, never by its token: only the token's hash is kept, and that is not answered either.
-const {find, one, text, unique} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {find, one, text, toMillis, unique} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const {auditRow} = ec.resource.script("component://framework/service/org/moqui/admin/ConfigurationLib.js")
 const SHARE = "moqui.resource.ResourceShare"
 const ACCOUNT = "moqui.security.UserAccount"
 const LISTED = 200
-const millis = value => (value == null || value === "" ? null : value instanceof Date ? value.getTime() : Number(value))
 
 // The account asked for: the caller's own, or another one when the caller holds the permission.
 function target(p, permission) {
@@ -54,10 +53,10 @@ function findLinks(p) {
             linkLabel: link.linkLabel || "",
             permissionEnumId: link.permissionEnumId,
             hasPassword: link.passwordHash != null,
-            createdDate: millis(link.createdDate),
-            expireDate: millis(link.expireDate),
+            createdDate: toMillis(link.createdDate),
+            expireDate: toMillis(link.expireDate),
             openedCount: Number(link.openedCount || 0),
-            lastOpenedDate: millis(link.lastOpenedDate)
+            lastOpenedDate: toMillis(link.lastOpenedDate)
         }))
     }
 }
