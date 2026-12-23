@@ -69,7 +69,9 @@ pub(crate) fn encode_html_js_safe(original: &str) -> String {
     for ch in original.chars() {
         match ch {
             '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
+            // an apostrophe, and the control character other encodings have for one: HTML's own reference for it would be read back
+            // as an apostrophe before the script is, and end the string
+            '\'' | '\u{12}' => out.push_str("\\'"),
             '"' => out.push_str("&quot;"),
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -80,7 +82,6 @@ pub(crate) fn encode_html_js_safe(original: &str) -> String {
             '\u{2028}' => out.push_str("\\u2028"),
             '\u{2029}' => out.push_str("\\u2029"),
             '\u{5}' => out.push_str("..."),
-            '\u{12}' => out.push_str("&apos;"),
             '\u{13}' | '\u{14}' => out.push_str("&quot;"),
             '\u{16}' | '\u{17}' => out.push('-'),
             '\u{19}' => out.push_str("tm"),
