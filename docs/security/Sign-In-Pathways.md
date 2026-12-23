@@ -111,7 +111,8 @@ set before still signs in, and is checked when it is next changed.
   with `user-facade/login@authenticator-drift-steps` 0 for its own 30 seconds only, and then a phone whose clock is off
   cannot sign in.
 - One code is sent each half minute to an address or phone, and `user-facade/login@sent-codes-per-hour` (10) an hour for an
-  account, whoever asks and wherever: the sign-in page, a program, SSH, a PASS site.
+  account, wherever it signs in: the sign-in page, a program, SSH, a PASS site. The code by email that confirms who is
+  signed in to an account with no password has a limit of its own (`login@reauth-email-codes-per-hour`).
 - A PASS site sends codes too, from its own pages and for a site on another server (`send#SessionCode`): only after the
   right password, to an address shown in part, and with the same answer whether or not a sign-in waits.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
