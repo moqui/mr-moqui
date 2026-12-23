@@ -231,7 +231,8 @@ cluster member may open a link for any room id: the cluster's members are truste
 
 ICE-TCP (`media-server@tcp-port`, off unless set) takes TCP connections on the same address: at most 1,000, and 64 from one
 source address. A connection that sends
-nothing for 30 seconds is closed. Each carries
+nothing for 30 seconds is closed, and so is one of which no peer took a frame (its first is the ICE check that proves
+the leg's password) within 15 seconds of its open; at most 500 wait for that, 16 from one source. Each carries
 RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. The frames
 have a queue of their own (2,048, 16 of one connection; `rtc/tcp.rs`), of which the media thread takes 4 a turn, and 64
 signaling commands, before it runs the media and reads UDP again. A connection is read at 3,000 frames a second at most
