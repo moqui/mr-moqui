@@ -30,6 +30,9 @@ use super::cache::{canonical_render_mode, ScreenFacade};
 use super::definition::{ParameterDef, ScreenDef, TransitionDef};
 use crate::context::{Error, ErrorKind, ExecutionContextFactory};
 
+/// The longest key of a resolved path kept in the cache.
+const MAX_CACHED_KEY: usize = 1024;
+
 /// How deep `//` name search goes before it stops, the same cap as the screen-info walk. A screen that mounts an
 /// ancestor must not hang the request.
 const FIND_DEPTH: usize = 24;
@@ -170,10 +173,21 @@ impl ScreenUrlInfo {
         };
         walk.run(root)?;
         let info = Arc::new(walk.info);
-        if cache && info.reusable {
+        if cache && info.kept(&key) {
             facade.put_url(key, Arc::clone(&info));
         }
         Ok(info)
+    }
+
+    /// Whether the walk is kept for other requests: one that took no conditional default, whose key is not long and
+    /// that has nothing of one request's own in it, neither a `~` parameter nor an extra path (what follows a transition
+    /// or a page) unless that names a file under the screen. A path is walked before any sign-in, so the cache holds the
+    /// screens, transitions and files there are, not whatever is asked for.
+    fn kept(&self, key: &str) -> bool {
+        self.reusable
+            && key.len() <= MAX_CACHED_KEY
+            && self.inline_parameters.is_empty()
+            && (self.extra_path.is_empty() || self.file_resource.is_some())
     }
 
     /// The transition the path ends on, from the target screen.

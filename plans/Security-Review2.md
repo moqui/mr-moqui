@@ -8,7 +8,7 @@
 >
 > The reading of the anonymous surface (pass P1, the release gate) was done the same day, in three
 > waves: fifteen readers by component, then nine by an attacker's route. What they rated highest is
-> fixed; 26 Medium, 62 Low and 22 Info are open. Of the 590 entries 495 were read whole or traced by both; the other 95
+> fixed; 25 Medium, 62 Low and 22 Info are open. Of the 590 entries 495 were read whole or traced by both; the other 95
 > were only sampled in at least one reading. The final pin and the check of every entry come just before the release.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
@@ -631,7 +631,7 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-22, besides the units and passes [Coverage](#coverage) shows as
 left:
 
-- **The open findings of the anonymous surface**: 26 Medium, being fixed, and 62 Low and 22 Info, for the
+- **The open findings of the anonymous surface**: 25 Medium, being fixed, and 62 Low and 22 Info, for the
   owner to pick from. With them, what the readers found wrong in the maps (each report's "Map corrections").
 - **Untested change:** SEC-COM-225 was made from reading alone; a person checks a JMP number's texts and calls before the
   release.
@@ -660,7 +660,7 @@ left:
 ## Counts
 
 As of 2026-12-22; filled at the close with a second table of both reviews together. The 16 from the scripted runs and
-SEC-COM-225 are fixed; the other 110 are open. The hardening listed under the table of findings has no numbers and is
+SEC-COM-225 are fixed; the other 109 are open. The hardening listed under the table of findings has no numbers and is
 not counted.
 
 | Area | Critical | High | Medium | Low | Info | All |
@@ -824,7 +824,7 @@ are the owner's to pick from. Fixes are made from reading, with no test that rep
 | SEC-WEB-215 | `moqui-core/src/user/session.rs` `end_sessions_using` | A session waiting for its second factor outlives a password change | Low | reported, open (F2-6, S2-4) |
 | SEC-WEB-216 | framework `UserServices.xml` `send#ExternalAuthcCode` | A session waiting for its second factor reads the whole address or number, and has no hourly limit on codes | Info | reported, open (F2-7) |
 | SEC-WEB-217 | `moqui-host/src/shed.rs` `select_targets` | Load shedding turns away known clients before a new one that caused the load | Low | reported, open (F10-2) |
-| SEC-WEB-218 | `moqui-core/src/screen/cache.rs`, `url.rs` `resolve_with` | The cache of resolved paths is limited by count, not size, and is filled before sign-in with the caller's whole path | Medium | confirmed in code, its cost not measured; open (S1-2) |
+| SEC-WEB-218 | `moqui-core/src/screen/cache.rs`, `url.rs` `resolve_with` | The cache of resolved paths is limited by count, not size, and is filled before sign-in with the caller's whole path | Medium | confirmed in code, fixed 2026-12-22: a path with parameters of its own or a long one is not kept (S1-2) |
 | SEC-WEB-220 | `moqui-core/src/service/user_keys.rs`, `user/session.rs` | A cookie session begun with an unscoped login key goes on after the key is revoked or ends | Low | reported, open (S2-5) |
 | SEC-WEB-221 | mr-boss `Admin/Users/UserDetail.xml` | Login as writes a log line but no audit row | Info | reported, open (S2-6) |
 | SEC-AI-103, -105, -107, -109 | The presenter ([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)) | Outside a content session's fence; a removed director; a page's title unwrapped; handshakes held open | | fixed, December 2026 |
