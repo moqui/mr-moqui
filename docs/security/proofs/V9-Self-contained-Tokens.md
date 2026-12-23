@@ -1,8 +1,9 @@
 # V9 Self-contained Tokens
 
-The framework's status for each OWASP ASVS 5.0.0 requirement of chapter V9 at levels 1 and 2. The topic is in our words;
+The framework's status for each OWASP ASVS 5.0.0 requirement of chapter V9 at levels 1 to 3. The topic is in our words;
 the requirement's own text is in [ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0/5.0/en). How to read this
-table, and what a status claims, is in the [index](README.md).
+table, and what a status claims, is in the [index](README.md). The chapter has no
+level 3 requirement.
 
 ## V9.1 Token source and integrity
 
