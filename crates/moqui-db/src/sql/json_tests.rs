@@ -486,6 +486,48 @@ fn a_view_reads_a_key_by_an_alias_and_by_name() {
             r#"SELECT ("t"."custom_fields" ->> 'severity') AS "severity", SUM({weight}) AS "total" FROM "task" "t" GROUP BY ("t"."custom_fields" ->> 'severity') ORDER BY ("t"."custom_fields" ->> 'severity') ASC NULLS LAST"#
         )
     );
+    // MySQL refuses a function of the group's expression in the order, but not one of the group's value
+    let mysql = dialects.get("mysql8").unwrap();
+    let order_of = |text: &str| {
+        let order = [OrderBy::parse(text).unwrap()];
+        let sql = select_view(grouped, &model, mysql, &values, None, &order, page)
+            .unwrap()
+            .sql;
+        sql.split_once(" ORDER BY ").unwrap().1.to_string()
+    };
+    let key = order_of("severity").trim_end_matches(" ASC").to_string();
+    assert!(key.starts_with("JSON_UNQUOTE("), "{key}");
+    assert_eq!(order_of("^severity"), format!("UPPER(MIN({key})) ASC"));
+}
+
+/// An order goes on past the ordered expression to the whole text only for a key whose type may be longer than it.
+#[test]
+fn an_order_by_a_short_type_is_the_index_expression_alone() {
+    let (model, dialects) = model();
+    let task = model.entity("test.Task").unwrap();
+    for database in ["postgres", "sqlite"] {
+        let dialect = dialects.get(database).unwrap();
+        let entries = |type_name: &str| {
+            let order = [OrderBy::asc(format!("customFields.color{type_name}"))];
+            let sql = select(task, dialect, &[], None, &order, LimitOffset::default())
+                .unwrap()
+                .sql;
+            sql.split_once(" ORDER BY ").unwrap().1.matches(" ASC").count()
+        };
+        for long in ["", ":text-medium", ":text-long"] {
+            assert_eq!(entries(long), 2, "{database} {long}");
+        }
+        for short in [
+            ":id",
+            ":id-long",
+            ":text-indicator",
+            ":number-integer",
+            ":date",
+            ":date-time",
+        ] {
+            assert_eq!(entries(short), 1, "{database} {short}");
+        }
+    }
 }
 
 #[test]

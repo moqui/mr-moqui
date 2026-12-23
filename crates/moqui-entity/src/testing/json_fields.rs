@@ -417,6 +417,14 @@ pub fn check_finds(facade: &EntityFacade) {
     assert_eq!(viewed.get("customFields"), Some(&document(facade, CUSTOM, "A")));
 
     let counts = facade.find(COUNT).unwrap().order_by_text("severity").list().unwrap();
+    // ignoring case, where only the order of the two that differ by it is the database's to choose
+    let upper = facade.find(COUNT).unwrap().order_by_text("^severity").list().unwrap();
+    let upper: Vec<String> = upper
+        .iter()
+        .filter_map(|row| row.get("severity").filter(|value| !value.is_null()))
+        .map(|value| to_plain_string(value).to_lowercase())
+        .collect();
+    assert_eq!(upper[upper.len() - 3..], ["high", "high", "low"], "{upper:?}");
     let mut counts: Vec<String> = counts
         .iter()
         .map(|row| {

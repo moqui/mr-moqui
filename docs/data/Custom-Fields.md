@@ -80,6 +80,16 @@ The rules of the comparisons:
   `not-in` leave those out. A `like`, a range and an order read the list's JSON text.
 - **Long texts.** Every comparison is of the whole text. An order is too, but on MySQL and MariaDB: there texts with the
   same first 255 characters come in any order.
+- **An order by a text key** goes on past the 255 characters its index has, so a find of the first 20 rows also reads and
+  sorts every row that has the last of their values: on a large table, all of one colour. Name a short type for a key of
+  a few values or an id, which is ordered by the index alone: `customFields.color:id`. Types that need no such second part
+  are the numbers, the dates, `id`, `id-long` and `text-indicator`.
+- **Dates.** As for a date field: digits alone are epoch milliseconds, so `2026` under `date` is a moment in 1970, and a
+  moment under `date` is its day in UTC. Dates before the year 0 do not sort right on Postgres.
+- **Ignoring case**, a text with `ß`, which is two letters in upper case, is found inside a list and in a cached find, and
+  not by the database as a value alone.
+- **A text of 29 to 40 digits** under a number type is a number to Postgres, and null in a cached list and in JavaScript,
+  which keep about 28.
 - **Text on MySQL and MariaDB.** A text that ends with spaces equals the one without them.
 - **Numbers on SQLite** are compared as doubles, about 15 digits.
 - **Order.** Text sorts by the database's collation, and rows without a value come where the database puts nulls, as for

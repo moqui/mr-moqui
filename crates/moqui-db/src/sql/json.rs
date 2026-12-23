@@ -87,10 +87,11 @@ impl JsonColumn {
             && self.key.text_of(value)?.chars().count() >= ORDERED_CHARS)
     }
 
-    /// The expression an order goes on to where the ordered one is the same: the whole text. On MySQL and MariaDB there is
-    /// none, as they read no index for an order it is only the first part of.
+    /// The expression an order goes on to where the ordered one is the same: the whole text, unless the key's type is
+    /// short by nature. With it a find of the first rows reads every row that has the last value of them. On MySQL and
+    /// MariaDB there is none, as they read no index for an order it is only the first part of.
     pub(crate) fn tie_break(&self, dialect: &Dialect) -> Option<&str> {
-        (self.key.kind() == KeyKind::Text && !is_mysql(dialect)).then_some(self.text.as_str())
+        (!self.key.is_short() && !is_mysql(dialect)).then_some(self.text.as_str())
     }
 }
 

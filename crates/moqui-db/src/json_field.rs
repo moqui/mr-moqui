@@ -177,6 +177,13 @@ impl JsonKey {
         self.declared().1
     }
 
+    /// Whether a value of its type is short by nature: a number, a date, an id, yes or no. An order by any other text
+    /// goes on past what the ordered expression has of it.
+    #[must_use]
+    pub fn is_short(&self) -> bool {
+        self.kind() != KeyKind::Text || ["id", "id-long", INDICATOR].contains(&self.type_name())
+    }
+
     /// The dictionary type the key compares as.
     #[must_use]
     pub fn type_name(&self) -> &'static str {
