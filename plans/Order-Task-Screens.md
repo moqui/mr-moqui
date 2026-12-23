@@ -356,7 +356,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 4 | Orders | services and dialogs reviewed, fixing; the page building |
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
-| 7 | Tasks | first half merged 2026-12-23, the page building |
+| 7 | Tasks | first half merged 2026-12-23, the page in review |
 | 8 | Tasks | |
 | 9 | Tasks | |
 | 10 | Tasks | |
