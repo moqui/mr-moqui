@@ -8846,7 +8846,7 @@
     // level n opens the rows above
     // it (the level in the URL as treeLevel). The page's rows whose parents are not known are placed under their ancestors, asked of
     // ancestor-transition and shown muted. With a transition a row is dragged (from anywhere but a control of it) before, after or into
-    // another, or moved by Tab, Shift+Tab, Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
+    // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
     // the list to load again. The keys are the treegrid's.
     component("m-list-tree", {
         name: "mListTree",
@@ -8856,7 +8856,7 @@
         emits: ["select", "moved", "focusrow", "keys"],
         data() {
             return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: null, level: "", focusKey: "", armed: "", dragKey: "",
-                dropAt: null, hover: { key: "", since: 0 }, capped: false };
+                dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false };
         },
         template:
             '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
@@ -8963,6 +8963,7 @@
             itemsKey() { this.rebuild(); },
             rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); }, immediate: true }
         },
+        mounted() { this.$el.addEventListener("focusin", this.onFocusIn); },
         created() {
             const params = (this.mScreen && this.mScreen.parameters) || (this.$root && this.$root.currentParameters) || {};
             let stored = null;
@@ -9123,6 +9124,7 @@
             onRowClick(event, entry) {
                 if (moqui.listViews.onControl(event.target, event.currentTarget)) return;
                 this.focusKey = entry.key;
+                this.inTree = true;
                 if (this.peekable) this.$emit("select", entry.row);
             },
             rowEl(key) {
@@ -9135,9 +9137,15 @@
                 this.focusKey = key;
                 const entry = this.rows.find((other) => other.kind === "row" && other.key === key);
                 if (entry) this.$emit("focusrow", entry.row);
-                this.$nextTick(() => { const el = this.rowEl(key); if (el) el.focus(); });
+                this.$nextTick(() => { const el = this.rowEl(key); if (el) { el.focus(); this.inTree = true; } });
             },
-            // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves
+            // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves.
+            // Tab moves a row only for one who works in the tree (inTree: a row clicked, or reached with these keys, until Escape or
+            // the focus is elsewhere); for one who came to the row with Tab it goes on through the page
+            onFocusIn(event) {
+                const at = event.target;
+                if (!at.hasAttribute("data-tree-key") || !event.relatedTarget || !event.currentTarget.contains(event.relatedTarget)) this.inTree = false;
+            },
             onKey(event) {
                 const rowEl = event.target && event.target.closest ? event.target.closest("[data-tree-key]") : null;
                 if (!rowEl || rowEl !== event.target) return;
@@ -9166,7 +9174,9 @@
                     event.preventDefault();
                     if (link) link.click();
                     else if (this.peekable) this.$emit("select", entry.row);
-                } else if (event.key === "Tab" && this.canMove && !entry.muted) {
+                } else if (event.key === "Escape") {
+                    this.inTree = false;
+                } else if (event.key === "Tab" && this.inTree && this.canMove && !entry.muted) {
                     event.preventDefault();
                     this.moveBy(entry, event.shiftKey ? "outdent" : "indent");
                 }
