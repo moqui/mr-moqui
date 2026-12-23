@@ -31,7 +31,8 @@ use crate::shell::{
     interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER, SURFACE,
     TAG,
 };
-use crate::support::{int_of, parse_iso, stamp, text_of};
+use crate::support::{has_permission, int_of, parse_iso, stamp, text_of};
+use crate::HOST_PERMISSION;
 
 /// The longest tag (T3: 64, one line).
 pub const TAG_MAX: usize = 64;
@@ -172,6 +173,10 @@ fn require_active(call: &Call<'_>) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// The mode with no asks and the provider's sandbox off, so it runs as the server's OS user: for holders of
+/// `AgentCodeHost` alone (plans/agent-code/14-Security.md section 4).
+const FULL_ACCESS: &str = "AgrmFull";
+
 /// The highest runtime mode the policy allows (`limits.maxRuntimeMode`), as an enum id.
 fn max_runtime_mode(call: &Call<'_>) -> String {
     crate::settings::policy_value(call.facade, "limits.maxRuntimeMode")
@@ -190,6 +195,9 @@ fn runtime_mode(call: &Call<'_>, name: &str) -> Result<&'static str, CommandErro
             "runtime mode {name} is above the limit of this server, {}",
             crate::shell::runtime_mode_name(&ceiling)
         )));
+    }
+    if mode == FULL_ACCESS && !has_permission(HOST_PERMISSION) {
+        return Err(CommandError::forbidden(HOST_PERMISSION));
     }
     Ok(mode)
 }
@@ -275,6 +283,12 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let mode_name = call
         .text("runtimeMode")
         .or_else(|| default_mode.as_str().map(str::to_string))
+        // a server default of full access is one for those who may have it, and not an error for the others
+        .filter(|name| {
+            call.text("runtimeMode").is_some()
+                || runtime_mode_enum(name) != Some(FULL_ACCESS)
+                || has_permission(HOST_PERMISSION)
+        })
         .unwrap_or_else(|| "approval-required".into());
     row.set("runtimeModeEnumId", Value::string(runtime_mode(call, &mode_name)?));
     let interaction = call.text("interactionMode").unwrap_or_else(|| "default".into());

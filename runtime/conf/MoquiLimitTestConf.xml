@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- No copyright or license for configuration file, details here are not considered a creative work. -->
+<!-- For ./moq test-limits only (scripts/test-limits.sh): a test server that limits each client as a deployment behind a
+    proxy does. The limits, the bans and the tarpits are the default conf's (MoquiDefaultConf.xml, web-protection), so the
+    run shows what ships. trusted-proxies names a loopback address nothing uses, so the server knows of a proxy, which
+    turns the per-client parts on, and no client it sees is that proxy: the address a client names for itself in
+    X-Forwarded-For is not believed. (A trusted proxy passes the client rules, so it is not an address of a network.) -->
+<moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
+    <webapp-list>
+        <webapp name="webroot" client-ip-header="X-Forwarded-For" trusted-proxies="127.255.255.254">
+            <web-protection enabled="true">
+                <!-- The server has users with known passwords, so it is closed to every client. The script lets in the one
+                    address it serves on, by its cidr here (every range but that address), and checks it before it runs
+                    anything. Loopback is not exempt as it is by default, so a connection from there is refused too. -->
+                <client-rule name="others" action="deny" cidr="0.0.0.0/0,::/0"/>
+                <client-rule name="loopback" enabled="false"/>
+            </web-protection>
+        </webapp>
+    </webapp-list>
+
+    <!-- nothing but this server's own HTTP address listens: no SSH, and no UDP port for call media, which the framework's
+        test conf turns on -->
+    <ssh-server enabled="false"/>
+    <media-server enabled="false"/>
+</moqui-conf>
