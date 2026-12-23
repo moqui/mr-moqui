@@ -36,8 +36,15 @@ use crate::HOST_PERMISSION;
 
 /// The longest tag (T3: 64, one line).
 pub const TAG_MAX: usize = 64;
+/// The most tags one user gives a thread: each is in its summary, which each of its changes holds.
+pub const TAGS_MAX: usize = 100;
 /// The longest title.
 pub const TITLE_MAX: usize = 255;
+/// The longest name of a model, an effort or a branch.
+pub const NAME_MAX: usize = 255;
+/// The longest `modelSelection.options`, as JSON: as a client setting's ([`crate::settings::USER_VALUE_MAX`]), as the
+/// summary has them too.
+pub const OPTIONS_MAX: usize = crate::settings::USER_VALUE_MAX;
 /// The longest search text a visit carries (T3: 200).
 pub const SEARCH_MAX: usize = 200;
 
@@ -207,38 +214,54 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
     let object = selection
         .as_object()
         .ok_or_else(|| CommandError::invalid("modelSelection is not an object"))?;
-    let text = |key: &str| {
-        object
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
+    let text = |key: &str| match object.get(key).and_then(serde_json::Value::as_str).map(str::trim) {
+        Some(text) if text.chars().count() > NAME_MAX => Err(CommandError::invalid(format!(
+            "modelSelection.{key} is {NAME_MAX} characters or less"
+        ))),
+        found => Ok(found.filter(|text| !text.is_empty())),
     };
-    let instance = text("instanceId").unwrap_or("native");
+    let options = object
+        .get("options")
+        .filter(|options| !options.is_null())
+        .map(ToString::to_string);
+    if options
+        .as_ref()
+        .is_some_and(|options| options.chars().count() > OPTIONS_MAX)
+    {
+        return Err(CommandError::invalid(format!(
+            "modelSelection.options is {OPTIONS_MAX} characters of JSON or less"
+        )));
+    }
+    let instance = text("instanceId")?.unwrap_or("native");
     let mut fields = Vec::new();
     if instance == "native" {
         fields.push(("engineEnumId", Value::string("AgengNative")));
         fields.push(("providerInstanceId", Value::Null));
         fields.push(("harnessModel", Value::Null));
-        fields.push(("modelId", text("model").map_or(Value::Null, Value::string)));
+        fields.push(("modelId", text("model")?.map_or(Value::Null, Value::string)));
     } else {
         fields.push(("engineEnumId", Value::string("AgengHarness")));
         fields.push(("providerInstanceId", Value::string(instance)));
-        fields.push(("harnessModel", text("model").map_or(Value::Null, Value::string)));
+        fields.push(("harnessModel", text("model")?.map_or(Value::Null, Value::string)));
     }
-    fields.push(("reasoningLevel", text("effort").map_or(Value::Null, Value::string)));
-    fields.push((
-        "modelOptionsJson",
-        object
-            .get("options")
-            .filter(|options| !options.is_null())
-            .map_or(Value::Null, |options| Value::string(options.to_string())),
-    ));
+    fields.push(("reasoningLevel", text("effort")?.map_or(Value::Null, Value::string)));
+    fields.push(("modelOptionsJson", options.map_or(Value::Null, Value::string)));
     Ok(fields)
 }
 
 fn one_line(text: &str) -> bool {
     !text.contains(['\n', '\r'])
+}
+
+/// The command's `branch`, when it names one.
+fn branch_field(call: &Call<'_>) -> Result<Option<String>, CommandError> {
+    let branch = call.text("branch");
+    if branch.as_ref().is_some_and(|name| name.chars().count() > NAME_MAX) {
+        return Err(CommandError::invalid(format!(
+            "branch is {NAME_MAX} characters or less"
+        )));
+    }
+    Ok(branch)
 }
 
 fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
@@ -307,7 +330,7 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         }
         None => row.set("engineEnumId", Value::string("AgengNative")),
     }
-    if let Some(branch) = call.text("branch") {
+    if let Some(branch) = branch_field(call)? {
         row.set("branch", Value::string(branch));
     }
     row.set("userId", Value::string(call.user_id));
@@ -521,6 +544,19 @@ fn tag_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .map_err(|err| failed(&err))?;
     let present = find.count().map_err(|err| failed(&err))? > 0;
     if tagged && !present {
+        let given = call
+            .facade
+            .find(TAG)
+            .and_then(|find| {
+                find.eq("conversationId", Value::string(&thread_id))
+                    .eq("userId", Value::string(call.user_id))
+                    .disable_authz()
+                    .count()
+            })
+            .map_err(|err| failed(&err))?;
+        if usize::try_from(given).unwrap_or(usize::MAX) >= TAGS_MAX {
+            return Err(CommandError::invalid(format!("a thread has {TAGS_MAX} tags or less")));
+        }
         let mut row = call.facade.make_value(TAG).map_err(|err| failed(&err))?;
         row.set("conversationId", Value::string(&thread_id));
         row.set("tag", Value::string(&tag));
@@ -593,7 +629,7 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     }
     if call.command.get("branch").is_some() {
         expect(call, "branch", "branch")?;
-        fields.push(("branch", call.text("branch").map_or(Value::Null, Value::string)));
+        fields.push(("branch", branch_field(call)?.map_or(Value::Null, Value::string)));
     }
     if call.flag("expectedEmpty") == Some(true) && int_of(call.thread()?, "lastMessageSeq").unwrap_or(0) > 0 {
         return Err(CommandError::conflict("the thread is not empty"));
