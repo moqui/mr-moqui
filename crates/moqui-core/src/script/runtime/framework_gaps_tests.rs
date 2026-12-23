@@ -1319,7 +1319,12 @@ fn a_registered_callback_hears_each_call_and_on_end_needs_a_transaction() {
     crate::service::sync("heard#Call", &std::collections::BTreeMap::new()).unwrap();
     assert_eq!(count.0.load(Ordering::SeqCst), 2);
     // With no transaction in place there is nothing to wait for.
-    assert!(crate::service::register_on_end("heard#Call", &std::collections::BTreeMap::new(), true).is_err());
+    assert!(crate::service::register_on_end(
+        "heard#Call",
+        &std::collections::BTreeMap::new(),
+        crate::service::OnEnd::Commit
+    )
+    .is_err());
     let _ = std::fs::remove_file(&path);
 }
 

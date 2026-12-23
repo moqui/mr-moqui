@@ -86,6 +86,21 @@ const SERVICES: &str = r#"<services>
             <entity-create value-field="made"/>
         </actions>
     </service>
+    <service verb="inline" noun="Follow" authenticate="false">
+        <in-parameters><parameter name="id"/></in-parameters>
+        <actions>
+            <service-call name="inline#MarkOrFail" in-map="{id: id}"/>
+            <script>for (const follow of [id + "-1", "BAD", id + "-2"])
+                ec.service.special().name("inline#Told").parameters({id: follow}).runOnCommit()</script>
+        </actions>
+    </service>
+    <service verb="inline" noun="Told" authenticate="false">
+        <in-parameters><parameter name="id"/></in-parameters>
+        <actions>
+            <script>ec.message.addMessage(id + " by " + ec.user.username)</script>
+            <service-call name="inline#MarkOrFail" in-map="{id: id}"/>
+        </actions>
+    </service>
     <service verb="inline" noun="NoCache" authenticate="false" no-tx-cache="true">
         <in-parameters><parameter name="id"/></in-parameters>
         <out-parameters><parameter name="found"/></out-parameters>
@@ -716,7 +731,7 @@ fn a_spec_fixture_allows_nested_work_only_for_its_actor_and_never_a_probe_or_que
         assert!(ctx.top_authz_info().unwrap().spec_fixture);
         assert!(crate::user::authorize_unrecorded("AT_SERVICE", "authz#Whoami", "all").is_err());
         assert!(super::async_call("authz#Whoami", &whoami("NO")).is_err());
-        assert!(super::register_on_end("authz#Whoami", &whoami("NO"), true).is_err());
+        assert!(super::register_on_end("authz#Whoami", &whoami("NO"), super::OnEnd::Commit).is_err());
         ctx.pop().unwrap();
         ctx.pop().unwrap();
     }
@@ -1019,6 +1034,47 @@ fn a_deferred_call_rechecks_the_grant_it_inherited() {
     assert_eq!(medium(&facade, "REVOKED"), None);
 }
 
+/// `runOnCommit`: the service runs on the caller's thread as soon as the transaction has committed, as the user who
+/// registered it and in a transaction of its own, with its messages for the caller; one that fails undoes neither the
+/// change nor the others, and is no error of the caller's. A change rolled back is followed by nothing.
+#[test]
+fn a_service_run_on_commit_follows_the_change_and_never_undoes_it() {
+    let (facade, ctx) = prober_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("prober").unwrap();
+    let id = |id: &str| BTreeMap::from([("id".to_string(), Value::string(id))]);
+    let stored = |id: &str| {
+        let _authz = ctx.disable_authz();
+        medium(&facade, id)
+    };
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    assert!(tx.begin(None).unwrap());
+    super::sync("inline#Follow", &id("F")).unwrap();
+    assert!(ctx.message().messages().is_empty() && stored("F-1").is_none());
+    tx.commit().unwrap();
+    assert_eq!(
+        ctx.message().messages(),
+        ["F-1 by prober", "BAD by prober", "F-2 by prober"]
+    );
+    assert_eq!(ctx.message().errors_string(), "");
+    for id in ["F", "F-1", "F-2"] {
+        assert_eq!(stored(id).as_deref(), Some("made"), "{id}");
+    }
+    assert_eq!(crate::user::current_username().unwrap().as_deref(), Some("prober"));
+    // the call's own transaction, inside one that is suspended for it
+    assert!(tx.begin(None).unwrap());
+    let options = super::call::CallOptions {
+        require_new_transaction: Some(true),
+        ..super::call::CallOptions::default()
+    };
+    super::call::sync_with("inline#Follow", &id("G"), &options).unwrap();
+    assert_eq!(stored("G-2").as_deref(), Some("made"));
+    super::sync("inline#Follow", &id("H")).unwrap();
+    tx.rollback().unwrap();
+    assert_eq!(stored("G").as_deref(), Some("made"));
+    assert!(stored("H").is_none() && stored("H-1").is_none());
+}
+
 /// Registration binds the user before rollback. A disabled account is never retried as system work.
 #[test]
 fn a_rollback_callback_refuses_a_disabled_account() {
@@ -1028,7 +1084,7 @@ fn a_rollback_callback_refuses_a_disabled_account() {
     let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
     for id in ["OPEN", "CLOSED"] {
         assert!(tx.begin(None).unwrap());
-        super::register_on_end("inline#Probe", &probe(id), false).unwrap();
+        super::register_on_end("inline#Probe", &probe(id), super::OnEnd::Rollback).unwrap();
         tx.rollback().unwrap();
         if id == "CLOSED" {
             let _authz = ctx.disable_authz();
@@ -1320,7 +1376,7 @@ fn a_call_registered_for_the_commit_where_it_is_not_authorized_is_refused() {
     crate::user::internal_login_user("asyncinherit").unwrap();
     let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
     assert!(tx.begin(None).unwrap());
-    let err = super::register_on_end("authz#Whoami", &whoami("REG2"), true).unwrap_err();
+    let err = super::register_on_end("authz#Whoami", &whoami("REG2"), super::OnEnd::Commit).unwrap_err();
     assert_eq!(
         crate::context::ErrorKind::of(&err),
         crate::context::ErrorKind::Unauthorized,

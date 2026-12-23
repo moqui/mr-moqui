@@ -1008,6 +1008,7 @@ A future:
 | `parameters(map)`, `parameter(name, value)` | Its parameters |
 | `registerOnCommit()` | The service runs asynchronously when the transaction commits |
 | `registerOnRollback()` | The service runs asynchronously when the transaction rolls back |
+| `runOnCommit()` | The service runs on this thread as soon as the transaction has committed, before the caller goes on, in a context and a transaction of its own as an async call does. The messages it adds go to `ec.message`; its failure is logged and is no error of the caller's, whose change is committed. For work that follows a change and must not undo it, of which the user is told with the change |
 
 `ec.service.job(jobName)` runs a `ServiceJob` outside its schedule:
 

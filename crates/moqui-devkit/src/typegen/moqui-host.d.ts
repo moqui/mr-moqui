@@ -1461,6 +1461,8 @@ interface MoquiServiceCallSpecial {
     parameter(name: string, value: unknown): MoquiServiceCallSpecial;
     registerOnCommit(): void;
     registerOnRollback(): void;
+    /** On this thread as soon as the transaction has committed; its messages go to `ec.message`, its errors to the log. */
+    runOnCommit(): void;
 }
 
 /** `ec.service.rest()`, as Java's `RestClient`. */
