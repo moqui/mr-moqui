@@ -157,9 +157,30 @@ pub(crate) fn disable_minutes() -> i64 {
     conf_number("login", "disable-minutes", 5)
 }
 
-/// `login/@sent-code-minutes` (10): how long a code sent by email or text message is good for.
+/// The longest a sent code is good for (OWASP ASVS v5.0.0-6.5.5).
+const SENT_CODE_MINUTES: i64 = 10;
+
+/// `login/@sent-code-minutes` (10): how long a code sent by email or text message is good for, ten minutes at most.
 pub(crate) fn sent_code_minutes() -> i64 {
-    conf_number("login", "sent-code-minutes", 10).max(1)
+    asked_code_minutes().clamp(1, SENT_CODE_MINUTES)
+}
+
+fn asked_code_minutes() -> i64 {
+    conf_number("login", "sent-code-minutes", SENT_CODE_MINUTES)
+}
+
+/// At startup, tell the operator of a sign-in setting that is not used as it is set: `login/@sent-code-minutes` over
+/// [`SENT_CODE_MINUTES`].
+pub fn log_sign_in_settings(factory: &std::sync::Arc<crate::context::ExecutionContextFactory>) {
+    let ctx = factory.new_context();
+    let _entered = ctx.enter();
+    let asked = asked_code_minutes();
+    if asked > SENT_CODE_MINUTES {
+        tracing::warn!(
+            "user-facade/login@sent-code-minutes is {asked}: a sent code is good for {SENT_CODE_MINUTES} minutes at most, \
+             so it is used as {SENT_CODE_MINUTES}"
+        );
+    }
 }
 
 /// `login/@phone-codes`: unless `false`, a text message to a phone may be a second factor.
@@ -222,6 +243,18 @@ mod tests {
     /// Each fallback the code uses when an attribute is missing (no execution context, here) is the default the
     /// shipped conf writes, so a missing attribute never means another policy: `change-weeks` was 12 in the code and the
     /// XSD and 104 in the conf (SEC-WEB-92).
+    /// ASVS v5.0.0-6.5.5: a sent code lasts at most ten minutes, whatever the conf says.
+    #[test]
+    fn a_sent_code_never_lasts_longer_than_ten_minutes() {
+        for (set, minutes) in [("3", 3), ("10", 10), ("60", 10), ("0", 1), ("-5", 1)] {
+            let ctx = crate::context::ExecutionContextFactory::test_context_with_conf(&format!(
+                "<moqui-conf><user-facade><login sent-code-minutes=\"{set}\"/></user-facade></moqui-conf>"
+            ));
+            let _entered = ctx.enter();
+            assert_eq!(super::sent_code_minutes(), minutes, "{set}");
+        }
+    }
+
     #[test]
     fn the_policy_fallbacks_are_the_shipped_conf_defaults() {
         let conf = include_str!("../../../../runtime/components/base/framework/conf/MoquiDefaultConf.xml");
@@ -284,15 +317,15 @@ mod tests {
             shipped(conf, "login", "history-store"),
             super::login_history_store().to_string()
         );
-        assert_eq!(
-            shipped(conf, "login", "phone-codes"),
-            super::phone_codes().to_string()
-        );
+        assert_eq!(shipped(conf, "login", "phone-codes"), super::phone_codes().to_string());
         assert_eq!(
             shipped(conf, "password", "screen"),
             super::password_screen().to_string()
         );
-        assert_eq!(shipped(conf, "password", "refuse-words"), super::password_refuse_words());
+        assert_eq!(
+            shipped(conf, "password", "refuse-words"),
+            super::password_refuse_words()
+        );
     }
 
     /// ASVS v5.0.0-6.2.1 and 6.2.5: by default only the length is asked, of any characters.

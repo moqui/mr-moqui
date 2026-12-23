@@ -84,7 +84,7 @@ pub use login::{now_effective_value, now_millis};
 pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
-pub use policy::password_acceptable;
+pub use policy::{log_sign_in_settings, password_acceptable};
 pub(crate) use pre_authc::{keep_password_proof, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
 pub use pre_authc::{PreAuthenticated, Proof};
 pub use screen::password_refused;

@@ -1273,7 +1273,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Store records of login attempts?</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sent-code-minutes" type="xs:positiveInteger" default="10">
                 <xs:annotation><xs:documentation>How long a second factor's code sent by email or text message is good
-                    for</xs:documentation></xs:annotation></xs:attribute>
+                    for: 10 at most, a higher value counts as 10</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="phone-codes" type="boolean" default="true">
                 <xs:annotation><xs:documentation>Whether a text message to a phone may be a second factor. False sets up and
                     sends none; an account with a phone still needs its second factor, by its other factors or, with none,

@@ -48,11 +48,13 @@ feature("a sent code lasts ten minutes, or the conf's minutes, and an authentica
         const totp = call("create#UserAuthcFactorTotp", {userId: USER})
         const thruDate = factor(totp.factorId).thruDate
         setFactor({factorId: totp.factorId, thruDate: ec.user.nowTimestamp})
-        return {shipped: life(), set: withConf("user-facade/login@sent-code-minutes", "3", life), thruDate}
+        return {shipped: life(), set: withConf("user-facade/login@sent-code-minutes", "3", life),
+            over: withConf("user-facade/login@sent-code-minutes", "60", life), thruDate}
     },
-    then({shipped, set, thruDate}) {
+    then({shipped, set, over, thruDate}) {
         Math.abs(shipped - 600) <= 2
         Math.abs(set - 180) <= 2
+        Math.abs(over - 600) <= 2
         thruDate == null
     }
 })

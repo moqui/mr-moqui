@@ -2052,6 +2052,7 @@ fn serve_thread(
     // While no account exists, the setup secret that creates the first administrator from another machine (SEC-WEB-08)
     if !matches!(bind, ListenBind::None) {
         moqui_core::user::log_initial_admin_setup(&factory);
+        moqui_core::user::log_sign_in_settings(&factory);
     }
     // the topics peers posted, over the cluster port (open or not now) or the SSH channel
     let posts = std::sync::Arc::clone(&process.cluster_posts);

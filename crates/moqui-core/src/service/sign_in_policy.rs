@@ -108,6 +108,11 @@ fn get_sign_in_policy_values(
                         .map(|value| value.trim().to_string())
                         .filter(|value| !value.is_empty())
                 };
+                // over its most it is used as that
+                let value = value.map(|value| match *name {
+                    "sent-code-minutes" => crate::user::policy::sent_code_minutes().to_string(),
+                    _ => value,
+                });
                 (
                     key(child, name),
                     Value::string(value.unwrap_or_else(|| (*fallback).to_string())),
