@@ -875,8 +875,13 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn add_map(call: &mut Call<'_>, given: &Value, add: AddCondition) -> Result<Ret, HostError> {
     let entries = match given {
         Value::Null => None,
-        // a list has no names
-        Value::List(_) => return chain(call, |find| find.read_input(None)),
+        // a list has no names, so nothing of it would be a condition, and the find would be of every row
+        Value::List(_) => {
+            return Err(HostError::message(
+                "an entity find's condition takes a map or a condition, not a list: make one of the list with \
+                 ec.entity.conditionFactory.makeCondition(list)",
+            ))
+        }
         other => Some(
             crate::script::value_map(other)
                 .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?,

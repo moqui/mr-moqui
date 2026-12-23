@@ -278,7 +278,11 @@ const BULK: &str = r#"(() => {
         if (error.split("testMedum").length !== 2) throw new Error(`${change} names a field once: ${error}`);
     }
     eachChange({"a view's map": () => ec.entity.find("moqui.test.TestCustomView").condition({testMedum: "bulk"})}, "testMedum");
-    eachChange({"a list": () => find().condition([{testMedium: "bulk"}])}, ENTITY, "every row");
+    // a list names no field: no find takes one, a read neither
+    const list = [{testMedium: "bulk"}];
+    eachChange({"a list": () => find().condition(list)}, "makeCondition(list)");
+    refused("a read by a list", () => find().condition(list).list(), "makeCondition(list)");
+    refused("a having list", () => ec.entity.find("moqui.test.TestCustomCount").havingCondition(list), "makeCondition(list)");
     if (find().condition(mistyped).count() !== 3 || find().condition(mistyped).list().length !== 3 || !find().condition(mistyped).one()) {
         throw new Error("a read drops the names");
     }
