@@ -249,12 +249,12 @@ off by default. Their rules are in [Attack-Surface-Routes](../Attack-Surface-Rou
 | API1:2023 Broken Object Level Authorization | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none | Entity REST rows are held to the caller only by `EntityFilterSet` row filters and checks in services, which the application writes. A2A tasks and MCP approvals are found by the caller's user id (map, not a proof). The PASS authority holds a delegation to its client and site (mr-mantle `PassAuthority`). |
 |  | [v5.0.0-8.4.1](V8-Authorization.md) | Application | none |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |
-| API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection and counts POST only (SEC-WEB-89). Keys and app passwords ask no second factor (6.3.4). A password in the query string signs in (14.2.1). None of these servers takes OAuth access tokens (10.3, N/A). |
+| API2:2023 Broken Authentication | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) | `/a2a`, `/mcp` and the gateway refuse the account password and take credentials only over TLS or from this machine (map). The per-client sign-in limit needs web protection and counts POST only (SEC-WEB-89). Keys and app passwords ask no second factor (6.3.4). None of these servers takes OAuth access tokens (10.3, N/A). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-7.2.2](V7-Session-Management.md) | Framework | `V7SessionManagement` |  |
 |  | [v5.0.0-9.1.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`); `a_request_state_is_refused_on_tamper_expiry_another_principal_or_another_request` (`mcp/tests.rs`) |  |
 |  | [v5.0.0-9.2.1](V9-Self-contained-Tokens.md) | Framework | `V9SelfContainedTokens`; `tokens_are_signed_and_expire` (`lfs.rs`) |  |
-|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | none |  |
+|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |
 | API3:2023 Broken Object Property Level Authorization | [v5.0.0-8.1.2](V8-Authorization.md) | Application | none | Entity REST drops password and secret fields and answers the rest of the row (15.3.1). `PATCH /rest/s1/moqui/users/{userId}` writes fields past the recent sign-in guard (SEC-ADM-81). The PASS authority answers a field its schema does not list with 422 (mr-mantle `PassAuthority`). |
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |
@@ -454,12 +454,12 @@ ours is wider or the export's row is level 3.
 | 19. [CWE-284](https://cwe.mitre.org/data/definitions/284.html) Improper Access Control | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none | none | A class over CWE-862 and CWE-863. |
 |  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |  |
 |  | [v5.0.0-8.3.1](V8-Authorization.md) | Framework | `V8Authorization` |  |  |
-| 20. [CWE-200](https://cwe.mitre.org/data/definitions/200.html) Exposure of Sensitive Information to an Unauthorized Actor | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) | 14.2.3, 16.4.2, 13.4.6 (level 3) | A password in the query string signs in (14.2.1); entity REST answers the whole row less secret fields (15.3.1). |
+| 20. [CWE-200](https://cwe.mitre.org/data/definitions/200.html) Exposure of Sensitive Information to an Unauthorized Actor | [v5.0.0-13.4.2](V13-Configuration.md) | Framework | `V13Configuration`; part: `V16Logging` (its 16.5.1 feature) | 14.2.3, 16.4.2, 13.4.6 (level 3) | Entity REST answers the whole row less secret fields (15.3.1). |
 |  | [v5.0.0-13.4.5](V13-Configuration.md) | Framework | `V13Configuration` |  |  |
 |  | [v5.0.0-14.2.3](V14-Data-Protection.md) | Framework | `V14DataProtection` |  |  |
 |  | [v5.0.0-16.4.2](V16-Security-Logging-and-Error-Handling.md) | Configuration | `the_log_files_are_the_server_users_alone` (`logging_tests.rs`) |  |  |
 |  | [v5.0.0-16.5.1](V16-Security-Logging-and-Error-Handling.md) | Framework | `V16Logging` |  |  |
-|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | none |  |  |
+|  | [v5.0.0-14.2.1](V14-Data-Protection.md) | Gap | part: `V14DataProtection` |  |  |
 |  | [v5.0.0-15.3.1](V15-Secure-Coding-and-Architecture.md) | Application | none |  |  |
 | 21. [CWE-306](https://cwe.mitre.org/data/definitions/306.html) Missing Authentication for Critical Function | [v5.0.0-6.1.3](V6-Authentication.md) | Framework | document | 6.1.3, 6.3.4, 7.5.1, 7.5.3 (level 3) | Screens and services need a user unless marked (8.2.1); the pathways are not documented together (6.1.3); the recent sign-in guard has open entries (SEC-ADM-81, SEC-WEB-84). |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |  |

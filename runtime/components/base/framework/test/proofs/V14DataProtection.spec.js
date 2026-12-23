@@ -81,11 +81,16 @@ feature("v5.0.0-14.2.1: a password in the query string signs nobody in; in the b
         const inQuery = session().get(path, { params: credentials, accept: "json" })
         const inBody = session().post(path, { form: credentials, headers: { "X-HTTP-Method-Override": "GET" }, accept: "json" })
         const key = session().get(path, { params: { api_key: "sec-test-login-key-fixed-40-chars-value" }, accept: "json" })
-        return { inQuery, inBody, key }
+        const names = { username: "john.doe", password: "moqui" }
+        const loginInQuery = session().post("/rest/login", { params: names, accept: "json", csrf: false })
+        const loginInBody = session().post("/rest/login", { json: names, accept: "json", csrf: false })
+        return { inQuery, inBody, loginInQuery, loginInBody, key }
     },
-    then({ inQuery, inBody, key }) {
+    then({ inQuery, inBody, loginInQuery, loginInBody, key }) {
         inQuery.status == 401
         inBody.status == 200
+        loginInQuery.status == 400
+        loginInBody.status == 200 && loginInBody.json().loggedIn
         key.status == 401
     },
 })
