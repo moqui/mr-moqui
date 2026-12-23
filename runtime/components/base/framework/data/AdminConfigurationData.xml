@@ -505,6 +505,17 @@ along with this software (see the LICENSE.md file). If not, see
             title="Days of audit log kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="1"/>
     <moqui.server.JobParameterDefinition jobName="purge_EntityAuditLog_daily" parameterName="entityNames"
             title="Entities whose old audit log is removed" valueType="text" sequenceNum="2"/>
+    <moqui.server.JobRegistration jobName="purge_AccessRecords_daily" ownerApp="Framework" title="Purge the old access records"
+            description="Removes sign-ins, refused uses, authorization changes and vault events older than the days kept of each. A sign-in is kept as long as the new-device notice looks back, and each account's last one always. The access review answers for past dates inside the days of authorization changes only"
+            scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="23"/>
+    <moqui.server.JobParameterDefinition jobName="purge_AccessRecords_daily" parameterName="signInDays"
+            title="Days of sign-ins kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="1"/>
+    <moqui.server.JobParameterDefinition jobName="purge_AccessRecords_daily" parameterName="refusalDays"
+            title="Days of refused uses kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="2"/>
+    <moqui.server.JobParameterDefinition jobName="purge_AccessRecords_daily" parameterName="authorizationDays"
+            title="Days of authorization changes kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="3"/>
+    <moqui.server.JobParameterDefinition jobName="purge_AccessRecords_daily" parameterName="vaultDays"
+            title="Days of vault events kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="4"/>
     <!-- The job error topic: private, sent to a failed job's recipients, each of whom receives it only with a setting of
         their own (the topic's default is not to). Its audience is who may be a job's recipient here. -->
     <moqui.server.TopicRegistration topic="ServiceJobError" ownerApp="Framework" purpose="A job run ended with an error: sent to the job's recipients"

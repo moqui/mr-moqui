@@ -708,6 +708,16 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumId="LmfPresenter" enumTypeId="LoginMadeFor" description="The Assist presenter"/>
         </seed-data>
     </entity>
+    <view-entity entity-name="UserLastSignIn" package="moqui.security">
+        <description>When each user last signed in themself: not a failed one, nor one the server made for itself as the user</description>
+        <member-entity entity-alias="ULH" entity-name="moqui.security.UserLoginHistory"/>
+        <alias entity-alias="ULH" name="userId"/>
+        <alias entity-alias="ULH" name="lastSignInDate" field="fromDate" function="max"/>
+        <entity-condition>
+            <econdition entity-alias="ULH" field-name="successfulLogin" value="Y"/>
+            <econdition entity-alias="ULH" field-name="madeForEnumId" operator="is-null"/>
+        </entity-condition>
+    </view-entity>
     <entity entity-name="UserPasswordHistory" package="moqui.security" use="nontransactional" cache="never">
         <field name="userPasswordHistoryId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.security.UserPasswordHistory')"/>
