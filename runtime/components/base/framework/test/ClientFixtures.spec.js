@@ -519,7 +519,7 @@ feature("the security proof fixtures", {
         row.loginKey != null
         row.loginKey.userId == row.keyAccount.userId
         row.loginKey.description == null
-        row.loginKey.scope == null
+        row.loginKey.scope == "account"
         row.messageType != null
         row.hmac.messageAuthEnumId == "SmatHmacSha256"
         row.hmac.authHeaderName == "X-Moqui-Signature"
