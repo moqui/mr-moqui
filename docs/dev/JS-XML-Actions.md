@@ -224,7 +224,7 @@ A find with `search-form-inputs` that paginates also sets `<list>Count`, `<list>
 | `<entity-update value-field/>`, `<entity-delete value-field/>` | `value.update();`, `value.delete();` |
 | `<entity-sequenced-id-primary value-field/>`, `<entity-sequenced-id-secondary value-field/>` | `value.setSequencedIdPrimary();`, `value.setSequencedIdSecondary();` |
 | `<entity-delete-related value-field relationship-name/>` | `value.deleteRelated("relationship");` |
-| `<entity-delete-by-condition entity-name>` | The find of its conditions, then `.deleteAll();` |
+| `<entity-delete-by-condition entity-name>` | The find of its conditions, then `.deleteAll();`, which refuses a name of an `econdition-object` map that the entity does not have |
 
 `disable-authz="true"` on `entity-create`, `entity-update`, `entity-delete` and the sequenced id elements wraps the
 call:

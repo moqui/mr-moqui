@@ -25,6 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Plain name starting with lower case letter, for entity fields, service verbs -->
     <xs:simpleType name="name-field"><xs:restriction base="xs:string">
         <xs:pattern value="[a-z][a-zA-Z0-9]*"/></xs:restriction></xs:simpleType>
+    <!-- A field a find reads: its name, or a key of a type="json" field and the type it compares as (customFields.weight,
+        customFields.weight:number-decimal) -->
+    <xs:simpleType name="name-find-field"><xs:restriction base="xs:string">
+        <xs:pattern value="[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]{0,59}(:[a-z\-]+)?)?"/></xs:restriction></xs:simpleType>
     <!-- Plain name with underscore, digits letters; for parameters and form fields -->
     <xs:simpleType name="name-parameter"><xs:restriction base="xs:string">
         <xs:pattern value="[_a-z][_a-zA-Z0-9]*"/></xs:restriction></xs:simpleType>

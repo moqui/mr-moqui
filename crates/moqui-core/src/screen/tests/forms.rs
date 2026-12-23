@@ -1939,6 +1939,7 @@ fn an_auto_foreign_key_is_a_drop_down_and_from_date_defaults_to_now() {
         r#"<screen require-authentication="false"><widgets>
         <form-single name="MemberEdit"><auto-fields-entity entity-name="moqui.security.UserGroupMember" field-type="edit"/></form-single>
         <form-single name="MemberFind"><auto-fields-entity entity-name="moqui.security.UserGroupMember" field-type="find"/></form-single>
+        <form-single name="CustomEdit"><auto-fields-entity entity-name="moqui.test.TestCustom" field-type="edit"/></form-single>
         <form-single name="ServerEdit"><auto-fields-entity entity-name="moqui.basic.email.EmailServer" field-type="edit"/></form-single>
         <form-list name="AccountList" list="rows"><auto-fields-entity entity-name="moqui.security.UserAccount" field-type="display"/></form-list>
         <form-single name="EnumDisplay">{display}</form-single>
@@ -2001,6 +2002,8 @@ fn an_auto_foreign_key_is_a_drop_down_and_from_date_defaults_to_now() {
         "{:?}",
         names(&server)
     );
+    // a json field has no widget
+    assert_eq!(names(&assembled("CustomEdit")), ["testId", "testMedium"]);
     let accounts = assembled("AccountList");
     assert!(
         names(&accounts).contains(&"username".to_string()),
