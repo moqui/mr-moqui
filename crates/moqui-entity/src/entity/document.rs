@@ -686,11 +686,7 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
             )?;
         }
         let is_expression = last.starts_with('(');
-        let alias = text(row.get("fieldNameAlias")).unwrap_or_else(|| match JsonKey::split(last) {
-            // a key of a json field, `customFields.weight:number-decimal`
-            Some((_, key)) if !is_expression => key.split(':').next().unwrap_or(key).to_string(),
-            _ => last.clone(),
-        });
+        let alias = text(row.get("fieldNameAlias")).unwrap_or_else(|| last_name(last).to_string());
         if is_expression && text(row.get("fieldNameAlias")).is_none() {
             return Err(Error::new(format!(
                 "DataDocument {data_document_id} expression field {path} needs a fieldNameAlias"
@@ -819,6 +815,23 @@ fn child_node<'a>(
     });
     let last = node.relationships.len() - 1;
     Ok(&mut node.relationships[last].node)
+}
+
+/// The name a document's field with no `fieldNameAlias` has, from its field path: the field, or of a key of a json field
+/// the key, `weight` of `parts:customFields.weight:number-decimal`.
+pub fn default_field_name(path: &str) -> String {
+    field_path_to_list(path)
+        .last()
+        .map(|last| last_name(last).to_string())
+        .unwrap_or_default()
+}
+
+/// [`default_field_name`] of the last part of a path.
+fn last_name(last: &str) -> &str {
+    match JsonKey::split(last) {
+        Some((_, key)) if !last.starts_with('(') => key.split(':').next().unwrap_or(key),
+        _ => last,
+    }
 }
 
 /// `Rel:Rel:field`. An expression keeps its colons: `issuances:(a ? b : c)` is `issuances` and the
