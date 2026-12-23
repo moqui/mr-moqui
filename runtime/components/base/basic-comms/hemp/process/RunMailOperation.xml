@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Answer the mail screens" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Every operation of the Home, Inbox, message and Compose screens goes through one service, so an
+        application that keeps messages of its own can answer in its place.</description>
+    <link type="designs" ref="story/Communicate#atw3w"/>
+    <link type="designs" ref="story/ReadInbox#a4b08"/>
+    <link type="designs" ref="story/ReadInbox#ap8c5"/>
+    <link type="designs" ref="story/ReadInbox#a29lz"/>
+    <link type="designs" ref="story/HandleMail#axpst"/>
+    <link type="implements" artifact="service:org.moqui.comms.InboxServices.run#Operation"/>
+    <trigger>A screen reads mail or changes it.</trigger>
+    <step id="t7t3i"><text>Where a change was sent before under the same reference, return what it did then and do
+        nothing.</text></step>
+    <step id="t0os7"><text>Where an application answers for the inbox, have it carry out the operation, and take its
+        answer as the whole answer.</text></step>
+    <step id="tfqkb"><text>When it fails, report the error rather than a page without its messages.</text></step>
+    <step id="t13tx"><text>Otherwise carry it out over the user's mail; refuse what only an application has, such as
+        filing on a record.</text></step>
+    <step id="t4oqa"><text>Keep the answer of a change under its reference.</text></step>
+</process-outline>

@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- A case's public forum reply on a demo server: the message is generated and shown, and the form submits its seed alone
     (service/demo/PublicText.js), which the server makes the same message of. -->
+<!-- hemp: demo:outline/DemoPages -->
 <screen-extend xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <form-single name="ForumReplyPreviewForm">
         <field name="demoNote" from="'On this demo server the reply is written for you: a message with a few random words to know it by.'">

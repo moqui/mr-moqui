@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Run a pipeline job on the developer's machine" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/ReviewOnGroupServer#awigi"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#LocalJobs"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.start#LocalRun"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#LocalRun"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.stop#LocalRun"/>
+    <link type="code" file="src/local_run.rs"/>
+    <trigger>A developer chooses a job of the working tree's pipeline definition.</trigger>
+    <step id="txeba"><text>Show the job's steps and variables, and which of its secrets it will not have.</text></step>
+    <step id="te0ug"><text>Run it in a terminal session of this machine, or in the job's image on a copy of the
+        files.</text></step>
+    <step id="tpwcj"><text>Follow its output to the end or until the developer stops it.</text></step>
+    <step id="t7tzx"><text>Delete the copy; bring nothing back to the working tree.</text></step>
+</process-outline>

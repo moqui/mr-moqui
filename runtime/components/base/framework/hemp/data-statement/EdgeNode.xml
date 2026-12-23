@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Edge node and clients" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dtp4z">
+        <text>Edge Node and Local Node each keep the other's key.</text>
+        <link type="designs" ref="story/ClientsAndEdge#a9jqc"/>
+        <link type="implements" artifact="entity:moqui.edge.EdgeClient"/>
+        <link type="implements" artifact="entity:moqui.edge.EdgePairingCode"/>
+    </statement>
+    <statement id="d08qn">
+        <text>Queue Item is for one end, of one conversation, and has its state and tries; the end that took it has
+            its receipt.</text>
+        <link type="designs" ref="story/ClientsAndEdge#ac36x"/>
+        <link type="designs" ref="story/ClientsAndEdge#ador3"/>
+        <link type="implements" artifact="entity:moqui.edge.EdgeQueueItem"/>
+        <link type="implements" artifact="entity:moqui.edge.EdgeReceipt"/>
+    </statement>
+    <statement id="dyzun">
+        <text>Request a client sent has its result, for a repeat.</text>
+        <link type="designs" ref="story/ClientsAndEdge#ag3qy"/>
+        <link type="implements" artifact="entity:moqui.service.OperationReceipt"/>
+    </statement>
+    <statement id="dccak">
+        <text>File sent in parts has how much of it is held.</text>
+        <link type="designs" ref="story/ClientsAndEdge#ay3th"/>
+        <link type="implements" artifact="entity:moqui.basic.client.ClientUpload"/>
+    </statement>
+</data-concept>

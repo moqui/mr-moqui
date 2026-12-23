@@ -23,6 +23,7 @@
 //! Each command type is a handler in a file of its group ([`thread`]). The dispatcher checks the type, the
 //! internal-only flag and the thread's owner; the handler checks its fields and any further permission.
 
+// hemp: agent-code:process/RunCommand
 pub mod thread;
 
 use moqui_core::entity::{EntityFacade, EntityValue};

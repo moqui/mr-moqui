@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     the data files of the loaded components by component and type; a file opens in the Workspace, whose data file
     view has Load, Load the changed records, Check against the database and Export. A list, so the terminal reaches
     it. -->
+<!-- hemp: dev-aide:outline/InitialData -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Initial Data" default-menu-index="3" menu-image="sym_o_swap_vert" menu-image-type="icon">
     <parameter name="filter"/>
@@ -38,6 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
         </form-single>
         <label text="${fileCount} data files${fileCount > 1000 ? ', the first 1000 shown' : ''}" type="p"/>
+        <!-- hemp: dev-aide:outline/InitialData#ek3f4 -->
         <form-list name="DataFileList" list="files" skip-form="true">
             <field name="fileName">
                 <conditional-field condition="url" title="File">

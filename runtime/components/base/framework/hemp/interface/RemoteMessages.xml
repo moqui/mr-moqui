@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="System messages by REST" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/SystemMessages#auak5"/>
+    <link type="designs" ref="story/SystemMessages#almzz"/>
+    <link type="designs" ref="story/SystemMessages#ad8iv"/>
+    <link type="designs" ref="story/SystemMessages#a0ik2"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#SystemMessageRest"/>
+    <format>The message type's own: JSON, XML or text.</format>
+    <transport>HTTPS POST to /rest/sm, with a sign-in or a signature as the remote's settings say.</transport>
+    <field id="fyy4c" label="Message type">
+        <link type="maps" artifact="field:moqui.service.message.SystemMessageType.systemMessageTypeId"/>
+    </field>
+    <field id="fl1pq" label="Remote">
+        <link type="maps" artifact="field:moqui.service.message.SystemMessageRemote.systemMessageRemoteId"/>
+    </field>
+    <field id="fcx2q" label="Message">
+        <link type="maps" artifact="field:moqui.service.message.SystemMessage.messageText"/>
+    </field>
+    <field id="foft7" label="Message id">
+        <description>with the remote and the type, tells a repeat</description>
+        <link type="maps" artifact="field:moqui.service.message.SystemMessage.messageId"/>
+    </field>
+</system-interface>

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Skills and lessons" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The texts agents load for a task, a test of which ones they find, and what agents
+        learned.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Skills.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Skills/SkillList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Skills/SkillDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Skills/RetrievalTest.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Lessons.xml"/>
+    <section id="s8j8s" title="Skills">
+        <element id="ekm0a" kind="table" label="Skills">
+            <shows>each skill with its source, owner, status, version and how often it was used</shows>
+            <interaction>a skill chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/SetUpAgents#ayf4o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/SkillList.xml#SkillList"/>
+        </element>
+        <element id="ekdbf" kind="button" label="Sync Files">
+            <response>the skill files of the components are read again; it says how many were added, changed and
+                retired, and names the problems</response>
+            <link type="designs" ref="story/SetUpAgents#ayf4o"/>
+        </element>
+        <element id="ebczc" kind="form" label="New Skill">
+            <interaction>a text written, for the site or for one user, with its status</interaction>
+            <link type="designs" ref="story/SetUpAgents#ayf4o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/SkillList.xml#CreateSkill"/>
+        </element>
+        <element id="e78ns" kind="form" label="Skill">
+            <shows>its text, its sections and the runs that used it; the personal text of another user only to those
+                who may audit agents, with the read on record</shows>
+            <interaction>the text or status changed; a skill from a file is only locked or unlocked</interaction>
+            <response>while a skill is locked, no personal skill of the same name takes its place</response>
+            <link type="designs" ref="story/SetUpAgents#ayf4o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/SkillDetail.xml#SkillForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/SkillDetail.xml#SectionList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/SkillDetail.xml#UseList"/>
+        </element>
+    </section>
+    <section id="s1v5j" title="Retrieval test">
+        <element id="e1vp8" kind="form" label="Retrieval Test">
+            <shows>the skills found in their order, with how well each fits, and what the agent would get; nothing
+                is stored</shows>
+            <interaction>a question given, with a page, an agent and a user</interaction>
+            <link type="designs" ref="story/SetUpAgents#ayf4o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/RetrievalTest.xml#RetrievalOptions"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Skills/RetrievalTest.xml#ResultList"/>
+        </element>
+    </section>
+    <section id="sxexy" title="Lessons">
+        <element id="exx00" kind="table" label="Lessons">
+            <shows>each lesson with the skill, screen or service it belongs to, what taught it and whose it is</shows>
+            <interaction>Approve, Reject, or Withdraw for one approved earlier</interaction>
+            <response>an approved lesson holds for every user; until then it is its author's alone</response>
+            <link type="designs" ref="story/FollowAgents#ab6cw"/>
+            <link type="designs" ref="framework:story/AgentWork#asn4g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Lessons.xml#LessonList"/>
+        </element>
+    </section>
+</screen-outline>

@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     features, and whether its link protocol fits this node's. Next (pair#EdgeNode) pairs with the code from step 1, kept
     in the session, refusing an edge node whose fingerprint is not the one shown here; it writes the link's settings to
     runtime/.env, brings the link up, and goes on to Discover. When the session lost the code, it is asked for here. -->
+<!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Connect" default-menu-index="2" menu-image="sym_o_link" menu-image-type="icon">
 
@@ -91,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box><box-header title="Is this your edge node?"/><box-body>
                 <!-- the step form, first: the wizard's Pair submits the first form of the step -->
                 <section name="PairForm" condition="compatible"><widgets>
+                    <!-- hemp: tools:outline/EdgeNode#emq2h -->
                     <form-single name="PairEdgeNode" transition="pairEdgeNode" map="pair">
                         <field name="url"><default-field><hidden/></default-field></field>
                         <field name="expectFingerprint"><default-field><hidden/></default-field></field>
@@ -98,6 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <default-field><ignored/></default-field></field>
                     </form-single>
                 </widgets></section>
+                <!-- hemp: tools:outline/EdgeNode#emq2h -->
                 <form-single name="EdgeReview" map="edge">
                     <field name="edgeName"><default-field title="Name"><display/></default-field></field>
                     <field name="versionText"><default-field title="Version"><display/></default-field></field>

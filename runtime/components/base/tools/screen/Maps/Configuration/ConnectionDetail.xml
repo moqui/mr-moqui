@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     request says, so no other kind of connection is reached here. Reading needs ADMIN_CONNECTION_VIEW and a change or a test
     ADMIN_CONNECTION_MANAGE, checked by the services. Named as System › Integrations' detail is (the sibling names an app
     that shows these screens uses). -->
+<!-- hemp: tools:outline/MapSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Map provider" default-menu-include="false">
     <parameter name="adapterKey"/>

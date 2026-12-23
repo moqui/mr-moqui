@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/UserAccounts -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" standalone="true">
@@ -47,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
             </container></widgets></section>
             <container type="li"><label text="Verify by Entering the Generated Code into the Text Box below" condition="needsValidation == 'Y'"/><label text="You're Already Verified that's It!" condition="needsValidation == 'N'"/></container>
+            <!-- hemp: tools:outline/UserAccounts#etsae -->
             <form-single name="VerifyUserAuthcFactor" transition="verifyUserAuthcFactor">
                 <field name="userId" from="userId"><conditional-field condition="needsValidation == 'Y'"><hidden/></conditional-field></field>
                 <field name="factorTypeEnumId"><conditional-field condition="needsValidation == 'Y'"><hidden default-value="UafTotp"/></conditional-field></field>

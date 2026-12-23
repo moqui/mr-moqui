@@ -21,6 +21,7 @@
 //! inside the sim, so it writes nothing either; the JavaScript the framework runs for an actions block; and the active
 //! ECA rules of each kind with their files and the rules a later one replaced.
 
+// hemp: dev-aide:outline/ServiceWriter dev-aide:process/TryInSim
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};

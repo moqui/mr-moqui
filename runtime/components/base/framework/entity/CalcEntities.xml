@@ -4,6 +4,7 @@
     of type calcgrid; these hold what its editors changed since it was saved, so every room of the document (one for
     each scope of its readers, on any server) applies the same edits in the same order. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: framework:data-statement/FormsAndPrint#d0ug6 -->
     <entity entity-name="CalcDocumentHead" package="moqui.calc" use="transactional" cache="never">
         <description>The edit log of a CalcGrid document (moqui-calc log.rs). An edit locks this row, so edits of every room
             and server are numbered in one order (lastSeq). savedSeq is the last edit the saved version holds, at
@@ -17,6 +18,7 @@
         <field name="lastEditDate" type="date-time"/>
         <field name="lastEditUserId" type="text-short"/>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#d0ug6 -->
     <entity entity-name="CalcDocumentEdit" package="moqui.calc" use="transactional" cache="never">
         <description>One edit of a CalcGrid document since it was saved, in the order of the document's log. kind is edit
             (ops: the edits as the view sent them, which each room applies over its own data), undo (targetSeq: the edit

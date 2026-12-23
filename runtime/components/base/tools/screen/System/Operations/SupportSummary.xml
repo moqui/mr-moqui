@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     settings, a secret only set or not. Each section is read with the viewer's own permissions and says so when it is not
     available to them. No environment, host facts, listeners, paths, users, fix places or diagnostics. The presentation
     is template/AdminReadiness.js. No part is the instance administrator's alone. -->
+<!-- hemp: tools:outline/SystemHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Support summary" default-menu-include="false">
 
@@ -66,6 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="q-px-md q-pt-md" condition="readinessSection.available"
                                 text="${countsText}; checked ${readinessSection.checkedText}"/>
                         <label type="p" style="q-px-md text-warning" condition="failedText" text="Could not be checked: ${failedText}"/>
+                        <!-- hemp: tools:outline/SystemHome#eoe1u -->
                         <form-list name="SummaryChecks" list="checks" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Check"><display text="${checkText}"/></default-field></field>
                             <field name="subject"><default-field title="For"><display/></default-field></field>
@@ -86,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Protocols"/>
                     <box-body-nopad>
                         <label type="p" style="q-pa-md text-negative" condition="!protocolSection.available" text="${protocolSection.reason}"/>
+                        <!-- hemp: tools:outline/SystemHome#eoe1u -->
                         <form-list name="SummaryProtocols" list="protocols" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Protocol"><display/></default-field></field>
                             <field name="stateText"><default-field title="State"><display/></default-field></field>
@@ -102,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Effective settings"/>
                     <box-body-nopad>
                         <label type="p" style="q-pa-md text-negative" condition="!settingSection.available" text="${settingSection.reason}"/>
+                        <!-- hemp: tools:outline/SystemHome#eoe1u -->
                         <form-list name="SummarySettings" list="settings" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Setting"><display/></default-field></field>
                             <field name="settingGroup"><default-field title="Group"><display/></default-field></field>

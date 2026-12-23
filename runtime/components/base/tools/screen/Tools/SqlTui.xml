@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     and their result sets, through org.moqui.dev.DatabaseServices.run#Sql, read only unless Allow changes, which first
     lists the statements that may change data (classify#Sql) and runs them with that confirmation. Needs SQL_RUNNER_WEB
     and authorization for all actions on this screen. -->
+<!-- hemp: tools:outline/SqlRunner -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="SQL" default-menu-include="false" begin-transaction="false">
 
@@ -115,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section-iterate name="ChangeStatements" list="confirmation.statements" entry="statement"><widgets>
                     <label text="${statement.sql || statement.text || ''}" type="pre" encode="true"/>
                 </widgets></section-iterate>
+                <!-- hemp: tools:outline/SqlRunner#epkav -->
                 <form-single name="ConfirmForm" transition="run" body-parameters="sql,token,confirmDatabaseName">
                     <field name="db"><default-field><hidden/></default-field></field>
                     <field name="sql" from="sql"><default-field><hidden/></default-field></field>
@@ -132,6 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
             and Ctrl+S runs them as Run SQL does -->
         <render-mode><text type="tui"><![CDATA[${JSON.stringify([{t: 'text', id: 'SqlTextTitle', style: 'h6', text: ec.l10n.localize('SQL')},
             {t: 'component', id: 'SqlText', name: 'code', props: {text: sql || '', language: 'sql', rows: 10, form: 'SqlOptions', field: 'sql'}}])}]]></text></render-mode>
+        <!-- hemp: tools:outline/SqlRunner#eoft4 -->
         <form-single name="SqlOptions" transition="run" body-parameters="sql">
             <field name="db"><default-field><hidden/></default-field></field>
             <field name="sql"><conditional-field condition="sri.getRenderMode() !== 'tui'" title="SQL" tooltip="Statements separated by semicolons; each query's rows are shown below">

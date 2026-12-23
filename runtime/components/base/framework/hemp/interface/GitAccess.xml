@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Git and its REST" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Git-Hosting.md. The REST paths under /rest/s1 are given by the application that
+        keeps the repositories, over these services.</description>
+    <link type="designs" ref="story/GitHosting#al5wk"/>
+    <link type="designs" ref="story/GitHosting#axwo1"/>
+    <link type="designs" ref="story/GitHosting#ah6ro"/>
+    <link type="designs" ref="story/GitHosting#a75tb"/>
+    <link type="implements" artifact="service:org.moqui.git.GitRestServices.get#HostingOffer"/>
+    <link type="implements" artifact="service:org.moqui.git.GitRestServices.create#MergeRequest"/>
+    <link type="implements" artifact="service:org.moqui.git.GitRestServices.create#CommitStatus"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.get#GitCloneUrls"/>
+    <link type="code" file="crate://moqui-host/src/git_http.rs"/>
+    <format>Git's own protocol, with LFS; JSON for the REST.</format>
+    <transport>HTTPS or SSH, with an access token, an app password or a key.</transport>
+</system-interface>

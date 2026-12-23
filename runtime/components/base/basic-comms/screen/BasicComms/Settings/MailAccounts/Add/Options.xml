@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     kind unless chosen), and for a shared account the people who share it and what they may do. Next saves them
     (org.moqui.comms.MailSettingsServices.save#AccountOptions; each member added on its own). The folders the sync maps are shown
     after the test and on the account's page. -->
+<!-- hemp: basic-comms:outline/AddMailAccount -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Options" default-menu-index="4" menu-image="sym_o_tune" menu-image-type="icon">
 
@@ -72,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="Options" condition="hasAccount"><widgets>
             <container-box><box-header title="How this account works here"/><box-body>
+                <!-- hemp: basic-comms:outline/AddMailAccount#eo3vj -->
                 <form-single name="AccountOptions" transition="saveOptions" map="options">
                     <field name="emailAccountId"><default-field><hidden/></default-field></field>
                     <field name="accountName"><default-field title="Name in the Inbox" tooltip="Such as Personal, Work or Support"><text-line size="30"/></default-field></field>
@@ -97,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
             <section name="Members" condition="isShared &amp;&amp; memberRows.length"><widgets>
                 <container-box><box-header title="Shared with"/><box-body-nopad>
+                    <!-- hemp: basic-comms:outline/AddMailAccount#eo3vj -->
                     <form-list name="WizardMembers" list="memberRows" skip-form="true" skip-header="true" paginate="false">
                         <field name="name"><default-field title="Who"><display/></default-field></field>
                         <field name="permissionText"><default-field title="May"><display style="text-caption"/></default-field></field>

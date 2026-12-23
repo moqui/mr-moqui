@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     changes, users who may push (update) approve and only their approvals count, the author or a user with update
     changes one, update merges. Guide: docs/interfaces/Git-Hosting.md, Merge requests. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="create" noun="MergeRequest">
         <description>Open a merge request into a target branch (the default branch when empty), as the current user:
             of a source branch of the same repository, by a user who may push to it; or of a branch of another
@@ -611,6 +612,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="submit" noun="MergeRequestReview">
         <description>A review of a merge request at its current head by the current user, who may view the repository:
             approve, request changes or comment, with a summary. Only a user who may push (update on the repository)
@@ -703,6 +705,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="merge" noun="MergeRequest" type="rust" location="moqui_git::service::hosting::merge_merge_request"
             transaction="ignore">
         <description>Merge an open merge request by its method (the one given, else its own, else the repository's
@@ -902,6 +905,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="check" noun="MergeRequest">
         <description>Read a merge request's merge base and mergeability again (a trial merge of its head into its
             target: the source branch's for a branch of the same repository, else its own head ref); merged when the

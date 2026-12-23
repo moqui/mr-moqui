@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     says whether each listens now, and why not. A port of this node's own listeners, and one another row has, is
     refused. The conf's own tunnel ports (edge@ssh-tunnel-port, edge@xmpp-port, edge@xmpp-tls-port) are apart: the SSH
     one goes to the one active pairing only (refused with several, and while it is away), and the XMPP ones to the node whose XMPP domain a client names. -->
+<!-- hemp: tools:outline/EdgeClients -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Ports" default-menu-index="3">
 
@@ -77,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <container-box><box-header title="Tunnel ports"/><box-toolbar>
             <container-dialog id="AddPortDialog" button-text="Add a port" icon="sym_o_add" width="520" title="Add a tunnel port" type="default" condition="nodeOptions.length">
+                <!-- hemp: tools:outline/EdgeClients#ec7do -->
                 <form-single name="AddPort" transition="addPort">
                     <field name="port"><default-field title="Port" tooltip="A TCP port on this node, not one of its own listeners. Open it in the firewall"><text-line size="6"/></default-field></field>
                     <field name="pairedNodeId"><default-field title="Local node"><drop-down>
@@ -90,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </box-toolbar><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="TCP ports whose connections go to one local node each, unopened: to its SSH server, or to its XMPP server, which ends the TLS; on a front node, mail to an edge cluster's SMTP listener. A port of its own suits a client that cannot name the node, such as SSH."/>
+            <!-- hemp: tools:outline/EdgeClients#ec7do -->
             <form-list name="PortList" list="portList" skip-form="true" paginate="false">
                 <field name="port"><default-field title="Port"><display style="text-weight-medium"/></default-field></field>
                 <field name="nodeId"><default-field title="Local node"><display/></default-field></field>

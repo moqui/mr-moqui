@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     the email a new message is told to, with its audio or transcript attached (VoicemailServices get# and
     update#VoicemailSettings, store#, delete# and get#VoicemailGreeting with ringGroupId, for voice admins). Its members read its
     messages in Calls, Voicemail; it has no PIN, as no phone reaches a group's box. -->
+<!-- hemp: basic-comms:outline/CallGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Ring groups" default-menu-index="8">
 
@@ -117,6 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="h6" text="Ring groups" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewGroupDialog" button-text="Add a ring group" icon="sym_o_add" width="640" title="Add a ring group" type="primary">
+                <!-- hemp: basic-comms:outline/CallGroups#eq5fh -->
                 <form-single name="NewGroup" transition="storeGroup" map="newGroup" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
                     <field name="strategyEnumId"><default-field title="Rings"><drop-down><list-options list="strategyOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
@@ -130,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </container>
         <container-box><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#eq5fh -->
             <form-list name="GroupList" list="groupList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Group"><display style="text-weight-medium"/></default-field></field>
                 <field name="strategyText"><default-field title="Rings"><display/></default-field></field>
@@ -141,6 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="voicemailText"><default-field title="Voicemail"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditGroupDialog_${ringGroupId}" button-text="Edit" icon="sym_o_edit" width="640" title="${ec.l10n.localize('Edit')} ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#eq5fh -->
                         <form-single name="EditGroup" transition="storeGroup">
                             <field name="ringGroupId" from="ringGroupId"><default-field><hidden/></default-field></field>
                             <field name="name" from="name"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -154,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="AddMemberDialog_${ringGroupId}" button-text="Add a member" icon="sym_o_person_add" width="520" title="Add a member to ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#eq5fh -->
                         <form-single name="AddMember" transition="storeMember">
                             <field name="ringGroupId" from="ringGroupId"><default-field><hidden/></default-field></field>
                             <field name="userId"><default-field title="Who"><drop-down><dynamic-options transition="searchUsers" server-search="true" min-length="0"/></drop-down></default-field></field>
@@ -163,6 +168,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                     <container-dialog id="VoicemailDialog_${ringGroupId}" button-text="Voicemail" icon="sym_o_voicemail" width="560" title="The voicemail of ${name}">
                         <label type="p" text="When nobody answers and the group's fallback is its voicemail, callers hear this greeting and leave a message its members read in Calls, Voicemail." style="m-muted"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#e1l9a -->
                         <form-single name="GroupVoicemail" transition="storeVoicemail">
                             <field name="ringGroupId" from="ringGroupId"><default-field><hidden/></default-field></field>
                             <field name="notifyEmail" from="vmNotifyEmail"><default-field title="Tell by email" tooltip="Empty: no email; the members see new messages in Calls"><text-line size="30"/></default-field></field>
@@ -173,6 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="h6" text="Greeting"/>
                         <label type="p" text="A WAV (16-bit PCM) or Ogg Opus file of at most a minute. Without one callers hear the default greeting." style="m-muted" condition="!anyAudio"/>
                         <label type="p" text="Any audio file of up to 10 MB; the first minute is kept, its loudness evened. Without one callers hear the default greeting." style="m-muted" condition="anyAudio"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#e1l9a -->
                         <form-single name="GroupGreeting" transition="uploadGreeting">
                             <field name="ringGroupId" from="ringGroupId"><default-field><hidden/></default-field></field>
                             <field name="greetingFile"><default-field title="Audio"><file size="30"/></default-field></field>
@@ -197,6 +204,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
         </box-body-nopad></container-box>
         <container-box><box-header title="Members"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#eq5fh -->
             <form-list name="MemberList" list="memberList" skip-form="true" paginate="false">
                 <field name="groupName"><default-field title="Group"><display/></default-field></field>
                 <field name="userName"><default-field title="Member"><display/></default-field></field>

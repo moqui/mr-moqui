@@ -26,6 +26,7 @@
 //!   `helper::network` (feature `helper`): the [`MeshNetwork`] over them, the helper started and watched as a process.
 //! - `fake::helper` (feature `fake`): a fake helper of this crate's own, over in-memory pipes.
 
+// hemp: framework:interface/MeshHelper
 pub mod airtime;
 #[cfg(feature = "fake")]
 pub mod fake;

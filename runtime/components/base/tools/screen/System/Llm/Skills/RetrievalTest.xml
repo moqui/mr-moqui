@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     best first, with their scores, whether each is a strong match (the tail's "skills that may fit") and what matched;
     the exact answer of skill find= with the query; the tail line a later message would carry; and the catalog a
     conversation that starts with the query on the page would list. Nothing is stored. -->
+<!-- hemp: tools:outline/SkillsAndLessons -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Retrieval Test" default-menu-index="3">
 
@@ -36,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-box><box-header title="Retrieval Test"/><box-body>
+            <!-- hemp: tools:outline/SkillsAndLessons#e1vp8 -->
             <form-single name="RetrievalOptions" transition=".">
                 <field name="query"><default-field title="Query" tooltip="A message as a user would write it"><text-line size="70"/></default-field></field>
                 <field name="page"><default-field title="Page" tooltip="The page it is sent from, such as /apps/system/Security/UserAccount/UserAccountList"><text-line size="50"/></default-field></field>
@@ -56,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label text="${retrieval?.skillCount ?? 0} skills in the index for this user, agent and surface." type="p" condition="retrieval"/>
         </box-body></container-box>
         <section name="Result1Section" condition="retrieval"><widgets><container-box><box-header title="Ranked Skills"/><box-body>
+            <!-- hemp: tools:outline/SkillsAndLessons#e1vp8 -->
             <form-list name="ResultList" list="resultList" skip-form="true">
                 <field name="rank"><default-field title="#"><display/></default-field></field>
                 <field name="skillName"><default-field title="Skill"><link url="skillDetail" text="${skillName}" link-type="anchor" parameter-map="{skillId: skillId}"/></default-field></field>

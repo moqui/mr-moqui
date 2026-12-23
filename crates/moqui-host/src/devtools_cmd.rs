@@ -264,17 +264,12 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
             components.push(component.name.clone());
         }
     }
-    let crates = factory
-        .runtime_dir()
-        .parent()
-        .map(|checkout| canonical(&checkout.join("crates")))
-        .filter(|crates| crates.is_dir() && crates.parent().is_some_and(|top| top.join("Cargo.toml").is_file()))
-        .filter(|crates| {
-            asked.is_empty()
-                || asked
-                    .iter()
-                    .any(|path| path.starts_with(crates) || crates.starts_with(path))
-        });
+    let crates = moqui_devkit::index::crates_dir(&factory).filter(|crates| {
+        asked.is_empty()
+            || asked
+                .iter()
+                .any(|path| path.starts_with(crates) || crates.starts_with(path))
+    });
     // a path that names no loaded component (nor the framework's crates/) is a mistake, not a clean check
     let loaded: Vec<PathBuf> = factory
         .components()
@@ -303,7 +298,7 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
     problems.extend(moqui_devkit::hemp::check::check_components(
         &factory,
         &components,
-        crates.as_deref(),
+        crates.is_some(),
     ));
     if args.extensions {
         problems.extend(check::check_extensions(&factory));

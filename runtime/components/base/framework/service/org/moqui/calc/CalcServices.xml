@@ -15,6 +15,7 @@
         (crates/moqui-calc/src/profile.rs). A document is a report definition of type calcgrid
         (org.moqui.report.ReportServices: list#Definitions, delete#Definition, its versions and sharing). -->
 
+    <!-- hemp: framework:process/CoEditWorkbook -->
     <service verb="open" noun="CalcDocument" type="rust" location="moqui_calc::service::open_calc_document" transaction="ignore">
         <description>Open a document into a room: a saved one (definitionId), a new one over a data grid source (source,
             with columns, sort and filter, as get#DataGridRows takes them), or a workbook file (workbookLocation: an xlsx
@@ -110,6 +111,7 @@
             <parameter name="canRedo" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/CoEditWorkbook -->
     <service verb="save" noun="CalcDocument" type="rust" location="moqui_calc::service::save_calc_document">
         <description>Save the room's document as a report definition of type calcgrid: its data sheets' sources, its
             charts and its workbook without the data (no row of a data sheet, no value computed from one, none of the
@@ -166,6 +168,7 @@
         <in-parameters><parameter name="profileId"/><parameter name="term"/></in-parameters>
         <out-parameters><parameter name="entityNames" type="List"/><parameter name="datasets" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/CoEditWorkbook -->
     <service verb="edit" noun="CalcDocument" type="rust" location="moqui_calc::service::edit_calc_document" transaction="ignore">
         <description>Apply edits to the room's workbook in order and evaluate once. Each of ops is a map with op: input
             (sheet, row, column, value: a cell set as a person typing would, so =A1*2 is a formula; empty clears it), paste

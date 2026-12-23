@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     approver, the requester or VAULT_ADMIN), its machine access with Revoke (revoke#VaultMachineAccess, VAULT_ADMIN,
     which names the items to rotate) and its events. Take in opens TakeIn for the items the server deposited (a
     provision's credentials, a rotation's new values), which a lease names only once a member took them in. -->
+<!-- hemp: tools:outline/Vaults -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Vault" default-menu-include="false">
     <parameter name="vaultId" required="true"/>
@@ -74,6 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
                 type="p" style="text-caption m-muted"/>
 
         <label text="Members" type="h6"/>
+        <!-- hemp: tools:outline/Vaults#ei1ch -->
         <form-list name="MemberList" list="memberList" skip-form="true">
             <field name="userId"><default-field title="Member"><display-entity entity-name="moqui.security.UserAccount" text="${userFullName || username}"/></default-field></field>
             <field name="roleEnumId"><default-field title="Role"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
@@ -86,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
                 type="p" style="text-caption m-muted"/>
         <link url="takeIn" text="Take in ${depositedCount} deposited" parameter-map="{vaultId:vaultId}" btn-type="primary"
                 icon="sym_o_move_to_inbox" condition="depositedCount &gt; 0"/>
+        <!-- hemp: tools:outline/Vaults#ei1ch -->
         <form-list name="ItemList" list="itemList" skip-form="true">
             <field name="itemName"><default-field title="Name"><display/></default-field></field>
             <field name="bindingKey"><default-field title="Binding"><display/></default-field></field>
@@ -96,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
 
         <label text="Leases" type="h6" style="q-mt-md"/>
+        <!-- hemp: tools:outline/Vaults#elsqf -->
         <form-list name="LeaseList" list="leaseList" skip-form="true">
             <field name="operation"><default-field title="Operation"><link url="lease" text="${operation}" link-type="anchor" parameter-map="{leaseId:leaseId}"/></default-field></field>
             <field name="bindings"><default-field title="Items"><display/></default-field></field>
@@ -112,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label text="Machine access" type="h6" style="q-mt-md"/>
         <label text="These items are as strong as the server's own keys: their item keys are sealed under a key derived from entity-facade@crypt-pass, which is on the server's disk, for the environment's unattended operations."
                 type="p" style="text-caption m-muted"/>
+        <!-- hemp: tools:outline/Vaults#elsqf -->
         <form-list name="AccessList" list="accessList" skip-form="true">
             <field name="environmentId"><default-field title="Environment"><display/></default-field></field>
             <field name="itemName"><default-field title="Item"><display/></default-field></field>
@@ -127,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
 
         <label text="Events" type="h6" style="q-mt-md"/>
+        <!-- hemp: tools:outline/Vaults#ei1ch -->
         <form-list name="EventList" list="eventList" skip-form="true">
             <field name="eventDate"><default-field title="When"><display/></default-field></field>
             <field name="eventTypeEnumId"><default-field title="Event"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>

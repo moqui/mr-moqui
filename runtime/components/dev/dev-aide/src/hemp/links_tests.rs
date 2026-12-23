@@ -43,6 +43,21 @@ fn a_link_is_written_only_where_the_registry_allows_it() {
         &LinkTarget::Artifact("entity:mantle.order.OrderHeader".into())
     )
     .is_err());
+    // a code link names a file of the component or of a crate's src/
+    for (file, allowed) in [
+        ("src/pack.rs", true),
+        ("service/site/Text.js", true),
+        ("crate://moqui-host/src/smtp.rs", true),
+        ("crate://moqui-host/Cargo.toml", false),
+        ("../other/src/pack.rs", false),
+    ] {
+        let target = LinkTarget::File(file.into());
+        assert_eq!(
+            link_allowed("code", "process-outline", &target).is_ok(),
+            allowed,
+            "{file}"
+        );
+    }
     // the same link twice is said; a reference with this component is written without it
     assert!(add_link_text(
         REQUIREMENTS,

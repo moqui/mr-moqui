@@ -484,6 +484,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Events (internal) ========== -->
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="append" noun="Event">
         <description>Internal: add an event to a room's timeline with the room's next eventSeq, and push it to the room's
             members on chatRoom:id (unless noPush). The caller has checked access. A message of the main timeline (no
@@ -1769,6 +1770,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="create" noun="Room">
         <description>A room with the current user in it. roomTypeEnumId (or its code): CrtDirect (direct) with the other
             users of memberUserIdList, one room per set of users: the existing one is answered (created false) and the
@@ -2765,6 +2767,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Messages ========== -->
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="send" noun="Message" transaction="cache">
         <description>A message from the current user (a member of the room, which is not archived). body is safe HTML (the
             m-rich-text light value: mentions are span data-mention-id), and an image only of this server (/richTextImage/id, StringUtilities.cleanChatHtml: another image loses its src); a message needs a body or attachments
@@ -3809,6 +3812,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="mark" noun="Read" transaction="cache">
         <description>Move the current user's read marker in a room: to eventSeq (the room's last event by default; a marker
             only moves forward), or with markUnread to just before eventSeq ("mark unread from here"). The user's other
@@ -4426,6 +4430,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="clean" noun="ChatRetention" authenticate="anonymous-all" transaction="ignore">
         <description>The daily job of retention: in each room with retentionDays, the events older than that many days
             are deleted (clean#RoomRetention). Each room is on its own, in its own transaction: one that fails is logged

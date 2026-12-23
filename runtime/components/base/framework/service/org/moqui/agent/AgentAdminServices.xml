@@ -93,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="rollup" noun="LlmUsage" type="rust" location="moqui_llm::services::rollup_usage"
             authenticate="false" transaction="ignore">
         <description>Refresh the server rows of LlmUsageDaily from LlmCall for usageDate or for today and the days
@@ -113,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="clearedCount" type="Long"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="clean" noun="AgentData" type="rust" location="moqui_llm::services::clean_agent_data"
             authenticate="false" transaction="ignore">
         <description>Delete the agent conversations whose last message is older than conversationDays and the runs with
@@ -133,6 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ModelGateway framework:process/RunAgent -->
     <service verb="check" noun="LlmQuota" type="rust" location="moqui_llm::services::check_quota" transaction="ignore">
         <description>Whether a user (default the current one; another user's needs AgentAdmin) may make more calls in a
             scope (all, agent, gateway, api): the user's LlmQuota row, else the largest of their groups', else the
@@ -238,6 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="modelList" type="List"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RunAgent -->
     <service verb="store" noun="AgentDefinition" type="rust" location="moqui_llm::agent_admin::store_agent_definition">
         <description>Make or change an agent (System > LLM > Agents). A field left out keeps its value; one given empty
             takes its default. Each field is checked as the runtime reads it: surfaces, tier, reasoning level, canvas
@@ -379,6 +383,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/FireTrigger -->
     <service verb="review" noun="AgentLesson" type="rust" location="moqui_llm::skills::services::review_agent_lesson">
         <description>For System > LLM > Lessons: approve a lesson for every user (statusId AglApproved), reject a proposed
             one or withdraw an approved one (AglRejected). A lesson is its author's alone until approved, and shows only
@@ -454,6 +459,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="statusId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ModelGateway framework:process/ServeModel -->
     <service verb="store" noun="LlmApiClient" type="rust" location="moqui_llm::gateway::store_api_client">
         <description>Create or change a client of the A2A server, the MCP server or the LLM gateway (System > LLM >
             Gateway; docs/ai/Gateway.md). Its credential is an app password of its user (appPasswordId) or one of the user's
@@ -478,6 +484,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="clientId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ModelGateway -->
     <service verb="make" noun="LlmApiClientKey" type="rust" location="moqui_llm::gateway::make_api_client_key">
         <description>A new key for a gateway client (System > LLM > Gateway > a client, Make a key): a key of the client's
             user that opens the LLM gateway alone (UserLoginKey.scope gateway, named "LLM gateway client" and the client
@@ -489,6 +496,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="clientId" required="true"/></in-parameters>
         <out-parameters><parameter name="loginKey"><description>The key, shown this once</description></parameter></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunAgent -->
     <service verb="store" noun="AgentToolPolicy">
         <description>Create or change one rule of an agent's tool policy (System > LLM > Tools > Policies): a rule names the
             tool or the pattern it decides, so one with no toolPattern is refused (SEC-AI-87). A new rule goes at

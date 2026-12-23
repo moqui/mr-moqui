@@ -21,6 +21,7 @@
 //! offered from what changed (`crate::activity`).
 //! Network commands answer git's own message on failure; in shared mode they are off until an admin enables them.
 
+// hemp: dev-aide:outline/Changes
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;

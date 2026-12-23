@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     ADMIN_ACCESS_VIEW and starting one ADMIN_CONNECTION_MANAGE, checked by the services. SAML sign-in is not available in
     this build: a SAML row an instance administrator made is listed as such. No secret is shown or listed. No part of it
     is the instance administrator's alone, so an app shows it by location. -->
+<!-- hemp: tools:outline/SignInRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Identity providers" default-menu-index="3" menu-image="sym_o_passkey" menu-image-type="icon">
     <parameter name="text"/>
@@ -64,6 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="NewProviderSection" condition="found?.canConfigure">
                     <widgets>
                         <container-dialog id="NewProvider" button-text="New provider" type="primary" icon="sym_o_add" title="Start a sign-in provider">
+                            <!-- hemp: tools:outline/SignInRules#e93mz -->
                             <form-single name="NewProvider" transition="createProvider">
                                 <field name="newDescription"><default-field title="Name" tooltip="What people see on the sign-in page"><text-line size="40"/></default-field></field>
                                 <field name="newTypeEnumId">
@@ -86,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="Identity providers are not available to you."/>
         <section name="ProviderSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/SignInRules#e93mz -->
                 <form-single name="ProviderFind" transition="." map="findValues">
                     <field name="text"><default-field title="Provider"><text-line size="30"/></default-field></field>
                     <field name="authFlowTypeEnumId">
@@ -108,6 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="m-muted" condition="!providers.length &amp;&amp; !filtered"
                         text="No sign-in provider yet: everyone signs in with a password here. Start one with New provider."/>
                 <label type="p" style="m-muted" condition="!providers.length &amp;&amp; filtered" text="No provider matches."/>
+                <!-- hemp: tools:outline/SignInRules#e93mz -->
                 <form-list name="ProviderList" list="providers" skip-form="true" paginate="false">
                     <field name="description">
                         <default-field title="Provider">

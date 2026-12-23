@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Dashboards" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The library of dashboards and panels, one dashboard, and the way from a figure to its records. An
+        application may show these screens as its own.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Home.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Panels.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Dashboard.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Drill.xml"/>
+    <section id="shhvy" title="Library">
+        <element id="e3toc" kind="table" label="Dashboards, Library panels">
+            <shows>the dashboards or panels the user may read, those starred and those opened lately first</shows>
+            <interaction>narrowed by folder, tag or star; Star, Definition and versions, New dashboard</interaction>
+            <link type="designs" ref="story/AnalyseFigures#ad2cg"/>
+            <link type="designs" ref="story/AnalyseFigures#ac5s3"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#Definitions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#DashboardFolders"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#StarredDefinitions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Home.xml#RecentDefinitions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Panels.xml#PreviewPanel"/>
+        </element>
+    </section>
+    <section id="s9vv8" title="Dashboard">
+        <element id="eg5u2" kind="form" label="Time and variables">
+            <interaction>a time range chosen, and a value for each variable of the dashboard</interaction>
+            <response>every panel shows that time and those values</response>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Dashboard.xml#DashboardTime"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Dashboard.xml#SetDashboardVariable"/>
+        </element>
+        <element id="ewmnj" kind="label" label="Panels">
+            <shows>charts, tables and figures over what the user may read, with a notice where data is missing or
+                cut</shows>
+            <interaction>in a panel's menu Drill, inspect, export, or a new alert rule; while editing, a panel
+                added, moved, changed or removed</interaction>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
+            <link type="designs" ref="story/AnalyseFigures#aghnh"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="designs" ref="framework:story/Reporting#aeouu"/>
+        </element>
+        <element id="er4v5" kind="form" label="Share">
+            <interaction>a group chosen</interaction>
+            <response>its members can read the dashboard; each sees only the data they may read</response>
+            <link type="designs" ref="story/AnalyseFigures#agiw5"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Dashboard.xml#ShareDashboardForm"/>
+        </element>
+    </section>
+    <section id="scacp" title="Drill">
+        <element id="esbtr" kind="form" label="Breakdown">
+            <shows>the parts it consists of, or why it cannot be broken down so</shows>
+            <interaction>a value of the panel chosen, and one more dimension to break it down by</interaction>
+            <link type="designs" ref="story/AnalyseFigures#aghnh"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#Breakdown"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#PanelBucketList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#BreakdownList"/>
+        </element>
+        <element id="exiqt" kind="table" label="Source records">
+            <shows>the records behind the value, page by page, or that the user may read the total and not the
+                records</shows>
+            <link type="designs" ref="story/AnalyseFigures#aghnh"/>
+            <link type="designs" ref="framework:story/Reporting#azhd4"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Drill.xml#SourceRows"/>
+        </element>
+    </section>
+</screen-outline>

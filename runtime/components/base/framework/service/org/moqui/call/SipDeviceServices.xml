@@ -130,6 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/PhoneTrunks -->
     <service verb="get" noun="SipDeviceAuth" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine, on a REGISTER or INVITE that answers a challenge): the active device with
             this username, its credential revision and its verifiers for realm, decrypted. Nothing for a removed device, one
@@ -209,6 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="fresh" type="Boolean"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/PhoneTrunks -->
     <service verb="store" noun="SipRegistration" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): a binding was added, refreshed or removed (change). Kept as its
             SipRegistration row, and the device's lastSeenDate; one of an older credential revision, or of a removed device,

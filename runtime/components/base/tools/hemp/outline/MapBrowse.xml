@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Map" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The full map with its panels; on a phone the panel is a sheet over the map. The terminal shows the
+        map's places as text. The user's saved views, preferences and offline maps are its other pages; in the terminal
+        an offline map is updated, cancelled or deleted, not made.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Maps.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Browse.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Views.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Preferences.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Offline.xml"/>
+    <section id="s8yna" title="Search">
+        <element id="eoknp" kind="field" label="Place, address or coordinates">
+            <shows>the saved views and places, records, postal codes and places that match, each with its source and
+                how exact it is</shows>
+            <interaction>a name, an address or a postal code typed and a result chosen</interaction>
+            <response>the map goes there; when several match, the user chooses</response>
+            <link type="designs" ref="story/UseMaps#al0k6"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#adznq"/>
+        </element>
+    </section>
+    <section id="s6mf3" title="Map">
+        <element id="evrwp" kind="table" label="Layers">
+            <shows>the basemaps, the overlays and the records that can be shown, and which layer cannot be drawn</shows>
+            <interaction>a basemap chosen, layers shown or hidden, Retry</interaction>
+            <link type="designs" ref="story/UseMaps#aeqqi"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#asf93"/>
+        </element>
+        <element id="e8f11" kind="form" label="Add overlay">
+            <interaction>a geographic file uploaded, or chosen from a drive the user may open</interaction>
+            <response>it shows on the map; one too large to draw at once is simplified on the server</response>
+            <link type="designs" ref="story/UseMaps#ava8k"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#asf93"/>
+        </element>
+        <element id="e2bo2" kind="form" label="Draw">
+            <interaction>points, lines and areas drawn, moved, named or deleted, then Save</interaction>
+            <response>the overlay's file is saved; it is refused when the file changed since it was opened</response>
+            <link type="designs" ref="story/UseMaps#ava8k"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#asf93"/>
+        </element>
+        <element id="ejk87" kind="form" label="Details">
+            <shows>the place or record chosen, with the screens it leads to</shows>
+            <interaction>Save place, Share point or Copy coordinates</interaction>
+            <link type="designs" ref="story/UseMaps#aga1y"/>
+            <link type="designs" ref="story/UseMaps#av9qs"/>
+        </element>
+    </section>
+    <section id="sc9yh" title="Saved views and preferences">
+        <element id="efqk3" kind="table" label="Saved views">
+            <shows>the user's views and those others shared, and the overlays and places with their files</shows>
+            <interaction>Save view on the map; here one opened, shared with every user of Maps, or deleted</interaction>
+            <link type="designs" ref="story/UseMaps#aga1y"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Views.xml#SavedViewList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Views.xml#OverlayList"/>
+        </element>
+        <element id="emobp" kind="form" label="Map preferences">
+            <interaction>a map profile, a basemap, a first area, units and layers chosen</interaction>
+            <link type="designs" ref="story/UseMaps#ammgr"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Preferences.xml#MapPreferences"/>
+            <field id="fb5sa" label="Restore my last view">
+                <description>off: nothing of where the user looked is kept</description>
+            </field>
+        </element>
+    </section>
+    <section id="sl2y3" title="Offline maps">
+        <element id="ekrn6" kind="table" label="Offline maps">
+            <shows>each package with its state, zooms, size and when it was built</shows>
+            <interaction>Download, Update, Cancel or Delete</interaction>
+            <response>a copy already on a device stays there until it is deleted there</response>
+            <link type="designs" ref="story/UseMaps#artsc"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#aua25"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Offline.xml#PackageList"/>
+        </element>
+        <element id="eoa5g" kind="form" label="New offline map">
+            <interaction>a region, its zooms and what it holds chosen; Estimate, then Build</interaction>
+            <response>the size shows first; the package is built in the background from what the user may see, and
+                one too large is refused</response>
+            <link type="designs" ref="story/UseMaps#artsc"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#aua25"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Offline.xml#NewPackage"/>
+        </element>
+    </section>
+</screen-outline>

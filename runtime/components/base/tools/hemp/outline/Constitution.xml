@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Constitution" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The principles every agent of the instance is given. Those who may change them need a right of
+        their own; others read them.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Constitution.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Constitution/Rules.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Constitution/Edit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Constitution/Preview.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Constitution/Json.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Constitution/Origins.xml"/>
+    <section id="s618x" title="Rules">
+        <element id="ekwp2" kind="label" label="Rules">
+            <shows>the principles by group, each with whether it holds firmly or is a note, its references, and the
+                languages it is there in</shows>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+        </element>
+        <element id="eqeqn" kind="form" label="Customize, Reset">
+            <response>the instance gets principles of its own to change, or goes back to those that came with
+                it</response>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Rules.xml#CustomizeForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Rules.xml#ResetForm"/>
+        </element>
+    </section>
+    <section id="snty0" title="Edit">
+        <element id="e1gtx" kind="form" label="Document">
+            <interaction>the title, where the principles come from and the instructions to agents changed</interaction>
+            <response>a save is refused when someone else changed the principles in between</response>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="framework:story/AgentWork#aejq7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#DocumentForm"/>
+        </element>
+        <element id="e3d6f" kind="table" label="Rules">
+            <interaction>a rule added, changed, moved up or down, put in another group or removed</interaction>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="designs" ref="framework:story/AgentWork#aejq7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#RuleList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#AddRuleForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#EditRuleForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#RuleOptionsForm"/>
+        </element>
+        <element id="ezb0t" kind="table" label="Groups, References, Application notes">
+            <shows>the groups of the rules, the texts they refer to, and the notes on how they apply in a field of
+                work</shows>
+            <interaction>one added, changed or removed</interaction>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#GroupList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#AddGroupForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#EditGroupForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#ReferenceList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#AddReferenceForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#EditReferenceForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#ApplicationList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#AddApplicationForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#EditApplicationForm"/>
+        </element>
+        <element id="e3a90" kind="table" label="Languages">
+            <shows>the languages the principles are in</shows>
+            <interaction>the default language chosen, or a translation removed</interaction>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#DefaultLocaleForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Edit.xml#LocaleList"/>
+        </element>
+        <element id="ew440" kind="form" label="JSON">
+            <interaction>the whole document downloaded, or a changed one checked or saved</interaction>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Json.xml#JsonForm"/>
+        </element>
+    </section>
+    <section id="safef" title="Agent prompt and origins">
+        <element id="ek32r" kind="label" label="Agent Prompt">
+            <shows>the principles as a run that starts now is given them, their size, and the texts not there in the
+                language</shows>
+            <link type="designs" ref="story/SetUpAgents#a33kt"/>
+            <link type="designs" ref="story/SetUpAgents#aw3ou"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Preview.xml#FallbackList"/>
+        </element>
+        <element id="ecr8q" kind="table" label="Origins">
+            <shows>the sites whose pages may be read inside the application</shows>
+            <interaction>a site added or removed</interaction>
+            <link type="designs" ref="story/SetUpAgents#adoq4"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Origins.xml#OriginList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Constitution/Origins.xml#AddOriginForm"/>
+        </element>
+    </section>
+</screen-outline>

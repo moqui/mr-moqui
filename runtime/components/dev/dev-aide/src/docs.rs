@@ -19,6 +19,7 @@
 //! upstream lock), in one batch: no reload, check or git status per file, and one audit row. A site component's
 //! `template/autodoc/` overrides the framework's templates by name.
 
+// hemp: dev-aide:outline/ArtifactSearch
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};

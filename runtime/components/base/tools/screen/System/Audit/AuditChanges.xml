@@ -29,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     (moqui.entity.EntityAuditLog) by entity, field, key, value, user and visit, registered or not and with its values as
     stored, as the Audit Log screen this one replaced did, shown in place of the changes with log=Y (one list at a time:
     two lists on a page would share pageIndex); read only, and nothing is listed until something is asked for. -->
+<!-- hemp: tools:outline/AccessEvidence -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Changes" default-menu-index="1" menu-image="sym_o_history_edu" menu-image-type="icon">
     <parameter name="category"/>
@@ -138,6 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
             <widgets>
                 <section name="AuditFindSection" condition="!printing">
                     <widgets>
+                        <!-- hemp: tools:outline/AccessEvidence#e63lk -->
                         <form-single name="AuditFind" transition="." map="findValues">
                             <field name="changedByUserId"><default-field><hidden/></default-field></field>
                             <field name="recordKey"><default-field><hidden/></default-field></field>
@@ -169,6 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="text-warning" condition="!!problemText" text="Not answered just now, so not listed: ${problemText}."/>
                 <label type="p" style="text-warning" condition="found.truncated" text="Only the newest ${found.exportRows} changes are in this print or file: narrow the dates for the rest."/>
                 <label type="p" style="m-muted" condition="!changeList.length &amp;&amp; !found.notice" text="No change matches."/>
+                <!-- hemp: tools:outline/AccessEvidence#e63lk -->
                 <form-list name="AuditList" list="changeList" skip-form="true" paginate="true" show-csv-button="true">
                     <field name="changedDateText"><default-field title="When"><display/></default-field></field>
                     <field name="actorName">
@@ -209,6 +212,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Instance administrator" type="h6" style="q-mt-md q-mb-none"/>
                 <label type="p" style="text-caption m-muted"
                         text="The whole audit log: every audited field of every entity, registered or not, with its values as stored. Nothing is listed until something is asked for (Find options)."/>
+                <!-- hemp: tools:outline/AccessEvidence#e8y6a -->
                 <form-list name="EntityAuditLogList" list="entityAuditLogList" skip-form="true" header-dialog="true">
                     <field name="log"><header-field><hidden/></header-field></field>
                     <field name="changedDate">

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<experience-story actor="User" title="A user's morning" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A draft from the guides, for the applications' users to correct.</description>
+    <paragraph id="py73f">
+        <text>On the train User reads what came in overnight on the phone. The line drops in the tunnel; the two
+            answers they write go out by themselves a few minutes later.</text>
+        <link type="experience" ref="story/ClientsAndEdge#ag3qy"/>
+        <link type="experience" ref="story/Notify#apnyq"/>
+    </paragraph>
+    <paragraph id="poqgn">
+        <text>At the desk they sign in, take the code from their phone, and start with the mail. Two messages have
+            gone to their folders already, by a rule they made months ago.</text>
+        <link type="experience" ref="story/SignIn#avwwp"/>
+        <link type="experience" ref="story/SignIn#alcwy"/>
+        <link type="experience" ref="story/Mail#abdb5"/>
+    </paragraph>
+    <paragraph id="pjy5r">
+        <text>A customer calls while they are on another call. They read what the customer said in the voicemail
+            rather than listening to it, and call back.</text>
+        <link type="experience" ref="story/CallRouting#a2eee"/>
+        <link type="experience" ref="story/CallRouting#azzt0"/>
+        <link type="experience" ref="story/CallRouting#aeasi"/>
+    </paragraph>
+    <paragraph id="pkoio">
+        <text>The customer wants last month's figures corrected. A colleague has the same page open; they change it
+            together, and share the file with the customer by a link that ends on Friday.</text>
+        <link type="experience" ref="story/FilesAndPages#ahdfj"/>
+        <link type="experience" ref="story/FilesAndPages#acv9h"/>
+        <link type="experience" ref="story/FilesAndPages#a03ph"/>
+    </paragraph>
+    <paragraph id="pqalg">
+        <text>They ask the agent to prepare the replies to the other customers with the same question. It shows what
+            it would send, one after another; User changes one and lets the others go.</text>
+        <link type="experience" ref="story/AgentWork#a2x1u"/>
+        <link type="experience" ref="story/AgentWork#a642u"/>
+    </paragraph>
+</experience-story>

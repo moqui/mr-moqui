@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Entity sync" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dkhpk">
+        <text>Entity Sync pulls or pushes the records of the entities it names, and has the time up to which it is
+            done.</text>
+        <link type="designs" ref="story/EntitySync#aviv7"/>
+        <link type="designs" ref="story/EntitySync#a559w"/>
+        <link type="designs" ref="story/EntitySync#af8zw"/>
+        <link type="implements" artifact="entity:moqui.entity.sync.EntitySync"/>
+        <link type="implements" artifact="entity:moqui.entity.sync.EntitySyncArtifact"/>
+    </statement>
+    <statement id="dj70a">
+        <text>Entity Sync has a history of its runs.</text>
+        <link type="designs" ref="story/EntitySync#amd6l"/>
+        <link type="implements" artifact="entity:moqui.entity.sync.EntitySyncHistory"/>
+    </statement>
+</data-concept>

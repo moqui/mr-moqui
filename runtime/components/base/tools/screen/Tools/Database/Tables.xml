@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     vacuum and analyze; Count gives one table's exact rows. Maintenance of the selected tables is planned with
     plan#TableMaintenance as a pending database job, whose page shows the statements before they run; VACUUM FULL and
     CLUSTER lock the table and need that confirmed. Needs DATABASE_ADMIN. -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Tables" default-menu-index="4">
 
@@ -81,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section-include name="DatabasePicker" location="component://tools/template/DatabaseParts.xml"/>
             <label text="${tablesError}" type="p" style="text-negative" condition="tablesError"/>
             <label text="Rows are the database's estimates; Count reads the table for the exact number. Sizes are in MiB." type="p" style="m-muted"/>
+            <!-- hemp: tools:outline/DatabaseServer#e037t -->
             <form-single name="FilterForm" transition=".">
                 <field name="db"><default-field><hidden/></default-field></field>
                 <field name="tableFilter"><default-field title="Table or entity"><text-line size="30"/></default-field></field>
@@ -90,10 +92,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                 <field-layout><field-row-big><field-ref name="tableFilter"/><field-ref name="rowFilter"/><field-ref name="submitButton"/></field-row-big></field-layout>
             </form-single>
+            <!-- hemp: tools:outline/DatabaseServer#e037t -->
             <form-list name="TableList" list="tableList" skip-form="true">
                 <row-selection id-field="tableName" parameter="tableNames" list-mode="true" condition="canMaintain">
                     <action>
                         <dialog button-text="Maintenance" title="Plan maintenance of the selected tables"/>
+                        <!-- hemp: tools:outline/DatabaseServer#e037t -->
                         <form-single name="PlanMaintenance" transition="planMaintenance">
                             <field name="db" from="db"><default-field><hidden/></default-field></field>
                             <field name="maintenance"><default-field title="Action">

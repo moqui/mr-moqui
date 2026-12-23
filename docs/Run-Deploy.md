@@ -320,8 +320,8 @@ built (`./moq build --embed <level>`, [Embedded runtime and programs](Build-Test
 | Level | What is built in |
 | --- | --- |
 | `framework` (the default) | The framework and tools components less their `test/`, a webroot stub listed in `crates/moqui-embedded/webroot-files.txt` (the REST, login, error and html `/apps` screens, the html render mode's style sheet and scripts with Tom Select and SortableJS; no fonts, icons, `/qapps` or web client libraries), and the runtime's `conf/` with every example and starter conf |
-| `production` | The framework level with the whole webroot (the web client) and every other component of the base and add-on sets, each less its top-level `test/`, `plan/` and `plans/`: the file set of `./moq archive` |
-| `all` | The production level with each component's `test/`, `plan/` and `plans/`, and the dev and test sets: `./moq archive --with-tests --with-dev` |
+| `production` | The framework level with the whole webroot (the web client) and every other component of the base and add-on sets, each less its top-level `test/`, `plan/`, `plans/` and `hemp/`: the file set of `./moq archive` |
+| `all` | The production level with each component's `test/`, `plan/`, `plans/` and `hemp/`, and the dev and test sets: `./moq archive --with-tests --with-dev` |
 
 Neither the binary nor `./moq archive` takes the names `crates/moqui-embedded/archive-excludes.txt` lists (`.git`, a
 component crate's `target/`, `__pycache__`, editor backups); the binary also leaves out dot files. It uses the copy

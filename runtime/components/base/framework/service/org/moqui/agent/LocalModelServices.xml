@@ -49,6 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="add" noun="LocalModel" type="rust" location="moqui_llm::local::admin::add_local_model" outside-effect="process">
         <description>A model added from disk (D13): a directory or weight file under ml@models-location or
             ml@model-roots (refused elsewhere, symbolic links resolved), a mode and the script that runs it: a
@@ -88,6 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="download" noun="LocalModel" type="rust" location="moqui_llm::local::admin::download_local_model"
             transaction="ignore" outside-effect="resource">
         <description>Starts the download of a catalog model in the background, its progress on the page; a failed
@@ -110,6 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="removedText"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="load" noun="LocalModel" type="rust" location="moqui_llm::local::admin::load_local_model"
             transaction="ignore" outside-effect="process">
         <description>Loads a built-in model for the next caller (a session opened and let go), within its fit; refused

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Merge requests and checks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Workspace's work with a group server's repository.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Workspace.xml"/>
+    <link type="code" file="src/hosting/review.rs"/>
+    <link type="code" file="src/hosting/threads.rs"/>
+    <link type="code" file="src/hosting/checks.rs"/>
+    <link type="code" file="src/hosting/agreement.rs"/>
+    <section id="sdsf9" title="Merge requests">
+        <element id="euelr" kind="table" label="Merge requests">
+            <shows>mine, those asking for my review and all open ones, with state and checks</shows>
+            <interaction>one opened, or Check out</interaction>
+            <response>its review opens, or its branch is checked out after a warning that its code runs here</response>
+            <link type="designs" ref="story/ReviewOnGroupServer#aumz3"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#ajak7"/>
+        </element>
+        <element id="e218v" kind="form" label="New merge request">
+            <interaction>a branch, title and description given; Propose or Fork where the developer may not
+                push</interaction>
+            <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#az6cv"/>
+            <field id="ff1vk" label="Title"/>
+            <field id="f350y" label="Description"/>
+        </element>
+    </section>
+    <section id="swcvg" title="Review">
+        <element id="ezhgu" kind="table" label="Changes with threads">
+            <shows>each changed file before and after, with the threads on their lines</shows>
+            <interaction>a comment on a line, a reply, Resolve</interaction>
+            <link type="designs" ref="story/ReviewOnGroupServer#acfgb"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#ac2cy"/>
+            <link type="designs" ref="story/DesignUserInterface#acnpy"/>
+            <link type="designs" ref="story/Implement#agw9d"/>
+        </element>
+        <element id="eowgu" kind="form" label="Review">
+            <interaction>Approve, Comment or Request changes, with a text</interaction>
+            <response>the review is recorded on the server</response>
+            <link type="designs" ref="story/ReviewOnGroupServer#awrfc"/>
+        </element>
+        <element id="epl09" kind="button" label="Sign">
+            <shows>that the commit's author has not signed the contributor agreement</shows>
+            <response>the signature is committed in the author's name, alone</response>
+            <link type="designs" ref="story/ReviewOnGroupServer#al6w2"/>
+        </element>
+    </section>
+    <section id="shcx5" title="Checks">
+        <element id="e4j5g" kind="table" label="Checks">
+            <shows>a commit's checks and their jobs, a job's log as it grows, its failed tests with file and
+                line</shows>
+            <interaction>Re-run, Retry, or a failed test followed</interaction>
+            <response>the check runs again on the server, or the file opens at the line</response>
+            <link type="designs" ref="story/ReviewOnGroupServer#a360x"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#aonjp"/>
+        </element>
+        <element id="enb80" kind="form" label="Run locally">
+            <shows>the jobs of the working tree's pipeline, with each job's steps and variables</shows>
+            <interaction>a job run in a terminal session or in its image</interaction>
+            <response>its output shows as it runs; Stop ends it</response>
+            <link type="designs" ref="story/ReviewOnGroupServer#awigi"/>
+        </element>
+    </section>
+</screen-outline>

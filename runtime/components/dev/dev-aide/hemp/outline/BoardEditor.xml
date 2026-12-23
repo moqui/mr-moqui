@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>A board of a HEMP set in the whiteboard's file mode (plans/Dev-HEMP.md §7.6, H23 to H26), one person's at
         a time, with the wireframe and flowchart libraries and hemp: and artifact: links. In the terminal a board has no
-        drawing: its name, its texts and its links, with the board's link for the browser (BoardTui).</description>
+        drawing: its name, its texts and its links, with the board's link for the browser (BoardTui). Dev Assist reads a board and
+        draws on it by a change set.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/Board.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/BoardTui.xml"/>
     <link type="code" file="screen/DevAide/Boards/Board.qvue"/>
@@ -64,6 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#a6ntv"/>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
             <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="designs" ref="story/DesignUserInterface#adesb"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#saveBoard:post"/>
         </element>
         <element id="eu3fr" kind="field" label="Image">

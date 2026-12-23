@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     own (an organization) has a screen of its own: it reads found (find#ImportRuns, with its scopeKey) in its actions,
     includes ImportsPrepare, ImportsHeader, ImportNotes and ImportTargetsBox and extends ImportFind and ImportList
     (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/DataTransfer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Imports" default-menu-index="1" menu-image="sym_o_upload_file" menu-image-type="icon">
     <parameter name="targetId"/>
@@ -108,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         </section>
         <section name="ImportsSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/DataTransfer#e7376 -->
                 <form-single name="ImportFind" transition="." map="findValues">
                     <field name="targetId">
                         <default-field title="Target"><drop-down allow-empty="true"><list-options list="targetOptions" key="${value}" text="${label}"/></drop-down></default-field>
@@ -130,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="m-muted" condition="!runs.length" text="No import matches."/>
                     </widgets>
                 </section>
+                <!-- hemp: tools:outline/DataTransfer#e7376 -->
                 <form-list name="ImportList" list="runs" skip-form="true" paginate="true">
                     <field name="startedText"><default-field title="Started"><display/></default-field></field>
                     <field name="targetText"><default-field title="Target"><display/></default-field></field>
@@ -168,6 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="Import targets"/>
                             <box-body>
                                 <label type="p" style="text-caption m-muted" text="What can be imported, each by its owner's own rules. One imported in a wizard is started from here where this app has the wizard; an owner's own wizard opens in its app."/>
+                                <!-- hemp: tools:outline/DataTransfer#eaol8 -->
                                 <form-list name="ImportTargets" list="targets" skip-form="true" paginate="false">
                                     <field name="title">
                                         <conditional-field condition="startHere &amp;&amp; !!wizardHref" title="Target">

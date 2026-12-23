@@ -30,6 +30,7 @@
 //!   memory), status, log records, and the version agreement: a helper whose versions do not meet the server's is
 //!   refused and exits with [`EXIT_VERSION`].
 
+// hemp: framework:interface/MlHelper
 pub mod frame;
 pub mod image;
 pub mod message;

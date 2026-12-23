@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Conversations, runs, approvals and calls" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What agents did, from the conversation down to one call of a model. What was said shows only to its
+        own user and to those who may audit agents, whose reads are on record.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Conversations.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Conversations/ConversationList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Conversations/ConversationDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Runs.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Runs/RunList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Runs/RunDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Approvals.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Approvals/ApprovalList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Approvals/ApprovalDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Calls.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Calls/CallList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Calls/CallDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Traces.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/AgentTraces.xml"/>
+    <section id="szh3g" title="Conversations">
+        <element id="e3e45" kind="table" label="Conversations">
+            <shows>each conversation with its user, agent and time</shows>
+            <interaction>one chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/FollowAgents#adgt7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Conversations/ConversationList.xml#ConversationList"/>
+        </element>
+        <element id="eycgf" kind="table" label="Conversation">
+            <shows>its runs, and its messages for those who may read them</shows>
+            <link type="designs" ref="story/FollowAgents#adgt7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Conversations/ConversationDetail.xml#ConversationDetail"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Conversations/ConversationDetail.xml#RunList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Conversations/ConversationDetail.xml#MessageList"/>
+        </element>
+    </section>
+    <section id="swjfh" title="Runs">
+        <element id="ecyos" kind="table" label="Runs">
+            <shows>each run with its agent, user, status, steps, tokens and cost</shows>
+            <interaction>one chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/FollowAgents#a1y5y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunList.xml#RunList"/>
+        </element>
+        <element id="eqx8v" kind="table" label="Run">
+            <shows>how the run stands, what it cost, and each step with the tools it called and the approvals it
+                asked for</shows>
+            <link type="designs" ref="story/FollowAgents#a1y5y"/>
+            <link type="designs" ref="framework:story/AgentWork#aqdt9"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#RunState"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#SpendList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#StepList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#ToolCallList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#ApprovalList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#EventList"/>
+        </element>
+        <element id="e5ibb" kind="button" label="Cancel Run">
+            <response>the run ends, and the part of the answer that is there is kept</response>
+            <link type="designs" ref="story/FollowAgents#abk2f"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Runs/RunDetail.xml#CancelRun"/>
+        </element>
+    </section>
+    <section id="sp762" title="Approvals">
+        <element id="el3z2" kind="table" label="Approvals">
+            <shows>each approval with what it was for, its status, and who or what decided and where</shows>
+            <link type="designs" ref="story/FollowAgents#aiw6q"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Approvals/ApprovalList.xml#ApprovalList"/>
+        </element>
+        <element id="eqdel" kind="table" label="Approval">
+            <shows>what was proposed, the decision and what came of it; nothing is decided here</shows>
+            <link type="designs" ref="story/FollowAgents#aiw6q"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Approvals/ApprovalDetail.xml#ApprovalDetail"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Approvals/ApprovalDetail.xml#ApprovalContent"/>
+        </element>
+    </section>
+    <section id="szhfz" title="Calls and traces">
+        <element id="e12jc" kind="table" label="Calls">
+            <shows>each call of a model with its time, tokens, cost and error, and what was sent and answered when
+                that is recorded</shows>
+            <link type="designs" ref="story/FollowAgents#aunhe"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Calls/CallList.xml#CallList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Calls/CallDetail.xml#CallDetail"/>
+        </element>
+        <element id="e8lqe" kind="table" label="Traces">
+            <shows>the requests in which models were called, with the calls, tokens, models, the slowest call and
+                the errors</shows>
+            <interaction>one chosen</interaction>
+            <response>its trace opens</response>
+            <link type="designs" ref="story/FollowAgents#aunhe"/>
+            <link type="designs" ref="story/FollowAgents#a1y5y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/AgentTraces.xml#AiFilters"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/AgentTraces.xml#AgentTraceList"/>
+        </element>
+    </section>
+</screen-outline>

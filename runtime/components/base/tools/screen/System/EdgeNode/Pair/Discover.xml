@@ -29,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     away and that the fallback follows no call-handling rules or schedules). Next keeps the choices in the session for Apply, as the earlier steps keep the pairing code; they
     hold no secret, and nothing goes in a URL. Status links here to set a paired node up again. Not paired, an edge
     node, a build without the link, and a link that is down see why instead. -->
+<!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Discover" default-menu-index="3" menu-image="sym_o_travel_explore" menu-image-type="icon">
 
@@ -307,6 +308,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="Offer" condition="hasOffer"><widgets>
             <container-box><box-header title="What this node uses the edge node for"/><box-body>
                 <!-- the step form, first: the wizard's Next submits the first form of the step -->
+                <!-- hemp: tools:outline/EdgeNode#e953g -->
                 <form-single name="EdgeSetupChoices" transition="chooseSetup" map="form">
                     <field name="webOn"><default-field title="Web access"><check><option key="Y" text="This node's apps answer on the edge node's address"/></check></default-field></field>
                     <field name="passthroughNames"><default-field title="Passthrough host names" tooltip="The edge node passes the TLS through unopened, and this node ends it with its own certificate. Separate names with commas"><text-line size="60"/></default-field></field>
@@ -362,6 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
                 <section name="Phones" condition="sipAvailable"><widgets>
                     <label type="h6" text="Phones through the edge node" style="q-mt-md q-mb-sm"/>
+                    <!-- hemp: tools:outline/EdgeNode#e953g -->
                     <form-list name="SipTrunks" list="sipList" skip-form="true" paginate="false">
                         <field name="trunkText"><default-field title="Trunk"><display style="text-weight-medium"/></default-field></field>
                         <field name="numbersText"><default-field title="Numbers"><display/></default-field></field>
@@ -371,6 +374,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <section name="NoTrunks" condition="!sipList.length"><widgets>
                         <label type="p" text="This node has no enabled trunk yet. The trunks set up here go to the edge node and register from there." style="m-muted q-mb-none"/>
                     </widgets></section>
+                    <!-- hemp: tools:outline/EdgeNode#e953g -->
                     <form-single name="SipSummary" map="sipSummary">
                         <field name="registrarText"><default-field title="Registrar for outside phones"><display/></default-field></field>
                         <field name="fallbackSummaryText"><default-field title="Voicemail fallback"><display/></default-field></field>
@@ -388,6 +392,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
             </box-body></container-box>
             <container-box><box-header title="The edge node offers"/><box-body>
+                <!-- hemp: tools:outline/EdgeNode#e953g -->
                 <form-single name="EdgeOfferView" map="offerText">
                     <field name="publicNamesText"><default-field title="Its names"><display/></default-field></field>
                     <field name="mailText"><default-field title="Mail"><display/></default-field></field>

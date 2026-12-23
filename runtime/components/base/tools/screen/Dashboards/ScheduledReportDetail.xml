@@ -14,6 +14,7 @@
     Another app shows the screen under its own root, by location (BOSS Insights › Scheduled reports): the people
     proposed and accepted as recipients, the EmailTemplate of a save and its recipient cap are the mount's policy
     (template/ReportMount.js), read by the transitions here and never from a request. -->
+<!-- hemp: tools:outline/ReportDelivery -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Scheduled report" default-menu-include="false">
     <parameter name="screenScheduledId" required="true"/>
@@ -112,6 +113,7 @@
                         <box-body>
                             <label type="p" style="m-muted" condition="schedule.ownerMode" text="This schedule delivers in owner mode, as it was set when it was made: to one address line or a server location, without the check of each recipient that a schedule made here has. Its timing and output change here; its recipients, message and location stay as they were made."/>
                             <section name="ScheduleTiming"><widgets>
+                                <!-- hemp: tools:outline/ReportDelivery#erbpf -->
                                 <form-single name="EditScreenScheduled" transition="storeSchedule" map="editValues">
                                     <field name="screenScheduledId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -147,6 +149,7 @@
                             <box-toolbar>
                                 <container-dialog id="EditAudience" button-text="Change recipients" condition="canDistribute">
                                     <label type="p" style="m-muted" text="Each person, and every member of each group, is checked when you save: the report goes only to those who may read exactly what you read. Leave both empty to send it to you alone."/>
+                                    <!-- hemp: tools:outline/ReportDelivery#ej81l -->
                                     <form-single name="ReportAudience" transition="storeAudience" map="schedule">
                                         <field name="screenScheduledId"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -171,6 +174,7 @@
                             <box-body-nopad>
                                 <section name="AudienceMembersSection" condition="recipients.length">
                                     <widgets>
+                                        <!-- hemp: tools:outline/ReportDelivery#ej81l -->
                                         <form-list name="AudienceMembers" list="recipients" skip-form="true" paginate="false">
                                             <field name="name"><default-field title="Recipient"><display/></default-field></field>
                                             <field name="kind"><default-field title="Kind"><display/></default-field></field>
@@ -179,6 +183,7 @@
                                 </section>
                                 <section name="AudienceResultsSection" condition="audience.length">
                                     <widgets>
+                                        <!-- hemp: tools:outline/ReportDelivery#ej81l -->
                                         <form-list name="AudienceResults" list="audience" skip-form="true" paginate="false">
                                             <field name="recipientName"><default-field title="Person"><display/></default-field></field>
                                             <field name="viaText"><default-field title="How"><display/></default-field></field>
@@ -226,6 +231,7 @@
                     <box-body-nopad>
                         <section name="ScheduleRunsSection" condition="runs.length">
                             <widgets>
+                                <!-- hemp: tools:outline/ReportDelivery#ei9m5 -->
                                 <form-list name="ScheduleRuns" list="runs" skip-form="true" paginate="false">
                                     <field name="dateText"><default-field title="Run">
                                         <link url="../ReportDelivery" text="${dateText}" link-type="anchor" parameter-map="{occurrenceId:occurrenceId}"/>

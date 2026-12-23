@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     Dino, Gajim) to chat in this server's rooms, and the app passwords those apps sign in with. NewXmppPassword makes a new
     one that only XMPP takes (scope xmpp, shown once, after the redirect), and Revoke ends one. org.moqui.chat.XmppServices.get#ClientSettings,
     org.moqui.impl.UserServices create# and revoke#UserAppPassword. -->
+<!-- hemp: basic-comms:outline/ChatApps -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat apps" default-menu-index="11" server-static="qvt" menu-image="sym_o_forum" menu-image-type="icon">
 
@@ -60,6 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NewDialog" condition="xmppEnabled"><widgets>
                 <container-dialog id="NewXmppPasswordDialog" button-text="New app password for XMPP" icon="sym_o_add" width="480" title="New app password for XMPP">
                     <label type="p" text="Make one for each phone, computer or chat app. You see the password once, when it is made." style="m-muted"/>
+                    <!-- hemp: basic-comms:outline/ChatApps#ez7ba -->
                     <form-single name="NewXmppPassword" transition="createXmppPassword" focus-field="name">
                         <field name="name"><default-field title="App or device"><text-line size="40" default-value="XMPP"/></default-field></field>
                         <field name="submitButton"><default-field title="Make the password"><submit/></default-field></field>
@@ -85,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
 
             <container-box><box-header title="Settings for the app"/><box-body-nopad>
+                <!-- hemp: basic-comms:outline/ChatApps#e9ln9 -->
                 <form-list name="XmppSettings" list="settingRows" skip-form="true" paginate="false">
                     <field name="what"><default-field title=""><display style="text-weight-medium"/></default-field></field>
                     <field name="value"><default-field title=""><display/></default-field></field>
@@ -93,6 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body-nopad></container-box>
 
             <container-box><box-header title="App passwords"/><box-body-nopad>
+                <!-- hemp: basic-comms:outline/ChatApps#et6zi -->
                 <form-list name="AppPasswords" list="passwordList" skip-form="true" paginate="false">
                     <field name="name"><default-field title="App or device"><display/></default-field></field>
                     <field name="createdText"><default-field title="Made"><display/></default-field></field>

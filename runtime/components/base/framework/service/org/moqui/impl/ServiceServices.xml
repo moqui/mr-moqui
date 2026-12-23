@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/RunJob -->
     <service verb="clean" noun="ServiceJobRun" authenticate="false" transaction="ignore">
         <description>
             Delete job runs older than daysToKeep, a chunk of rows at a time, each chunk committed on its own, so a large

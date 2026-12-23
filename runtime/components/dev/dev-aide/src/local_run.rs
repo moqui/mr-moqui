@@ -28,6 +28,7 @@
 //! variables, its secrets unset, its log read by the checks dialog until it ends (`get#LocalRun`) and the container
 //! removed by Remove or the next run.
 
+// hemp: dev-aide:process/LocalJob
 use std::path::{Path, PathBuf};
 
 use moqui_core::context::{Error, ExecutionContext};

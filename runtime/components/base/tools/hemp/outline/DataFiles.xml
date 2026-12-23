@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Load, export and snapshots" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Data files in and out, for whoever holds the rights over the whole data.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Load.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Export.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Snapshots.xml"/>
+    <section id="spbhz" title="Load">
+        <element id="eqwue" kind="form" label="Load">
+            <interaction>data types and components, a location or a text given; Check Data, Create Only, or Create
+                or Update after a confirmation</interaction>
+            <response>messages say how many records were read and loaded, or how they differ</response>
+            <link type="designs" ref="story/WorkWithRecords#a8u5n"/>
+            <link type="designs" ref="story/WorkWithRecords#at82f"/>
+            <link type="designs" ref="framework:story/Operate#aausk"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Load.xml#ImportData"/>
+        </element>
+        <element id="e9cxy" kind="table" label="Differences">
+            <shows>each value of the file that differs from the database, both side by side, and the records that
+                are not there</shows>
+            <interaction>rows chosen to take the file's values</interaction>
+            <response>only those are changed or created</response>
+            <link type="designs" ref="story/WorkWithRecords#a8u5n"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Load.xml#CheckDiffInfoList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Load.xml#CheckDiffStoreSelected"/>
+        </element>
+    </section>
+    <section id="saxfa" title="Export">
+        <element id="e2wxf" kind="form" label="Entity data, Data documents">
+            <interaction>entities with their dependents, or data documents, by the time they changed; XML, JSON or
+                CSV; one file, a directory or the browser</interaction>
+            <response>the file is written on the server or downloaded</response>
+            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="designs" ref="framework:story/Operate#aausk"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Export.xml#ExportData"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Export.xml#ExportDocuments"/>
+        </element>
+    </section>
+    <section id="sxmz9" title="Snapshots">
+        <element id="efgqh" kind="form" label="Export Snapshot">
+            <interaction>entities to include or leave out, and dates</interaction>
+            <response>a job writes the snapshot in the background</response>
+            <link type="designs" ref="story/WorkWithRecords#adjg8"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#ExportData"/>
+        </element>
+        <element id="eycwu" kind="table" label="Current Snapshot Files">
+            <shows>the snapshots kept, and what runs</shows>
+            <interaction>one uploaded, downloaded, deleted or imported, with whether rules, the audit log and feeds
+                take part</interaction>
+            <response>the import runs in the background</response>
+            <link type="designs" ref="story/WorkWithRecords#adjg8"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#ImportForm"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Snapshots.xml#UploadSnapshot"/>
+        </element>
+    </section>
+</screen-outline>

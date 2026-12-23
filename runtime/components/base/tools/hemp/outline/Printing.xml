@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Printers and print jobs" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Print.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Print/Printer.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Print/Printer/PrinterList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Print/PrintJob.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Print/PrintJob/PrintJobList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Print/PrintJob/PrintJobDetail.xml"/>
+    <section id="swc6k" title="Printers">
+        <element id="e66nu" kind="form" label="Get Server Printers">
+            <interaction>the address of a print server recorded</interaction>
+            <response>its printers are on record, each out of use until a test of it passes</response>
+            <link type="designs" ref="story/KeepOperating#aw5pj"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Print/Printer/PrinterList.xml#GetForm"/>
+        </element>
+        <element id="e6axt" kind="table" label="Printers, Create Printer">
+            <shows>each printer with its server, description and place</shows>
+            <interaction>one created, changed or deleted, or its jobs opened</interaction>
+            <link type="designs" ref="story/KeepOperating#aw5pj"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Print/Printer/PrinterList.xml#PrintJobList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Print/Printer/PrinterList.xml#CreateForm"/>
+        </element>
+    </section>
+    <section id="so8rm" title="Print jobs">
+        <element id="e8w1c" kind="table" label="Print Jobs">
+            <shows>each job with its state, printer and user</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#a6sq7"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Print/PrintJob/PrintJobList.xml#PrintJobList"/>
+        </element>
+        <element id="ehsyc" kind="form" label="Print job">
+            <shows>the job here, and its state as the print server gives it now</shows>
+            <interaction>Send Now, Hold, Release, Cancel or Download Document chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#a6sq7"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#amejr"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Print/PrintJob/PrintJobDetail.xml#PrintJobForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Print/PrintJob/PrintJobDetail.xml#ServerDetailsForm"/>
+        </element>
+    </section>
+</screen-outline>

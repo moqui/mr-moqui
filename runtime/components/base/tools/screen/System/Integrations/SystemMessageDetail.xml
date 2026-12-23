@@ -33,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     error, an acknowledgement queued and a cancel, with the messages it acknowledges and those split from it, its status
     history and its errors whole. Each of its transitions carries raw() as its condition and an app that shows this screen
     takes in only recoverMessage. -->
+<!-- hemp: tools:outline/SystemMessages -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="System message" default-menu-include="false">
     <parameter name="systemMessageId" required="true"/>
@@ -204,6 +205,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <container-dialog id="Recover_${offer.action}" button-text="${offer.label}" icon="sym_o_build" width="600"
                                         title="${offer.label}: message ${message.systemMessageId}">
                                     <label type="p" text="${offer.consequence}"/>
+                                    <!-- hemp: tools:outline/SystemMessages#ejnh5 -->
                                     <form-single name="MessageRecovery" transition="recoverMessage" map="offer.values">
                                         <field name="systemMessageId"><default-field><hidden/></default-field></field>
                                         <field name="action"><default-field><hidden/></default-field></field>
@@ -230,6 +232,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Evidence"/>
                     <box-body>
+                        <!-- hemp: tools:outline/SystemMessages#eay9r -->
                         <form-list name="MessageEvidence" list="evidence" skip-form="true" paginate="false">
                             <field name="label"><default-field title=""><display/></default-field></field>
                             <field name="value"><default-field title=""><display/></default-field></field>
@@ -247,6 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Attempts"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!attempts.length" text="No failed attempt is recorded."/>
+                        <!-- hemp: tools:outline/SystemMessages#eay9r -->
                         <form-list name="MessageAttempts" list="attempts" skip-form="true" paginate="false">
                             <field name="timeText"><default-field title="Time"><display/></default-field></field>
                             <field name="attemptedText"><default-field title="Attempted"><display/></default-field></field>
@@ -254,6 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="errorText"><default-field title="What was recorded"><display/></default-field></field>
                         </form-list>
                         <label type="p" style="text-caption m-muted q-mt-sm" condition="history.length" text="Status changes"/>
+                        <!-- hemp: tools:outline/SystemMessages#eay9r -->
                         <form-list name="MessageHistory" list="history" skip-form="true" paginate="false">
                             <field name="timeText"><default-field title="Time"><display/></default-field></field>
                             <field name="changeText"><default-field title="Change"><display/></default-field></field>
@@ -311,6 +316,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-body>
                         <container-row>
                             <row-col lg="5">
+                                <!-- hemp: tools:outline/SystemMessages#ezvix -->
                                 <form-single name="SystemMessageForm" map="systemMessage">
                                     <field name="systemMessageId"><default-field title="ID"><display/></default-field></field>
                                     <auto-fields-entity entity-name="moqui.service.message.SystemMessage" field-type="display" include="nonpk"/>
@@ -347,6 +353,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <section name="RawAckOfSection" condition="rawAckOfList.length">
                                     <widgets>
                                         <label type="p" style="text-caption m-muted" text="Acknowledges"/>
+                                        <!-- hemp: tools:outline/SystemMessages#ezvix -->
                                         <form-list name="AckOfForm" list="rawAckOfList" skip-form="true" paginate="false">
                                             <field name="systemMessageId">
                                                 <default-field title="Message">
@@ -361,6 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <section name="RawChildrenSection" condition="rawChildList.length">
                                     <widgets>
                                         <label type="p" style="text-caption m-muted" text="Messages split from it"/>
+                                        <!-- hemp: tools:outline/SystemMessages#ezvix -->
                                         <form-list name="ChildrenForm" list="rawChildList" skip-form="true" paginate="false">
                                             <field name="systemMessageId">
                                                 <default-field title="Message">
@@ -374,6 +382,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </section>
                                 <label type="p" style="text-caption m-muted" text="Status history"/>
                                 <label type="p" style="m-muted" condition="!rawStatusList.length" text="No status change is recorded."/>
+                                <!-- hemp: tools:outline/SystemMessages#ezvix -->
                                 <form-list name="RawStatusHistory" list="rawStatusList" skip-form="true" paginate="false">
                                     <field name="changedDate"><default-field title="Time"><display/></default-field></field>
                                     <field name="newValueText">
@@ -389,6 +398,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </form-list>
                                 <label type="p" style="text-caption m-muted q-mt-sm" text="Errors"/>
                                 <label type="p" style="m-muted" condition="!rawErrorList.length" text="No error is recorded."/>
+                                <!-- hemp: tools:outline/SystemMessages#ezvix -->
                                 <form-list name="ErrorListForm" list="rawErrorList" skip-form="true" paginate="false">
                                     <field name="errorDate"><default-field title="Time"><display/></default-field></field>
                                     <field name="errorText"><default-field title="Error"><display style="m-wrap-anywhere"/></default-field></field>

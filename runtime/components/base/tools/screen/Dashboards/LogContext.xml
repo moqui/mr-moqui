@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/ExploreAndAnalyse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Log context" default-menu-include="false">
     <parameter name="datasetId" required="true"/><parameter name="documentId" required="true"/><parameter name="documentType" required="true"/>
     <parameter name="filtersJson"/><parameter name="from"/><parameter name="thru"/><parameter name="queryString"/>
@@ -39,6 +40,7 @@
         <label text="Entries surrounding ${documentId}" type="h4"/>
         <label condition="contextNotice" text="${contextNotice}" type="p"/>
         <label condition="contextLines.length" text="Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
+        <!-- hemp: tools:outline/ExploreAndAnalyse#eiet4 -->
         <form-list name="LogContext" list="contextLines" skip-form="true" paginate="false">
             <field name="selected"><default-field title=""><display/></default-field></field>
             <field name="timestamp"><default-field title="Time"><display/></default-field></field>

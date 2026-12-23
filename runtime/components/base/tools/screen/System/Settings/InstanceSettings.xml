@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     conf tree searched for its attribute. The screen has no part for the instance
     administrator: both transitions are the delegated services', and an app that shows it under its own root at a
     location of its own takes both in (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/InstanceSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Instance" default-menu-index="1" menu-image="sym_o_tune" menu-image-type="icon">
 
@@ -104,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box>
             <box-header title="Instance preferences"/>
             <box-body-nopad>
+                <!-- hemp: tools:outline/InstanceSettings#esr9g -->
                 <form-list name="InstancePresentation" list="preferences" skip-form="true" paginate="false">
                     <field name="title"><default-field title="Preference"><display/></default-field></field>
                     <field name="settingGroup"><default-field title="Group"><display/></default-field></field>
@@ -117,6 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     title="Change ${title}" condition="canEdit">
                                 <label type="p" text="${description}"/>
                                 <label type="p" style="m-muted" condition="limitText" text="Allowed: ${limitText}"/>
+                                <!-- hemp: tools:outline/InstanceSettings#esr9g -->
                                 <form-single name="ChangePreference" transition="storePreference"
                                         map="{settingKey:settingKey, value:storedValue, expectedRevision:revision}">
                                     <field name="settingKey"><default-field><hidden/></default-field></field>
@@ -158,6 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
                         tooltip="The file and line of each deployment value" condition="confOpen"/>
             </box-toolbar>
             <box-body-nopad>
+                <!-- hemp: tools:outline/InstanceSettings#ec99h -->
                 <form-list name="ConfigurationSources" list="sources" skip-form="true" paginate="false">
                     <field name="title"><default-field title="Setting"><display/></default-field></field>
                     <field name="settingKey"><default-field title="Key"><display text="${propertyName || confAttribute || settingKey}"/></default-field></field>

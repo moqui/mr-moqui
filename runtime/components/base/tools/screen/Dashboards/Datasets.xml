@@ -14,6 +14,7 @@
     in. What a new dataset's id starts with, the scope field's words and the name of its parameter under a policy that
     registers none are the mount's policy (template/ReportMount.js), data only: the engine creates a dataset only under an
     id its creator's own grant names. Every read is through template/ReportDatasets.js, which reads no entity. -->
+<!-- hemp: tools:outline/Datasets -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Datasets" default-menu-index="5"
         menu-image="sym_o_database" menu-image-type="icon">
     <parameter name="status"/>
@@ -52,6 +53,7 @@
                 <container-dialog id="CreateDataset" button-text="New dataset" type="primary" icon="sym_o_add" width="640"
                         title="New business dataset" condition="canCreate">
                     <label type="p" text="A dataset reads one document of a registered data feed. It waits for review until its index is built and you admit it."/>
+                    <!-- hemp: tools:outline/Datasets#ell0q -->
                     <form-single name="CreateDatasetForm" transition="createDataset">
                         <field name="title"><default-field title="Name"><text-line size="40"/></default-field></field>
                         <field name="name"><default-field title="Short name" tooltip="${listed.nameHelp}"><text-line size="30"/></default-field></field>
@@ -78,6 +80,7 @@
                 </container-dialog>
             </container>
         </container>
+        <!-- hemp: tools:outline/Datasets#e6tdi -->
         <form-single name="DatasetFind" transition="." map="findValues">
             <field name="text"><default-field title="Find"><text-line size="30"/></default-field></field>
             <field name="status">
@@ -96,6 +99,7 @@
         <label type="p" style="text-negative" condition="failure" text="${failure}"/>
         <container-box>
             <box-body-nopad>
+                <!-- hemp: tools:outline/Datasets#e6tdi -->
                 <form-list name="DatasetList" list="datasetList" skip-form="true" paginate="false">
                     <field name="title">
                         <conditional-field condition="stewarded" title="Dataset">
@@ -148,6 +152,7 @@
             </container>
             <container-box>
                 <box-body-nopad>
+                    <!-- hemp: tools:outline/Datasets#e6tdi -->
                     <form-list name="OtherDatasetList" list="otherList" skip-form="true" paginate="false">
                         <field name="title"><default-field title="Dataset"><link url="." text="${title}" link-type="anchor" parameter-map="{otherDatasetId:id}"/></default-field></field>
                         <field name="id"><default-field title="ID"><display/></default-field></field>
@@ -166,6 +171,7 @@
                 <label text="Fields of ${otherDatasetId}" type="h6"/>
                 <label condition="listed.other.notice" text="${listed.other.notice}" type="p" style="text-negative"/>
                 <label condition="!listed.other.notice" text="Time field: ${listed.other.timeField}" type="p"/>
+                <!-- hemp: tools:outline/Datasets#e6tdi -->
                 <form-list name="DatasetFieldList" list="fieldList" skip-form="true" paginate="false">
                     <field name="name"><default-field title="Field"><display/></default-field></field>
                     <field name="type"><default-field><display/></default-field></field>

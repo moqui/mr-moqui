@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataFiles -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Load" default-menu-index="5">
 
@@ -213,6 +214,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/DataFiles#eqwue -->
         <form-single name="ImportData" transition="load">
             <field name="timeout"><default-field title="Timeout Seconds"><text-line size="5" default-value="60"/></default-field></field>
             <field name="dummyFks"><default-field title=""><check><option key="true" text="Dummy FKs?"/></check></default-field></field>
@@ -314,6 +316,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="${(message_index+1).toString().padStart(3,'0')}: ${message}" type="div"/>
             </widgets></section-iterate>
 
+            <!-- hemp: tools:outline/DataFiles#e9cxy -->
             <form-list name="CheckDiffInfoList" list="diffInfoList" skip-form="true" show-page-size="true">
                 <row-actions>
                     <if condition="notFound"><then>
@@ -327,6 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </row-actions>
                 <row-selection id-field="rowOp" list-mode="true" parameter="rowOps">
                     <action>
+                        <!-- hemp: tools:outline/DataFiles#e9cxy -->
                         <form-single name="CheckDiffStoreSelected" transition="storeSelected" pass-through-parameters="true">
                             <field name="submitBtn"><default-field title="Update Fields to Check/File Value and Create Missing Records"><submit/></default-field></field>
                             <field-layout><field-row-big><field-ref name="submitBtn"/></field-row-big></field-layout>

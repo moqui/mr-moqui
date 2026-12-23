@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     the values sealed under each version, warned of past the rotation policy or well before the nonce limit; Rotate and
     Emergency rotate run rotate#Key (the sealed KEY_ROTATE and a recent sign-in, an audit row with no value); and the
     conf's other generated keys and the credentials issued elsewhere, which change by hand. -->
+<!-- hemp: tools:outline/KeysAndProtection -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Keys" default-menu-index="6" menu-image="sym_o_key" menu-image-type="icon">
 
@@ -89,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="Keyring" condition="hasKeyring"><widgets>
             <container-box><box-header title="Keyring"/><box-body-nopad>
+                <!-- hemp: tools:outline/KeysAndProtection#eawrp -->
                 <form-list name="PurposeList" list="purposeList" skip-form="true" paginate="false">
                     <field name="purpose"><default-field title="Key"><display style="text-weight-medium"/></default-field></field>
                     <field name="protects"><default-field title="Protects"><display/></default-field></field>
@@ -115,12 +117,14 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <container-box><box-header title="Other generated keys"/><box-body-nopad>
             <label type="p" style="q-pa-md m-muted q-mb-none" text="Kept by the server, not by the keyring: each is replaced by hand (moqui operator secret put), and what that breaks is in the key inventory (docs/security/Attack-Surface-Data.md)."/>
+            <!-- hemp: tools:outline/KeysAndProtection#efwje -->
             <form-list name="GeneratedList" list="generatedList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Setting"><display/></default-field></field>
             </form-list>
         </box-body-nopad></container-box>
         <container-box><box-header title="Credentials issued elsewhere"/><box-body-nopad>
             <label type="p" style="q-pa-md m-muted q-mb-none" text="Changed at the provider that issued each, then here. After a breach, change every one that is set."/>
+            <!-- hemp: tools:outline/KeysAndProtection#efwje -->
             <form-list name="ExternalList" list="externalList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Setting"><display/></default-field></field>
             </form-list>

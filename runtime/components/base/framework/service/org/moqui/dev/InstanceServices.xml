@@ -245,6 +245,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="databaseHostId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="create" noun="AppInstance" type="rust" location="moqui_instance::services::create_app_instance"
             allow-remote="false">
         <description>Make an instance from its image's kind: its dependencies (another instance of the environment, made
@@ -296,6 +297,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="leaseId"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="provision" noun="AppInstance" type="rust" location="moqui_instance::services::provision_app_instance"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Provision the instance and its dependencies not made yet (plans/archive/Vault-Instances.md §4.3): the
@@ -365,6 +367,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.check#Instance"/></service>
 
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="reconcile" noun="AppInstances" type="rust" location="moqui_instance::services::reconcile_app_instances"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The reconcile job: for each instance with a container, what its host says (state, health, image) is
@@ -408,6 +411,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.dev.InstanceServices.define#InstanceDeployParameters"/>
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="request" noun="InstanceDeploy" type="rust" location="moqui_instance::services::request_instance_deploy"
             allow-remote="false" transaction="ignore">
         <description>A deploy from the instance or environment page: refused without a passed run of the environment's
@@ -482,6 +486,7 @@ along with this software (see the LICENSE.md file). If not, see
             incidents and items past their rotation age (M5). From the rows only.</description>
         <out-parameters><parameter name="fleetList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="run" noun="InstanceRecovery" type="rust" location="moqui_instance::services::run_instance_recovery"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Monitor's instance recovery adapter (moqui-report calls it by name, with authorization disabled):
@@ -574,6 +579,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="dueCount" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="rotate" noun="DueCredentials" type="rust" location="moqui_instance::rotate::services::rotate_due_credentials"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The job at the policy age (rotate_DueInstanceCredentials): in each environment, the items past their

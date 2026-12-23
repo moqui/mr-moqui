@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     once when the step first shows after Apply, and its result is kept in the session, so a failed Finish shows the
     same result without asking the edge node again; Test again runs it again. Finish goes to the status when the test
     passed, or with "Continue anyway", and forgets the wizard's choices. -->
+<!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Test" default-menu-index="5" menu-image="sym_o_network_check" menu-image-type="icon">
 
@@ -131,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <section name="TestError" condition="testError"><widgets>
                         <label type="p" text="${testError}" style="text-negative"/>
                     </widgets></section>
+                    <!-- hemp: tools:outline/EdgeNode#eabco -->
                     <form-list name="TestLines" list="testRows" skip-form="true" paginate="false">
                         <field name="label"><default-field title="Check"><display style="text-weight-medium"/></default-field></field>
                         <field name="state"><default-field title="Result"><status-chip text="${stateLabel}" color="${stateColor}"/></default-field></field>
@@ -143,6 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <section name="FixLink" condition="!passed"><widgets>
                         <link url="../Apply" text="Back to Apply" icon="sym_o_arrow_back"/>
                     </widgets></section>
+                    <!-- hemp: tools:outline/EdgeNode#eabco -->
                     <form-single name="SetupTestConfirm" transition="confirmTest" map="confirm">
                         <field name="testPassed"><default-field><hidden/></default-field></field>
                         <field name="continueAnyway"><conditional-field condition="!passed" title="">

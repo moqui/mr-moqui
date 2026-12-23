@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrators, Operators and Analysts look after an instance and decide from its data"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The summary story of the tools component's four applications: System, Tools, Dashboards and Maps.
+        What the server does for them is in the framework's story, Organization's people run their applications on MR
+        Moqui (framework:story/RunApplications).</description>
+    <activity id="ajriz" actors="framework:SecurityAdministrator" detail="story/AdministerAccess">
+        <action>decides who has access to what and reviews it</action>
+    </activity>
+    <activity id="ayxz0" actors="framework:SecurityAdministrator" detail="story/AdministerSignIn">
+        <action>looks after accounts and how people sign in</action>
+    </activity>
+    <activity id="avi96" actors="framework:Administrator" detail="story/ConfigureInstance">
+        <action>configures the instance</action>
+    </activity>
+    <activity id="ahfjw" actors="framework:Administrator" detail="story/ConnectSystems">
+        <action>connects the instance to other systems</action>
+    </activity>
+    <activity id="au13z" actors="framework:Administrator" detail="story/MoveData">
+        <action>backs up, takes in and gives out data</action>
+    </activity>
+    <activity id="a9eav" actors="framework:Operator" detail="story/ManageInstances">
+        <action>manages other instances and their secrets</action>
+    </activity>
+    <activity id="anf2w" actors="framework:Administrator framework:Operator" detail="story/KeepOperating">
+        <action>keep the instance's work going</action>
+    </activity>
+    <break/>
+    <activity id="a62kf" actors="framework:Administrator" detail="story/SetUpAgents">
+        <action>sets up agents and what they may do</action>
+    </activity>
+    <activity id="al64n" actors="framework:Administrator" detail="story/ServeModels">
+        <action>provides models and limits their use</action>
+    </activity>
+    <activity id="a575x" actors="framework:Administrator" detail="story/FollowAgents">
+        <action>follows what agents do and improves them</action>
+    </activity>
+    <break/>
+    <activity id="a9aki" actors="framework:Operator" detail="story/WatchServers">
+        <action>watches the servers and applications</action>
+    </activity>
+    <activity id="aalk5" actors="framework:Operator" detail="story/AnswerIncidents">
+        <action>answers trouble</action>
+    </activity>
+    <break/>
+    <activity id="awhkr" actors="SupportTechnician" detail="story/WorkWithRecords">
+        <action>finds, corrects and moves records</action>
+    </activity>
+    <activity id="ank3l" actors="SupportTechnician framework:Developer" detail="story/LookUpDefinitions">
+        <action>look up how the instance is defined and try its services</action>
+    </activity>
+    <activity id="akb4s" actors="DatabaseAdministrator" detail="story/WorkWithDatabase">
+        <action>looks after the database</action>
+    </activity>
+    <activity id="a9r1j" actors="DataIntegrator" detail="story/TransferBetweenSources">
+        <action>moves data between sources</action>
+    </activity>
+    <activity id="azllx" actors="framework:Operator" detail="story/TestLoad">
+        <action>tests how much the servers can take</action>
+    </activity>
+    <break/>
+    <activity id="albv9" actors="Analyst" detail="story/AnalyseFigures">
+        <action>builds figures and explains them</action>
+    </activity>
+    <activity id="asm23" actors="framework:DataSteward" detail="story/GovernDatasets">
+        <action>answers for the datasets others use</action>
+    </activity>
+    <activity id="av7am" actors="Analyst framework:ReportRecipient" detail="story/DeliverReports">
+        <action>bring figures to the people who need them</action>
+    </activity>
+    <activity id="awdme" actors="Analyst framework:Operator" detail="story/WatchAlerts">
+        <action>are told when a figure is out of bounds</action>
+    </activity>
+    <break/>
+    <activity id="amb9y" actors="framework:User" detail="story/UseMaps">
+        <action>works with maps and shared locations</action>
+    </activity>
+    <activity id="a2w77" actors="framework:Administrator" detail="story/SetUpMaps">
+        <action>sets up maps and place data</action>
+    </activity>
+</process-story>

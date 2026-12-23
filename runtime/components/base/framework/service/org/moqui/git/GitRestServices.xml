@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== what a client asks first ========== -->
 
+    <!-- hemp: framework:interface/GitAccess -->
     <service verb="get" noun="HostingOffer" type="rust" location="moqui_git::service::rest::get_hosting_offer"
             authenticate="anonymous-view" read-only="true">
         <description>What this server offers a client that connects to it, with or without credentials: baseUrl; user
@@ -109,6 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>delete#GitRef, once the application that keeps the repository allows it (ref.delete).</description>
         <implements service="org.moqui.git.GitServices.delete#GitRef"/>
     </service>
+    <!-- hemp: framework:interface/GitAccess -->
     <service verb="create" noun="CommitStatus" type="rust" location="moqui_git::service::rest::create_commit_status">
         <description>create#GitCommitStatus (GitHub's status shape, for outside CI), once the application that keeps
             the repository allows it (commitStatus.create).</description>
@@ -126,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="filter" default-value="open"><description>mine, review, open or all</description></parameter>
         </in-parameters>
     </service>
+    <!-- hemp: framework:interface/GitAccess -->
     <service verb="create" noun="MergeRequest" type="rust" location="moqui_git::service::rest::create_merge_request">
         <description>create#MergeRequest, once the application that keeps the repository allows it
             (mergeRequest.create).</description>

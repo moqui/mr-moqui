@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     where one is woken (store#AgentRemoteEndpoint) and its entry point (deliver#ChatTurn). -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:interface/AgentToAgent -->
     <service verb="store" noun="AgentRemoteA2a" type="rust" location="moqui_llm::remote::store_remote_agent">
         <description>Create or change a remote A2A agent, the tool a2a__remoteId. The card URL is checked as a delegation
             checks it: https, no user info, no internal address unless allowPrivateNetwork. allowedAgents is a comma list
@@ -44,6 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
             card URL moved to another origin and the stored credential, not given again, was cleared</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/AgentToAgent -->
     <service verb="test" noun="AgentRemoteA2a" type="rust" location="moqui_llm::remote::test_remote_agent"
             transaction="ignore">
         <description>Read the remote agent's card now, as a delegation would, and keep it on its row.</description>
@@ -58,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/McpClient -->
     <service verb="store" noun="AgentMcpServer" type="rust" location="moqui_llm::remote::store_mcp_server">
         <description>Create or change a remote MCP server, as store#AgentRemoteA2a stores a remote agent. With
             perUserAuth each user calls with their own token (AgentMcpUserToken) instead of the server's credential.
@@ -98,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="toolName"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/McpClient -->
     <service verb="test" noun="AgentMcpServer" type="rust" location="moqui_llm::remote::test_mcp_server"
             transaction="ignore">
         <description>Discover the MCP server and list its tools now (as an agent's catalog does, the kept list
@@ -138,6 +142,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/AgentToAgent -->
     <service verb="deliver" noun="ChatTurn" type="rust" location="moqui_llm::remote_member::deliver_chat_turn"
             authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>The agentRef of a remote chat member (chat@agent-entry-services; ChatServices.deliver#AgentMessage

@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     first. A terminate host's requests are balanced over its pairing's members sticky by a cookie (plans/archive/Edge-Node2.md
     §4.4): its own (EdgeHost.stickyCookie, add#EdgeHost's stickyCookie, set in the add dialog or a row's Sticky cookie)
     or the edge conf's sticky-cookie; a passthrough host's connections are sticky by the client's address. -->
+<!-- hemp: tools:outline/EdgeClients -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Domains" default-menu-index="2">
 
@@ -137,6 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Host names"/><box-toolbar>
             <container-dialog id="AddHostDialog" button-text="Add a host name" icon="sym_o_add" width="560" title="Add a host name" type="default" condition="nodeOptions.length">
+                <!-- hemp: tools:outline/EdgeClients#ezu9k -->
                 <form-single name="AddHost" transition="addHost">
                     <field name="hostName"><default-field title="Host name" tooltip="A public name whose DNS points at this node, such as erp.example.com. A name goes to one local node: one another node has is refused"><text-line/></default-field></field>
                     <field name="pairedNodeId"><default-field title="Local node"><drop-down>
@@ -152,6 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </box-toolbar><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="The public names this node answers for its local nodes, each for one. A passthrough name's TLS goes to the local node unopened; a terminate name's requests are forwarded. A local node's own setup adds and removes its names too."/>
+            <!-- hemp: tools:outline/EdgeClients#ezu9k -->
             <form-list name="HostList" list="hostList" skip-form="true" paginate="false">
                 <field name="hostName"><default-field title="Host name"><display style="text-weight-medium"/></default-field></field>
                 <field name="nodeId"><default-field title="Local node"><display/></default-field></field>
@@ -184,6 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="What each local node claims"/><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="What each local node's own setup, from its Edge Node wizard, sent besides its host names, and the numbers its copies have. Each name, domain, number and site belongs to one local node: the first to claim it."/>
+            <!-- hemp: tools:outline/EdgeClients#e97xj -->
             <form-list name="DomainList" list="domainList" skip-form="true" paginate="false">
                 <field name="nodeId"><default-field title="Local node"><display style="text-weight-medium"/></default-field></field>
                 <field name="mailText"><default-field title="Mail domains" tooltip="Mail to these domains goes to this node, by its replicated recipients; another node may have other addresses in the same domain"><display/></default-field></field>
@@ -207,6 +211,7 @@ along with this software (see the LICENSE.md file). If not, see
                     condition="conflictList.length"/>
         </box-toolbar><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="${conflictsText}"/>
+            <!-- hemp: tools:outline/EdgeClients#e97xj -->
             <form-list name="ConflictList" list="conflictList" skip-form="true" paginate="false">
                 <field name="itemText"><default-field title="Item"><display style="text-weight-medium"/></default-field></field>
                 <field name="nodeId"><default-field title="Local node"><display/></default-field></field>

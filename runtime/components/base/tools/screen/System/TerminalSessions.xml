@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     user's is an audit row. The opening and the end of each command line and host session are also in the audit
     entity moqui.terminal.TerminalSession. Recordings (plans/archive/Terminal-Fancy2.md §4.5) are listed and deleted here, never
     played: only their owner plays one, in the Terminal. -->
+<!-- hemp: tools:outline/ServerWork -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="24" default-menu-group="Server" default-menu-title="Terminal Sessions" menu-image="sym_o_terminal" menu-image-type="icon">
 
@@ -86,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="TerminalSessionListSection" condition="sessionList.length">
             <widgets>
+                <!-- hemp: tools:outline/ServerWork#e04ot -->
                 <form-list name="TerminalSessionList" list="sessionList" skip-form="true" paginate="false">
                     <field name="username"><default-field title="User"><display/></default-field></field>
                     <field name="kind"><default-field><display/></default-field></field>
@@ -100,6 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="lastOutputText"><default-field title="Last output"><display/></default-field></field>
                     <field name="end"><default-field title="">
                         <container-dialog id="EndSessionDialog" button-text="End" condition="state != 'ended'">
+                            <!-- hemp: tools:outline/ServerWork#e04ot -->
                             <form-single name="EndSession" transition="endSession">
                                 <field name="sessionId"><default-field><hidden/></default-field></field>
                                 <field name="reason"><default-field title="Reason"><text-line/></default-field></field>
@@ -114,12 +117,14 @@ along with this software (see the LICENSE.md file). If not, see
             <widgets>
                 <label text="Accounts" type="h6"/>
                 <label text="The operating system account each user's host sessions run as. The server may start programs only as the accounts /etc/moqui/run-as.conf allows (moqui term-exec --print-setup)." type="p" style="m-muted"/>
+                <!-- hemp: tools:outline/ServerWork#eh8aq -->
                 <form-single name="StoreOsAccount" transition="storeOsAccount">
                     <field name="username"><default-field title="User"><text-line size="20"/></default-field></field>
                     <field name="osUsername"><default-field title="OS account"><text-line size="20"/></default-field></field>
                     <field name="submitButton"><default-field title="Set"><submit/></default-field></field>
                     <field-layout><field-row-big><field-ref name="username"/><field-ref name="osUsername"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
+                <!-- hemp: tools:outline/ServerWork#eh8aq -->
                 <form-list name="TerminalOsAccountList" list="osAccountList" skip-form="true" paginate="false">
                     <field name="username"><default-field title="User"><display/></default-field></field>
                     <field name="osUsername"><default-field title="OS account"><display/></default-field></field>
@@ -134,6 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
             <widgets>
                 <label text="Recordings" type="h6"/>
                 <label text="What recorded sessions showed: only each one's owner plays it, in the Terminal." type="p" style="m-muted"/>
+                <!-- hemp: tools:outline/ServerWork#e990q -->
                 <form-list name="TerminalRecordingList" list="recordingList" skip-form="true" paginate="false">
                     <field name="username"><default-field title="User"><display/></default-field></field>
                     <field name="title"><default-field><display/></default-field></field>

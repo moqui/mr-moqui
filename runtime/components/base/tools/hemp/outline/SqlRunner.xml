@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="SQL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Statements on a database of the instance or an external one, for those with the right to it. Every
+        run is on record.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Sql.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/SqlTui.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/SqlDownload.xml"/>
+    <section id="sow50" title="Statement">
+        <element id="eoft4" kind="form" label="SQL">
+            <interaction>a database chosen, statements typed with completion of tables and columns, then Run or
+                Cancel</interaction>
+            <response>the whole script or the part selected runs; without Allow changes it can only read</response>
+            <link type="designs" ref="story/WorkWithDatabase#a5f1c"/>
+            <link type="designs" ref="story/WorkWithDatabase#akf1f"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/SqlTui.xml#SqlOptions"/>
+            <field id="f1lqb" label="Allow changes"/>
+            <field id="fdej4" label="Each statement on its own"/>
+            <field id="f112l" label="Row limit"/>
+        </element>
+        <element id="epkav" kind="form" label="Run with changes?">
+            <shows>the statements that change something, and the database they are for</shows>
+            <interaction>confirmed; on a production server the database's name typed first</interaction>
+            <response>they run in one transaction, or each on its own if so chosen</response>
+            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/SqlTui.xml#ConfirmForm"/>
+        </element>
+        <element id="emi80" kind="button" label="Explain, Explain analyze">
+            <shows>the steps the database takes for the statement, with their cost and rows</shows>
+            <response>Explain analyze runs the statement to measure it</response>
+            <link type="designs" ref="story/WorkWithDatabase#amfve"/>
+        </element>
+        <element id="e3whs" kind="button" label="Saved, History">
+            <shows>the statements the user or others kept, and those the user ran before</shows>
+            <interaction>one opened; the present one saved with a description, shared, or deleted</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#athkj"/>
+            <field id="fdikr" label="Share with the other users of the SQL screen">
+                <link type="maps" artifact="field:moqui.database.SavedQuery.isShared"/>
+            </field>
+        </element>
+    </section>
+    <section id="sexdm" title="Result">
+        <element id="e435x" kind="table" label="Result">
+            <shows>a result for each statement, with its rows, time and count</shows>
+            <interaction>Fetch more, Open in grid, Copy as JSON or INSERT statements, Download as CSV or
+                XLSX</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#a5f1c"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+        </element>
+    </section>
+</screen-outline>

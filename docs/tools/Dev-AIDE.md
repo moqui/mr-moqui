@@ -87,11 +87,21 @@ Overview's; a worktree's set counts as its component) and links its chapter in t
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
-Dev AIDE's own requirements and designs are a HEMP set, `runtime/components/dev/dev-aide/hemp/`: the book's chapter 2 as
-its summary story with a detailed story for each phase, the roles, the business case, an outline of each HEMP screen
-and the menu, and process outlines of the services more than one screen uses; its screens, services and Rust modules
-carry the tags. Pick `dev-aide` in the Overview to see it, and check it with
-`moqui check --hemp runtime/components/dev/dev-aide`.
+Dev AIDE and the framework's components have HEMP sets of their own, each in the component's `hemp/`: what is built
+there, why, and for whom, linked both ways to the screens, services and entities by their tags. Pick a component in the
+Overview to see its set, start from its summary story, and check it with `moqui check --hemp <component directory>`.
+
+| Component | Summary story | What the set describes |
+| --- | --- | --- |
+| `dev-aide` | `DevelopSite`, with the HEMP process (`HempProcess`, the book's chapter 2) as one of its activities | Dev AIDE's screens and services |
+| `framework` | `RunApplications` | What the server does through services, jobs and protocols, the interfaces to other systems, and the data statements of the entities; its only screens are those of its emails, so its activities are designed in the other sets too |
+| `tools` | `AdministerAndObserve` | System, Tools, Dashboards and Maps |
+| `basic-comms` | `Communicate` | Comms |
+| `webroot` | `UseApplications` | Sign-in, the page around the applications, the Assist drawer, the terminal |
+| `agent-code`, `demo` | `CodeWithAgents`, `TryDemo` | What is built of Agent Code; what a public demo takes away |
+
+A story of an application may link to the framework's; the framework's never link up to an application's. The packages
+for a server leave the sets out ([Run-Deploy](../Run-Deploy.md)).
 
 ### The Overview
 
@@ -304,10 +314,12 @@ only, its actions shown disabled with the reason.
 A **built-for link** (`implements`, `prototype`, `spec`, `code`) is written with its tag in the target in one change set
 by `src/hemp/built.rs` (`link#HempBuilt`, `unlink#HempBuilt`; Add to data model calls it too): `<!-- hemp: <component>:<ref> -->`
 before the element of the artifact in an XML file (the root for a screen or a data file), a `// hemp:` line in Rust or
-JavaScript (`<!-- -->` in a `.qvue`). It is refused for a usage type (`maps`, `existing`, written by `add#HempLink` with
-no tag), an ECA rule with no `id`, a row (a job, a document), and a target in a file the user may not write: an upstream
-file is never tagged. The services are in `HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`,
-`built.rs`); each write takes the design file's `hash` as read and is refused when it changed since.
+JavaScript (`<!-- -->` in a `.qvue`). A `code` link names a file of the component by its path (`src/pack.rs`,
+`service/demo/PublicText.js`) or a Rust file of the framework's crates (`crate://moqui-host/src/smtp.rs`). It is refused
+for a usage type (`maps`, `existing`, written by `add#HempLink` with no tag), an ECA rule with no `id`, a row (a job, a
+document), and a target in a file the user may not write: an upstream file is never tagged. The services are in
+`HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`, `built.rs`); each write takes the design
+file's `hash` as read and is refused when it changed since.
 
 ### Review
 
@@ -1197,7 +1209,8 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
     (`moqui_devkit::hemp::owner::target_loaded`): an entity, field, relationship or service is owned by its package
     (`mantle.order` for `entity:mantle.order.OrderHeader`, its fields and `service:mantle.order.OrderServices.place#Order`),
     a REST path by its first segment, and a name that tells neither is not verifiable. One warning a file for each
-    component or package, with the count of the others.
+    component or package, with the count of the others. A link to a file of the framework's crates is one where there
+    is no checkout.
   - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
     not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
@@ -1207,18 +1220,17 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
     `dev-aide@developed-default` (every component, unless it is false or the server is shared),
     `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
     every loaded component but the framework's own `base` set.
-  - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
-    the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag above the
-    feature made for it (`covers_items` on the registry's `spec` row).
+  - `hemp.unlinked`: a tag in a file the index reads (not a component's file read only for its tags) naming an item with
+    no link to the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag
+    above the feature made for it (`covers_items` on the registry's `spec` row).
   - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).
   - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
     stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
 
-  In the framework's checkout, with no paths or a path at or in `crates/`, it reads the tags in `crates/**/*.rs` too
-  (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`), which resolve as any other and have no link on the HEMP
-  side.
+  In the framework's checkout, with no paths or a path at or in `crates/`, it checks the tags in `crates/*/src/**/*.rs`
+  too (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`) by the same rules.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
 - **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):

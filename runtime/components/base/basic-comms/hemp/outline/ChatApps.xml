@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Other chat apps and the JMP account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Using the rooms from an XMPP app, and the commands of a phone number at JMP.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/JmpCommands.xml"/>
+    <section id="sr5fi" title="Chat apps">
+        <element id="ez7ba" kind="form" label="New app password for XMPP">
+            <interaction>the app or device named</interaction>
+            <response>the password is shown once</response>
+            <link type="designs" ref="story/ConnectNetworks#aioen"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml#NewXmppPassword"/>
+        </element>
+        <element id="e9ln9" kind="table" label="Settings for the app">
+            <shows>the address and server to give the app</shows>
+            <link type="designs" ref="story/ConnectNetworks#aioen"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml#XmppSettings"/>
+        </element>
+        <element id="et6zi" kind="table" label="App passwords">
+            <shows>each app, when its password was made and last used</shows>
+            <interaction>Revoke</interaction>
+            <response>the app can no longer sign in</response>
+            <link type="designs" ref="story/ConnectNetworks#aioen"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/ChatApps.xml#AppPasswords"/>
+        </element>
+    </section>
+    <section id="s28ma" title="JMP account">
+        <element id="eobip" kind="table" label="Commands">
+            <shows>what JMP offers for the number</shows>
+            <interaction>a command run, and its questions answered step by step</interaction>
+            <response>what JMP answered</response>
+            <link type="designs" ref="story/ConnectNetworks#a2v59"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/JmpCommands.xml#JmpCommandList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/JmpCommands.xml#CommandFields"/>
+        </element>
+    </section>
+</screen-outline>

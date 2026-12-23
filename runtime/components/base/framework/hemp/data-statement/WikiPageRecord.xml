@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Wiki page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dtlyj">
+        <text>Wiki Page is in a Wiki Space, can be below another page, and has its text's versions.</text>
+        <link type="designs" ref="story/FilesAndPages#ahdfj"/>
+        <link type="designs" ref="story/FilesAndPages#acv9h"/>
+        <link type="implements" artifact="entity:moqui.resource.wiki.WikiSpace"/>
+        <link type="implements" artifact="entity:moqui.resource.wiki.WikiPage"/>
+        <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageHistory"/>
+    </statement>
+    <statement id="dolie">
+        <text>Wiki Page can have one version that is published.</text>
+        <link type="designs" ref="story/FilesAndPages#adf53"/>
+        <link type="implements" artifact="field:moqui.resource.wiki.WikiPage.publishedVersionName"/>
+    </statement>
+    <statement id="doiyv">
+        <text>Review is of one version of a page by one reviewer, with a decision and a note.</text>
+        <link type="designs" ref="story/FilesAndPages#a1bq0"/>
+        <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageReview"/>
+    </statement>
+    <statement id="d02tr">
+        <text>Wiki Page has the pages it links to, so a page knows those that link to it.</text>
+        <link type="designs" ref="story/FilesAndPages#a9rc9"/>
+        <link type="implements" artifact="entity:moqui.resource.wiki.WikiPageLink"/>
+    </statement>
+    <statement id="df4d5">
+        <text>Document edited by several has its editors and its state until it is saved as a version.</text>
+        <link type="designs" ref="story/FilesAndPages#ahdfj"/>
+        <link type="implements" artifact="entity:moqui.resource.CollabDocument"/>
+        <link type="implements" artifact="entity:moqui.resource.CollabDocumentEditor"/>
+    </statement>
+</data-concept>

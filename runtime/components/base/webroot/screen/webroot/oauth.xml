@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The OAuth authorization pages of the framework's own servers: mcp, the MCP server's (docs/ai/MCP.md "OAuth"). Its
     registration and token endpoints, /oauth/mcp/register and /oauth/mcp/token, are host routes. -->
+<!-- hemp: webroot:outline/ConfirmAgain -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
     <widgets/>

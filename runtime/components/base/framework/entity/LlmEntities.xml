@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     (SIM_PRODUCTION_ENTITIES in entity/cache.rs). -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/Model#dcpzb -->
     <entity entity-name="LlmEndpoint" package="moqui.llm" use="configuration" cache="true">
         <description>A model server: its protocol (chat-completions, responses, anthropic-messages, fake, or local for the
             built-in engine in this process, which has no URL), base URL and
@@ -53,6 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="llmEndpointId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dquu7 -->
     <entity entity-name="LlmHelper" package="moqui.llm" use="configuration" cache="true">
         <description>A managed helper. Its address is immutable after pairing. The manager keeps the two keys in
             sealed storage, scoped to this address. Local Only routing requires explicit designation.</description>
@@ -86,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.llm.LlmHelper"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dcpzb -->
     <entity entity-name="LlmModel" package="moqui.llm" use="configuration" cache="true">
         <description>A model on an endpoint: providerModel is the name the provider knows it by. The prices are per million
             tokens in currencyUomId; cached input and cache writes cost the input price when theirs are empty. reasoningJson
@@ -140,6 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="modelId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dcpzb -->
     <entity entity-name="LlmModelCapability" package="moqui.llm" use="configuration" cache="true">
         <description>What a model can do: tools, parallel-tools, json-schema, streaming, reasoning-replay, prompt-caching,
             vision (whether it is sent images; with no verdict a Claude model is and another is not).
@@ -154,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#djxqy -->
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
         <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
             transcribe-live, speak, text-action, or a component's own),
@@ -171,6 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="fallbackModelId" related="modelId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dquu7 -->
     <entity entity-name="LlmLocalModel" package="moqui.llm" use="configuration" cache="true">
         <description>A model of the built-in engine (the local endpoint) beyond its catalog entry (plans/archive/Machine-Learning.md
             §2.3 "A model added by hand", §2.4, D13; crates/moqui-llm/src/local/rows.rs). localModelId is the engine's name
@@ -226,6 +232,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="triedByUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dkguf -->
     <entity entity-name="LlmModelAlias" package="moqui.llm" use="configuration" cache="true">
         <description>A model name the OpenAI-compatible gateway answers to (/llm/v1), and the model it calls, or the
             feature whose binding (with its fallback and reasoning level) it follows when modelId is empty. A row
@@ -239,6 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dbjvm -->
     <entity entity-name="LlmApiClient" package="moqui.llm" use="transactional" cache="never">
         <description>A program that calls the A2A server, the MCP server or the gateway as a user, with an app password or a
             login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAliases is a comma list, empty
@@ -272,6 +280,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dbjvm -->
     <entity entity-name="LlmQuota" package="moqui.llm" use="configuration" cache="true">
         <description>A limit on a user (userId) or on the members of a group (userGroupId): tokens and cost per period (day
             or month) and requests per minute, for one scope (all, agent, gateway, api; empty is all). A user's own row
@@ -292,6 +301,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_QUOTA_GROUP"><index-field name="userGroupId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dene7 -->
     <entity entity-name="LlmCall" package="moqui.llm" use="logging" cache="never" sequence-bank-size="100">
         <description>One provider request (one attempt). source is agent, gateway, api, probe, embed or test. inputTokens is
             all of the prompt; cachedInputTokens (read from the provider's cache) and cacheWriteTokens are parts of it;
@@ -368,6 +378,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- An admission locks a moqui.server.NamedLock row of scope LlmQuota (user:userId, client:clientId), so admissions
         of one user or client on any node check and reserve one at a time (crates/moqui-llm/src/usage.rs). -->
 
+    <!-- hemp: framework:data-statement/Model#dene7 -->
     <entity entity-name="LlmUsageDaily" package="moqui.llm" use="transactional" cache="never">
         <description>One day of server calls or native harness usage. Only server rows (no driver)
             are rebuilt from LlmCall and counted toward quotas. Calls without a user use _NA_.</description>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take a voicemail" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Voicemail.md.</description>
+    <link type="designs" ref="story/CallRouting#azzt0"/>
+    <link type="designs" ref="story/CallRouting#athil"/>
+    <link type="designs" ref="story/CallRouting#aeasi"/>
+    <link type="implements" artifact="service:org.moqui.call.VoicemailServices.begin#Voicemail"/>
+    <link type="implements" artifact="service:org.moqui.call.VoicemailServices.store#Voicemail"/>
+    <link type="implements" artifact="service:org.moqui.call.VoicemailServices.transcribe#Voicemail"/>
+    <link type="implements" artifact="service:org.moqui.call.VoicemailServices.act#PhoneVoicemail"/>
+    <link type="implements" artifact="service:org.moqui.call.VoicemailServices.check#VoicemailPin"/>
+    <trigger>A call goes to voicemail.</trigger>
+    <step id="tqcyi"><text>Say the greeting of the box of the person or group called.</text></step>
+    <step id="tbzrj"><text>Store the message; keep it without its sound when that cannot be stored.</text></step>
+    <step id="trtc5"><text>Tell the box's owner on their devices, and by mail if they want it.</text></step>
+    <step id="t2cq6"><text>Write down what was said, when that is on.</text></step>
+    <step id="twhjj"><text>When the owner calls the box, ask for its PIN, and let them hear, keep and
+        delete.</text></step>
+</process-outline>

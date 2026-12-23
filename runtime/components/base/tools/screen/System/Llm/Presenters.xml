@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The Assist presenters not ended, on every node (plans/archive/Assist-Presenter.md §2.11): the call, the profile, who started
     it, its worker and node, its status and page, with End each and End all; and the browser workers the nodes hold. -->
+<!-- hemp: tools:outline/AgentOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Presenters" default-menu-index="16">
 
@@ -38,6 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         </row-col></container-row>
         <section name="NoneSection" condition="!sessionList.length"><widgets>
             <label text="No presenter is running." type="p"/></widgets></section>
+        <!-- hemp: tools:outline/AgentOverview#e344e -->
         <form-list name="PresenterList" list="sessionList" skip-form="true" paginate="false">
             <field name="presenterSessionId"><default-field title="Presenter"><display/></default-field></field>
             <field name="callSessionId"><default-field title="Call"><display/></default-field></field>
@@ -60,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Browser workers"/><box-body>
             <section name="NoWorkerSection" condition="!workerList.length"><widgets>
                 <label text="No browser worker is connected (calls/presenter@enabled, @worker-urls)." type="p"/></widgets></section>
+            <!-- hemp: tools:outline/AgentOverview#e344e -->
             <form-list name="WorkerList" list="workerList" skip-form="true" paginate="false">
                 <field name="label"><default-field title="Worker"><display/></default-field></field>
                 <field name="instanceId"><default-field title="Node"><display/></default-field></field>

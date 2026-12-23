@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<test-scenario story="story/WriteLogic" title="A service and a rule tried" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="spec" artifact="script:component://dev-aide/test/ServiceWriter.spec.js"/>
+    <step id="cr7vv">
+        <text>Open a service: its parameters, its file and how it is implemented show.</text>
+        <link type="tests" ref="story/WriteLogic#aturr"/>
+    </step>
+    <step id="cwqib">
+        <text>Try it: the rows it would write come back and none is kept.</text>
+        <link type="tests" ref="story/WriteLogic#ag4go"/>
+    </step>
+    <step id="cszfp">
+        <text>Try unsaved text: the service runs as that text defines it and nobody else sees it.</text>
+        <link type="tests" ref="story/WriteLogic#ag4go"/>
+        <link type="tests" ref="story/WriteLogic#a3ysa"/>
+    </step>
+    <step id="c3bk9">
+        <text>Run unsaved text for real: it is refused.</text>
+        <link type="tests" ref="story/WriteLogic#apmk4"/>
+    </step>
+    <step id="c8mgi">
+        <text>Run a snippet: its result comes back.</text>
+        <link type="tests" ref="story/WriteLogic#a26kq"/>
+    </step>
+    <step id="coun8">
+        <text>List the rules in force, each with its file, and try one's condition against given values.</text>
+        <link type="tests" ref="story/WriteLogic#ar4ef"/>
+        <link type="tests" ref="story/WriteLogic#a6e3f"/>
+    </step>
+</test-scenario>

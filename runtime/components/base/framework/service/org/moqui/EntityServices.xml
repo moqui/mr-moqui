@@ -42,6 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
 
+    <!-- hemp: framework:process/DeliverDataFeed -->
     <service verb="process" noun="DataFeedPending" authenticate="anonymous-all" no-remember-parameters="true" transaction-timeout="3600">
         <description>Deliver DataFeedPending rows: assemble each document and call the receive service (or, for a document
             that no longer assembles, the delete service) of every real-time push DataFeed that has it, then remove the rows

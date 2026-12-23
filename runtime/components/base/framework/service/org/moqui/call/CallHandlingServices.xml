@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Inbound calls (internal) ========== -->
 
+    <!-- hemp: framework:process/RouteCall -->
     <service verb="inbound" noun="PhoneCall" authenticate="false" allow-remote="false">
         <description>Internal (VoiceServices receive#PhoneCall): a call to a user (userId) or a ring group
             (ringGroupId) from fromNumber (E.164; empty for an anonymous caller, rawFrom what the trunk gave). Its plan is made
@@ -53,6 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallHandling.js').execute('inbound', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RouteCall -->
     <service verb="advance" noun="CallRoute" authenticate="false" allow-remote="false">
         <description>Internal (VoicemailServices.begin#Voicemail): the call's current step is over (reason
             noAnswer: its ring timer, or a forward that failed; declined: everyone rung declined) or it goes to voicemail now
@@ -76,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallHandling.js').execute('advance', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RouteCall -->
     <service verb="evaluate" noun="CallHandling" allow-remote="false">
         <description>Internal: the plan a call to userId or ringGroupId from fromNumber would get at atMs
             (epoch milliseconds; now when empty), without placing it: stepList, each {type: ring (users, numbers, seconds,

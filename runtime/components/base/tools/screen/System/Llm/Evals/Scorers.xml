@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Scorers" default-menu-index="3">
     <transition name="storeScorer" method="post">
         <actions><script><![CDATA[
@@ -47,6 +48,7 @@
     </actions>
     <widgets>
         <label text="A scorer gives an output a score from 0 to 1 and says why. Service: code you write (a service with input, output, groundTruth, runId, config in and score, reason out). Judge: a model grades by the rubric, using the eval-judge feature's model when one is bound in System › LLM. Human: a person scores." type="p"/>
+        <!-- hemp: tools:outline/Evals#erdmu -->
         <form-list name="Scorers" list="scorerList" transition="storeScorer">
             <field name="scorerId"><default-field title="ID"><hidden/><display/></default-field></field>
             <field name="scorerName"><default-field title="Name"><text-line size="18"/></default-field></field>
@@ -60,6 +62,7 @@
         </form-list>
         <section name="CreateSection" condition="canEdit"><widgets>
             <label text="New scorer" type="h6"/>
+            <!-- hemp: tools:outline/Evals#erdmu -->
             <form-single name="CreateScorer" transition="storeScorer">
                 <field name="scorerId"><default-field title="Scorer ID"><text-line size="20"/></default-field></field>
                 <field name="scorerName"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -75,6 +78,7 @@
 
         <label text="Live scoring" type="h6"/>
         <label text="A scorer attached to an agent scores that share of the agent's completed runs, chosen by run ID, every five minutes from now on. Live runs have no expected output, so use a judge, or a service scorer whose config names what to look for (Contains: {&quot;terms&quot;: [...]}, Called tool: {&quot;tools&quot;: [...]}). Judge scorers cost a model call each." type="p"/>
+        <!-- hemp: tools:outline/Evals#eb61o -->
         <form-list name="LiveScoring" list="liveList" skip-form="true">
             <field name="scorerName"><default-field title="Scorer"><display/></default-field></field>
             <field name="agentId"><default-field title="Agent"><display/></default-field></field>
@@ -84,6 +88,7 @@
             <field name="scores"><default-field title=""><link url="runs" text="Scores" link-type="anchor"><parameter name="agentId"/></link></default-field></field>
             <field name="detach"><default-field title=""><link condition="canEdit" url="detach" text="Stop" link-type="hidden-form"><parameter name="attachId"/></link></default-field></field>
         </form-list>
+        <!-- hemp: tools:outline/Evals#eb61o -->
         <form-single name="AttachAgent" transition="attachAgent">
             <field name="scorerId"><default-field title="Scorer"><drop-down><list-options list="scorerList" key="${scorerId}" text="${scorerName || scorerId}"/></drop-down></default-field></field>
             <field name="agentId"><default-field title="Agent"><drop-down><list-options list="agentOptions" key="${value}" text="${label}"/></drop-down></default-field></field>

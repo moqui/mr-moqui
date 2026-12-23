@@ -95,6 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="count" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/DataLoadThreeWay -->
     <service verb="plan" noun="DataLoad" authz-action="view" type="rust" location="dev_aide::data_load::plan_data_load" allow-remote="false" read-only="true">
         <description>What Load the changed records would do with a data file (the buffer's text, or the file): each record
             by entity and primary key compared in the base (the text the last load of the file loaded, else the last
@@ -124,6 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
                 and a written record writes the file's values of them too</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/DataLoadThreeWay -->
     <service verb="load" noun="ChangedRecords" type="rust" location="dev_aide::data_load::load_changed_records" allow-remote="false">
         <description>Of a data file the user may write, as saved, the plan of plan#DataLoad carried out in one
             transaction: the writes through the entity-auto store (store#[entity], with its status checks) in the file's

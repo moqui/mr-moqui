@@ -555,6 +555,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.admin.ConfigurationServices.run#ConnectionAdapter"/>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapProviders.js').execute('runMapProviderAdapter', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="check" noun="Readiness" allow-remote="false">
         <description>The Maps readiness providers (data/AdminConfigurationData.xml), answering the readiness contract's checks and
             changing nothing. maps.profile (ADMIN_OVERVIEW_VIEW): the installation's default profile is set and can be

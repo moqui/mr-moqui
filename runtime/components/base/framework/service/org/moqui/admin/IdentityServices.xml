@@ -45,6 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('checkPath', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="find" noun="Sessions" allow-remote="false">
         <description>The sessions of an account, newest first: each visit since sinceDays (30 by default) or, with activeOnly, those
             with a live web session; each named by its visit (sessionKey), never its cookie, token or contents, with when it
@@ -67,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('findSessions', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="Sessions" allow-remote="false">
         <description>Ends sessions at once on every server (impl-admin F4): those named by sessionKey (a visit), or with allOthers
             every other session of the account (userId, else the caller's). The caller's own sessions but the current one, or
@@ -90,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeSessions', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="get" noun="AccountCredentials" allow-remote="false">
         <description>An account's sign-in factors (kind, verified, dates; the count of unused single use codes) and credentials
             (access tokens, device and sign-in keys, app passwords, SSH keys with their fingerprints, phones: kind, id, name,
@@ -106,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('accountCredentials', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="AccountAccess" allow-remote="false">
         <description>Another user's access ended at once (impl-admin F3, F42), each kind on its own (one that fails is named in
             failedKinds and the others still end): sessions (every server; the account's hasLoggedOut set, so a session no row
@@ -182,6 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAllAccess', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="OwnAccess" allow-remote="false">
         <description>The account Security page's "sign out everywhere and end my keys and app passwords" (SEC-WEB-06): the
             caller's own sessions on every server end, the current one included (the account's hasLoggedOut is set, so it
@@ -258,6 +263,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The new-device sign-in notice (mr-boss plan/design-admin.md §4 Sessions; impl-admin P10, F15; IdentityNewDevice.js).
         Called by the EECA UserLoginHistoryNewDevice once a successful sign-in's history row is written, with authorization
         off; no group is authorized to call it, so a signed-in user cannot ask for a notice to another account. -->
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="notify" noun="NewDeviceSignIn" allow-remote="false">
         <description>Tells an account's owner of a successful sign-in from a client the account was not seen from within
             the window (the instance preference signin.newDeviceWindowDays, 90 days): a client is the browser and system of

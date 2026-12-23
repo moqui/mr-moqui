@@ -30,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="ownOrigin"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ConnectGroupServer -->
     <service verb="start" noun="Connect" type="rust" location="dev_aide::hosting::connect::start_connect" allow-remote="false">
         <description>Ask the server at baseUrl what it offers, keep the connection, and start the sign-in there as an
             installed app does: the URL to open (its /sso/appLogin with a PKCE challenge, a state and this instance's
@@ -51,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="loopback" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ConnectGroupServer -->
     <service verb="finish" noun="Connect" type="rust" location="dev_aide::hosting::connect::finish_connect" allow-remote="false">
         <description>The server's sign-in came back (code and state, or error): the code is taken at its /sso/appToken
             with the PKCE verifier for a login key, kept as the user's token for that server (encrypted, sent only to
@@ -85,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="serverId" required="true"/></in-parameters>
         <out-parameters><parameter name="server" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ConnectGroupServer -->
     <service verb="apply" noun="ServerSetup" type="rust" location="dev_aide::hosting::connect::apply_server_setup" allow-remote="false">
         <description>What the user confirmed of a server's plan: the myaddons.xml repository of its git URL (and as the
             default repository), the moqui-rest task source (made the current one), the LLM gateway's .env lines, and
@@ -102,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="done" type="List"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/ConnectGroupServer -->
     <service verb="remove" noun="Server" type="rust" location="dev_aide::hosting::connect::remove_server" allow-remote="false">
         <description>A connection of the user's, its token and what Connect set: the task source, the myaddons.xml
             repository, the .env lines still as it wrote them, the roots' hosted repositories.</description>
@@ -111,6 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== the hosted repository and its merge requests (21.3, 21.4) ========== -->
 
+    <!-- hemp: dev-aide:interface/GroupServer -->
     <service verb="resolve" noun="RootHosting" type="rust" location="dev_aide::hosting::review::resolve_root_hosting" allow-remote="false">
         <description>The repository a connected server hosts for a root's remote (origin first), asked now and kept on
             the root: its id and path, default branch, the user's rights, merge request settings, who keeps it and the
@@ -118,6 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="rootId" required="true"/></in-parameters>
         <out-parameters><parameter name="hosted" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:interface/GroupServer -->
     <service verb="get" noun="MergeRequests" type="rust" location="dev_aide::hosting::review::get_merge_requests" allow-remote="false" read-only="true">
         <description>The hosted repository's merge requests: mine, review (waiting for my review), open or all.</description>
         <in-parameters>
@@ -338,6 +344,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="states" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:interface/GroupServer -->
     <service verb="get" noun="Checks" type="rust" location="dev_aide::hosting::checks::get_checks" allow-remote="false" read-only="true">
         <description>A commit's checks: its statuses (context, state, description, url) and its pipeline runs with their
             jobs, and whether the user may re-run each.</description>

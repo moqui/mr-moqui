@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- An endpoint: what is in effect (the conf with its row over it, the key masked), its database row, the key (written
     here, never shown), and Test (one call to its first model). -->
+<!-- hemp: tools:outline/Models -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Endpoint" default-menu-index="3" default-menu-include="false">
 
@@ -58,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <row-col md="4"><label text="${effective.isLocal ?? ''} / ${effective.disabled ?? ''} / ${effective.source ?? ''}"/></row-col>
                 </container-row>
             </fail-widgets></section>
+            <!-- hemp: tools:outline/Models#evgh7 -->
             <form-list name="EndpointModels" list="endpointModels" skip-form="true">
                 <field name="modelId"><default-field title="Model"><link url="modelDetail" text="${modelId}" link-type="anchor"/></default-field></field>
                 <field name="providerModel"><default-field title="Provider Model"><display/></default-field></field>
@@ -71,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
                         confirmation="Remove the database row of this endpoint, with its key? A conf endpoint of this id applies again."/>
             </box-toolbar><box-body>
                 <label text="Each field set here replaces the conf's value of this endpoint; an empty one keeps it." type="p"/>
+                <!-- hemp: tools:outline/Models#evgh7 -->
                 <form-single name="EndpointRow" map="endpointRowMap" transition="storeEndpoint">
                     <field name="endpointId" from="endpointId"><default-field><hidden/></default-field></field>
                     <field name="llmEndpointId" from="endpointId"><default-field><hidden/></default-field></field>
@@ -88,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box><box-header title="Key"/><box-body>
                 <label text="Stored encrypted and never shown. A key here replaces the conf's. Saving the row with a new base URL, path, auth header, auth scheme or headers clears the row's key (Security.eecas.xml LlmEndpointSecretMoves): enter it again here." type="p"/>
                 <label text="${endpointRow?.apiKey ? 'The row has a key' : 'The row has no key'}" type="p"/>
+                <!-- hemp: tools:outline/Models#ebx3b -->
                 <form-single name="ApiKey" transition="setApiKey">
                     <field name="endpointId" from="endpointId"><default-field><hidden/></default-field></field>
                     <field name="apiKey"><default-field title="API Key"><password size="40"/></default-field></field>

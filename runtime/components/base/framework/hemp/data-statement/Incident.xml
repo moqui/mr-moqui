@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Incident" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dmnpn">
+        <text>Regression is of one version of a service against its baseline.</text>
+        <link type="designs" ref="story/Telemetry#arjgg"/>
+        <link type="implements" artifact="entity:moqui.monitor.MonitorRegression"/>
+        <link type="implements" artifact="entity:moqui.monitor.MonitorBaseline"/>
+    </statement>
+    <statement id="d9f7d">
+        <text>Incident has a severity, a status, its evidence and its possible causes.</text>
+        <link type="designs" ref="story/Telemetry#ai6q2"/>
+        <link type="implements" artifact="entity:moqui.monitor.MonitorIncident"/>
+        <link type="implements" artifact="entity:moqui.monitor.MonitorIncidentEvidence"/>
+        <link type="implements" artifact="entity:moqui.monitor.MonitorIncidentCause"/>
+    </statement>
+    <statement id="d93v8">
+        <text>Recovery Policy has which incidents it is for, its steps and its limits.</text>
+        <link type="designs" ref="story/Telemetry#a7zn7"/>
+        <link type="implements" artifact="entity:moqui.monitor.RecoveryPolicy"/>
+    </statement>
+    <statement id="d94f7">
+        <text>Decision has the actions taken and whether each helped.</text>
+        <link type="designs" ref="story/Telemetry#atkun"/>
+        <link type="implements" artifact="entity:moqui.monitor.RecoveryDecision"/>
+        <link type="implements" artifact="entity:moqui.monitor.RecoveryAction"/>
+        <link type="implements" artifact="entity:moqui.monitor.RecoveryVerification"/>
+    </statement>
+    <statement id="d1pyw">
+        <text>Check and scrape target have how often they are tried and how the last try went.</text>
+        <link type="designs" ref="story/Telemetry#abzff"/>
+        <link type="designs" ref="story/Telemetry#aklgc"/>
+        <link type="implements" artifact="entity:moqui.monitor.SyntheticCheck"/>
+        <link type="implements" artifact="entity:moqui.monitor.ScrapeTarget"/>
+    </statement>
+</data-concept>

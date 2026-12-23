@@ -2,6 +2,7 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- Browser session replays (telemetry/browser replay-enabled): masked rrweb recordings of a sample of signed-in sessions. Only
     users with MONITOR_REPLAY see them; the services check it. -->
+<!-- hemp: tools:outline/Replays -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Replays" default-menu-index="10" default-menu-group="Clients and AI" menu-image="sym_o_replay" menu-image-type="icon">
     <parameter name="userId"/><parameter name="visitId"/>
     <transition name="replayDetail"><default-response url="../ReplayDetail"/></transition>
@@ -29,6 +30,7 @@
         </widgets><fail-widgets>
             <container-box><box-header title="Find replays"/><box-body>
                 <label text="Masked recordings of sampled signed-in sessions (telemetry browser replay-enabled): inputs and text are masked in the browser before they are sent. Each replay opened is logged." type="p"/>
+                <!-- hemp: tools:outline/Replays#e17r8 -->
                 <form-single name="ReplayFilter" transition=".">
                     <field name="userId"><default-field title="User ID"><text-line/></default-field></field>
                     <field name="visitId"><default-field title="Visit ID"><text-line/></default-field></field>
@@ -45,6 +47,7 @@
             <container-box><box-header title="Replays"/><box-body>
                 <section name="AvailableReplayList" condition="replayList.length"><widgets>
                     <label text="Newest first. Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
+                    <!-- hemp: tools:outline/Replays#e17r8 -->
                     <form-list name="ReplayList" list="replayList" skip-form="true">
                         <field name="start"><default-field title="Started"><link url="replayDetail" text="${startText}" parameter-map="{replayId:replayId}" link-type="anchor"/></default-field></field>
                         <field name="userId"><default-field title="User"><display/></default-field></field>

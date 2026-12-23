@@ -13,6 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The agents, with what each serves and what bounds it; a new agent by its id and name, then its detail. -->
+<!-- hemp: tools:outline/Agents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Agents" default-menu-index="1">
 
@@ -25,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-dialog id="CreateAgentDialog" button-text="New agent" icon="sym_o_add" type="primary" width="640" title="New agent">
             <label text="An agent is drawer-only until its surfaces name others, and has no role group, model or budgets of its own until you set them on its page." type="p"/>
+            <!-- hemp: tools:outline/Agents#es7fb -->
             <form-single name="CreateAgent" transition="createAgent">
                 <field name="agentId"><default-field title="Agent ID" tooltip="A letter, then letters, digits, _ and -; it cannot change later"><text-line size="20"/></default-field></field>
                 <field name="agentName"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -32,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/Agents#erp77 -->
         <form-list name="AgentList" list="agentList" skip-form="true" header-dialog="true" select-columns="true">
             <entity-find entity-name="moqui.agent.AgentDefinition" list="agentList">
                 <search-form-inputs default-order-by="agentId"/>

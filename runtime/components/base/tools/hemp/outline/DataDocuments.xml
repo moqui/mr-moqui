@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Data documents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What a data document gathers, its feeds and its index.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Index.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/ViewDocument.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Edit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Edit/FindDataDocument.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Edit/ViewDataDocument.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Edit/DataDocFields.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Documents/Edit/DataDocFields/FieldList.xml"/>
+    <section id="s0yvc" title="Documents">
+        <element id="e3sp1" kind="table" label="Data documents">
+            <shows>each document with its name and first entity</shows>
+            <interaction>one created or opened</interaction>
+            <link type="designs" ref="story/WorkWithRecords#aan17"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/FindDataDocument.xml#DataDocumentList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/FindDataDocument.xml#CreateDataDocument"/>
+        </element>
+    </section>
+    <section id="s7tgo" title="Definition">
+        <element id="e7e0q" kind="form" label="Data Document, Clone">
+            <interaction>its name, title and index changed, or a copy made under another ID</interaction>
+            <link type="designs" ref="story/WorkWithRecords#aan17"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#EditDataDocument"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#CloneDataDocument"/>
+        </element>
+        <element id="efqvr" kind="table" label="User Groups, Data Feeds, Links">
+            <shows>which groups may find it, which feeds keep it up to date, and which screens its links open</shows>
+            <interaction>one added or removed</interaction>
+            <link type="designs" ref="story/WorkWithRecords#aan17"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#UserGroupList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#AddUserGroup"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#DataFeedList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#AddDataFeed"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#LinkList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/EditDataDocument.xml#AddLink"/>
+        </element>
+        <element id="ebeh0" kind="table" label="Fields and conditions">
+            <shows>a tree of the first entity and its relationships, beside the fields and conditions the document
+                has</shows>
+            <interaction>fields chosen in the tree or added by their path, and changed together with Update
+                All</interaction>
+            <link type="designs" ref="story/WorkWithRecords#aan17"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/DataDocFields/FieldList.xml#FieldList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/DataDocFields/FieldList.xml#AddField"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/DataDocFields/FieldList.xml#ConditionList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/DataDocFields/FieldList.xml#AddCondition"/>
+        </element>
+    </section>
+    <section id="sfqzp" title="Documents and index">
+        <element id="eewoy" kind="form" label="The document's records">
+            <shows>the documents the definition makes from the records of now</shows>
+            <interaction>Download JSON, or Open in the data grid</interaction>
+            <link type="designs" ref="story/WorkWithRecords#aan17"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Edit/ViewDataDocument.xml#ExportDocuments"/>
+        </element>
+        <element id="ew1um" kind="form" label="Index">
+            <interaction>a feed or a document chosen, with the time the records changed in</interaction>
+            <response>a job indexes them in the background</response>
+            <link type="designs" ref="story/WorkWithRecords#aymly"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Documents/Index.xml#IndexOptions"/>
+        </element>
+        <element id="eibq3" kind="label" label="Indexed document">
+            <shows>one document as it is in the index, field by field and as JSON</shows>
+            <link type="designs" ref="story/WorkWithRecords#aymly"/>
+        </element>
+    </section>
+</screen-outline>

@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/UserAccounts -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="1">
@@ -136,6 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="visitList" text="Visits" parameter-map="{userId:userId}"/>
                 <link url="//apps/system/Monitor/Traces" text="Requests by this user" icon="sym_o_timeline" parameter-map="{userId:userId}"/>
                 <container-dialog id="UpdatePassword" button-text="Change Password">
+                    <!-- hemp: tools:outline/UserAccounts#eehed -->
                     <form-single name="UpdatePasswordForm" transition="updatePassword">
                         <field name="userId"><default-field><hidden/></default-field></field>
                         <field name="oldPassword"><default-field><hidden default-value="ignored"/></default-field></field>
@@ -154,6 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
                         parameter-map="{loginAsUsername:userAccount.username}"/>
 
                 <container-dialog id="AuditLogDialog" button-text="Audit Log" width="960">
+                    <!-- hemp: tools:outline/UserAccounts#esqpd -->
                     <form-list name="AuditLogList" list="auditLogList" skip-form="true">
                         <entity-find entity-name="moqui.entity.EntityAuditLog" list="auditLogList">
                             <econdition field-name="changedEntityName" value="moqui.security.UserAccount"/>
@@ -181,6 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-list>
                 </container-dialog>
                 <container-dialog id="TopicUserDialog" button-text="Topic Subscriptions">
+                    <!-- hemp: tools:outline/UserAccounts#epgls -->
                     <form-list name="NotificationTopicList" list="notificationTopicList" transition="topicSubscriptions" multi="true">
                         <row-actions>
                             <entity-find-one entity-name="moqui.security.user.NotificationTopicUser" value-field="notTopicUser">
@@ -204,6 +208,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-list>
                 </container-dialog>
 
+                <!-- hemp: tools:outline/UserAccounts#eta93 -->
                 <form-single name="UserAccountForm" map="userAccount" transition="updateUserAccount">
                     <field name="userId"><default-field><display/></default-field></field>
                     <field name="username"><default-field><text-line size="20"/></default-field></field>
@@ -235,6 +240,7 @@ along with this software (see the LICENSE.md file). If not, see
             <row-col lg="7">
                 <container-box><box-header title="Groups"/><box-toolbar>
                     <container-dialog id="AddGroupMemberDialog" button-text="Add Group">
+                        <!-- hemp: tools:outline/UserAccounts#epgls -->
                         <form-single name="CreateUserGroupMember" transition="createUserGroupMember">
                             <field name="userId"><default-field><hidden/></default-field></field>
                             <field name="userGroupId"><default-field title="Group">
@@ -250,6 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                 </box-toolbar><box-body-nopad>
+                    <!-- hemp: tools:outline/UserAccounts#epgls -->
                     <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember">
                         <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                         <field name="userId"><default-field><hidden/></default-field></field>
@@ -271,6 +278,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                 <container-box><box-header title="Preferences"/><box-toolbar>
                     <container-dialog id="AddPreferenceDialog" button-text="Add Existing Preference">
+                        <!-- hemp: tools:outline/UserAccounts#epgls -->
                         <form-single name="CreateUserPreference" transition="createUserPreference">
                             <field name="userId"><default-field><hidden/></default-field></field>
                             <field name="preferenceKey"><default-field>
@@ -282,6 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="AddCustomPreferenceDialog" button-text="Add Ad-hoc Preference">
+                        <!-- hemp: tools:outline/UserAccounts#epgls -->
                         <form-single name="CreateCustomUserPreference" transition="createUserPreference">
                             <field name="userId"><default-field><hidden/></default-field></field>
                             <field name="preferenceKey"><default-field><text-line size="30"/></default-field></field>
@@ -290,6 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                 </box-toolbar><box-body-nopad>
+                    <!-- hemp: tools:outline/UserAccounts#epgls -->
                     <form-list name="UserPreferenceList" list="upList" transition="updateUserPreference">
                         <row-actions>
                             <entity-find-one entity-name="moqui.basic.Enumeration" value-field="keyEnum">
@@ -343,12 +353,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Authentication Methods"/>
                     <box-toolbar>
                         <container-dialog id="CreateTotpDialog" button-text="Add Authenticator App">
+                            <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorTotp" transition="createUserAuthcFactorTotp">
                                 <field name="userId"><default-field><hidden/></default-field></field>
                                 <field name="thruDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single></container-dialog>
                         <container-dialog id="AddSingleUseDialog" button-text="Add Single Use Codes">
+                            <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorSingleUse" transition="createUserAuthcFactorSingleUse">
                                 <field name="userId"><default-field><hidden/></default-field></field>
                                 <field name="fromDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
@@ -356,6 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Add" ><submit/></default-field></field>
                             </form-single></container-dialog>
                         <container-dialog id="AddEmailFactor" button-text="Add Email Factor">
+                            <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorEmail" transition="createUserAuthcFactorEmail">
                                 <field name="userId"><default-field><hidden/></default-field></field>
                                 <field name="thruDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
@@ -364,6 +377,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </container-dialog>
                         <container-dialog id="AddSmsFactor" button-text="Add SMS Factor" condition="isSmsActive">
+                            <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                             <form-single name="CreateUserAuthcFactorSms" transition="createUserAuthcFactorSms">
                                 <field name="userId"><default-field><hidden/></default-field></field>
                                 <field name="thruDate" from="yearOutStamp"><default-field><date-time/></default-field></field>
@@ -373,6 +387,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                     </box-toolbar>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/UserAccounts#e1u3i -->
                         <form-list name="UserAuthcFactorList" list="userAuthcFactorList" transition="factorSubmit">
                             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userAuthcFactorList">
                                 <date-filter/><econdition field-name="userId"/>
@@ -406,6 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                 <!-- TODO: consider adding full history to another screen (tab); now limited to most recent 20 -->
                 <label text="Login History" type="h5"/>
+                <!-- hemp: tools:outline/UserAccounts#esqpd -->
                 <form-list name="HistoryList" list="historyList" skip-form="true">
                     <field name="fromDate">
                         <header-field title="Date" show-order-by="true"/>
@@ -422,6 +438,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <label text="Tarpit Locks (Velocity Limits Reached)" type="h5"/>
         <label text="Showing ${artifactTarpitLockList?.length || ''} most recent, user has a history of ${allTarpitLocksCount} locks"/>
+        <!-- hemp: tools:outline/UserAccounts#esqpd -->
         <form-list name="ArtifactTarpitLockList" list="artifactTarpitLockList" skip-form="false">
             <field name="artifactTypeEnumId"><default-field><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
             <field name="artifactName"><default-field><display/></default-field></field>

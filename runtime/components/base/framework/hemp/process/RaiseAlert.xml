@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Raise an alert" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Reporting#af5ih"/>
+    <link type="designs" ref="story/Reporting#at7fb"/>
+    <link type="designs" ref="story/WorkByTheClock#ax0c6"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.evaluate#Alerts"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.get#AlertState"/>
+    <trigger>The job runs each minute.</trigger>
+    <step id="t4eza"><text>Run the query of each rule that is due, on one server at a time.</text></step>
+    <step id="tyc80"><text>Compare with the limit; raise the alert once it lasts as long as the rule asks, and end
+        it when it is over.</text></step>
+    <step id="t4k0k"><text>Tell its recipients of each change, and again after some hours while nothing
+        changes.</text></step>
+</process-outline>

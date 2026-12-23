@@ -2,6 +2,7 @@
 
 // Named layouts. The live arrangement belongs to WebrootFloats and to just this window. Only an explicit save
 // sends a projection of it to LayoutServices. The bundled home supplies its own routing and storage.
+// hemp: webroot:outline/AppearanceDialog
 (function (root) {
     "use strict";
     const moqui = root.moqui;

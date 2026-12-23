@@ -264,6 +264,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('routing', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeVoicemail -->
     <service verb="begin" noun="Voicemail" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): an inbound call goes to voicemail, reason noAnswer, busy, declined or access
             (the access number). The call moves there (CallServices, Calls.js phoneToVoicemail: the users rung missed it) and
@@ -298,6 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('begin', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeVoicemail -->
     <service verb="store" noun="Voicemail" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): the message a caller left, spooled at tempPath (runtime/tmp/voicemail), as
             a Voicemail in the box's inbox with its audio at dbresource://moqui/call/voicemail/(box)/(voicemail).ogg. Audio that
@@ -393,6 +395,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/TakeVoicemail -->
     <service verb="check" noun="VoicemailPin" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): a PIN entered over the phone for voicemailBoxId (pressing * in the box's
             greeting) or for the box the number boxNumber rings (the access number). An answer, never an error: accepted
@@ -417,6 +420,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('checkPin', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeVoicemail -->
     <service verb="act" noun="PhoneVoicemail" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine, after an accepted PIN for voicemailBoxId): op delete (key 7: to the trash),
             save (key 9: heard) or heard, on a message of that box. From the edge node's delegate user (E8), only on a
@@ -433,6 +437,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Internal: jobs ========== -->
 
+    <!-- hemp: framework:process/TakeVoicemail -->
     <service verb="transcribe" noun="Voicemail" authenticate="false" allow-remote="false">
         <description>Internal (after store#Voicemail and retry#VoicemailTranscript commit): the voicemail's audio to text by
             SpeechServices.transcribe#Audio, as its owner (purpose voicemail:(voicemailId)), into its CallTranscript: done with

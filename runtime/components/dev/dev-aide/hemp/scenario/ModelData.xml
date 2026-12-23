@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<test-scenario story="story/ModelData" title="A data file and an entity's table" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What the regression specs walk of the story, by services: the data file's three-way load and the
+        entity's table and records.</description>
+    <link type="spec" artifact="script:component://dev-aide/test/DataLoad.spec.js"/>
+    <link type="spec" artifact="script:component://dev-aide/test/EntityModeler.spec.js"/>
+    <step id="ctcz7">
+        <text>Open an entity: each field says where it is defined, and the table's differences show.</text>
+        <link type="tests" ref="story/ModelData#ag9b5"/>
+    </step>
+    <step id="cz5o9">
+        <text>Plan a change that can lose data: it runs only with the table's name typed back, and is never offered
+            to one who may only extend.</text>
+        <link type="tests" ref="story/ModelData#abyiz"/>
+    </step>
+    <step id="czxut">
+        <text>Run a view entity: its statement and first rows show.</text>
+        <link type="tests" ref="story/ModelData#a8ebm"/>
+    </step>
+    <step id="czpt4">
+        <text>Export records of an entity as a data file's elements and compare them with the database: nothing
+            differs.</text>
+        <link type="tests" ref="story/ModelData#algum"/>
+        <link type="tests" ref="story/ModelData#a1dh8"/>
+    </step>
+    <step id="cc6ud">
+        <text>Load the file for the first time: every record is written.</text>
+        <link type="tests" ref="story/ModelData#a2939"/>
+    </step>
+    <step id="co3un">
+        <text>Change a record in the file and in the database: the load asks which to keep, and writes what was
+            chosen.</text>
+        <link type="tests" ref="story/ModelData#agz0j"/>
+        <link type="tests" ref="story/ModelData#a2939"/>
+    </step>
+    <step id="cswgx">
+        <text>Change the file after the plan was made: the load is refused until it is planned again.</text>
+        <link type="tests" ref="story/ModelData#a2939"/>
+    </step>
+</test-scenario>

@@ -17,6 +17,7 @@
 //! no repository holds it, and the roots the conf and Settings add. A root whose components the site does not own is
 //! upstream: shown, searched and read, written only by the full tier with "Allow editing upstream components" on (D17).
 
+// hemp: dev-aide:outline/DevSettings
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

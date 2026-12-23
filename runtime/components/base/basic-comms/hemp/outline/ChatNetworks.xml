@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Chat bridges, radios and devices" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's pages for the networks chat reaches. A bridge itself is made where its network is set up;
+        only a radio is added here.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/ChatBridges.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/MeshAdmin.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/PushHealth.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/ChatStickers.xml"/>
+    <section id="ssdj9" title="Bridges">
+        <element id="em47k" kind="table" label="Chat bridges">
+            <shows>each bridge with its state, last error, and what waits or failed</shows>
+            <interaction>Disable or Enable; what the network sent and was refused taken in again</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a4ivn"/>
+            <link type="designs" ref="framework:story/Chat#acgbx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#BridgeList"/>
+        </element>
+        <element id="eqg9y" kind="table" label="Deliveries that did not go">
+            <interaction>Send again</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a4ivn"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#ProblemList"/>
+        </element>
+    </section>
+    <section id="s4yf0" title="Mesh radios">
+        <element id="eaapz" kind="form" label="Add a radio">
+            <interaction>where the radio is connected</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a6qsg"/>
+            <link type="designs" ref="framework:story/Chat#acgbx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#AddRadio"/>
+        </element>
+        <element id="e6sv8" kind="table" label="Radio">
+            <shows>its state, what it hears, and how much it may still send</shows>
+            <interaction>a test message sent</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a6qsg"/>
+            <link type="designs" ref="framework:story/Chat#al4um"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#RadioContactList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#RadioMessageList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#RadioTest"/>
+        </element>
+        <element id="eh3ga" kind="form" label="Radio to a room">
+            <interaction>a radio channel joined to a room</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a6qsg"/>
+            <link type="designs" ref="framework:story/Chat#al4um"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#RadioToRoom"/>
+        </element>
+        <element id="ed63l" kind="form" label="Airtime budget, Position">
+            <interaction>how much it may send, the place it tells, whether it takes messages of strangers, and
+                whether its key is kept</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a6qsg"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#RadioBudget"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/ChatBridges.xml#RadioPosition"/>
+        </element>
+        <element id="eqeip" kind="table" label="Trusted to unlock without a second factor, Radios with admin commands on">
+            <shows>who is trusted, by whom, why and until when; and each radio that may give commands</shows>
+            <interaction>Mark a user trusted, who cannot be oneself; Remove; Turn off for one radio, or Lock all of
+                a user</interaction>
+            <link type="designs" ref="story/ConnectNetworks#alq8q"/>
+            <link type="designs" ref="framework:story/Chat#a1ryj"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/MeshAdmin.xml#TrustList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/MeshAdmin.xml#GrantTrust"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/MeshAdmin.xml#AddressList"/>
+        </element>
+    </section>
+    <section id="skw64" title="For the users">
+        <element id="exn2w" kind="table" label="Push health">
+            <shows>each device that is told of messages, first those that did not confirm the last</shows>
+            <link type="designs" ref="story/ConnectNetworks#a2cdw"/>
+            <link type="designs" ref="framework:story/Notify#a68np"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/PushHealth.xml#DeviceList"/>
+        </element>
+        <element id="e56hu" kind="table" label="Chat stickers">
+            <shows>the packs everyone has</shows>
+            <interaction>a pack or a picture added or taken out</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aawf7"/>
+        </element>
+    </section>
+</screen-outline>

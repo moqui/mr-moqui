@@ -33,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     membership with its dates. No registered bundle, delegation rule, revision or review applies there, so each of its
     transitions carries raw() as its condition and is never taken in by an app; the choice of a user in AddMember
     (getUserList, every account of the instance) is the instance administrator's too. -->
+<!-- hemp: tools:outline/AccessGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Group" default-menu-include="false">
     <parameter name="userGroupId" required="true"/>
@@ -344,6 +345,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-body>
                         <section name="ProfileEdit" condition="canManage">
                             <widgets>
+                                <!-- hemp: tools:outline/AccessGroups#entqe -->
                                 <form-single name="GroupProfile" transition="storeGroup" map="profile">
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -385,6 +387,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="AddMemberDialog" button-text="Add member" icon="sym_o_person_add" width="560"
                                 title="Add a member to ${group.description || userGroupId}" condition="canManage">
                             <label type="p" text="The member gets this group's permissions and app gates from the date given. Ending a membership keeps it on record."/>
+                            <!-- hemp: tools:outline/AccessGroups#e8rcc -->
                             <form-single name="AddMember" transition="addMember" map="{userGroupId:userGroupId}">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                 <field name="memberUserId">
@@ -402,6 +405,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                     </box-toolbar>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/AccessGroups#e8rcc -->
                         <form-list name="GroupMembers" list="members" skip-form="true" paginate="true">
                             <field name="userFullName">
                                 <default-field title="User">
@@ -419,6 +423,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <container-dialog id="EndMember_${userGroupMemberId}" button-text="End" icon="sym_o_person_remove" width="520"
                                             title="End ${userFullName}'s membership" condition="canManage &amp;&amp; !ended">
                                         <label type="p" text="${userFullName} loses this group's permissions and app gates from the date given; the membership stays on record."/>
+                                        <!-- hemp: tools:outline/AccessGroups#e8rcc -->
                                         <form-single name="EndMember" transition="endMember"
                                                 map="{userGroupId:userGroupId, memberUserId:userId, userGroupMemberId:userGroupMemberId, expectedRevision:revision}">
                                             <field name="userGroupId"><default-field><hidden/></default-field></field>
@@ -450,6 +455,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="GrantDialog" button-text="Grant" icon="sym_o_add_moderator" width="600"
                                 title="Grant to ${group.description || userGroupId}" condition="canManage">
                             <label type="p" text="Choose a registered bundle, and one of its permissions or app gates or the whole bundle. You see the effect before it is applied."/>
+                            <!-- hemp: tools:outline/AccessGroups#eortg -->
                             <form-single name="GrantPick" transition="." map="{userGroupId:userGroupId, grantAction:'add'}">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                 <field name="grantAction"><default-field><hidden/></default-field></field>
@@ -479,6 +485,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <label type="p" style="text-negative" condition="previewFailure" text="${previewFailure}"/>
                                     <label type="p" condition="preview" text="${preview?.summary || ''}"/>
                                     <label type="p" style="text-warning" condition="preview &amp;&amp; !preview.allowed" text="${preview?.reason || ''}"/>
+                                    <!-- hemp: tools:outline/AccessGroups#eortg -->
                                     <form-list name="GrantChanges" list="previewRows" skip-form="true" paginate="false">
                                         <field name="actionText"><default-field title="Change"><display/></default-field></field>
                                         <field name="kindText"><default-field title="Kind"><display/></default-field></field>
@@ -487,6 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </form-list>
                                     <section name="ApplyAllowed" condition="preview &amp;&amp; preview.allowed &amp;&amp; canManage">
                                         <widgets>
+                                            <!-- hemp: tools:outline/AccessGroups#eortg -->
                                             <form-single name="ApplyGrants" transition="applyGrants" map="applyValues">
                                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                                 <field name="grantAction"><default-field><hidden/></default-field></field>
@@ -502,6 +510,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container>
                             </widgets>
                         </section>
+                        <!-- hemp: tools:outline/AccessGroups#eortg -->
                         <form-list name="GroupCapabilities" list="grants" skip-form="true" paginate="false">
                             <field name="userPermissionId"><default-field title="Permission"><display text="${userPermissionId}" style="text-mono"/></default-field></field>
                             <field name="description"><default-field title="Description"><display/></default-field></field>
@@ -521,6 +530,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                         <label type="p" style="q-pa-md m-muted" condition="!grants.length" text="No permissions granted."/>
                         <label type="p" style="q-px-md m-muted" condition="endedGrantCount" text="${endedGrantCount} ended grant(s) kept on record."/>
+                        <!-- hemp: tools:outline/AccessGroups#eortg -->
                         <form-list name="GroupAppGates" list="artifacts" skip-form="true" paginate="false">
                             <field name="artifactGroupId"><default-field title="App gate"><display text="${description || artifactGroupId}"/></default-field></field>
                             <field name="authzTypeEnumId"><default-field title="Type"><display text="${authzTypeEnumId.replace('AUTHZT_', '')}"/></default-field></field>
@@ -543,6 +553,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-toolbar>
                         <container-dialog id="AddPreferenceDialog" button-text="Add default" icon="sym_o_tune" width="520"
                                 title="A default for the members of ${group.description || userGroupId}" condition="canManage &amp;&amp; preferenceKeys.length">
+                            <!-- hemp: tools:outline/AccessGroups#e3pty -->
                             <form-single name="AddPreference" transition="storePreference" map="{userGroupId:userGroupId}">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
                                 <field name="preferenceKey">
@@ -558,6 +569,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                     </box-toolbar>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/AccessGroups#e3pty -->
                         <form-list name="GroupPreferences" list="preferences" skip-form="true" paginate="false">
                             <field name="preferenceKey"><default-field title="Preference"><display text="${description || preferenceKey}"/></default-field></field>
                             <field name="preferenceValue"><default-field title="Value"><display/></default-field></field>
@@ -567,6 +579,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <default-field title="">
                                     <container-dialog id="ChangePreference_${preferenceKey}" button-text="Change" icon="sym_o_edit" width="520"
                                             title="Change ${description || preferenceKey}" condition="canManage &amp;&amp; registered">
+                                        <!-- hemp: tools:outline/AccessGroups#e3pty -->
                                         <form-single name="ChangePreference" transition="storePreference"
                                                 map="{userGroupId:userGroupId, preferenceKey:preferenceKey, preferenceValue:preferenceValue, groupPriority:groupPriority, expectedRevision:revision}">
                                             <field name="userGroupId"><default-field><hidden/></default-field></field>
@@ -596,6 +609,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-box>
                             <box-header title="All settings"/>
                             <box-body>
+                                <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                 <form-single name="UserGroupForm" map="userGroup" transition="updateUserGroup">
                                     <field name="userGroupId"><default-field title="Group ID"><display/></default-field></field>
                                     <field name="description"><default-field><text-line size="40"/></default-field></field>
@@ -626,6 +640,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="All permissions"/>
                             <box-toolbar>
                                 <container-dialog id="AddAdHocPermissionDialog" button-text="Apply ad-hoc permission">
+                                    <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                     <form-single name="CreateAdHocUserGroupPermission" transition="createUserGroupPermission">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userPermissionId"><default-field title="Permission"><text-line size="30"/></default-field></field>
@@ -635,6 +650,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </form-single>
                                 </container-dialog>
                                 <container-dialog id="AddExistingPermissionDialog" button-text="Apply existing permission">
+                                    <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                     <form-single name="CreateExistingUserGroupPermission" transition="createUserGroupPermission">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userPermissionId">
@@ -654,6 +670,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </form-single>
                                 </container-dialog>
                                 <container-dialog id="AddUserPermissionDialog" button-text="New permission">
+                                    <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                     <form-single name="CreateUserPermission" transition="createUserPermission">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userPermissionId"><default-field title="Permission ID"><text-line size="30"/></default-field></field>
@@ -663,6 +680,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                             </box-toolbar>
                             <box-body>
+                                <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                 <form-list name="UserGroupPermissionList" list="ugPermList" transition="updateUserGroupPermission" paginate="false">
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.security.UserPermission" value-field="userPermission"/>
@@ -692,6 +710,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="All preferences"/>
                             <box-toolbar>
                                 <container-dialog id="AddExistingPreferenceDialog" button-text="Add existing preference">
+                                    <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                     <form-single name="CreateUserPreference" transition="createUserGroupPreference">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="preferenceKey">
@@ -707,6 +726,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </form-single>
                                 </container-dialog>
                                 <container-dialog id="AddCustomPreferenceDialog" button-text="Add ad-hoc preference">
+                                    <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                     <form-single name="CreateCustomUserGroupPreference" transition="createUserGroupPreference">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="preferenceKey"><default-field><text-line size="30"/></default-field></field>
@@ -717,6 +737,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                             </box-toolbar>
                             <box-body>
+                                <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                 <form-list name="UserGroupPreferenceList" list="ugPrefList" transition="updateUserGroupPreference" paginate="false">
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.basic.Enumeration" value-field="keyEnum">
@@ -746,6 +767,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="All members"/>
                             <box-toolbar>
                                 <container-dialog id="AddGroupMemberDialog" button-text="Add user">
+                                    <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                     <form-single name="CreateUserGroupMember" transition="createUserGroupMember">
                                         <field name="userGroupId"><default-field><hidden/></default-field></field>
                                         <field name="userId">
@@ -759,6 +781,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                             </box-toolbar>
                             <box-body>
+                                <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                 <form-list name="UserGroupMemberList" list="ugmList" transition="updateUserGroupMember">
                                     <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
@@ -790,6 +813,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="All authorizations"/>
                     <box-toolbar>
                         <container-dialog id="AddAuthzDialog" button-text="Add authorization">
+                            <!-- hemp: tools:outline/AccessGroups#e53xq -->
                             <form-single name="CreateArtifactAuthz" transition="createArtifactAuthz"
                                     extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#CreateArtifactAuthz">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
@@ -808,6 +832,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                     </box-toolbar>
                     <box-body>
+                        <!-- hemp: tools:outline/AccessGroups#e53xq -->
                         <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz"
                                 extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#ArtifactAuthzList">
                             <field name="userGroupId"><default-field><hidden/></default-field></field>
@@ -826,6 +851,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="All tarpits (use velocity limits)"/>
                     <box-toolbar>
                         <container-dialog id="AddTarpitDialog" button-text="Add tarpit">
+                            <!-- hemp: tools:outline/AccessGroups#e53xq -->
                             <form-single name="CreateArtifactTarpit" transition="createArtifactTarpit"
                                     extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#CreateArtifactTarpit">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>
@@ -844,6 +870,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                     </box-toolbar>
                     <box-body>
+                        <!-- hemp: tools:outline/AccessGroups#e53xq -->
                         <form-list name="ArtifactTarpitList" list="tarpitList" transition="updateArtifactTarpit"
                                 extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#ArtifactTarpitList">
                             <field name="userGroupId"><default-field><hidden/></default-field></field>

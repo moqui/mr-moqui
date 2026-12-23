@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     every layer naming the archive, and which a map drawing the old revision is refused and loads its configuration again), the profiles whose basemap it is with Enable and Make default
     (MapServices.store#ProfileSettings), and the limits an archive's size meets. The services check their caller:
     Configuration's view to read, its update to change. -->
+<!-- hemp: tools:outline/MapSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Archives" default-menu-index="3" menu-image="sym_o_layers" menu-image-type="icon">
 
@@ -90,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="MapsArchiveRegisterBox">
                     <box-header title="Register an archive"/>
                     <box-body>
+                        <!-- hemp: tools:outline/MapSetup#e7j28 -->
                         <form-single name="RegisterArchive" transition="registerArchive" map="registerDefaults">
                             <field name="layerId">
                                 <default-field title="Layer"><drop-down><list-options list="layerOptions" key="${key}" text="${text}"/></drop-down></default-field>
@@ -114,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Archive layers"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!archiveRows.length" text="No PMTiles or COG layer is registered."/>
+                        <!-- hemp: tools:outline/MapSetup#e7j28 -->
                         <form-list name="ArchiveList" list="archiveRows" skip-form="true" paginate="false">
                             <field name="layerName"><default-field title="Layer"><display/></default-field></field>
                             <field name="resourceLocation"><default-field title="Location"><display/></default-field></field>
@@ -146,6 +149,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Profiles drawn from an archive"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!profileRows.length" text="No profile's basemap is an archive layer."/>
+                        <!-- hemp: tools:outline/MapSetup#e7j28 -->
                         <form-list name="ArchiveProfileList" list="profileRows" skip-form="true" paginate="false">
                             <field name="profileName"><default-field title="Profile"><display/></default-field></field>
                             <field name="layerName"><default-field title="Basemap"><display/></default-field></field>

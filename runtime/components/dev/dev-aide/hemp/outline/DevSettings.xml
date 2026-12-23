@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Settings" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Settings.xml"/>
+    <link type="code" file="src/settings.rs"/>
+    <link type="code" file="src/roots.rs"/>
+    <section id="so25i" title="Components and roots">
+        <element id="e8zm5" kind="form" label="Site components">
+            <interaction>the site's components named; editing of upstream components allowed or not</interaction>
+            <link type="designs" ref="story/SetUpInstance#aqewq"/>
+            <link type="designs" ref="story/SetUpInstance#a3tds"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#SiteComponentsForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#UpstreamForm"/>
+        </element>
+        <element id="espdh" kind="table" label="Roots">
+            <shows>each root with its settings</shows>
+            <interaction>a directory added; a root's settings changed or an added one removed</interaction>
+            <link type="designs" ref="story/SetUpInstance#afu8s"/>
+            <link type="designs" ref="story/SetUpInstance#a3tds"/>
+            <link type="designs" ref="story/SetUpInstance#amm8r"/>
+            <link type="designs" ref="story/VersionAndPublish#afvhf"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#RootSettings"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#AddRootForm"/>
+            <field id="fx3op" label="Developed here">
+                <link type="maps" artifact="field:moqui.dev.DevAideRoot.developed"/>
+            </field>
+            <field id="fqh5w" label="AGENTS.md">
+                <link type="maps" artifact="field:moqui.dev.DevAideRoot.instructionsTrusted"/>
+            </field>
+            <field id="f6ssz" label="Publish branch">
+                <link type="maps" artifact="field:moqui.dev.DevAideRoot.publishBranch"/>
+            </field>
+            <field id="fxjmi" label="Publish branch required">
+                <link type="maps" artifact="field:moqui.dev.DevAideRoot.publishBranchRequired"/>
+            </field>
+        </element>
+    </section>
+    <section id="sie1u" title="Connections">
+        <element id="ex6qo" kind="table" label="Group servers">
+            <shows>each server with what it offers and who is signed in</shows>
+            <interaction>an address given, signed in on the server or an access token pasted; each thing to set up
+                confirmed; Remove</interaction>
+            <response>what was confirmed is set up; Remove takes back only that</response>
+            <link type="designs" ref="story/SetUpInstance#a7nrh"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#ServerList"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#ConnectForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#ServerTokenForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#ServerSetupForm"/>
+        </element>
+        <element id="ec19d" kind="form" label="Git tokens">
+            <shows>on a shared instance, whether network git commands are on, and the tokens kept, never their
+                values</shows>
+            <interaction>a token stored for a host or removed; network commands turned on or off</interaction>
+            <link type="designs" ref="story/SetUpInstance#ayzs4"/>
+            <link type="designs" ref="story/SetUpInstance#a191y"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#StoreCredentialForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#NetworkGitForm"/>
+        </element>
+        <element id="evgvo" kind="form" label="Task apps">
+            <interaction>an application's title and the paths of its project and task pages given</interaction>
+            <link type="designs" ref="story/PickUpTask#aq3m1"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#AddTaskAppForm"/>
+            <field id="fo32k" label="Title">
+                <link type="maps" artifact="field:moqui.dev.DevAideTaskApp.title"/>
+            </field>
+        </element>
+    </section>
+    <section id="szvmb" title="Yours">
+        <element id="e79p7" kind="form" label="Editor and keys">
+            <interaction>font and tab size, wrap, key map, or a command's keys changed</interaction>
+            <response>a key another command has is refused</response>
+            <link type="designs" ref="story/SetUpInstance#aifo5"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#EditorSettingsForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Settings.xml#EditorKeys"/>
+        </element>
+        <element id="ek5iq" kind="label" label="Agents">
+            <shows>the models Dev Assist runs on, and whether agents' containers and Rust builds are ready, or what
+                to do</shows>
+            <interaction>Check the image</interaction>
+            <link type="designs" ref="story/DelegateToAgents#aujib"/>
+            <link type="designs" ref="story/DelegateToAgents#accr3"/>
+        </element>
+    </section>
+</screen-outline>

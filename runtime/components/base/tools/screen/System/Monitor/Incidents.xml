@@ -2,6 +2,7 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- Incidents (plans/archive/Monitoring.md, Later: Regressions and incidents): opened by the regression detector, by an alert rule
     labelled incident="true", or by hand; open ones by default. MONITOR_INCIDENT is checked by the services. -->
+<!-- hemp: tools:outline/Incidents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Incidents" default-menu-index="15" default-menu-group="Health" menu-image="sym_o_warning" menu-image-type="icon">
     <parameter name="statusId"/><parameter name="serviceName"/>
     <transition name="incidentDetail"><default-response url="../IncidentDetail"/></transition>
@@ -35,6 +36,7 @@
             <container-box><box-header title="Find incidents"/>
                 <box-toolbar>
                     <container-dialog id="NewIncidentDialog" button-text="New incident">
+                        <!-- hemp: tools:outline/Incidents#ezozy -->
                         <form-single name="NewIncident" transition="createIncident">
                             <field name="title"><default-field title="Title"><text-line size="60"/></default-field></field>
                             <field name="severity"><default-field title="Severity"><drop-down no-current-selected-key="major">
@@ -52,6 +54,7 @@
                     </container-dialog>
                 </box-toolbar><box-body>
                     <label text="Search open incidents by default, or choose a status to review earlier incidents." type="p"/>
+                    <!-- hemp: tools:outline/Incidents#e9cfd -->
                     <form-single name="IncidentFilter" transition=".">
                         <field name="statusId"><default-field title="Status"><drop-down no-current-selected-key="open">
                             <list-options list="statusOptions" key="${value}" text="${label}"/>
@@ -73,6 +76,7 @@
             <container-box><box-header title="Matching incidents"/><box-body>
                 <label text="Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
                 <section name="AvailableIncidentList" condition="incidentList.length"><widgets>
+                    <!-- hemp: tools:outline/Incidents#e9cfd -->
                     <form-list name="IncidentList" list="incidentList" skip-form="true">
                         <field name="detectedDate"><default-field title="Detected"><display text="${detectedText}"/></default-field></field>
                         <field name="title"><default-field title="Incident"><link url="incidentDetail" text="${title || incidentId}" style="m-wrap-anywhere" parameter-map="{incidentId:incidentId}" link-type="anchor"/></default-field></field>

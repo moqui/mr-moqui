@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="A record on the map" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The dialog View map of any application, over the record it is opened from.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/LocalMap.xml"/>
+    <section id="svhrk" title="Place">
+        <element id="eh7i6" kind="label" label="Map">
+            <shows>where the record is, how exact that is and where it comes from, or that it has no place yet; an
+                address without a point shows its postal area</shows>
+            <link type="designs" ref="story/UseMaps#av9qs"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#asf93"/>
+        </element>
+        <element id="ezh58" kind="link" label="Open in Maps">
+            <response>the full map opens at the place</response>
+            <link type="designs" ref="story/UseMaps#av9qs"/>
+            <link type="target" ref="outline/MapBrowse"/>
+        </element>
+        <element id="ehldl" kind="form" label="Choose location">
+            <shows>only where the user may change the record</shows>
+            <interaction>a point chosen on the map, or its latitude and longitude typed, then Save
+                location</interaction>
+            <response>the record has the point; it is refused when the record changed since it was opened</response>
+            <link type="designs" ref="story/UseMaps#a3pmd"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#aqlej"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/LocalMap.xml#ChooseLocation"/>
+        </element>
+    </section>
+</screen-outline>

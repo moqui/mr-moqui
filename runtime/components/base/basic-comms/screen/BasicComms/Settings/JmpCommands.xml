@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     whose result is a SIP account sets the number's JMP trunk from it. The command's last answer is kept in the web
     session (jmpCommand), so a step runs once, in its transition, and a reload shows it again. Reached from Settings,
     Chat, JMP. -->
+<!-- hemp: basic-comms:outline/ChatApps -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="JMP account" default-menu-include="false">
 
@@ -94,6 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="${statusText}" style="text-body2"/>
                 <section name="Instructions" condition="instructionText"><widgets><label type="p" text="${instructionText}" style="text-caption"/></widgets></section>
                 <section name="Notes" condition="noteText"><widgets><label type="p" text="${noteText}" style="text-body2"/></widgets></section>
+                <!-- hemp: basic-comms:outline/ChatApps#eobip -->
                 <form-list name="CommandFields" list="fieldRows" transition="stepCommand" multi="true" skip-form="false" paginate="false">
                     <field name="chatBridgeId" from="chatBridgeId"><default-field><hidden/></default-field></field>
                     <field name="stepAction" from="stepAction"><default-field><hidden/></default-field></field>
@@ -118,6 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <container-box><box-header title="Commands"/><box-body>
             <section name="ListRefused" condition="listText"><widgets><label type="p" text="${listText}" style="text-caption m-muted"/></widgets></section>
+            <!-- hemp: basic-comms:outline/ChatApps#eobip -->
             <form-list name="JmpCommandList" list="commandList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Command"><display style="text-weight-medium"/></default-field></field>
                 <field name="runLink"><default-field title="">

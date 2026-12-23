@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Support Technician and Developer look up how the instance is defined and try its services"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Tools home, Services, REST API, Status flows and the entities of Schema.</description>
+    <activity id="a85lj" actors="SupportTechnician framework:Developer">
+        <action>review what the instance holds, how it is and what they may do there</action>
+    </activity>
+    <activity id="ahkih" actors="framework:Developer">
+        <action>reviews how many entities, services and screens each package has</action>
+    </activity>
+    <activity id="a8czj" actors="SupportTechnician framework:Developer">
+        <action>find an entity, and review its fields, its relationships and the rules that run on it</action>
+    </activity>
+    <activity id="azv4d" actors="SupportTechnician framework:Developer">
+        <action>find a service, and review what it takes, what it answers and what it does</action>
+    </activity>
+    <activity id="ao5dm" actors="framework:Developer">
+        <condition>If an entity or a service is in question</condition>
+        <action>reviews how it was used in the last days</action>
+    </activity>
+    <activity id="a6td0" actors="SupportTechnician">
+        <condition>If a record does not move on</condition>
+        <action>reviews which status can follow which</action>
+    </activity>
+    <activity id="ag8ru" actors="framework:Developer">
+        <condition>If a program is to use the instance</condition>
+        <action>reviews what its REST interface offers</action>
+    </activity>
+    <break/>
+    <activity id="a6ya6" actors="SupportTechnician framework:Developer">
+        <action>run a service with values of their own, and review its answer</action>
+    </activity>
+    <activity id="a3kb3" actors="framework:Developer">
+        <condition>On a development instance</condition>
+        <action>goes from a definition to its source</action>
+    </activity>
+</process-story>

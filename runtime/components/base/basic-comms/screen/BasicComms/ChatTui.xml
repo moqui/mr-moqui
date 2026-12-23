@@ -37,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     links to change it for a member who may (set#RoomRcsOnly), and its Send form has the message's own way (RCS only, or
     SMS allowed). A Card or buttons form sends a rich message (send#Rich): words with reply buttons, or a card of a title
     and words with up to 4; a picture and link or call buttons are the browser's (the terminal uploads nothing). -->
+<!-- hemp: basic-comms:outline/Chat -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-include="false">
 
@@ -380,6 +381,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container>
             <section name="ChatTuiActivity" condition="showActivity"><widgets>
                 <label type="h6" text="${showThreads ? ec.l10n.localize('Threads') : ec.l10n.localize('Activity')}" style="q-my-none"/>
+                <!-- hemp: basic-comms:outline/Chat#el5s2 -->
                 <form-list name="ChatTuiActivityList" list="activityList" skip-form="true" paginate="false">
                     <field name="kindText"><default-field title="What"><display style="text-weight-medium"/></default-field></field>
                     <field name="roomText"><default-field title="Room">
@@ -397,6 +399,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../Chat" text="More" condition="activityNext" parameter-map="{chatView:showThreads ? 'threads' : 'activity', activityCursor:activityNext}"/>
             </widgets></section>
             <section name="ChatTuiRoomsList" condition="!showActivity"><widgets>
+                <!-- hemp: basic-comms:outline/Chat#ezo3c -->
                 <form-list name="ChatTuiRoomList" list="roomList" skip-form="true" paginate="false">
                     <field name="nameText"><default-field title="Room">
                         <link url="../Chat" link-type="anchor" text="${nameText}" parameter-map="{chatRoomId:chatRoomId}"/></default-field></field>
@@ -438,6 +441,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="h6" text="Links" style="q-my-none"/>
                 <section name="ChatTuiLinksEncrypted" condition="encryptedRoom"><widgets>
                     <label type="p" text="The server cannot read the links of an encrypted room: see them in a browser" style="text-caption m-muted"/></widgets></section>
+                <!-- hemp: basic-comms:outline/ChatRoom#ebknu -->
                 <form-list name="ChatTuiLinkList" list="linkList" skip-form="true" paginate="false">
                     <field name="url"><default-field title="Link"><link url="${url}" url-type="plain" link-type="anchor" text="${url}" target-window="_blank"/></default-field></field>
                     <field name="titleText"><default-field title="Title"><display/></default-field></field>
@@ -449,6 +453,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../Chat" text="More" condition="linksNext" parameter-map="{chatRoomId:chatRoomId, chatView:'links', linksBefore:linksNext}"/>
             </widgets></section>
             <section name="ChatTuiMessages" condition="!showLinks"><widgets>
+                <!-- hemp: basic-comms:outline/Chat#ev5mo -->
                 <form-list name="ChatTuiEvents" list="eventList" skip-form="true" paginate="false">
                     <field name="senderName"><default-field title="From"><display style="text-weight-medium"/></default-field></field>
                     <field name="timeText"><default-field title="When"><display style="text-caption"/></default-field></field>
@@ -466,6 +471,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="col"/>
                         <link url="../Chat" text="Close" parameter-map="{chatRoomId:chatRoomId}"/>
                     </container>
+                    <!-- hemp: basic-comms:outline/Chat#ev5mo -->
                     <form-list name="ChatTuiInfoLines" list="infoList" skip-form="true" paginate="false">
                         <field name="label"><default-field title=""><display style="text-weight-medium"/></default-field></field>
                         <field name="text"><default-field title=""><display/></default-field></field>
@@ -476,6 +482,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label type="p" text="No messages yet" style="m-muted"/>
                 </widgets></section>
                 <section name="ChatTuiSend" condition="canPost"><widgets>
+                    <!-- hemp: basic-comms:outline/Chat#e4v4z -->
                     <form-single name="ChatTuiMessage" transition="send" map="chatDraft" focus-field="bodyText">
                         <field name="chatRoomId"><default-field><hidden/></default-field></field>
                         <field name="bodyText"><default-field title="Message"><text-area rows="3" cols="72"/></default-field></field>
@@ -484,6 +491,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <default-field><hidden/></default-field></field>
                         <field name="sendButton"><default-field title="Send"><submit/></default-field></field>
                     </form-single>
+                    <!-- hemp: basic-comms:outline/Chat#e4v4z -->
                     <form-single name="ChatTuiRich" transition="sendRich" map="richDraft">
                         <field name="chatRoomId"><default-field><hidden/></default-field></field>
                         <field name="cardTitle"><default-field title="Card title" tooltip="Empty for words with buttons"><text-line size="60" maxlength="200"/></default-field></field>

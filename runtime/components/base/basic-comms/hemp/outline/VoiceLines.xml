@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Voice: lines and limits" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's Voice pages for the provider, the numbers, who may call, and emergency calls; with the
+        entries of all pages of this component in the System home.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Status.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Trunks.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Numbers.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/CallerIds.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Emergency.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Fraud.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Phones.xml"/>
+    <link type="implements" artifact="screen-extend:component://basic-comms/screen-extend/tools/screen/System/Home.xml"/>
+    <section id="snl54" title="Status">
+        <element id="e4fav" kind="link" label="Voice, Chat Bridges, Push Health, Chat Stickers, Mesh Admin">
+            <shows>in the System home, only the pages the user may open</shows>
+            <link type="designs" ref="story/ConnectNetworks#a4ivn"/>
+        </element>
+        <element id="erdwl" kind="table" label="Status">
+            <shows>what works here and what is missing for the rest, and each server for calls with its state</shows>
+            <link type="designs" ref="story/ConnectNetworks#a4ivn"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Status.xml#Capabilities"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Status.xml#SipNodes"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Status.xml#MediaNodes"/>
+        </element>
+    </section>
+    <section id="sqzqn" title="Lines">
+        <element id="erww8" kind="table" label="Trunks">
+            <shows>each provider's trunk with its state and last error</shows>
+            <interaction>a provider chosen and its credentials given</interaction>
+            <link type="designs" ref="story/ConnectNetworks#agc42"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Trunks.xml#TrunkList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Trunks.xml#NewTrunk"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Trunks.xml#EditTrunk"/>
+        </element>
+        <element id="eu1hy" kind="table" label="Numbers">
+            <interaction>a number added, with the person, group, menu or queue it reaches, and how its texts
+                go</interaction>
+            <link type="designs" ref="story/ConnectNetworks#at9c3"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
+            <link type="designs" ref="framework:story/CallRouting#a2eee"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Numbers.xml#NumberList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Numbers.xml#NewNumber"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Numbers.xml#EditNumber"/>
+            <field id="fq1kc" label="Routes to"/>
+        </element>
+        <element id="e98cf" kind="table" label="Caller IDs">
+            <shows>who may call from which number</shows>
+            <interaction>a right given or revoked</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aiqfl"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/CallerIds.xml#GrantList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/CallerIds.xml#Grant"/>
+        </element>
+        <element id="enisb" kind="table" label="Phones">
+            <shows>everyone's desk phones and phone programs, and whether each is connected</shows>
+            <interaction>Remove</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a4ivn"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Phones.xml#DeviceList"/>
+        </element>
+    </section>
+    <section id="smzwf" title="Safety">
+        <element id="evmpz" kind="table" label="Emergency">
+            <shows>what is still missing before an emergency call would go through</shows>
+            <interaction>a place recorded, with who is told of a call from there</interaction>
+            <link type="designs" ref="story/ConnectNetworks#akoca"/>
+            <link type="designs" ref="framework:story/CallRouting#au6gx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Emergency.xml#CheckList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Emergency.xml#LocationList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Emergency.xml#NewLocation"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Emergency.xml#EditLocation"/>
+        </element>
+        <element id="eij0r" kind="form" label="Limits, People">
+            <shows>the limits for everyone, and what a person may do beside them</shows>
+            <interaction>how many calls and texts at once and in a day, and whether calls abroad and to premium
+                numbers are allowed at all</interaction>
+            <link type="designs" ref="story/ConnectNetworks#anb5w"/>
+            <link type="designs" ref="story/ConnectNetworks#aiqfl"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Fraud.xml#Policy"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Fraud.xml#SettingList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Fraud.xml#NewSetting"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Fraud.xml#EditSetting"/>
+        </element>
+        <element id="e8vgt" kind="table" label="Failed SIP sign-ins">
+            <shows>addresses kept out after failed sign-ins</shows>
+            <interaction>Clear</interaction>
+            <link type="designs" ref="story/ConnectNetworks#anb5w"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Fraud.xml#BlockList"/>
+        </element>
+    </section>
+</screen-outline>

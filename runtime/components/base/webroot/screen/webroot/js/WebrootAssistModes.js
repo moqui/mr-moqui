@@ -12,6 +12,7 @@
  * Loaded after WebrootAssist.js and before WebrootVue.qvt.js (qapps.xml), whose registry takes its components. The drawer
  * works without it: an agent then has no modes to choose. The store's part is pure and tested without a page.
  */
+// hemp: webroot:outline/AssistDrawer
 (function (root) {
     "use strict";
 

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Tools and policies" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Which services agents get as tools, and for each agent which tools it may use.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Tools.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Tools/ExposureList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Tools/ExposureDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Tools/Policies.xml"/>
+    <section id="s7kyf" title="Services as tools">
+        <element id="e4u31" kind="table" label="Exposed services">
+            <shows>each service offered as a tool, how far its changes reach, and whether the assistant and outside
+                clients get it</shows>
+            <interaction>a tool chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/SetUpAgents#a52jo"/>
+            <link type="designs" ref="framework:story/AgentWork#azhyl"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Tools/ExposureList.xml#ExposureList"/>
+        </element>
+        <element id="ej6st" kind="form" label="Expose a Service">
+            <interaction>a service, a tool name, a description and its class given</interaction>
+            <response>the page of the tool opens</response>
+            <link type="designs" ref="story/SetUpAgents#a52jo"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Tools/ExposureList.xml#CreateExposure"/>
+        </element>
+        <element id="ep7y4" kind="form" label="Exposed Service">
+            <shows>the class, who gets the tool, and when its effects are shown before an approval</shows>
+            <interaction>values changed and saved, or the tool removed</interaction>
+            <response>a save is refused when someone else saved in between</response>
+            <link type="designs" ref="story/SetUpAgents#a52jo"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Tools/ExposureDetail.xml#ExposureForm"/>
+        </element>
+    </section>
+    <section id="s70yf" title="Policies">
+        <element id="e4l7x" kind="form" label="Agent">
+            <interaction>an agent chosen</interaction>
+            <response>its rules are listed</response>
+            <link type="designs" ref="story/SetUpAgents#am1bj"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Tools/Policies.xml#SelectAgent"/>
+        </element>
+        <element id="e4qat" kind="table" label="Tool Policy">
+            <shows>the agent's rules in their order; the first that fits a tool decides</shows>
+            <interaction>a rule changed, moved to another place or removed</interaction>
+            <link type="designs" ref="story/SetUpAgents#am1bj"/>
+            <link type="designs" ref="framework:story/AgentWork#azhyl"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Tools/Policies.xml#PolicyList"/>
+        </element>
+        <element id="e5s0j" kind="form" label="Add Rule">
+            <interaction>the tools it fits and what holds for them given</interaction>
+            <link type="designs" ref="story/SetUpAgents#am1bj"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Tools/Policies.xml#AddPolicy"/>
+            <field id="fukr7" label="Tool Pattern">
+                <description>a tool name, or part of one with *</description>
+                <link type="maps" artifact="field:moqui.agent.AgentToolPolicy.toolPattern"/>
+            </field>
+            <field id="f5oqd" label="Ceiling">
+                <description>the class of change the rule goes up to</description>
+                <link type="maps" artifact="field:moqui.agent.AgentToolPolicy.classificationEnumId"/>
+            </field>
+            <field id="fwg8o" label="Approval">
+                <description>the user is asked, the rule approves, or the tool is never used</description>
+                <link type="maps" artifact="field:moqui.agent.AgentToolPolicy.approvalModeEnumId"/>
+            </field>
+            <field id="fvgkr" label="Calls per Run">
+                <link type="maps" artifact="field:moqui.agent.AgentToolPolicy.callsPerRun"/>
+            </field>
+        </element>
+    </section>
+</screen-outline>

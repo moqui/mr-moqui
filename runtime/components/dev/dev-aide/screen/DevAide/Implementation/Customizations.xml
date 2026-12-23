@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     question 16: one way): the review of the site's screen-extend it writes and the rows that go, and Accept, which
     writes the file and deletes the rows in one step. Its summary, the count and the broken ones, was Home's "Site
     extensions" box (plans/Dev-HEMP.md H16). -->
+<!-- hemp: dev-aide:outline/Customizations -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Customization" default-menu-index="5">
     <transition name="refs"><default-response url="../../Artifacts/Refs"/></transition>
@@ -42,6 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="h5" text="Site extensions: ${custom.extensionCount || 0}, ${custom.brokenCount || 0} broken" id="CustomizationsSummary"/>
         <label type="p" text="An upgrade of an upstream component removed what ${custom.brokenCount} of them extend." condition="custom.brokenCount" id="CustomizationsBroken"/>
         <label type="p" text="No site component is set: Repositories creates one, Settings names one." condition="!(custom.siteComponents || []).length"/>
+        <!-- hemp: dev-aide:outline/Customizations#erbj4 -->
         <form-list name="CustomizationList" list="extensions" skip-form="true">
             <field name="state"><default-field title="State"><display text="${resolved ? 'OK' : 'Broken'}"/></default-field></field>
             <field name="component"><default-field title="Component"><display/></default-field></field>
@@ -57,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box id="DevAideDbForms"><box-header title="DbForm changes: ${dbForms.length}"/><box-body>
             <label type="p" text="Forms changed by DbForm rows in the database. Convert writes the same fields into the site component's screen-extend of the screen and, once you accept, deletes the DbForm: one way."/>
         </box-body><box-body-nopad>
+            <!-- hemp: dev-aide:outline/Customizations#ebcp9 -->
             <form-list name="DbFormList" list="dbForms" skip-form="true">
                 <field name="formId"><default-field title="DbForm"><display text="${formId}${description ? ' · ' + description : ''}"/></default-field></field>
                 <field name="formName"><default-field title="Changes"><display text="${formName} in ${screenLocation}"/></default-field></field>
@@ -75,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="note"><default-field title="Not carried"><display/></default-field></field>
                 </form-list>
                 <label text="${conversion.diff}" type="pre" encode="true" id="DevAideConversionDiff"/>
+                <!-- hemp: dev-aide:outline/Customizations#ex4bs -->
                 <form-single name="AcceptConversionForm" transition="acceptConversion">
                     <field name="formId"><default-field><hidden default-value="${convertFormId}"/></default-field></field>
                     <field name="digest"><default-field><hidden default-value="${conversion.digest}"/></default-field></field>

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Overview, usage and inbox of agents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The first page of LLM and Agents, what was used, the viewer's own inbox, and who presents in
+        calls.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Dashboard.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Usage.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Inbox.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Presenters.xml"/>
+    <section id="s1xcy" title="Overview">
+        <element id="esu2n" kind="label" label="Overview">
+            <shows>the calls and tokens of the last seven days, and the runs, calls and cost of today and of the
+                month</shows>
+            <link type="designs" ref="story/FollowAgents#a7cgo"/>
+        </element>
+        <element id="efzp5" kind="table" label="Recent Failed Runs, Recent Failed Calls">
+            <interaction>one chosen</interaction>
+            <response>the run or call opens</response>
+            <link type="designs" ref="story/FollowAgents#a7cgo"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Dashboard.xml#FailedRunList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Dashboard.xml#FailedCallList"/>
+        </element>
+    </section>
+    <section id="s5svp" title="Usage">
+        <element id="ek2rh" kind="table" label="Usage">
+            <shows>tokens and cost by day, user and model, and by whether an agent, the gateway or another source
+                used them</shows>
+            <interaction>searched and downloaded</interaction>
+            <link type="designs" ref="story/ServeModels#ayl3q"/>
+            <link type="designs" ref="framework:story/WorkByTheClock#a1v04"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Usage.xml#SummaryList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Usage.xml#UsageList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Usage.xml#AutoApproveList"/>
+        </element>
+        <element id="efm30" kind="button" label="Roll Up Today">
+            <response>today's figures are brought up to now</response>
+            <link type="designs" ref="story/ServeModels#ayl3q"/>
+        </element>
+        <element id="eej5u" kind="form" label="Check a Quota">
+            <shows>what they used, their limit, and whether they are within it</shows>
+            <interaction>a user chosen</interaction>
+            <link type="designs" ref="story/ServeModels#aaitk"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Usage.xml#QuotaForm"/>
+        </element>
+    </section>
+    <section id="sarvx" title="Inbox">
+        <element id="e2094" kind="table" label="My Inbox">
+            <shows>the results, failures and waiting approvals of the background agents that work for the viewer</shows>
+            <link type="designs" ref="story/FollowAgents#afe2u"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Inbox.xml#InboxList"/>
+        </element>
+    </section>
+    <section id="sluw9" title="Presenters">
+        <element id="e344e" kind="table" label="Presenters">
+            <shows>each agent that presents in a call now, and the browser workers with their room</shows>
+            <interaction>End, or End all</interaction>
+            <response>the agent stops presenting</response>
+            <link type="designs" ref="story/FollowAgents#a7wv7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Presenters.xml#PresenterList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Presenters.xml#WorkerList"/>
+        </element>
+    </section>
+</screen-outline>

@@ -21,6 +21,7 @@
 //! here for the full tier only, after the table's name is typed back, and audited. A modeler's seed data file loads
 //! here after its save.
 
+// hemp: dev-aide:outline/EntityModeler
 use std::collections::BTreeMap;
 use std::path::Path;
 

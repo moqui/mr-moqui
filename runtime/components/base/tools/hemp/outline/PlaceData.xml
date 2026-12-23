@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Place data" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Postal codes, counties and cities under Geo data; places, buildings and addresses of a region under
+        Overture. Nothing comes with the installation.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/GeoData.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/GeoData/ImportDialog.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/Overture.xml"/>
+    <section id="s3631" title="Geo data">
+        <element id="ergp5" kind="table" label="Data sets">
+            <shows>each data set with what it gives, its coverage, license and attribution</shows>
+            <interaction>Acknowledge license; then Import, for one country, for every country or from a
+                file</interaction>
+            <response>the import runs in the background and tells the user when it ends; a file with far fewer rows
+                than before is refused unless told to go on</response>
+            <link type="designs" ref="story/SetUpMaps#a353c"/>
+            <link type="designs" ref="story/SetUpMaps#aoj3e"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#ax12u"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#DataSetList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#AcknowledgeLicense"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData/ImportDialog.xml#ImportGeoData"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData/ImportDialog.xml#ImportEveryCountry"/>
+        </element>
+        <element id="exrpa" kind="table" label="Imported">
+            <shows>each data set and country with the edition in use and its last run</shows>
+            <interaction>Refresh, Refresh all, Schedule, Cancel or Remove</interaction>
+            <response>a cancelled import keeps what it loaded and retires nothing; Remove ends the rows other
+                records name and deletes the rest</response>
+            <link type="designs" ref="story/SetUpMaps#akx6b"/>
+            <link type="designs" ref="story/SetUpMaps#aqma4"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#ScopeList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#QueueList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#ScheduleRefresh"/>
+        </element>
+        <element id="e72fx" kind="table" label="Runs">
+            <shows>each import with its rows, times and why it failed</shows>
+            <interaction>Error file, with the rows left out</interaction>
+            <link type="designs" ref="story/SetUpMaps#aryyz"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/GeoData.xml#RunList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#OvertureRunList"/>
+        </element>
+    </section>
+    <section id="szgqk" title="Overture">
+        <element id="etrcs" kind="table" label="Themes and licenses">
+            <shows>the licenses of each theme's sources, and what they ask for</shows>
+            <link type="designs" ref="story/SetUpMaps#a353c"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#ax12u"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#ThemeList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#AcknowledgeOverture"/>
+        </element>
+        <element id="ezm5o" kind="table" label="Regions">
+            <shows>each region and theme with the release in use and the one before it</shows>
+            <interaction>Add region; Import, Cancel, Acknowledge and activate, Discard, Roll back or
+                Remove</interaction>
+            <response>a release is put to use only when it was read whole and checked; one with sources under other
+                licenses waits for the administrator</response>
+            <link type="designs" ref="story/SetUpMaps#ay0x2"/>
+            <link type="designs" ref="story/SetUpMaps#azurs"/>
+            <link type="designs" ref="story/SetUpMaps#ahpxj"/>
+            <link type="designs" ref="story/SetUpMaps#aqma4"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a1vfn"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#RegionThemeList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Overture.xml#AddOvertureRegion"/>
+        </element>
+    </section>
+</screen-outline>

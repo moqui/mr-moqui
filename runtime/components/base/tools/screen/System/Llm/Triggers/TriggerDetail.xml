@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- One agent trigger: its settings (store#AgentTrigger keeps its cron job and its document's feed link), Fire Now,
     Reset Breaker, its waiting events and its runs. -->
+<!-- hemp: tools:outline/Triggers -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Trigger" default-menu-index="2" default-menu-include="false">
 
@@ -45,6 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="resetBreaker" text="Reset Breaker" condition="triggerState?.breakerStateCode == 'open'"
                     confirmation="Close the breaker, so the trigger fires again?"/>
         </box-toolbar><box-body>
+            <!-- hemp: tools:outline/Triggers#eq2cy -->
             <form-single name="EditTrigger" map="trigger" transition="storeTrigger">
                 <field name="triggerId"><default-field><display/></default-field></field>
                 <field name="agentId"><default-field title="Agent"><drop-down><list-options list="agentList" key="${agentId}"
@@ -77,6 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Waiting and Recent Events"/><box-body>
+            <!-- hemp: tools:outline/Triggers#edave -->
             <form-list name="EventList" list="eventList" skip-form="true">
                 <field name="triggerEventId"><header-field title="Event"/><default-field><display/></default-field></field>
                 <field name="documentId"><header-field title="Record"/><default-field><display/></default-field></field>
@@ -85,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Runs"/><box-body>
+            <!-- hemp: tools:outline/Triggers#edave -->
             <form-list name="RunList" list="runList" skip-form="true">
                 <field name="agentRunId"><header-field title="Run"/><default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" parameter-map="{runId: agentRunId}"/></default-field></field>
                 <field name="triggerRef"><header-field title="Cause"/><default-field><display/></default-field></field>

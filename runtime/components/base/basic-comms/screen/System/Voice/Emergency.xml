@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     and what the operator confirms with the provider), and the emergency locations with Add, Edit and Remove. An emergency call
     without these is refused with a clear message. Never test with a real emergency call: use the provider's test procedure.
     org.moqui.call.VoiceServices find#, store# and delete#EmergencyLocation. -->
+<!-- hemp: basic-comms:outline/VoiceLines -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Emergency" default-menu-index="6">
 
@@ -70,6 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Emergency calling readiness"/><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="Emergency calls go only through a trunk that takes them, from a validated location with a callback number and a notification destination. Without these an emergency call is refused with what is missing."/>
+            <!-- hemp: basic-comms:outline/VoiceLines#evmpz -->
             <form-list name="CheckList" list="checkList" skip-form="true" paginate="false">
                 <field name="item"><default-field title="Item"><display/></default-field></field>
                 <field name="state"><default-field title="State"><display style="text-weight-medium"/></default-field></field>
@@ -79,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Emergency locations"/><box-toolbar>
             <container-dialog id="NewLocationDialog" button-text="Add a location" icon="sym_o_add" width="720" title="Add an emergency location" type="primary">
+                <!-- hemp: basic-comms:outline/VoiceLines#evmpz -->
                 <form-single name="NewLocation" transition="storeLocation" map="newLocation" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
                     <field name="address1"><default-field title="Address"><text-line size="40"/></default-field></field>
@@ -104,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body-nopad>
+            <!-- hemp: basic-comms:outline/VoiceLines#evmpz -->
             <form-list name="LocationList" list="locationList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Location"><display style="text-weight-medium"/></default-field></field>
                 <field name="addressText"><default-field title="Address"><display/></default-field></field>
@@ -112,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="readyText"><default-field title="Ready"><display style="text-caption"/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditLocationDialog_${emergencyLocationId}" button-text="Edit" icon="sym_o_edit" width="720" title="${ec.l10n.localize('Edit')} ${name}">
+                        <!-- hemp: basic-comms:outline/VoiceLines#evmpz -->
                         <form-single name="EditLocation" transition="storeLocation">
                             <field name="emergencyLocationId" from="emergencyLocationId"><default-field><hidden/></default-field></field>
                             <field name="name" from="name"><default-field title="Name"><text-line size="30"/></default-field></field>

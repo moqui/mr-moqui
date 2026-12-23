@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Vaults" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What a vault client, a screen or the command line, asks of the server. All it carries is sealed or
+        signed in the client.</description>
+    <link type="designs" ref="story/Secrets#ar512"/>
+    <link type="designs" ref="story/Secrets#aqsbi"/>
+    <link type="designs" ref="story/Secrets#ams7r"/>
+    <link type="designs" ref="story/Secrets#a6h9s"/>
+    <link type="designs" ref="story/Secrets#acx4s"/>
+    <link type="designs" ref="story/Secrets#ahi2b"/>
+    <link type="designs" ref="story/Secrets#appvg"/>
+    <link type="designs" ref="story/Secrets#avl8o"/>
+    <link type="implements" artifact="rest:/vault"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.setup#PersonalKey"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.create#Vault"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.update#VaultItem"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.add#VaultMember"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.send#VaultDelivery"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.list#VaultEvents"/>
+    <format>JSON</format>
+    <transport>REST over HTTPS at /rest/s1/vault.</transport>
+</system-interface>

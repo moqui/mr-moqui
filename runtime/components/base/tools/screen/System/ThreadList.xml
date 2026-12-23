@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     work it began with and for how long, the artifact it is in now, its user, its trace in Monitor and the artifact
     stack. This server has no thread interrupt, lock owners or native frames of another thread (Java's ThreadMXBean),
     and the worker pool's size is the conf's, read when the server starts. -->
+<!-- hemp: tools:outline/ServerWork -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="23" default-menu-group="Server" default-menu-title="Threads" menu-image="sym_o_forum" menu-image-type="icon">
 
@@ -100,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="." text="Only those running something" link-type="anchor" parameter-map="{show: 'running'}" condition="show != 'running'"/>
         </container>
         <section name="ThreadDetails" condition="threadMapList.length &gt; 0"><widgets>
+            <!-- hemp: tools:outline/ServerWork#eqiq4 -->
             <form-list name="ThreadList" list="threadMapList" skip-form="true" select-columns="true" paginate="false">
                 <field name="threadName"><header-field title="Name" show-order-by="case-insensitive"/><default-field><display/></default-field></field>
                 <field name="threadId"><header-field title="ID" show-order-by="true"/><default-field><display/></default-field></field>

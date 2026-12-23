@@ -2,6 +2,7 @@
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
     <!-- The report definitions (plans/archive/data-model-review/Framework-Content.md 6.5, #14): Definition, DefinitionVersion and
         DefinitionReference until December 2026, renamed for their domain so the bare name stays free. -->
+    <!-- hemp: framework:data-statement/Report#d4ge0 -->
     <entity entity-name="ReportDefinition" package="moqui.report" use="configuration" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="definitionType" type="text-short"/>
@@ -15,6 +16,7 @@
         <relationship type="one" related="moqui.security.UserAccount"><key-map field-name="ownerUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.security.UserGroup"/>
     </entity>
+    <!-- hemp: framework:data-statement/Report#d4ge0 -->
     <entity entity-name="ReportDefinitionVersion" package="moqui.report" use="transactional" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="versionNumber" type="number-integer" is-pk="true"/>
@@ -37,6 +39,7 @@
         steward (the dataset's update artifact). Admission needs the document in a registered DataFeed, its index built and a
         rowFilterService registered as a ReportScopePolicy enumeration; the last index build and the last field or condition
         change are kept for the dataset's freshness. -->
+    <!-- hemp: framework:data-statement/Report#dkh4m -->
     <entity entity-name="BusinessDataset" package="moqui.report" use="configuration" cache="never">
         <field name="datasetId" type="id-long" is-pk="true"/>
         <field name="admittedDate" type="date-time"/>
@@ -59,6 +62,7 @@
         <relationship type="one-nofk" title="LastIndexedBy" related="moqui.security.UserAccount">
             <key-map field-name="lastIndexedByUserId" related="userId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/Report#dkh4m -->
     <entity entity-name="BusinessDatasetField" package="moqui.report" use="configuration" cache="never">
         <description>A field of its document a dataset added: the only ones its steward changes or removes
             (crates/moqui-report/src/business.rs, SEC-TLS-92)</description>
@@ -109,6 +113,7 @@
     <!-- A business report schedule's own facts (plans/archive/data-model-review/Framework-Content.md 2.7, K5): an extension of
         the legacy ScreenScheduled, which keeps the timing, output and the paused switch its runner reads for every
         schedule. A screen schedule with no row here is a plain one (a saved list's delivery). -->
+    <!-- hemp: framework:data-statement/Report#d15e7 -->
     <entity entity-name="ReportSchedule" package="moqui.report" use="configuration" cache="never">
         <description>The report facts of a ScreenScheduled that delivers a report definition (crates/moqui-report:
             schedule.rs, delivery.rs).</description>
@@ -134,6 +139,7 @@
         <index name="REPORT_SCHEDULE_OWNER"><index-field name="reportOwnerUserId"/></index>
         <index name="REPORT_SCHEDULE_DEF"><index-field name="reportDefinitionId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Report#d15e7 -->
     <entity entity-name="ReportScheduleRecipient" package="moqui.report" use="configuration" cache="never">
         <description>A recipient of a business report schedule (store#Schedule): a user, or a user group whose members in
             date are expanded at each run; exactly one of userId and userGroupId. Each must pass check#ReportAudience at
@@ -147,6 +153,7 @@
         <relationship type="one-nofk" related="moqui.security.UserGroup"/>
         <index name="REPORT_RCPT_SCHEDULE"><index-field name="screenScheduledId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Report#dbyex -->
     <entity entity-name="ReportOccurrence" package="moqui.report" use="transactional" cache="never">
         <description>One run of a business report schedule: a cron occurrence (its key the schedule and the cron instant, so
             a retry does not depend on the clock) or an explicit Send now. It pins the owner, the schedule's revision and the
@@ -183,6 +190,7 @@
         <index name="REPORT_OCC_SCHEDULE"><index-field name="screenScheduledId"/><index-field name="occurrenceDate"/></index>
         <index name="REPORT_OCC_OWNER"><index-field name="ownerUserId"/><index-field name="occurrenceDate"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Report#dbyex -->
     <entity entity-name="ReportRecipientDelivery" package="moqui.report" use="transactional" cache="never">
         <description>One recipient's outcome in an occurrence, unique by occurrence, recipient and channel: pending,
             sending (claimed by an attempt), sent, skipped, failed or uncertain, with a safe reason code (scope-differs,
@@ -208,6 +216,7 @@
         <index name="REPORT_DLV_UNIQUE" unique="true"><index-field name="reportOccurrenceId"/><index-field name="userId"/><index-field name="channel"/></index>
         <index name="REPORT_DLV_USER"><index-field name="userId"/><index-field name="lastAttemptDate"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Report#dp61n -->
     <entity entity-name="AlertInstance" package="moqui.report" use="transactional" cache="never">
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="seriesId" type="id-long" is-pk="true"/>
@@ -231,6 +240,7 @@
         <field name="leaseToken" type="text-medium"/><field name="leaseExpireDate" type="date-time"/>
         <relationship type="one" related="moqui.report.ReportDefinition"/>
     </entity>
+    <!-- hemp: framework:data-statement/Report#dp61n -->
     <entity entity-name="AlertNotification" package="moqui.report" use="transactional" cache="never">
         <description>The evaluator's state of one notification group of an alert rule for one contact point: at most one
             row for a rule, contact and group (the unique index).</description>

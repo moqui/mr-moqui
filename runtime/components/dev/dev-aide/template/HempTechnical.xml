@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="artifact"><default-field title="Link what was built" tooltip="${builtKindsText}"><drop-down allow-empty="true">
                         <dynamic-options transition="builtChoices" server-search="true" min-length="2"
                             parameter-map="{builtKinds: builtKinds}"/></drop-down></default-field></field>
-                    <field name="file"><default-field title="or a code file" tooltip="A Rust, .qvue or client JavaScript file of the component, by its path there (src/pack.rs)"><text-line size="40"/></default-field></field>
+                    <field name="file"><default-field title="or a code file" tooltip="A Rust, .qvue or JavaScript file of the component, by its path there (src/pack.rs), or of a framework crate (crate://moqui-host/src/smtp.rs)"><text-line size="40"/></default-field></field>
                     <field name="line"><default-field title="Above line" tooltip="The line of the function it is for; after the file's head when empty"><text-line size="6"/></default-field></field>
                     <field name="submitButton"><default-field title="Link with its tag"><submit/></default-field></field>
                 </form-single>

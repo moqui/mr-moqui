@@ -2,6 +2,7 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- One session replay: the qvt client plays it with rrweb's Replayer (m-session-replay, which reads the events transition);
     the terminal client lists its page and the traces it touched. MONITOR_REPLAY is checked by the services. -->
+<!-- hemp: tools:outline/Replays -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Replay" default-menu-include="false">
     <parameter name="replayId" required="true"/>
     <transition name="events" read-only="true" begin-transaction="false">
@@ -41,6 +42,7 @@
                 <text type="html,html-print"><![CDATA[<pre>${WebUtilities.encodeHtml(JSON.stringify(replayItems,null,2))}</pre>]]></text>
                 <text type="text"><![CDATA[${JSON.stringify(replayItems,null,2)}]]></text>
             </render-mode>
+            <!-- hemp: tools:outline/Replays#eqpv2 -->
             <form-list name="ReplayTraces" list="traceLinks" skip-form="true">
                 <field name="traceId"><default-field title="Traces this page touched"><link url="trace" text="${traceId}" parameter-map="{traceId:traceId}" link-type="anchor"/></default-field></field>
             </form-list>

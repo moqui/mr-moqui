@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Explore and Analysis" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A search over a dataset the user may read, and an aggregate built from choices.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Explore.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Split.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/LogContext.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Analysis.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Annotations.xml"/>
+    <section id="si61i" title="Explore">
+        <element id="ed8du" kind="form" label="Search">
+            <interaction>a dataset, a query, a time and an order chosen, or a saved or recent query opened</interaction>
+            <link type="designs" ref="story/AnalyseFigures#aqvjl"/>
+            <link type="designs" ref="framework:story/Telemetry#a176e"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#DatasetOptions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#SearchOptions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#OpenSavedSearch"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#RecentExploreQueries"/>
+        </element>
+        <element id="eoofx" kind="table" label="Filters">
+            <interaction>a filter added from a value in the result or by field; pinned, negated, disabled or
+                removed</interaction>
+            <link type="designs" ref="story/AnalyseFigures#aqvjl"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#ExploreFilterPills"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#AddExploreFilter"/>
+        </element>
+        <element id="ejxt3" kind="table" label="Log patterns, Top field values">
+            <shows>how often each kind of line or each value of a field occurs</shows>
+            <response>the one followed narrows the search</response>
+            <link type="designs" ref="story/AnalyseFigures#aqvjl"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#Patterns"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#InspectField"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#FieldValues"/>
+        </element>
+        <element id="eiet4" kind="table" label="Documents">
+            <shows>a chart of the documents over time, and each document with its message, record and trace; new
+                ones follow while the live tail is on</shows>
+            <interaction>View document, Surrounding entries, or the record or trace followed</interaction>
+            <link type="designs" ref="story/AnalyseFigures#aqvjl"/>
+            <link type="designs" ref="story/AnalyseFigures#am8ch"/>
+            <link type="designs" ref="story/AnalyseFigures#axc96"/>
+            <link type="designs" ref="framework:story/Telemetry#a176e"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#ExploreDocuments"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/LogContext.xml#LogContext"/>
+        </element>
+        <element id="e7uwd" kind="form" label="Save search / add to dashboard">
+            <response>the search is kept, or is a panel of the dashboard chosen</response>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#SaveSearch"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Explore.xml#AddExplorePanel"/>
+        </element>
+    </section>
+    <section id="shh77" title="Compare">
+        <element id="ehcw3" kind="form" label="Compare ranges or versions">
+            <shows>both results side by side; for requests also their rate, errors and duration</shows>
+            <interaction>one query with two times, two versions, or both</interaction>
+            <link type="designs" ref="story/AnalyseFigures#a6n7g"/>
+            <link type="designs" ref="framework:story/Telemetry#arjgg"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Split.xml#CompareOptions"/>
+        </element>
+    </section>
+    <section id="s0jsr" title="Analysis">
+        <element id="epqmk" kind="form" label="Source">
+            <interaction>a dataset, a measure, up to two groups, a time grain and one filter chosen</interaction>
+            <response>the result shows with the number of records behind it; one that would mean nothing, such as a
+                sum over several currencies, is refused with the reason</response>
+            <link type="designs" ref="story/AnalyseFigures#a8tee"/>
+            <link type="designs" ref="framework:story/Reporting#aeouu"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Analysis.xml#AnalysisSource"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Analysis.xml#AnalysisRows"/>
+        </element>
+        <element id="eqbm4" kind="form" label="Save analysis">
+            <response>it is a library panel, private or a group's, and on one of the user's dashboards if so
+                chosen</response>
+            <link type="designs" ref="story/AnalyseFigures#ac5s3"/>
+            <link type="designs" ref="story/AnalyseFigures#agiw5"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Analysis.xml#SaveAnalysisForm"/>
+        </element>
+    </section>
+    <section id="s83cu" title="Annotations">
+        <element id="e4fcx" kind="form" label="Annotations">
+            <interaction>a note with its start and end, for a service, an instance, a dashboard or a panel</interaction>
+            <response>the charts of that time show it</response>
+            <link type="designs" ref="story/AnalyseFigures#ad4a4"/>
+            <link type="designs" ref="framework:story/Reporting#auvai"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Annotations.xml#NewAnnotation"/>
+        </element>
+    </section>
+</screen-outline>

@@ -52,6 +52,7 @@
 //! by UIDL, newest first and within the account's sync window by each new message's arrival (`TOP n 0`, [`pop_select`]),
 //! deleting from the server only when its EmailServer says so (`storeDelete`).
 
+// hemp: framework:interface/MailServers
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpStream;

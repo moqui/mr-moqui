@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The chosen database: its server, version, uptime and size, what the Tools screens can do on it and why not the rest
     (org.moqui.dev.DatabaseServices.get#Capabilities, kept five minutes; Refresh asks again), the backup of the embedded
     database, and the entity groups on each database. -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overview" default-menu-index="1">
 
@@ -122,6 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- the default entity group's pool over the last hour: the shipped library panel report/system-db-pool.json -->
         <report-embed id="DatabasePoolEmbed" definition-id="system-db-pool" from="now-1h" condition="monitorMetrics"/>
         <container-box><box-header title="What the Tools can do on this database"/><box-body>
+            <!-- hemp: tools:outline/DatabaseServer#e5yb5 -->
             <form-list name="FeatureList" list="featureList" skip-form="true" paginate="false">
                 <field name="label"><default-field title="Feature"><display/></default-field></field>
                 <field name="available"><default-field title="Available">
@@ -134,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Databases of the entity groups"/><box-body>
+            <!-- hemp: tools:outline/DatabaseServer#e5yb5 -->
             <form-list name="DatabaseList" list="databaseRows" skip-form="true" paginate="false">
                 <field name="groups"><default-field title="Entity groups"><display/></default-field></field>
                 <field name="databaseConf"><default-field title="Kind"><display/></default-field></field>

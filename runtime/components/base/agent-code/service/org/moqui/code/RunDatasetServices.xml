@@ -5,6 +5,7 @@ Grant of Patent License.
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: agent-code:interface/RunRecords -->
     <service verb="record" noun="AgentRun" type="rust" location="moqui_code::services::record_agent_run" transaction="ignore">
         <description>Store one canonical AgentRunRecord and its deduplicated direct outputs or final deliverables.
             Rejects regenerable build-cache paths such as target/, node_modules/, and database binlogs.</description>
@@ -18,6 +19,7 @@ Grant of Patent License.
         </out-parameters>
     </service>
 
+    <!-- hemp: agent-code:interface/RunRecords -->
     <service verb="list" noun="AgentRuns" type="rust" location="moqui_code::services::list_agent_runs" transaction="ignore">
         <description>List recorded AgentRunRecord entries ordered newest first.</description>
         <in-parameters>
@@ -31,6 +33,7 @@ Grant of Patent License.
         </out-parameters>
     </service>
 
+    <!-- hemp: agent-code:interface/RunRecords -->
     <service verb="get" noun="AgentRun" type="rust" location="moqui_code::services::get_agent_run" transaction="ignore">
         <description>Return one AgentRunRecord with all of its AgentRunOutput rows.</description>
         <in-parameters>

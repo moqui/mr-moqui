@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Recover failed work" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>One way for the operator to settle failed jobs, messages and mail.</description>
+    <link type="designs" ref="story/JobsAndServices#aan56"/>
+    <link type="designs" ref="story/SystemMessages#a72bk"/>
+    <link type="implements" artifact="service:org.moqui.admin.OperationServices.find#RecoveryTargets"/>
+    <link type="implements" artifact="service:org.moqui.admin.OperationServices.preview#Recovery"/>
+    <link type="implements" artifact="service:org.moqui.admin.OperationServices.execute#Recovery"/>
+    <trigger>An administrator chooses failed records and an action: run a job again; or for a message or mail, queue
+        it again, settle it or cancel it.</trigger>
+    <step id="tr15z"><text>Say for each whether it can be done and why not.</text></step>
+    <step id="tn9qi"><text>Ask for a reason, kept in the audit log.</text></step>
+    <step id="tr6zr"><text>Take each record on its own: read it again, refuse one that changed, claim it,
+        act.</text></step>
+    <step id="tk3l6"><text>Answer what was done with each.</text></step>
+</process-outline>

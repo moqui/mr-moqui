@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Administrator sign in and look after how they do"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Accounts, second factors, identity providers, keys and devices
+        (docs/security/Recent-Auth.md).</description>
+    <activity id="anebf" actors="Administrator">
+        <condition>When the instance has no account yet</condition>
+        <action>creates the first administrator's account</action>
+    </activity>
+    <activity id="a75ic" actors="Correspondent">
+        <condition>If the application takes registrations</condition>
+        <action>records their address and proves it is theirs</action>
+    </activity>
+    <activity id="avwwp" actors="User">
+        <action>signs in with their password or with their organization's identity provider</action>
+    </activity>
+    <activity id="alcwy" actors="User">
+        <condition>If their account asks for a second factor</condition>
+        <action>confirms with a code from an app, by mail, by text or from their single use codes</action>
+    </activity>
+    <activity id="atkjj" actors="User">
+        <condition>If they forgot their password</condition>
+        <action>sets a new one after proving the address on their account</action>
+    </activity>
+    <break/>
+    <activity id="ax6sv" actors="User">
+        <action>records and ends their second factors</action>
+    </activity>
+    <activity id="aph84" actors="User">
+        <action>creates a key for a program, with the scope and end it needs, and ends it</action>
+    </activity>
+    <activity id="a3ehx" actors="User">
+        <action>creates a password for one device or app, and ends it</action>
+    </activity>
+    <activity id="anb06" actors="User">
+        <action>reviews the devices and sessions signed in as them and ends one</action>
+    </activity>
+    <activity id="aqbd3" actors="User">
+        <condition>Before a change of how the account is signed in to</condition>
+        <action>confirms who they are again</action>
+    </activity>
+    <activity id="a9wad" actors="User">
+        <condition>If their account is signed in to from a new device</condition>
+        <action>hears of it</action>
+    </activity>
+    <activity id="a8udi" actors="ClientProgram">
+        <condition>When a user has agreed that another service acts for them</condition>
+        <action>works with the rights the user gave it, until they end</action>
+    </activity>
+</process-story>

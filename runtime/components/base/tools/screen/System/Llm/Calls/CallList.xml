@@ -13,6 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The provider calls: one row per request attempt, with its latency, tokens, cost and error. -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Calls" default-menu-index="1">
 
@@ -23,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/AgentRuns#e12jc -->
         <form-list name="CallList" list="callList" skip-form="true" header-dialog="true" show-csv-button="true">
             <entity-find entity-name="moqui.llm.LlmCall" list="callList" use-clone="true">
                 <search-form-inputs default-order-by="-startDate" skip-fields="errorText,requestJson,responseJson">

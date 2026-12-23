@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Back up and recover" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A restore is made at the server with it stopped (docs/Run-Deploy.md, Backups).</description>
+    <link type="designs" ref="story/Operate#ake75"/>
+    <link type="designs" ref="story/Operate#arkf2"/>
+    <link type="designs" ref="story/WorkByTheClock#ak52q"/>
+    <link type="implements" artifact="service:org.moqui.admin.BackupServices.run#Backup"/>
+    <link type="implements" artifact="service:org.moqui.admin.BackupServices.get#Coverage"/>
+    <link type="implements" artifact="service:org.moqui.impl.ServerServices.backup#EmbeddedDatabase"/>
+    <trigger>The job's time comes, or an administrator asks for a backup.</trigger>
+    <step id="tgkx5"><text>Refuse a second while one runs, or one too soon after the last.</text></step>
+    <step id="twvtx"><text>Back up the instance's own database; leave one kept elsewhere to its own backups, and say
+        so.</text></step>
+    <step id="tl7qs"><text>Copy it to the second place where one is set, and delete the oldest beyond the number to
+        keep.</text></step>
+    <step id="thp3q"><text>Say what is covered by a backup and since when.</text></step>
+    <step id="tfuvs"><text>To recover, stop the server, load the chosen backup in place of the database, and start
+        it.</text></step>
+</process-outline>

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Comms Home" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Comms application and its first page: what waits for the user across mail, chat and
+        calls.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Home.xml"/>
+    <section id="s504q" title="The application">
+        <element id="exkie" kind="link" label="Home, Inbox, Chat, Calls, Boards, Settings">
+            <interaction>a part opened, or a key pressed for it</interaction>
+            <response>the part opens; Comms opens on the Inbox when none is named</response>
+            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="target" ref="outline/Inbox"/>
+        </element>
+        <element id="ebmwg" kind="link" label="Email, Chat message">
+            <response>the composer or a new conversation opens over the page the user is on</response>
+            <link type="designs" ref="story/HandleMail#aqy2a"/>
+            <link type="designs" ref="story/TalkInRooms#amj04"/>
+            <link type="target" ref="outline/Compose"/>
+        </element>
+        <element id="eckqh" kind="form" label="Messages, Chat rooms, People to message">
+            <interaction>words, a room or a person typed in the application's search</interaction>
+            <response>the message, room or conversation opens</response>
+            <link type="designs" ref="story/ReadInbox#avy26"/>
+            <link type="designs" ref="story/TalkInRooms#amwt1"/>
+        </element>
+    </section>
+    <section id="sngok" title="What is new">
+        <element id="ekb1y" kind="link" label="Unread, Not sent, Flagged, Snoozed, Mentions, Missed calls, Voicemail">
+            <shows>how many of each there are, unread mail by account; voicemail only for a user who has it</shows>
+            <interaction>one chosen</interaction>
+            <response>the list of just these opens</response>
+            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="designs" ref="story/ReadInbox#atotj"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a0gv5"/>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+        </element>
+        <element id="e4f8c" kind="table" label="Needs reply">
+            <shows>up to ten conversations that wait for the user's answer</shows>
+            <interaction>one opened</interaction>
+            <response>it opens in the Inbox</response>
+            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="designs" ref="story/HandleMail#avy4b"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Home.xml#NeedsReply"/>
+        </element>
+        <element id="edngn" kind="table" label="Rooms with unread">
+            <shows>up to ten rooms with their unread messages and mentions</shows>
+            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="designs" ref="story/TalkInRooms#ai4xv"/>
+            <link type="target" ref="outline/Chat"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Home.xml#RoomsUnread"/>
+        </element>
+        <element id="ea7ue" kind="table" label="Boxes of the applications">
+            <shows>what an installed application adds, each in a box of its own</shows>
+            <link type="designs" ref="story/Communicate#atw3w"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Home.xml#SourceCardRows"/>
+        </element>
+    </section>
+    <section id="stxtc" title="Start">
+        <element id="e3eeo" kind="link" label="Fix">
+            <shows>each account whose mail is not syncing</shows>
+            <link type="designs" ref="story/MailAccounts#aalq9"/>
+            <link type="designs" ref="framework:story/Mail#axrtw"/>
+            <link type="target" ref="outline/MailAccount"/>
+        </element>
+        <element id="eg84h" kind="link" label="Add your email account">
+            <shows>shown while the user has no mail account</shows>
+            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="target" ref="outline/AddMailAccount"/>
+        </element>
+    </section>
+</screen-outline>

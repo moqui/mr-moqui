@@ -34,6 +34,7 @@
 //! sockets; a frame over the rate is answered [`rate_limited`]. T3's per-device socket limit and its 8 MiB send queue
 //! wait for devices (phase P6); a send that stalls closes the socket meanwhile.
 
+// hemp: agent-code:interface/AgentSocket
 use std::collections::BTreeMap;
 use std::path::Path;
 

@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataFiles -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Snapshots" default-menu-index="7">
@@ -132,6 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="ExportDialog" button-text="Export Snapshot">
+            <!-- hemp: tools:outline/DataFiles#efgqh -->
             <form-single name="ExportData" transition="exportSnapshot">
                 <field name="entitiesToInclude"><default-field tooltip="Defaults to include all if none selected and one or more skip entities specified">
                     <drop-down allow-multiple="true" size="80">
@@ -160,6 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
         <container-dialog id="UploadDialog" button-text="Upload Snapshot">
+            <!-- hemp: tools:outline/DataFiles#eycwu -->
             <form-single name="UploadSnapshot" transition="uploadSnapshot">
                 <field name="snapshotFile"><default-field><file size="50"/></default-field></field>
                 <field name="submitButton"><default-field title="Upload Snapshot"><submit/></default-field></field>
@@ -175,6 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <row-col sm="1"><link url="downloadSnapshot" text="Download" parameter-map="{filename:sfile.name}"/></row-col>
                 <row-col sm="1"><link url="deleteSnapshot" text="Delete" parameter-map="{filename:sfile.name}" confirmation="Really delete ${sfile.name}?"/></row-col>
                 <row-col sm="1"><container-dialog id="ImportDialog" button-text="Import">
+                    <!-- hemp: tools:outline/DataFiles#eycwu -->
                     <form-single name="ImportForm" transition="importSnapshot">
                         <field name="zipFilename" from="sfile.name"><default-field><display/></default-field></field>
                         <field name="dummyFks"><default-field><radio no-current-selected-key="false">

@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     start#GeoDataImport, cancel#GeoDataImport, remove#GeoData, request#GeoDataRefresh, schedule#GeoDataRefresh), MAPS_ADMIN's
     like the screen. Every country of a set read a country at a time is a queue of runs (Import's Every country), shown with
     its progress and Cancel the rest while it runs. -->
+<!-- hemp: tools:outline/PlaceData -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Geo data" default-menu-index="2" menu-image="sym_o_public" menu-image-type="icon">
 
@@ -135,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="GeoDataSetsBox">
                     <box-header title="Data sets"/>
                     <box-body>
+                        <!-- hemp: tools:outline/PlaceData#ergp5 -->
                         <form-list name="DataSetList" list="setRows" skip-form="true" paginate="false">
                             <field name="setTitle"><default-field title="Data set"><display/></default-field></field>
                             <field name="description"><default-field title="Gives"><display/></default-field></field>
@@ -153,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         <label type="p" text="License: ${licenseName}${licenseUrl ? ' (' + licenseUrl + ')' : ''}"/>
                                         <label type="p" condition="attribution" text="Attribution shown with its data: ${attribution}"/>
                                         <label type="p" style="text-caption m-muted" text="Acknowledging records your name and the time. Each data set's terms are the publisher's; this installation keeps the attribution with the data."/>
+                                        <!-- hemp: tools:outline/PlaceData#ergp5 -->
                                         <form-single name="AcknowledgeLicense" transition="acknowledgeLicense" map="{dataSetId: dataSetId}">
                                             <field name="dataSetId"><default-field><hidden/></default-field></field>
                                             <field name="submitButton"><default-field title="Acknowledge license"><submit/></default-field></field>
@@ -183,6 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="ScheduleRefresh" button-text="Schedule" icon="sym_o_schedule" width="480" title="Schedule the refresh">
                             <label type="p" text="Now: ${scheduleText}."/>
                             <label type="p" style="text-caption m-muted" text="A scheduled refresh runs as you and notifies you of each run."/>
+                            <!-- hemp: tools:outline/PlaceData#exrpa -->
                             <form-single name="ScheduleRefresh" transition="scheduleRefresh" map="{scheduleKey: schedule.scheduleKey}">
                                 <field name="scheduleKey"><default-field title="Refresh">
                                     <drop-down><option key="none" text="Not scheduled"/><option key="weekly" text="Every week (Sunday night)"/>
@@ -196,6 +200,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="text-caption m-muted" text="Refresh schedule: ${scheduleText}."/>
                         <label type="p" style="m-muted" condition="!scopeRows.length" text="Nothing is imported yet. Acknowledge a data set's license, then Import it."/>
                         <section name="QueueSection" condition="queueRows.length"><widgets>
+                        <!-- hemp: tools:outline/PlaceData#exrpa -->
                         <form-list name="QueueList" list="queueRows" skip-form="true" paginate="false">
                             <field name="dataSetId"><default-field title="Every country of"><display/></default-field></field>
                             <field name="progressText"><default-field title="Progress"><display/></default-field></field>
@@ -208,6 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </field>
                         </form-list>
                         </widgets></section>
+                        <!-- hemp: tools:outline/PlaceData#exrpa -->
                         <form-list name="ScopeList" list="scopeRows" skip-form="true" paginate="false">
                             <field name="setTitle"><default-field title="Data set"><display/></default-field></field>
                             <field name="countryName"><default-field title="Country"><display/></default-field></field>
@@ -245,6 +251,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-toolbar><link url="." text="Refresh page" icon="refresh"/></box-toolbar>
                     <box-body>
                         <label type="p" style="m-muted" condition="!runRows.length" text="No import has run."/>
+                        <!-- hemp: tools:outline/PlaceData#e72fx -->
                         <form-list name="RunList" list="runRows" skip-form="true" paginate="false">
                             <field name="geoDataImportId"><default-field title="Run"><display/></default-field></field>
                             <field name="dataSetId"><default-field title="Data set"><display/></default-field></field>

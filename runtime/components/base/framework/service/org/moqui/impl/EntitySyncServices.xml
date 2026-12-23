@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
         is not part of this port, so a remote call is REST through RestClient: a POST of the parameters as JSON to
         /rest/s1/moqui/entity/syncs/data/get or .../put (moqui.rest.xml) under EntitySync.targetServerUrl, which is the root
         of the remote server (like https://host:8443), with basic auth from targetUsername and targetPassword. -->
+    <!-- hemp: framework:process/SyncEntities -->
     <service verb="run" noun="EntitySyncAll" transaction="ignore" authenticate="anonymous-all">
         <actions>
             <entity-find entity-name="moqui.entity.sync.EntitySync" list="entitySyncList">
@@ -37,6 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             EntitySyncHistory row, and if not yet up to delayBufferMillis start another run async.</description>
         <in-parameters><parameter name="entitySyncId" required="true"/></in-parameters>
     </service>
+    <!-- hemp: framework:process/SyncEntities -->
     <service verb="internalRun" noun="EntitySync" type="rust"
             location="moqui_core::service::system_sync::entity_sync::internal_run" transaction="force-new">
         <description>For a pull get the data from the remote (get#EntitySyncData) and store it here (put#EntitySyncData);
@@ -52,6 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/SyncEntities -->
     <service verb="put" noun="EntitySyncData" type="rust" location="moqui_core::service::system_sync::entity_sync::put_data"
             transaction="ignore" allow-remote="true">
         <description>Load entity-facade-xml text, refusing the identity-admin and secret-config entities as the
@@ -66,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="recordsStored" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/SyncEntities -->
     <service verb="get" noun="EntitySyncData" type="rust" location="moqui_core::service::system_sync::entity_sync::get_data"
             allow-remote="true">
         <description>The records of each entity in entityIncludeList with a lastUpdatedStamp in time splits of

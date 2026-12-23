@@ -20,6 +20,7 @@
 //! other through the framework's (`mergeRequests/{n}/threads`, which the server's `review-thread-service` answers).
 //! Each write is EXTERNAL: made on the server as the user, from a session, never by a header login (21.9).
 
+// hemp: dev-aide:outline/MergeRequests
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;

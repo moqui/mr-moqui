@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Phone trunks and desk phones" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/SIP.md.</description>
+    <link type="designs" ref="story/CallRouting#a2eee"/>
+    <link type="designs" ref="story/CallRouting#a7845"/>
+    <link type="designs" ref="story/CallRouting#amkuz"/>
+    <link type="implements" artifact="service:org.moqui.call.VoiceServices.get#EngineConfig"/>
+    <link type="implements" artifact="service:org.moqui.call.VoiceServices.receive#PhoneCall"/>
+    <link type="implements" artifact="service:org.moqui.call.SipDeviceServices.get#SipDeviceAuth"/>
+    <link type="implements" artifact="service:org.moqui.call.SipDeviceServices.store#SipRegistration"/>
+    <link type="code" file="crate://moqui-sip/src/lib.rs"/>
+    <format>SIP, with sound by RTP or SRTP.</format>
+    <transport>UDP, TCP or TLS between the instance or its edge node and the trunk's provider or the phone.</transport>
+    <field id="f4g7v" label="Trunk">
+        <link type="maps" artifact="field:moqui.call.VoiceTrunk.voiceTrunkId"/>
+    </field>
+    <field id="fhhbm" label="Number">
+        <link type="maps" artifact="field:moqui.call.PhoneNumber.phoneNumber"/>
+    </field>
+</system-interface>

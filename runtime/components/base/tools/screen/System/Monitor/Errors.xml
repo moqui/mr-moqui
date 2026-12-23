@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/ErrorsAndTraces -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Errors" default-menu-index="6" default-menu-group="Telemetry" menu-image="sym_o_error" menu-image-type="icon">
     <parameter name="from"/><parameter name="thru"/><parameter name="queryString"/>
     <parameter name="pageIndex"/><parameter name="pageSize"/><parameter name="order"/>
@@ -35,6 +36,7 @@
         errorsPanel = {title:'Failed requests and jobs over time',visualization:'timeSeries',queries:[{aggregations:[{id:'time',role:'x-axis'},{id:'service',role:'series'},{id:'count',role:'metric'}]}]}
     ]]></script></actions>
     <widgets>
+        <!-- hemp: tools:outline/ErrorsAndTraces#e9nko -->
         <form-single name="SearchOptions" transition=".">
             <field name="queryString"><default-field title="Query"><text-line size="70"/></default-field></field>
             <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
@@ -45,6 +47,7 @@
         <section-iterate name="QueryNotices" list="queryNotices" entry="notice"><widgets><label text="${notice}" type="p"/></widgets></section-iterate>
         <report-panel frame="errorsFrame" panel="errorsPanel"/>
 
+        <!-- hemp: tools:outline/ErrorsAndTraces#e9nko -->
         <form-list name="Errors" list="documentList" skip-form="true">
             <field name="message"><default-field title="Error"><link url="errorDetail" text="${messageText}" link-type="anchor"><parameter name="fingerprint"/><parameter name="from"/><parameter name="thru"/></link></default-field></field>
             <field name="exceptionType"><default-field title="Type"><display/></default-field></field>

@@ -44,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
     with a strong sign-in in the last hour, disable#AddressAdmin, lock#AllAddresses; plans/archive/Chat-Mesh.md §4.6): Turn on (a
     dialog with the radio's key, what it opens and an end date), Turn off, Lock all, and the trusted mark when an
     administrator set one. -->
+<!-- hemp: basic-comms:outline/ChatSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
@@ -348,6 +349,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-row>
             <row-col lg="6" md="6">
                 <container-box><box-header title="Notifications and composing"/><box-body>
+                    <!-- hemp: basic-comms:outline/ChatSettings#e7wnj -->
                     <form-single name="ChatPreferences" transition="savePreferences" map="chatPrefs">
                         <field name="notifyDefault"><default-field title="Rooms I make or join notify me of">
                             <radio><option key="" text="The room's default: all messages, mentions in a public room"/><option key="all" text="All messages"/>
@@ -378,6 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
             </row-col>
             <row-col lg="6" md="6">
                 <container-box><box-header title="Privacy"/><box-body>
+                    <!-- hemp: basic-comms:outline/ChatSettings#eva3a -->
                     <form-single name="ChatPrivacy" transition="savePrivacy" map="privacyPrefs">
                         <field name="screenSecurity"><default-field title="Screen security" tooltip="Only the Android app can stop screenshots and screen recording; a camera still can">
                             <radio><option key="off" text="Off"/><option key="encrypted" text="Block screenshots in encrypted rooms"/>
@@ -394,6 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="${groupMeError}" style="text-caption m-muted"/>
                         </widgets></section>
                         <section name="GroupMeConnect" condition="groupMe.enabled"><widgets>
+                            <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="GroupMeToken" transition="connectGroupMe" map="groupMeForm">
                                 <field name="accessToken"><default-field title="Access token" tooltip="Empty keeps the token kept"><password size="40" maxlength="200"/></default-field></field>
                                 <field name="submitButton"><default-field title="${groupMeButton}"><submit/></default-field></field>
@@ -418,6 +422,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="${iMessageError}" style="text-caption m-muted"/>
                         </widgets></section>
                         <section name="IMessageConnect" condition="iMessageConnect"><widgets>
+                            <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="IMessageServer" transition="connectIMessage" map="iMessageForm">
                                 <field name="serverUrl"><default-field title="Server address" tooltip="BlueBubbles Server's https address, as it shows it"><text-line size="40" maxlength="255"/></default-field></field>
                                 <field name="password"><default-field title="Password" tooltip="Empty keeps the password kept"><password size="24" maxlength="200"/></default-field></field>
@@ -436,6 +441,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="JmpSection" condition="showJmp"><widgets>
                     <container-box><box-header title="JMP"/><box-body>
                         <label type="p" text="${jmpText}" style="text-body2"/>
+                        <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                         <form-list name="JmpNumberList" list="jmpNumberList" skip-form="true" paginate="false">
                             <field name="phoneNumber"><default-field title="Number"><display style="text-weight-medium"/></default-field></field>
                             <field name="stateText"><default-field title="Texts"><display style="text-caption"/></default-field></field>
@@ -456,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                         <section name="JmpElsewhere" condition="jmpElsewhereNumbers.length"><widgets>
                             <label type="h6" text="My JID is on another server" style="q-mt-md q-mb-none"/>
+                            <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="JmpElsewhereForm" transition="connectJmpElsewhere" map="jmpElsewhereForm">
                                 <field name="phoneNumber"><default-field title="Number">
                                     <drop-down allow-empty="false"><list-options list="jmpElsewhereNumbers" key="${phoneNumber}" text="${phoneNumber}"/></drop-down></default-field></field>
@@ -481,6 +488,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets></section>
                         <section name="MeshAddresses" condition="meshAddressList.length"><widgets>
                             <label type="h6" text="Your radios" style="q-mt-md q-mb-none"/>
+                            <!-- hemp: basic-comms:outline/ChatSettings#edkf1 -->
                             <form-list name="MeshAddressList" list="meshAddressList" skip-form="true" paginate="false">
                                 <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
                                 <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
@@ -505,6 +513,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets></section>
                         <section name="MeshFollows" condition="meshFollowList.length"><widgets>
                             <label type="h6" text="Rooms on your radio" style="q-mt-md q-mb-none"/>
+                            <!-- hemp: basic-comms:outline/ChatSettings#edkf1 -->
                             <form-list name="MeshFollowList" list="meshFollowList" skip-form="true" paginate="false">
                                 <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
                                 <field name="roomText"><default-field title="Room"><display/></default-field></field>
@@ -515,6 +524,7 @@ along with this software (see the LICENSE.md file). If not, see
                                             parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
                             </form-list>
                             <section name="MeshFollowPolicies" condition="meshPolicyList.length"><widgets>
+                            <!-- hemp: basic-comms:outline/ChatSettings#edkf1 -->
                             <form-list name="MeshFollowPolicyList" list="meshPolicyList" transition="storeMeshFollowPolicy" paginate="false">
                                 <field name="chatRoomBridgeId"><default-field><hidden/></default-field></field>
                                 <field name="roomText"><default-field title="Room"><display/></default-field></field>
@@ -539,6 +549,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 style="text-caption m-muted"/>
                         <label type="p" text="${meshAdminLevelText}" style="text-caption text-warning" condition="meshAdminLevelText"/>
                         <label type="p" text="${meshTrustText}" style="text-body2" condition="meshTrustText"/>
+                        <!-- hemp: basic-comms:outline/ChatSettings#exju1 -->
                         <form-list name="MeshAdminList" list="meshAdminList" skip-form="true" paginate="false">
                             <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
                             <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
@@ -553,6 +564,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" text="${meshOpensText}" style="text-body2"/>
                                 <label type="p" text="Only a radio you hold should have this: anyone with the radio and your code could run commands as you. Turn it off, or send lock all from any of your radios, when it is not needed."
                                         style="text-caption m-muted"/>
+                                <!-- hemp: basic-comms:outline/ChatSettings#exju1 -->
                                 <form-single name="EnableMeshAdmin" transition="enableMeshAdmin" map="meshAdminForm">
                                     <field name="chatAddressId"><default-field title="Radio">
                                         <drop-down><list-options list="meshAdminOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
@@ -567,6 +579,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
                 <container-box><box-header title="Do not disturb hours"/><box-body>
                     <label type="p" text="${dndText}" style="text-body2"/>
+                    <!-- hemp: basic-comms:outline/ChatSettings#e7ged -->
                     <form-single name="DndHours" transition="saveDndHours" map="dndPrefs">
                         <field name="dndFrom"><default-field title="From"><date-time type="time" format="HH:mm"/></default-field></field>
                         <field name="dndTo"><default-field title="To"><date-time type="time" format="HH:mm"/></default-field></field>
@@ -589,6 +602,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Nobody yet" style="text-body2"/>
                     </widgets></section>
                     <section name="AllowedSection" condition="allowedList.length"><widgets>
+                        <!-- hemp: basic-comms:outline/ChatSettings#e7ged -->
                         <form-list name="AllowedList" list="allowedList" paginate="false" skip-form="true">
                             <field name="name"><default-field title="Person"><display/></default-field></field>
                             <field name="removeLink"><default-field title="">
@@ -596,6 +610,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         parameter-map="{userId:userId}" confirmation="Take ${name} off the list?"/></default-field></field>
                         </form-list>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/ChatSettings#e7ged -->
                     <form-single name="AddAllowed" transition="addDndAllowed" map="addAllowed">
                         <field name="allowedUserId"><default-field title="Person">
                             <drop-down allow-empty="true"><dynamic-options transition="searchUsers" server-search="true" min-length="1"/></drop-down>
@@ -611,6 +626,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Nobody blocked" style="text-body2"/>
                     </widgets></section>
                     <section name="BlockedSection" condition="blockedList.length"><widgets>
+                        <!-- hemp: basic-comms:outline/ChatSettings#eyz0v -->
                         <form-list name="BlockedList" list="blockedList" paginate="false" skip-form="true">
                             <field name="name"><default-field title="Person"><display/></default-field></field>
                             <field name="sinceText"><default-field title="Since"><display/></default-field></field>
@@ -619,6 +635,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         parameter-map="{userId:userId}" confirmation="Unblock ${name}?"/></default-field></field>
                         </form-list>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/ChatSettings#eyz0v -->
                     <form-single name="AddBlocked" transition="blockPerson" map="addBlocked">
                         <field name="blockUserId"><default-field title="Person">
                             <drop-down allow-empty="true"><dynamic-options transition="searchUsers" server-search="true" min-length="1"/></drop-down>
@@ -629,6 +646,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
                 <container-box><box-header title="Status presets"/><box-body-nopad>
                     <label type="p" text="The statuses the Chat status menu offers, with when each clears." style="text-caption m-muted q-pa-sm q-mb-none"/>
+                    <!-- hemp: basic-comms:outline/ChatSettings#ek50m -->
                     <form-list name="StatusPresets" list="presetList" paginate="false" skip-form="true">
                         <field name="emoji"><default-field title=""><display/></default-field></field>
                         <field name="text"><default-field title="Status"><display/></default-field></field>
@@ -641,6 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-list>
                     <section name="AddPresetSection" condition="canAddPreset"><widgets>
                         <container style="q-pa-sm">
+                            <!-- hemp: basic-comms:outline/ChatSettings#ek50m -->
                             <form-single name="AddPreset" transition="addPreset" map="addPreset">
                                 <field name="emoji"><default-field title="Emoji"><text-line size="4" maxlength="16"/></default-field></field>
                                 <field name="text"><default-field title="Status"><text-line size="30" maxlength="100"/></default-field></field>

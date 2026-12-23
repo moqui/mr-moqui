@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: agent-code:process/RunCommand -->
     <service verb="run" noun="Effects" type="rust" location="moqui_code::services::run_effects"
             transaction="ignore" allow-remote="false" outside-effect="process">
         <description>One pass of the Agent Code effect worker (plans/agent-code/02-Orchestration.md section 1): claim

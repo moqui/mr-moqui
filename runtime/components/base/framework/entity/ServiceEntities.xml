@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/EdgeNode#dyzun -->
     <entity entity-name="OperationReceipt" package="moqui.service" use="transactional" cache="never">
         <description>One claim and its safe result, written in the same transaction as the work. A caller
             may replay its own result under the same scope. An absent expiry retains the receipt.</description>
@@ -49,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.service.job -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/ServiceJobRecord#dfpe0 -->
     <entity entity-name="ServiceJob" package="moqui.service.job" use="configuration" cache="true">
         <description>For ad-hoc (explicitly run) or scheduled service jobs. If cronExpression is null the job will only
             be run ad-hoc, when explicitly called using ServiceCallJob. If a topic is specified results will be sent to
@@ -100,6 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.service.job.ServiceJobParameter" short-alias="parameters"/>
         <relationship type="many" related="moqui.service.job.ServiceJobUser" short-alias="users"/>
     </entity>
+    <!-- hemp: framework:data-statement/ServiceJobRecord#dfpe0 -->
     <entity entity-name="ServiceJobParameter" package="moqui.service.job" use="configuration" cache="true">
         <description>Parameters automatically added when the job service is called. Always stored as a String and will
             be converted based on the corresponding service in-parameter.parameter.@type attribute (just as with any
@@ -109,6 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="parameterValue" type="text-medium"/>
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
     </entity>
+    <!-- hemp: framework:data-statement/ServiceJobRecord#dlp2g -->
     <entity entity-name="ServiceJobUser" package="moqui.service.job" use="configuration" cache="true">
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -130,6 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="userFullName" entity-alias="UAC"/>
         <alias name="emailAddress" entity-alias="UAC"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/ServiceJobRecord#dxhbx -->
     <entity entity-name="ServiceJobRun" package="moqui.service.job" use="logging" cache="never">
         <field name="jobRunId" type="id" is-pk="true"/>
         <field name="jobName" type="text-short"/>
@@ -206,6 +211,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.service.message -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/SystemMessageRecord#dmlnh -->
     <entity entity-name="SystemMessage" package="moqui.service.message" short-alias="systemMessages"
             use="transactional" cache="never">
         <field name="systemMessageId" type="id" is-pk="true"/>
@@ -219,6 +225,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastAttemptDate" type="date-time"/>
         <field name="failCount" type="number-integer"/>
         <field name="parentMessageId" type="id"><description>If a received message is split this is the original message</description></field>
+        <!-- hemp: framework:data-statement/SystemMessageRecord#d611v -->
         <field name="ackMessageId" type="id"><description>The message received or sent to acknowledge this message</description></field>
         <field name="remoteMessageId" type="text-medium"><description>For messages to/from another Moqui system, the
             systemMessageId on the remote system; may also be used for other system level message IDs (as opposed to
@@ -361,6 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
             <detail relationship="remote"/><detail relationship="errors"/>
         </master>
     </entity>
+    <!-- hemp: framework:data-statement/SystemMessageRecord#d3o88 -->
     <entity entity-name="SystemMessageType" package="moqui.service.message" use="configuration" cache="true">
         <field name="systemMessageTypeId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -399,6 +407,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumId="MsgRrMove" description="Move" enumTypeId="MessageReceiveResponse"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/SystemMessageRecord#d73q0 -->
     <entity entity-name="SystemMessageRemote" package="moqui.service.message" use="configuration" cache="true">
         <field name="systemMessageRemoteId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -514,6 +523,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.service.message.SystemMessageRemote" short-alias="remote"/>
         <relationship type="one" related="moqui.basic.Enumeration" short-alias="enumeration"/>
     </entity>
+    <!-- hemp: framework:data-statement/SystemMessageRecord#d5bsm -->
     <entity entity-name="SystemMessageError" package="moqui.service.message" use="transactional" cache="never">
         <field name="systemMessageErrorId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.service.message.SystemMessageError')"/>

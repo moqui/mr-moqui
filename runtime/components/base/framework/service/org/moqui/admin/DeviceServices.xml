@@ -61,6 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Devices.js').execute('findDevices', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/SharedDevice -->
     <service verb="register" noun="Device" allow-remote="false">
         <description>Registers one device for a registered route group, to run as a display account: the registration code is
             returned once (registrationCode, about 99 bits, good once within codeMinutes: 15 by default, 5 to 60) and kept
@@ -99,6 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Devices.js').execute('registerDevice', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/SharedDevice -->
     <service verb="issue" noun="DeviceCode" allow-remote="false">
         <description>The registration code of a device registered without one (register#Device with issueCode false), made
             as it is shown: once, to the administrator who registered the device, within fifteen minutes of the
@@ -120,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Devices.js').execute('issueDeviceCode', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/SharedDevice -->
     <service verb="revoke" noun="Device" allow-remote="false">
         <description>Revokes a device at once, on every server: every request of a device reads its registration, so its next
             one is refused and its cookie removed, and no web session holds its identity to end beside it. A revoked device
@@ -138,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Devices.js').execute('revokeDevice', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/SharedDevice -->
     <service verb="redeem" noun="Device" authenticate="anonymous-all" allow-remote="false">
         <description>Makes the browser of the request under way the device of a registration code: once, before the code
             expires. The device's cookie goes on the response (HttpOnly, SameSite=Strict, Secure on https) and is given to

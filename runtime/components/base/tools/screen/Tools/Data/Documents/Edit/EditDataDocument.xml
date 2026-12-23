@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataDocuments -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Data Document" default-menu-index="1">
 
@@ -47,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-row><row-col lg="5">
             <container-dialog id="CloneDialog" button-text="Clone">
+                <!-- hemp: tools:outline/DataDocuments#e7e0q -->
                 <form-single name="CloneDataDocument" transition="cloneDataDocument">
                     <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                     <field name="newDataDocumentId"><default-field title="New ID"><text-line size="30"/></default-field></field>
@@ -56,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="submitButton"><default-field title="Clone"><submit/></default-field></field>
                 </form-single>
             </container-dialog>
+            <!-- hemp: tools:outline/DataDocuments#e7e0q -->
             <form-single name="EditDataDocument" transition="updateDataDocument" map="dataDocument">
                 <field name="dataDocumentId"><default-field title="ID"><display/></default-field></field>
                 <field name="documentName"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -73,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         </row-col><row-col lg="7">
             <container-box><box-header title="User Groups"/><box-toolbar>
                 <container-dialog id="AddGroupDialog" button-text="Add Group">
+                    <!-- hemp: tools:outline/DataDocuments#efqvr -->
                     <form-single name="AddUserGroup" transition="createDataDocumentUserGroup">
                         <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="Group">
@@ -87,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-single>
                 </container-dialog>
             </box-toolbar><box-body-nopad>
+                <!-- hemp: tools:outline/DataDocuments#efqvr -->
                 <form-list name="UserGroupList" list="ddugList" skip-form="true" skip-header="true">
                     <entity-find entity-name="moqui.entity.document.DataDocumentUserGroup">
                         <econdition field-name="dataDocumentId"/><order-by field-name="userGroupId"/></entity-find>
@@ -100,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <container-box><box-header title="Data Feeds"/><box-toolbar>
                 <container-dialog id="AddFeedDialog" button-text="Add Feed">
+                    <!-- hemp: tools:outline/DataDocuments#efqvr -->
                     <form-single name="AddDataFeed" transition="createDataFeedDocument">
                         <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                         <field name="dataFeedId"><default-field title="Feed">
@@ -114,6 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-single>
                 </container-dialog>
             </box-toolbar><box-body-nopad>
+                <!-- hemp: tools:outline/DataDocuments#efqvr -->
                 <form-list name="DataFeedList" list="dfdList" skip-form="true" skip-header="true">
                     <entity-find entity-name="moqui.entity.feed.DataFeedDocument">
                         <econdition field-name="dataDocumentId"/><order-by field-name="dataFeedId"/></entity-find>
@@ -127,6 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
         </row-col></container-row>
         <container-box><box-header title="Links"/><box-toolbar>
             <container-dialog id="AddLinkDialog" button-text="Add Link">
+                <!-- hemp: tools:outline/DataDocuments#efqvr -->
                 <form-single name="AddLink" transition="createDataDocumentLink">
                     <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                     <field name="label"><default-field><text-line size="60"/></default-field></field>
@@ -137,6 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body-nopad>
+            <!-- hemp: tools:outline/DataDocuments#efqvr -->
             <form-list name="LinkList" list="conditionList" transition="updateDataDocumentLink">
                 <entity-find entity-name="moqui.entity.document.DataDocumentLink">
                     <econdition field-name="dataDocumentId"/><order-by field-name="linkSeqId"/></entity-find>

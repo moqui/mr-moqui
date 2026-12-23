@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
     manage the account sees its details and may leave it. Everything through org.moqui.comms.MailSettingsServices and the
     framework's mail services, which check the user's access: an account the user does not reach is "not found". A
     password is never shown. -->
+<!-- hemp: basic-comms:outline/MailAccount -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Account" default-menu-index="3" default-menu-include="false">
 
@@ -359,6 +360,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <render-mode><text type="qvt"><![CDATA[</q-btn>]]></text><text type="tui" template="false">[]</text></render-mode>
                         </widgets></section>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/MailAccount#ewi24 -->
                     <form-single name="AccountSignIn" transition="savePassword" map="signIn" focus-field="mailPassword">
                         <field name="emailAccountId"><default-field><hidden/></default-field></field>
                         <field name="emailAddress"><default-field><hidden/></default-field></field>
@@ -470,6 +472,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container>
                             </widgets></section>
                             <label type="p" text="${server ? (server.hasPassword ? 'A password is saved; it is never shown. Leave it empty to keep it.' : 'No password is saved yet.') : 'This account has no server: its mail is kept only here. Enter the servers to sync it.'}" style="text-caption m-muted" condition="!isOAuth"/>
+                            <!-- hemp: basic-comms:outline/MailAccount#e0fim -->
                             <form-single name="AccountServers" transition="saveServers" map="servers">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="emailAddress"><default-field><hidden/></default-field></field>
@@ -507,6 +510,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <section name="PlainSignIn" condition="canAllowPlain"><widgets>
                                 <label type="p" style="text-negative text-body2 q-mt-md q-mb-xs"
                                         text="Signing in without TLS loosens transport security: the password and the mail go over the network in plain text, where anyone on the way can read them. Allow it only for a server on a network you trust that offers no STARTTLS."/>
+                                <!-- hemp: basic-comms:outline/MailAccount#e0fim -->
                                 <form-single name="AccountPlainSignIn" transition="savePlainSignIn" map="plainForm">
                                     <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                     <field name="storeAllowPlain"><default-field title="Incoming sign-in without TLS"><drop-down>
@@ -524,6 +528,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-box><box-header title="Folders"/><box-body-nopad>
                         <!-- a manager: each server folder's use and whether the sync reads it (the Inbox is fixed and always read) -->
                         <section name="FoldersManage" condition="canManage &amp;&amp; account.hasIncomingServer"><widgets>
+                            <!-- hemp: basic-comms:outline/MailAccount#entlv -->
                             <form-list name="AccountFolderUse" list="folderRows" transition="saveFolder" paginate="false">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="emailFolderId"><default-field><hidden/></default-field></field>
@@ -541,6 +546,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="The sync maps the server's folders by their kind (and INBOX); choose here which folder is your Sent, Drafts, Archive, Spam or Trash when the server does not say, and the sync keeps your choice. A folder that is not synced is not read again: its mail here stays." style="text-caption m-muted q-pa-sm q-mb-none"/>
                         </widgets></section>
                         <section name="FoldersView" condition="!(canManage &amp;&amp; account.hasIncomingServer)"><widgets>
+                            <!-- hemp: basic-comms:outline/MailAccount#entlv -->
                             <form-list name="AccountFolders" list="folderRows" skip-form="true" paginate="false">
                                 <field name="folderName"><default-field title="Folder"><display/></default-field></field>
                                 <field name="kindLabel"><default-field title="Kind"><display style="text-caption"/></default-field></field>
@@ -562,6 +568,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <row-col md="5">
                     <section name="Options" condition="canManage"><widgets>
                         <container-box><box-header title="Options"/><box-body>
+                            <!-- hemp: basic-comms:outline/MailAccount#em2zm -->
                             <form-single name="AccountOptionsEdit" transition="saveOptions" map="options">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="accountName"><default-field title="Name in the Inbox"><text-line size="30"/></default-field></field>
@@ -581,6 +588,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                     <section name="Quota" condition="canSetQuota"><widgets>
                         <container-box><box-header title="Mailbox quota"/><box-body>
+                            <!-- hemp: basic-comms:outline/MailAccount#em2zm -->
                             <form-single name="AccountQuotaEdit" transition="saveQuota" map="quotaForm">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="quotaGb"><default-field title="Most mail it keeps (GB)" tooltip="Empty for the server's default"><text-line size="8" input-type="number"/></default-field></field>
@@ -592,6 +600,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                     <section name="Members" condition="canManage &amp;&amp; account.isShared"><widgets>
                         <container-box><box-header title="Shared with"/><box-body-nopad>
+                            <!-- hemp: basic-comms:outline/MailAccount#efpv0 -->
                             <form-list name="AccountMembers" list="memberRows" transition="setMemberPermission" paginate="false" skip-header="true">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="userId"><default-field><hidden/></default-field></field>
@@ -606,6 +615,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-list>
                             <label type="p" text="Nobody shares it yet." style="m-muted q-pa-sm q-mb-none" condition="!memberRows.length"/>
                             <container style="q-pa-sm">
+                                <!-- hemp: basic-comms:outline/MailAccount#efpv0 -->
                                 <form-single name="AddAccountMembers" transition="addMembers" map="addMember">
                                     <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                     <field name="memberUserIds"><default-field title="Add people">
@@ -623,6 +633,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <section name="Import" condition="canImport"><widgets>
                         <container-box><box-header title="Import mail"/><box-body>
                             <label type="p" text="Messages saved as .eml files, or a mailbox as an .mbox file (from Thunderbird, Apple Mail or Google Takeout), into a folder here. They are kept here only; a message already in the folder is not imported again." style="text-caption m-muted"/>
+                            <!-- hemp: basic-comms:outline/MailAccount#ear6i -->
                             <form-single name="ImportMail" transition="importMail" map="importForm">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="mailFile"><default-field title="File"><file/></default-field></field>

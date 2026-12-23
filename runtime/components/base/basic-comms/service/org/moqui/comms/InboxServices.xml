@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== The operations of the Inbox screens ========== -->
 
+    <!-- hemp: basic-comms:process/RunMailOperation -->
     <service verb="run" noun="Operation">
         <description>What the Inbox, MessageDetail, Compose and Home screens call for each of their operations
             (plans/archive/Comms-Framework.md §3.3, A3). An app that keeps the user's messages beyond mail (IronStone's Internal account

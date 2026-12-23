@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The terminal twin of JobDetail (style-guide §4.8): the job, its statements and the running one's progress and
     blockers, as they are when the page is shown (show it again to follow a running job); Run and Cancel as JobDetail. -->
+<!-- hemp: tools:outline/DatabaseJobs -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Job" default-menu-include="false">
 
@@ -67,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link url="cancelJob" text="Cancel" link-type="hidden-form" btn-type="danger"
                 condition="canAdmin &amp;&amp; job.statusId == 'DbjsRunning'" confirmation="Stop the running statement and start no more?"/>
         <link url="." text="Refresh" parameter-map="{jobId: jobId}" condition="job.statusId == 'DbjsRunning'"/>
+        <!-- hemp: tools:outline/DatabaseJobs#evqpy -->
         <form-list name="StatementList" list="statementList" skip-form="true" paginate="false">
             <field name="statementSeqId"><default-field title="#"><display/></default-field></field>
             <field name="status"><default-field><display/></default-field></field>

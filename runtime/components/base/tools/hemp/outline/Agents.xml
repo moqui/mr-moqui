@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Agents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The agents of the instance, one agent, and what it is told. For administrators of agents.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Agents.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Agents/AgentList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Agents/AgentDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/PromptPreview.xml"/>
+    <section id="svhw7" title="Agents">
+        <element id="erp77" kind="table" label="Agents">
+            <shows>each agent with where it serves, its model, the group that bounds it, the account it runs as and
+                whether it is disabled</shows>
+            <interaction>an agent chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentList.xml#AgentList"/>
+        </element>
+        <element id="es7fb" kind="form" label="New agent">
+            <interaction>an id, a name and a description given</interaction>
+            <response>the page of the new agent opens</response>
+            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentList.xml#CreateAgent"/>
+        </element>
+    </section>
+    <section id="sftph" title="One agent">
+        <element id="er9ri" kind="form" label="Agent">
+            <shows>its instructions or the file that has them, its surfaces, its model by feature or tier, its
+                bounds and the limits of a run</shows>
+            <interaction>values changed and saved</interaction>
+            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="designs" ref="story/SetUpAgents#a4roe"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentDetail.xml#EditAgent"/>
+            <field id="fdeen" label="Surfaces">
+                <description>where people or programs meet it</description>
+                <link type="maps" artifact="field:moqui.agent.AgentDefinition.surfaces"/>
+            </field>
+            <field id="f7ino" label="Role group">
+                <description>the agent has no right that this group lacks</description>
+                <link type="maps" artifact="field:moqui.agent.AgentDefinition.roleGroupId"/>
+            </field>
+            <field id="f1qt0" label="Runs as">
+                <description>the account it works as when no user asked</description>
+                <link type="maps" artifact="field:moqui.agent.AgentDefinition.runAsUserId"/>
+            </field>
+            <field id="f9f0w" label="Cost a run">
+                <link type="maps" artifact="field:moqui.agent.AgentDefinition.maxCost"/>
+            </field>
+        </element>
+        <element id="ed0ys" kind="table" label="Model now">
+            <shows>the model a run would use now, and which one it stands in for</shows>
+            <link type="designs" ref="story/SetUpAgents#a8bcf"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentDetail.xml#ModelNowList"/>
+        </element>
+        <element id="ehjl0" kind="button" label="Disable, Enable">
+            <response>no new run starts, and its running and waiting runs end at their next step; Enable lets it
+                work again</response>
+            <link type="designs" ref="story/SetUpAgents#ali8y"/>
+        </element>
+        <element id="evif8" kind="form" label="Remote member">
+            <shows>how an outside agent is woken when a room addresses it, and the text to set it up with</shows>
+            <interaction>its kind, address and token given, and whether it may ask for changes; Remove</interaction>
+            <response>the token is kept encrypted and never shown again</response>
+            <link type="designs" ref="story/SetUpAgents#ajy0y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Agents/AgentDetail.xml#EditRemoteEndpoint"/>
+        </element>
+    </section>
+    <section id="szkyo" title="Prompt preview">
+        <element id="evuas" kind="form" label="Prompt Preview">
+            <interaction>an agent chosen, with a surface, a model, a user and a page</interaction>
+            <response>what a run would be told is put together; nothing is stored or sent</response>
+            <link type="designs" ref="story/SetUpAgents#a33kt"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/PromptPreview.xml#PreviewOptions"/>
+        </element>
+        <element id="ezhgr" kind="table" label="Sections, Tools">
+            <shows>each section with its size and its share, the tools offered, and the text itself</shows>
+            <link type="designs" ref="story/SetUpAgents#a33kt"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/PromptPreview.xml#SectionList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/PromptPreview.xml#ToolList"/>
+        </element>
+    </section>
+</screen-outline>

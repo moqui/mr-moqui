@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     For the instance administrator (README, "Mounting the administration screens"): RawGroups, a group of any id and type
     created directly, as the User Groups screen this one replaced did; its transition carries raw() as its condition and
     an app that shows this screen takes in only createGroup. -->
+<!-- hemp: tools:outline/AccessGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Groups" default-menu-index="1" menu-image="sym_o_group" menu-image-type="icon">
     <parameter name="text"/>
@@ -82,6 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-dialog id="CreateGroupDialog" button-text="New group" icon="sym_o_group_add" width="560" title="New custom group"
                         condition="canManage">
                     <label type="p" text="A custom group starts with no members or grants and is never privileged. Grant it permissions from the registered bundles."/>
+                    <!-- hemp: tools:outline/AccessGroups#eickn -->
                     <form-single name="CreateGroup" transition="createGroup" focus-field="userGroupId">
                         <field name="userGroupId">
                             <default-field title="Identifier" tooltip="Capital letters, digits and underscores, starting with a letter">
@@ -106,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     title="Create a group directly">
                                 <label type="p" style="m-muted"
                                         text="A group of any identifier and type, created directly: no registered purpose is asked for and no delegation rule applies. Use New group for a custom group."/>
+                                <!-- hemp: tools:outline/AccessGroups#e53xq -->
                                 <form-single name="CreateUserGroup" transition="createUserGroup" focus-field="userGroupId">
                                     <field name="userGroupId"><default-field title="Group ID"><text-line size="20"/></default-field></field>
                                     <field name="description"><default-field title="Description"><text-line size="60"/></default-field></field>
@@ -129,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </section>
             </container>
         </container>
+        <!-- hemp: tools:outline/AccessGroups#eifqf -->
         <form-single name="GroupFind" transition="." map="findValues">
             <field name="text"><default-field title="Name or ID"><text-find size="20" hide-options="true"/></default-field></field>
             <field name="appName">
@@ -159,6 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="failure" text="${failure}"/>
         <container-box>
             <box-body-nopad>
+                <!-- hemp: tools:outline/AccessGroups#eifqf -->
                 <form-list name="GroupList" list="groups" skip-form="true" paginate="true">
                     <field name="userGroupId">
                         <default-field title="Group">

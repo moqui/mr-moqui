@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>One message on a page of its own, also one that an application sent and that is in no mail
+        account.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Inbox/MessageDetail.xml"/>
+    <section id="s38ti" title="Message">
+        <element id="e9x6n" kind="label" label="Message">
+            <shows>the message, who sent and received it and when, its files, and the record it is about</shows>
+            <response>a message that is not the user's to see is not found</response>
+            <link type="designs" ref="story/ReadInbox#a4b08"/>
+            <link type="designs" ref="framework:story/Mail#afq4g"/>
+        </element>
+        <element id="ebys1" kind="label" label="Headers and source">
+            <shows>how the message travelled, as it was received</shows>
+            <link type="designs" ref="story/ReadInbox#a4b08"/>
+        </element>
+    </section>
+    <section id="sv9jw" title="Actions">
+        <element id="em3v1" kind="button" label="Reply, Open in Inbox">
+            <link type="designs" ref="story/HandleMail#axpst"/>
+        </element>
+        <element id="e4c0j" kind="button" label="Download, Print">
+            <link type="designs" ref="story/ReadInbox#au5he"/>
+        </element>
+        <element id="eikjh" kind="button" label="Resend">
+            <shows>only on a message of the system or one that could not be delivered</shows>
+            <response>after confirming, the message is sent again</response>
+            <link type="designs" ref="story/HandleMail#apbs7"/>
+            <link type="designs" ref="framework:story/Mail#a4mhw"/>
+            <link type="designs" ref="framework:story/Mail#afq4g"/>
+        </element>
+        <element id="ek63a" kind="form" label="Link to a record">
+            <shows>the records it is linked to, where an application keeps records</shows>
+            <interaction>a record found and chosen</interaction>
+            <response>the message shows on the record</response>
+            <link type="designs" ref="story/ReadInbox#aqify"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/MessageDetail.xml#LinkRecordForm"/>
+        </element>
+    </section>
+</screen-outline>

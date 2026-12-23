@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Overview, services and clients" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The first pages of Monitor. Overview, Services, Operations, Artifacts and Browser each show a
+        dashboard of the Dashboards application, with its time range, its export and its panels to look
+        into.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Overview.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Services.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Operations.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Artifacts.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Browser.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Media.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Location.xml"/>
+    <section id="sn8ra" title="Overview">
+        <element id="endyk" kind="label" label="Overview">
+            <shows>the rate and time of requests, the job runs by outcome, the most frequent errors, and the
+                telemetry that was lost</shows>
+            <link type="designs" ref="story/WatchServers#a965w"/>
+        </element>
+    </section>
+    <section id="svl1u" title="Services, operations and artifacts">
+        <element id="ejyg4" kind="table" label="Services">
+            <shows>the services, their endpoints and instances, with rate, server errors and time</shows>
+            <interaction>a row chosen</interaction>
+            <response>the dashboard narrows to it</response>
+            <link type="designs" ref="story/WatchServers#ag7x0"/>
+            <link type="designs" ref="story/WatchServers#a965w"/>
+        </element>
+        <element id="eckxh" kind="table" label="Operations">
+            <shows>how often each business operation ended, was rolled back or tried again, and how long it took</shows>
+            <link type="designs" ref="story/WatchServers#ag7x0"/>
+        </element>
+        <element id="eephl" kind="table" label="Artifacts">
+            <shows>for each screen, service, entity and other artifact the hits, the times and the slow hits</shows>
+            <link type="designs" ref="story/WatchServers#ag7x0"/>
+        </element>
+    </section>
+    <section id="s0kdl" title="Browser">
+        <element id="ef3p0" kind="table" label="Browser">
+            <shows>how fast pages load, the slowest pages, the slowest requests and the script errors, as the
+                browsers of signed-in users reported them</shows>
+            <link type="designs" ref="story/WatchServers#a12xt"/>
+        </element>
+    </section>
+    <section id="soz44" title="Media and locations">
+        <element id="ep251" kind="table" label="Media">
+            <shows>whether a media helper answers, what it can do, its jobs, the last failures and its log</shows>
+            <link type="designs" ref="story/WatchServers#a10x6"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Media.xml#MediaSummary"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Media.xml#MediaCodecs"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Media.xml#MediaFailures"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Media.xml#MediaLog"/>
+        </element>
+        <element id="e3oou" kind="table" label="Live location">
+            <shows>how many locations are shared now and how many end within the hour; never whose or where</shows>
+            <link type="designs" ref="story/WatchServers#a10x6"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Location.xml#LiveShareCounts"/>
+        </element>
+    </section>
+</screen-outline>

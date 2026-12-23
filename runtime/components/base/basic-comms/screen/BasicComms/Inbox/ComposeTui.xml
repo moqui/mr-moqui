@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     user may send from. The recipients are text, comma separated (an address, or the party:, group: and list: values of the
     browser's chips); the body is plain text, sent as paragraphs, with the quoted message of a reply after it. Files are
     attached in a browser; a draft keeps its own. -->
+<!-- hemp: basic-comms:outline/Compose -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Compose" default-menu-include="false">
 
@@ -97,6 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="h5" text="${composeTitle}"/>
         <section name="ComposeTuiForm" condition="ready"><widgets>
             <section name="ComposeTuiRecord" condition="recordText"><widgets><label type="p" text="${recordText}" style="text-caption"/></widgets></section>
+            <!-- hemp: basic-comms:outline/Compose#eau7j -->
             <form-single name="ComposeTui" transition="send" map="draft" focus-field="toText">
                 <field name="emailMessageId"><default-field><hidden/></default-field></field>
                 <field name="parentEmailMessageId"><default-field><hidden/></default-field></field>

@@ -139,6 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="movedTo"/><parameter name="dirty" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="preview" noun="ComponentDeploy" type="rust"
             location="moqui_devkit::deploy::services::preview_component_deploy" allow-remote="false" outside-effect="resource">
         <description>Fetch a branch of a git URL (https or ssh) into a repository kept as storage (database: a db
@@ -156,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="deploy" noun="Component" type="rust" location="moqui_devkit::deploy::services::deploy_component"
             allow-remote="false" outside-effect="resource">
         <description>Move the files preview#ComponentDeploy staged into place and load the component, as

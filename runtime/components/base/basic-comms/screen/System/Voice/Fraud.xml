@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     address and never locks an account. Texts (C4-SMS): the texts a person and the users in all send in a day, the system's
     own texts (sign-in codes) in a day, a budget the users' texts do not use, and the number they go from. org.moqui.call.VoiceServices get# and update#VoicePolicy, find# and
     store#VoiceUserSetting (V3: forwardEnabled, calls to them may go to outside numbers), find#AuthBlocks and clear#AuthBlock. -->
+<!-- hemp: basic-comms:outline/VoiceLines -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Fraud" default-menu-index="5">
 
@@ -72,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Limits"/><box-body>
             <label type="p" style="m-muted" text="International and premium numbers stay off until they are allowed here and for the user. The limits bound the phone calls at once and in a day; a source with too many failed sign-ins is blocked, never the account it tried."/>
+            <!-- hemp: basic-comms:outline/VoiceLines#eij0r -->
             <form-single name="Policy" transition="updatePolicy" map="policy">
                 <field name="internationalEnabled"><default-field title="International"><check><option key="Y" text="Allow international calls"/></check></default-field></field>
                 <field name="premiumEnabled"><default-field title="Premium"><check><option key="Y" text="Allow premium numbers"/></check></default-field></field>
@@ -114,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="People"/><box-toolbar>
             <container-dialog id="NewSettingDialog" button-text="Set someone's permissions" icon="sym_o_add" width="640" title="Set someone's phone permissions">
+                <!-- hemp: basic-comms:outline/VoiceLines#eij0r -->
                 <form-single name="NewSetting" transition="storeUserSetting" map="newSetting">
                     <field name="userId"><default-field title="Who"><drop-down><dynamic-options transition="searchUsers" server-search="true" min-length="0"/></drop-down></default-field></field>
                     <field name="outboundEnabled"><default-field title="Calls out"><check><option key="Y" text="May place phone calls"/></check></default-field></field>
@@ -127,6 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body-nopad>
+            <!-- hemp: basic-comms:outline/VoiceLines#eij0r -->
             <form-list name="SettingList" list="settingList" skip-form="true" paginate="false">
                 <field name="userName"><default-field title="Who"><display style="text-weight-medium"/></default-field></field>
                 <field name="outboundText"><default-field title="Calls out"><display/></default-field></field>
@@ -137,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="locationName"><default-field title="Emergency location"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditSettingDialog_${userId}" button-text="Edit" icon="sym_o_edit" width="640" title="Phone permissions of ${userName}">
+                        <!-- hemp: basic-comms:outline/VoiceLines#eij0r -->
                         <form-single name="EditSetting" transition="storeUserSetting">
                             <field name="userId" from="userId"><default-field><hidden/></default-field></field>
                             <field name="outboundEnabled" from="outboundEnabled"><default-field title="Calls out"><check><option key="Y" text="May place phone calls"/></check></default-field></field>
@@ -161,6 +166,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body-nopad></container-box>
 
         <container-box><box-header title="Failed SIP sign-ins"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/VoiceLines#e8vgt -->
             <form-list name="BlockList" list="blockList" skip-form="true" paginate="false">
                 <field name="sourceAddress"><default-field title="Source"><display style="text-weight-medium"/></default-field></field>
                 <field name="failureCount"><default-field title="Failures"><display/></default-field></field>

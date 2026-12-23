@@ -28,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Personal keys and key checks (§3.5) -->
 
+    <!-- hemp: framework:interface/VaultRest -->
     <service verb="setup" noun="PersonalKey" type="rust" location="moqui_vault_server::personal::setup_personal_key">
         <description>The caller's first personal key, made in their client: both public halves (public, the vault crate's
             1248 bytes as hex), the private halves wrapped by the key passphrase (passphraseWrap, refused under the Argon2id
@@ -134,6 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Vaults (§3.1, §3.10, §3.11) -->
 
+    <!-- hemp: framework:interface/VaultRest -->
     <service verb="create" noun="Vault" type="rust" location="moqui_vault_server::vaults::create_vault">
         <description>A vault. vaultId is the client's (it is bound into the wraps). Single-secret (lockEnumId
             VlSingleSecret): personal only, its vault key wrapped by the password or generated key (secretKindEnumId,
@@ -244,6 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="revision" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/VaultRest -->
     <service verb="update" noun="VaultItem" type="rust" location="moqui_vault_server::items::update_vault_item">
         <description>A new revision of an item, naming the revision it was made from (expectedRevision; a stale one is
             refused), at the vault's current keyVersion (after a removal, a write at the old version is refused). The
@@ -321,6 +324,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Members and key versions (§3.9) -->
 
+    <!-- hemp: framework:interface/VaultRest -->
     <service verb="add" noun="VaultMember" type="rust" location="moqui_vault_server::members::add_vault_member">
         <description>A manager adds a member, or changes one member's role or personal key: the next revision of the member
             list at the same key version (entry, signed by the caller with their active key) and the wrap of the current
@@ -400,6 +404,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="revision" type="Long"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultLease -->
     <service verb="ask" noun="VaultLease" type="rust" location="moqui_vault_server::lease::services::ask_vault_lease">
         <description>A lease of an operational vault's items (bindings: a list, or one per line or comma) for an operation
             a person starts by hand, asked by a member of the vault or a holder of VAULT_ADMIN (the framework's own
@@ -455,6 +460,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="leaseList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultLease -->
     <service verb="approve" noun="VaultLease" type="rust" location="moqui_vault_server::lease::services::approve_vault_lease">
         <description>A member with the approve role in the lease's vault approves it, on any cluster member, after a recent
             sign-in: the item keys their client unwrapped (each under the type, binding and name the lease gives) and
@@ -473,6 +479,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="statusId"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultLease -->
     <service verb="revoke" noun="VaultLease" type="rust" location="moqui_vault_server::lease::services::revoke_vault_lease">
         <description>A lease waiting or open, revoked by a manager or an approver of its vault, its requester or a holder of
             VAULT_ADMIN: its row is marked revoked with its event, and the member that holds it forgets its keys (told by
@@ -492,6 +499,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fingerprint"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultLease -->
     <service verb="ask" noun="VaultMachineAccess" type="rust" location="moqui_vault_server::machine::ask_vault_machine_access">
         <description>A holder of VAULT_ADMIN asks to give an environment (environmentId) machine access to named items of
             an operational vault (bindings). The server makes a lease for the grant, which a member with the approve role
@@ -602,6 +610,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Deliveries (§3.3) -->
 
+    <!-- hemp: framework:interface/VaultRest -->
     <service verb="send" noun="VaultDelivery" type="rust" location="moqui_vault_server::deliveries::send_vault_delivery">
         <description>A delivery the caller sealed to a user's active personal key and signed with their own active key
             (delivery, the vault crate's shape; its delivery_id is the client's). Refused when the signature is not the
@@ -627,6 +636,7 @@ along with this software (see the LICENSE.md file). If not, see
         (recovery:recoveryKeyId, a manager) with the vault key wrapped to it: create#Vault and add#VaultMember take it,
         remove#VaultMember turns it off. Each holder's step needs VAULT_RECOVERY and a recent sign-in. -->
 
+    <!-- hemp: framework:process/VaultRecovery -->
     <service verb="create" noun="VaultRecoveryKey" type="rust" location="moqui_vault_server::recovery::keys::create_vault_recovery_key">
         <description>The organization's recovery key, made in the caller's client (the vault crate's recovery_make): its
             record (record: id, public halves, k and n, signed by the caller's active key) and one share per holder (shares,
@@ -649,6 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="userGroupId"/></in-parameters>
         <out-parameters><parameter name="recoveryKeyList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultRecovery -->
     <service verb="start" noun="VaultRecovery" type="rust" location="moqui_vault_server::recovery::sessions::start_vault_recovery">
         <description>A holder starts a recovery: the session their client signed (session, the vault crate's
             recovery_session_start: its id, the recovery key, the vault, the member and their new active personal key, the
@@ -664,6 +675,7 @@ along with this software (see the LICENSE.md file). If not, see
             share to it.</description>
         <out-parameters><parameter name="sessionList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultRecovery -->
     <service verb="deliver" noun="VaultRecoveryShare" type="rust" location="moqui_vault_server::recovery::sessions::deliver_vault_recovery_share">
         <description>Another holder's share, sealed in their client to the session's ephemeral key and signed with their
             active key (share, the vault crate's recovery_share_deliver). Once per holder; never the recovering holder's;
@@ -692,6 +704,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="revision" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/VaultRecovery -->
     <service verb="complete" noun="VaultRecovery" type="rust" location="moqui_vault_server::recovery::sessions::complete_vault_recovery">
         <description>The holder who started a recovery ends it, in one transaction that names the vault revision it was
             made from (expectedRevision): the next member list (entry), signed by the recovery key as the vault's recovery
@@ -731,6 +744,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="uri"><description>The item's own URI that matched the site, at most 2000 characters.</description></parameter>
         </in-parameters>
     </service>
+    <!-- hemp: framework:interface/VaultRest -->
     <service verb="list" noun="VaultEvents" type="rust" location="moqui_vault_server::events::list_vault_events">
         <description>A vault's events, newest first, to a member of it; with no vaultId, the events the caller made or that
             were about them.</description>

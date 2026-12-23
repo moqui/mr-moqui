@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Capabilities and row rules" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What groups hold side by side, and which records each is limited to.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Access/Capabilities.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Access/RowRules.xml"/>
+    <section id="slr8o" title="Capabilities">
+        <element id="et8ny" kind="form" label="App, Groups, Kind, Capability">
+            <interaction>an application or the groups to compare chosen, and Matrix or List</interaction>
+            <link type="designs" ref="story/AdministerAccess#asdio"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/Capabilities.xml#CapabilitySelection"/>
+        </element>
+        <element id="e5acr" kind="table" label="Capabilities">
+            <shows>for each capability which group has it, and what is still checked besides</shows>
+            <interaction>one chosen in a group's column</interaction>
+            <response>it is added to the proposed changes; nothing is changed yet</response>
+            <link type="designs" ref="story/AdministerAccess#asdio"/>
+            <link type="designs" ref="story/AdministerAccess#az70g"/>
+            <link type="designs" ref="framework:story/AccessControl#aeg0e"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/Capabilities.xml#CapabilityMatrix"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/Capabilities.xml#CapabilityList"/>
+        </element>
+        <element id="edqh9" kind="table" label="Proposed changes">
+            <shows>each change with its effect, or why it is refused</shows>
+            <interaction>Apply with a reason, or Clear</interaction>
+            <response>each group's changes are made together; a group that is refused is named and the others go
+                on</response>
+            <link type="designs" ref="story/AdministerAccess#az70g"/>
+            <link type="designs" ref="story/AdministerAccess#agoau"/>
+            <link type="designs" ref="framework:story/AccessControl#a3ajb"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/Capabilities.xml#ProposedChangeList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/Capabilities.xml#ApplyChanges"/>
+        </element>
+        <element id="ee0ef" kind="table" label="Advanced rules">
+            <shows>what the groups hold that no application registered, and why it is read only here</shows>
+            <link type="designs" ref="story/AdministerAccess#alzyw"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/Capabilities.xml#UnsupportedRuleList"/>
+        </element>
+    </section>
+    <section id="s4xbs" title="Row rules">
+        <element id="ekz2l" kind="table" label="Rules in effect">
+            <shows>for each group and application the rule that limits its records, and where a registered one is
+                missing</shows>
+            <interaction>Bind chosen for a missing one, with a reason</interaction>
+            <response>the group's members see only the records the rule leaves</response>
+            <link type="designs" ref="story/AdministerAccess#a8r0g"/>
+            <link type="designs" ref="framework:story/AccessControl#a8uzh"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/RowRules.xml#ScopeRuleFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/RowRules.xml#ScopeRules"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/RowRules.xml#SupportedScopeBinding"/>
+        </element>
+        <element id="em79d" kind="table" label="Row rule sets">
+            <shows>each rule, which records it narrows and where it is in use</shows>
+            <link type="designs" ref="story/AdministerAccess#a8r0g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Access/RowRules.xml#FilterSets"/>
+        </element>
+    </section>
+</screen-outline>

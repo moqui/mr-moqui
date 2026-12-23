@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Screen tree" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Screens.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml"/>
+    <link type="code" file="src/screens.rs"/>
+    <section id="sgzkk" title="Screens">
+        <element id="eoj32" kind="table" label="Screens">
+            <shows>the screens a level at a time, each with its file, how it is mounted, its place in the menu,
+                default and modes</shows>
+            <interaction>a level opened, or Design &gt; outline/ScreenBuilder</interaction>
+            <link type="designs" ref="story/BuildScreens#azd4x"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#ScreenList"/>
+        </element>
+        <element id="e5czp" kind="form" label="Menu settings, Move, Remove">
+            <response>every file that names the screen follows a move; a removal is refused with what still refers
+                to it</response>
+            <link type="designs" ref="story/BuildScreens#a2ns8"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#SubscreenSettings"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#MoveScreen"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#RemoveScreen"/>
+        </element>
+        <element id="exet4" kind="form" label="New subscreen">
+            <shows>the patterns, each with a live example</shows>
+            <interaction>a pattern, a name and a title given</interaction>
+            <response>the screen is made and mounted &gt; outline/ScreenBuilder</response>
+            <link type="designs" ref="story/BuildScreens#af8ma"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Screens/Tree.xml#NewSubscreen"/>
+        </element>
+    </section>
+</screen-outline>

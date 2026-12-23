@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Reviewer keep files and pages together"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Drives, wiki, revisions and search (docs/data/Revision-Management.md, docs/interfaces/Sync.md,
+        docs/data/Vector-Search.md).</description>
+    <activity id="aalrb" actors="User">
+        <action>creates a drive and chooses who may read and write in it</action>
+    </activity>
+    <activity id="a0ym3" actors="User">
+        <action>keeps files in it</action>
+    </activity>
+    <activity id="ahdfj" actors="User">
+        <action>writes a page or a file, together with others at the same time if they are there</action>
+    </activity>
+    <activity id="acv9h" actors="User">
+        <action>reviews earlier versions, what changed, and takes one back</action>
+    </activity>
+    <activity id="aqdjx" actors="User">
+        <action>says in a version what it changed</action>
+    </activity>
+    <activity id="a1bq0" actors="Reviewer">
+        <condition>If a page is to be approved before it is published</condition>
+        <action>approves a version of it or asks for changes</action>
+    </activity>
+    <activity id="adf53" actors="User">
+        <action>publishes a page or a blog's article</action>
+    </activity>
+    <activity id="a03ph" actors="User">
+        <action>shares a file or folder with a user, or with anyone by a link</action>
+    </activity>
+    <activity id="al3cz" actors="Guest">
+        <action>opens what was shared, or leaves files there</action>
+    </activity>
+    <activity id="ac9og" actors="User">
+        <action>deletes, and takes back what was deleted</action>
+    </activity>
+    <activity id="avosv" actors="ClientProgram">
+        <condition>If the user set it up</condition>
+        <action>reads and writes the user's files, calendars and contacts from their devices</action>
+    </activity>
+    <break/>
+    <activity id="a9rc9" actors="User">
+        <action>finds files, pages and records by their words</action>
+    </activity>
+    <activity id="azwzh" actors="User">
+        <condition>If the words are not known</condition>
+        <action>finds them by what they are about</action>
+    </activity>
+</process-story>

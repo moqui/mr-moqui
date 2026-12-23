@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer finds the artifacts a change concerns and what uses them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Orientation before a change: the artifact index and the views over it (docs/tools/Dev-AIDE.md, The
+        artifact index).</description>
+    <activity id="a4wpi" actors="SoftwareDeveloper">
+        <action>finds an entity, service, screen, rule or other artifact by a part of its name</action>
+    </activity>
+    <activity id="ayxtk" actors="SoftwareDeveloper">
+        <action>reviews where it is defined and what it consists of</action>
+    </activity>
+    <activity id="a8oye" actors="SoftwareDeveloper">
+        <action>reviews what uses the artifact and what it uses</action>
+    </activity>
+    <activity id="aoptv" actors="SoftwareDeveloper">
+        <action>reviews the requirements it was built for and the designs between</action>
+    </activity>
+    <activity id="ahhbx" actors="SoftwareDeveloper">
+        <action>reads the artifact's documentation with its diagrams</action>
+    </activity>
+    <activity id="aezef" actors="SoftwareDeveloper">
+        <condition>When documentation is to be kept with the code</condition>
+        <action>exports the documents of a package or component into a repository</action>
+    </activity>
+    <activity id="a32d9" actors="SoftwareDeveloper">
+        <condition>If what is sought is not an artifact</condition>
+        <action>searches the text of the files</action>
+    </activity>
+    <activity id="abrp4" actors="SoftwareDeveloper SiteExtender">
+        <action>review everything the site extends and whether each extension still fits</action>
+    </activity>
+    <activity id="a664c" actors="SoftwareDeveloper">
+        <condition>If a form was changed in the database</condition>
+        <action>converts the change into the site component's files</action>
+    </activity>
+</process-story>

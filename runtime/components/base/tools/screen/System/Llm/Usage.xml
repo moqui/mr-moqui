@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Tokens and cost by day, user, model and source (LlmUsageDaily, rolled up from LlmCall every 15 minutes by the job
     rollup_LlmUsage), with the totals by model and source of the same find, and the quota of a user. -->
+<!-- hemp: tools:outline/AgentOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Usage" default-menu-index="3">
 
@@ -51,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Totals by Model and Source"/><box-toolbar>
             <link url="rollupUsage" text="Roll Up Today" tooltip="Recompute today's and yesterday's rows now"/>
             <container-dialog id="QuotaDialog" button-text="Check a Quota">
+                <!-- hemp: tools:outline/AgentOverview#eej5u -->
                 <form-single name="QuotaForm" transition=".">
                     <field name="quotaCheck"><default-field><hidden default-value="Y"/></default-field></field>
                     <field name="quotaUserId"><default-field title="User ID" tooltip="Required: the user whose quota to check"><text-line size="20"/></default-field></field>
@@ -62,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="QuotaSection" condition="quota != null"><widgets>
                 <label text="Quota of ${quotaUserId ?? ''} (${quota?.limitFrom ?? ''}, ${quota?.period ?? ''}): ${quota?.usedTokens ?? 0} of ${quota?.maxTokens ?? 'no limit'} tokens, ${quota?.usedCost ?? 0} of ${quota?.maxCost ?? 'no limit'} cost${quotaCurrency ? ' (' + quotaCurrency + ')' : ''}. ${quota?.reason ?? 'Within the quota.'}" type="p"/>
             </widgets></section>
+            <!-- hemp: tools:outline/AgentOverview#ek2rh -->
             <form-list name="SummaryList" list="summaryList" skip-form="true">
                 <field name="modelId"><default-field title="Model"><display/></default-field></field>
                 <field name="modelName"><default-field title="Harness model"><display/></default-field></field>
@@ -81,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="AutoApproveSection" condition="autoApproveList"><widgets>
             <container-box><box-header title="Auto-approve, Last 30 Days"/><box-body>
                 <label text="What judging the agents' writes took; it is in the totals above too." type="p"/>
+                <!-- hemp: tools:outline/AgentOverview#ek2rh -->
                 <form-list name="AutoApproveList" list="autoApproveList" skip-form="true">
                     <field name="modelId"><default-field title="Model"><display/></default-field></field>
                     <field name="callCount"><default-field title="Calls"><display/></default-field></field>
@@ -94,6 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
         </widgets></section>
 
+        <!-- hemp: tools:outline/AgentOverview#ek2rh -->
         <form-list name="UsageList" list="usageList" skip-form="true" header-dialog="true" show-csv-button="true">
             <entity-find entity-name="moqui.llm.LlmUsageDaily" list="usageList" use-clone="true">
                 <search-form-inputs default-order-by="-usageDate,userId,modelId">

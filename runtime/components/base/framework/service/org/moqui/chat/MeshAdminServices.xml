@@ -37,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="enable" noun="AddressAdmin" type="rust" location="moqui_core::service::mesh_admin::enable_address_admin">
         <description>Turn admin commands on for the current user's registered address chatAddressId, until thruDate when
             given: their own linked address, MESH_ADMIN, a signed-in request over IP (never an agent's run or a line over
@@ -122,6 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Internal: the mesh adapter (crates/moqui-channels/src/mesh/inbound.rs) ========== -->
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="accept" noun="Line" type="rust" location="moqui_core::service::mesh_admin::accept_line" allow-remote="false">
         <description>Internal (the adapter): the replay checks of a command line text (as it came, with the sending radio's
             timestamp senderStamp, in seconds) from the registered address of key externalKey, heard through bridge

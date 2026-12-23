@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Register and recover an account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/SignIn#a75ic"/>
+    <link type="designs" ref="story/SignIn#atkjj"/>
+    <link type="designs" ref="story/SignIn#a8udi"/>
+    <link type="designs" ref="story/SignIn#anebf"/>
+    <link type="implements" artifact="service:org.moqui.impl.UserServices.reset#Password"/>
+    <link type="implements" artifact="service:org.moqui.impl.UserServices.create#InitialAdminAccount"/>
+    <link type="implements" artifact="service:org.moqui.public.AccountServices.begin#Registration"/>
+    <link type="implements" artifact="service:org.moqui.public.AccountServices.verify#Registration"/>
+    <link type="implements" artifact="service:org.moqui.public.AccountServices.request#Recovery"/>
+    <link type="implements" artifact="service:org.moqui.public.AccountServices.issue#Delegation"/>
+    <trigger>Someone has no account yet, or cannot sign in to theirs.</trigger>
+    <step id="tf3v1"><text>Create the first administrator only while no account exists, for a local request or one
+        that knows the setup secret.</text></step>
+    <step id="tb4l5"><text>Send a code or link to the address given, with the same answer whether an account has it
+        or not.</text></step>
+    <step id="tw0kq"><text>Take the proof once, before it expires.</text></step>
+    <step id="tyc3l"><text>Create the account, or let its password be set.</text></step>
+</process-outline>

@@ -83,3 +83,6 @@ give ADMIN, so a new one fails the spec until someone decides on it.
 `test/Demo.spec.js` checks the security rows and what John Doe may still do, calls each guarded account service, and
 checks that WebDAV and SFTP are off, that a post is its seed's, and that the public sites' services and rows refuse a
 visitor (where the add-ons are here). It is in the regression suite, which `./moq test-framework` runs.
+
+`hemp/` has these restrictions as requirement statements, with the story of a demo's visitor
+([Dev-AIDE](../../../../docs/tools/Dev-AIDE.md)).

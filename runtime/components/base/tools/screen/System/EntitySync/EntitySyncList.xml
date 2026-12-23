@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/EntitySync -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false">
 
@@ -26,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="CreateEntitySyncDialog" button-text="Create Entity Sync">
+            <!-- hemp: tools:outline/EntitySync#esvon -->
             <form-single name="CreateEntitySync" transition="createEntitySync">
                 <field name="description"><default-field><text-line size="60"/></default-field></field>
                 <field name="forPull"><default-field tooltip="Y for pull from remote, N for push to remote">
@@ -34,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/EntitySync#e1pfy -->
         <form-list name="EntitySyncList" list="entitySyncList" skip-form="true" header-dialog="false">
             <field name="entitySyncId">
                 <header-field title="ID" show-order-by="true"><text-find size="6" hide-options="true"/></header-field>

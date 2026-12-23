@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="A server starts as a demo" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/TryDemo#a6ft9"/>
+    <link type="designs" ref="story/TryDemo#ag52c"/>
+    <trigger>An operator starts a server with the demo conf, on an empty database or after loading all data.</trigger>
+    <step id="t3ps0"><text>Load the applications' own seed data, then the restrictions, so that they replace what
+        the applications grant.</text></step>
+    <step id="tkcsz"><text>Load the demo users, and take the shared login out of the group that may act as another
+        user.</text></step>
+    <step id="ts7af"><text>Start without the servers and screens the component's conf turns off.</text></step>
+</process-outline>

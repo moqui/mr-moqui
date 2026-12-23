@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     registration's ownerRoute (template/AdminMount.js); no entity, field, filter or address is typed here. The screen has
     no part for the instance administrator and its one transition calls only the service, so an app shows it by location
     (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/DataTransfer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Export data" default-menu-index="3" menu-image="sym_o_file_download" menu-image-type="icon">
     <parameter name="targetId"/>
@@ -128,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="1. What to export"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!targetOptions.length" text="No export is registered to be made here."/>
+                        <!-- hemp: tools:outline/DataTransfer#ed3kk -->
                         <form-single name="ExportSelection" transition="." map="selectionValues">
                             <field name="targetId">
                                 <default-field title="Target"><drop-down><list-options list="targetOptions" key="${value}" text="${label}"/></drop-down></default-field>
@@ -171,6 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="2. Fields"/>
                             <box-body>
                                 <label type="p" style="text-caption m-muted" text="${exportTarget.description || ''}"/>
+                                <!-- hemp: tools:outline/DataTransfer#ed3kk -->
                                 <form-single name="ExportFields" transition="." map="selectionValues">
                                     <field name="targetId"><default-field title=""><hidden/></default-field></field>
                                     <field name="scopeKey"><default-field title=""><hidden/></default-field></field>
@@ -203,6 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" style="text-warning" condition="!!previewRefusal" text="${previewRefusal}"/>
                                 <section name="ExportReviewBody" condition="!!preview">
                                     <widgets>
+                                        <!-- hemp: tools:outline/DataTransfer#ed3kk -->
                                         <form-single name="ExportReview" map="reviewValues">
                                             <field name="targetText"><default-field title="Target"><display/></default-field></field>
                                             <field name="scopeText">
@@ -235,6 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="Exported in their owner's own place"/>
                             <box-body>
                                 <label type="p" style="text-caption m-muted" text="Each from its owner's own screens, by its owner's permissions."/>
+                                <!-- hemp: tools:outline/DataTransfer#ed3kk -->
                                 <form-list name="ExportElsewhere" list="elsewhere" skip-form="true" paginate="false">
                                     <field name="title">
                                         <conditional-field condition="!!ownerHref" title="Export">

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="The page around an application" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>/qapps; /apps and the terminal client show the same menus their own way.</description>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/qapps.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/apps.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/find.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/rest.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/error.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/error/Forbidden.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/error/NotFound.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/error/TooMany.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/error/InternalError.xml"/>
+    <section id="souuu" title="Header">
+        <element id="eu0ud" kind="button" label="Applications">
+            <link type="designs" ref="story/FindTheWay#azozg"/>
+            <link type="target" ref="outline/ApplicationList"/>
+        </element>
+        <element id="e3iqe" kind="link" label="Menu">
+            <shows>the screens of the application the user may open</shows>
+            <link type="designs" ref="story/FindTheWay#azozg"/>
+        </element>
+        <element id="ero9w" kind="button" label="Search">
+            <shows>screens, records and actions that match; what was open lately before anything is written</shows>
+            <interaction>words written</interaction>
+            <response>the chosen one opens</response>
+            <link type="designs" ref="story/FindTheWay#a2t2b"/>
+            <link type="designs" ref="story/FindTheWay#azuoy"/>
+            <link type="designs" ref="framework:story/FilesAndPages#a9rc9"/>
+        </element>
+        <element id="ef35k" kind="button" label="Create">
+            <shows>what can be created, the current application's first</shows>
+            <response>a dialog over the page, which then offers the new record</response>
+            <link type="designs" ref="story/FindTheWay#a1v0p"/>
+        </element>
+        <element id="er710" kind="link" label="Documentation">
+            <shows>the help of this screen, while it has any</shows>
+            <link type="designs" ref="story/FindTheWay#a2zc6"/>
+        </element>
+    </section>
+    <section id="s9k57" title="Tray">
+        <element id="e2mos" kind="button" label="Today, Chat, Notifications">
+            <shows>each with its count, beside the page</shows>
+            <link type="designs" ref="story/FindTheWay#arl96"/>
+            <link type="designs" ref="framework:story/Notify#aoepi"/>
+            <link type="designs" ref="framework:story/Notify#a3t7f"/>
+        </element>
+    </section>
+    <section id="scbzd" title="Account">
+        <element id="ei75f" kind="button" label="Account">
+            <link type="designs" ref="story/FindTheWay#awkl2"/>
+        </element>
+        <element id="ey7q5" kind="button" label="Notifications on this device">
+            <link type="designs" ref="story/FindTheWay#aeozz"/>
+            <link type="designs" ref="framework:story/Notify#a68np"/>
+        </element>
+        <element id="ezh6x" kind="button" label="Appearance…">
+            <link type="designs" ref="story/FindTheWay#atoam"/>
+            <link type="designs" ref="story/FindTheWay#a91cf"/>
+            <link type="target" ref="outline/AppearanceDialog"/>
+        </element>
+        <element id="ejyom" kind="button" label="Logout">
+            <link type="designs" ref="story/EnterApplications#aw9o4"/>
+        </element>
+    </section>
+</screen-outline>

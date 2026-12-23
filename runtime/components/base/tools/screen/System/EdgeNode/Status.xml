@@ -37,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     says the rest is this node's own, and there is no queue or replication, which a front pairing carries none of. With
     both pairings, the Front node box shows the front's link beside the edge one. Not paired: the way to the Pair wizard. A build without the edge link (state notBuilt), a process
     where it is not running (notStarted: no HTTPS listener started it), and an edge node see a notice instead. -->
+<!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Status" default-menu-index="1" default-menu-include="false">
 
@@ -357,6 +358,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="WorkLink" condition="edgeCluster"><widgets>
                     <label type="p" style="m-muted" text="Of the link that carries this node's work up. Edge cluster below lists the link to each member."/>
                 </widgets></section>
+                <!-- hemp: tools:outline/EdgeNode#eiazp -->
                 <form-single name="LinkStatus" map="edge">
                     <field name="rttText"><default-field title="Round trip"><display/></default-field></field>
                     <field name="lastConnectText"><default-field title="Last connect"><display/></default-field></field>
@@ -378,6 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="EdgeCluster" condition="edgeCluster"><widgets>
                 <container-box><box-header title="Edge cluster"/><box-body-nopad>
                     <label type="p" style="m-muted q-pa-sm q-mb-none" text="The edge node is a cluster: this node links to each of its members at the address the members list, takes requests and items from each, and sends its own work up one link at a time. The list is kept in runtime/db/edge_members, so a restart finds a member when the one it paired with is gone."/>
+                    <!-- hemp: tools:outline/EdgeNode#eiazp -->
                     <form-list name="EdgeMemberList" list="edgeMemberList" skip-form="true" paginate="false">
                         <field name="instanceId"><default-field title="Edge member"><display style="text-weight-medium"/></default-field></field>
                         <field name="state"><default-field title="State">
@@ -398,6 +401,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box><box-header title="Setup"/><box-toolbar>
                 <link url="../Pair/Discover" text="Set up again" icon="sym_o_tune"/>
             </box-toolbar><box-body>
+                <!-- hemp: tools:outline/EdgeNode#eiazp -->
                 <form-single name="EdgeSetup" map="setup">
                     <field name="hostsText"><default-field title="Host names" tooltip="The public names the edge node answers for this node"><display/></default-field></field>
                     <field name="mailText"><default-field title="Mail out"><display/></default-field></field>
@@ -438,6 +442,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
                 <label type="p" style="m-muted q-pa-sm q-mb-none"
                         text="Items this node queued for the edge node, by kind. Each goes once, in order."/>
+                <!-- hemp: tools:outline/EdgeNode#ezpak -->
                 <form-list name="KindList" list="kindList" skip-form="true" paginate="false">
                     <field name="kind"><default-field title="Kind">
                         <display style="text-weight-medium"/></default-field></field>
@@ -457,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
                 <label type="p" style="m-muted q-pa-sm q-mb-none"
                         text="Replicated sets: records the edge node answers from while this node is away."/>
+                <!-- hemp: tools:outline/EdgeNode#ezpak -->
                 <form-list name="SetList" list="setList" skip-form="true" paginate="false">
                     <field name="setName"><default-field title="Set">
                         <display style="text-weight-medium"/></default-field></field>
@@ -500,6 +506,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="m-muted q-pa-sm q-mb-none"
                         text="Every member of this node's cluster links to the edge node on its own, with the pairing's key, and the edge node balances work over the live ones. It admits a new member only when a linked one lists it as live here. Drain a member before stopping or upgrading it."/>
                 <container style="q-pa-sm">
+                    <!-- hemp: tools:outline/EdgeNode#emfbj -->
                     <form-single name="OwnMember" map="ownMember">
                         <field name="instanceId"><default-field title="This node" tooltip="Its instance id: the conf's instance@id when set, else the one kept in runtime/db/instance_id"><display/></default-field></field>
                         <field name="stateLabel"><default-field title="State on its links" tooltip="What this node tells the edge node: starting, live, draining or stopping. Only a live member gets new work"><display/></default-field></field>
@@ -510,6 +517,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </field-layout>
                     </form-single>
                 </container>
+                <!-- hemp: tools:outline/EdgeNode#emfbj -->
                 <form-list name="ClusterList" list="clusterList" skip-form="true" paginate="false">
                     <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                     <field name="live"><default-field title="In the cluster">

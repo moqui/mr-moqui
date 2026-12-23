@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Message types and system messages" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/MessageTypes.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/MessageTypeDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/SystemMessages.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/SystemMessageDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/SystemMessageDetail/EditMessageText.xml"/>
+    <section id="svcgi" title="Message types">
+        <element id="e89lq" kind="table" label="Message types">
+            <shows>each kind of message with its direction, what handles it, its owner and whether it can be changed
+                here</shows>
+            <interaction>one chosen; the instance administrator creates one directly</interaction>
+            <link type="designs" ref="story/ConnectSystems#aubc2"/>
+            <link type="designs" ref="framework:story/SystemMessages#a6oyy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypes.xml#MessageTypeFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypes.xml#MessageTypeList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypes.xml#CreateMessageTypeForm"/>
+        </element>
+        <element id="eybhl" kind="form" label="Contract, Use">
+            <shows>how the message travels, what handles each step, the systems it is exchanged with and what may be
+                done when it fails</shows>
+            <interaction>what its owner leaves open changed, with a reason</interaction>
+            <link type="designs" ref="story/ConnectSystems#aubc2"/>
+            <link type="designs" ref="framework:story/SystemMessages#a6oyy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageContract"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageContractRead"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageContractUse"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageTypeRemotes"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#MessageTypeRecovery"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/MessageTypeDetail.xml#SystemMessageTypeForm"/>
+        </element>
+    </section>
+    <section id="s7ly5" title="System messages">
+        <element id="ey5wt" kind="table" label="System messages">
+            <shows>each message with its type and system, state, attempts and last failure</shows>
+            <interaction>narrowed by state, type, direction, reference and date; one chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#aiiql"/>
+            <link type="designs" ref="framework:story/SystemMessages#aew1o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#MessageFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#MessageList"/>
+        </element>
+        <element id="e4qp0" kind="form" label="Recover several">
+            <interaction>messages and one action chosen, reviewed, and confirmed with a reason</interaction>
+            <response>each message is taken on its own; one that is refused is named and the others go on</response>
+            <link type="designs" ref="story/KeepOperating#a8q30"/>
+            <link type="designs" ref="framework:story/SystemMessages#a72bk"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#BulkRecovery"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#BulkRecoveryReview"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#BulkRecoveryConfirm"/>
+        </element>
+        <element id="ety0f" kind="form" label="Send all produced, Consume all received, New incoming message">
+            <interaction>for the instance administrator, all that waits sent or handled now, or a message typed as
+                if it had come</interaction>
+            <link type="designs" ref="story/KeepOperating#a8q30"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#SendForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#ConsumeForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessages.xml#NewIncomingMessageForm"/>
+        </element>
+    </section>
+    <section id="sfvfj" title="System message">
+        <element id="ejnh5" kind="button" label="Retry now, Queue again, Settle, Cancel">
+            <shows>the next step, and why an action is not open</shows>
+            <interaction>one chosen, with a reason</interaction>
+            <response>the same message is sent or handled again, or cancelled; one that may have gone through is
+                only settled, never sent again</response>
+            <link type="designs" ref="story/KeepOperating#a8q30"/>
+            <link type="designs" ref="framework:story/SystemMessages#a72bk"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageRecovery"/>
+        </element>
+        <element id="eay9r" kind="table" label="Evidence, Attempts, Content">
+            <shows>each attempt and its error, who changed the state and why, and the content if its owner lets the
+                user read it</shows>
+            <link type="designs" ref="story/KeepOperating#aiiql"/>
+            <link type="designs" ref="framework:story/SystemMessages#aew1o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageEvidence"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageAttempts"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#MessageHistory"/>
+        </element>
+        <element id="ezvix" kind="form" label="Stored message">
+            <interaction>for the instance administrator, the text corrected, and the message sent, handled, reset or
+                cancelled directly</interaction>
+            <link type="designs" ref="story/KeepOperating#a8q30"/>
+            <link type="designs" ref="framework:story/SystemMessages#a72bk"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#SystemMessageForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#AckOfForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#ChildrenForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#RawStatusHistory"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail.xml#ErrorListForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/SystemMessageDetail/EditMessageText.xml#SystemMessageForm"/>
+        </element>
+    </section>
+</screen-outline>

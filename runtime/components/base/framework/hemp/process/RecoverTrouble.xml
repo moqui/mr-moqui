@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Recover from an incident" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Telemetry#ai6q2"/>
+    <link type="designs" ref="story/Telemetry#a7zn7"/>
+    <link type="designs" ref="story/Telemetry#atkun"/>
+    <link type="designs" ref="story/Telemetry#aww2v"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.run#Recovery"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.store#RecoveryPolicy"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.approve#RecoveryDecision"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.refuse#RecoveryDecision"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.revert#RecoveryAction"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.set#RecoveryStop"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.create#Incident"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceServices.run#InstanceRecovery"/>
+    <trigger>An incident is open.</trigger>
+    <step id="t84a6"><text>Find the policy for it and record what it would do.</text></step>
+    <step id="t4cd3"><text>Wait for an operator where the policy says so; do nothing but tell while all is
+        stopped.</text></step>
+    <step id="tbhqi"><text>Do it, within the policy's limits.</text></step>
+    <step id="t0le4"><text>Check after a while whether it helped; when it did not, tell the operator and decide on
+        the policy's next step. Only an operator takes an action back.</text></step>
+</process-outline>

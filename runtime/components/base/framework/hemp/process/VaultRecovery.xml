@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Recover a member's access to a vault" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Secrets#ak5pv"/>
+    <link type="designs" ref="story/Secrets#a9e60"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.create#VaultRecoveryKey"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.start#VaultRecovery"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.deliver#VaultRecoveryShare"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.complete#VaultRecovery"/>
+    <trigger>A member of a vault lost their key, and a holder of a recovery share starts a recovery.</trigger>
+    <step id="tihtc"><text>Take it only for a vault that lists the recovery key, from a holder who checked the
+        member's new key and signed in recently.</text></step>
+    <step id="tkjuk"><text>Tell every member of the vault.</text></step>
+    <step id="t8m2a"><text>Take one share from each other holder, sealed to the session, for a day.</text></step>
+    <step id="txn46"><text>Once enough shares are in, take the new member list and key the holder's client made, in
+        one transaction, and mark the recovery key used.</text></step>
+</process-outline>

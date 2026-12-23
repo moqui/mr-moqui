@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     too (overlays in it converted, a COG's bounds known) or only a browser draws it, with the reason; Add or change one
     (store#Projection: its PROJ.4 text checked as a browser takes it and as the server reads it) and Enable or Disable. The
     services check their caller: Configuration's view to read, its update to change. -->
+<!-- hemp: tools:outline/MapSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Projections" default-menu-index="4" menu-image="sym_o_public" menu-image-type="icon">
 
@@ -55,6 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="MapsProjectionStoreBox">
                     <box-header title="Add or change a projection"/>
                     <box-body>
+                        <!-- hemp: tools:outline/MapSetup#e8xvy -->
                         <form-single name="StoreProjection" transition="storeProjection">
                             <field name="projectionId"><default-field title="Code" tooltip="EPSG: and its number"><text-line size="14"/></default-field></field>
                             <field name="label"><default-field title="Label"><text-line size="40"/></default-field></field>
@@ -76,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="MapsProjectionsBox">
                     <box-header title="Registered projections"/>
                     <box-body>
+                        <!-- hemp: tools:outline/MapSetup#e8xvy -->
                         <form-list name="ProjectionList" list="projectionRows" skip-form="true" paginate="false">
                             <field name="projectionId"><default-field title="Code"><display/></default-field></field>
                             <field name="label"><default-field title="Label"><display/></default-field></field>

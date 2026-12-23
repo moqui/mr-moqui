@@ -16,6 +16,7 @@
 // the same post in a preview and when it is published; anything else submitted gives a post of a new seed. What a seed
 // makes no sense for (a theme, a page, a product's text, a commit) is refused.
 // Used by service/Demo.secas.xml, service/Demo.gitecas.xml, entity/Demo.eecas.xml and the forum reply's form.
+// hemp: demo:process/KeepPublicSites
 
 const PREFIX = "demo-post:"
 const SEEDS = 4294967296

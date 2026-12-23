@@ -2,6 +2,7 @@
 //! (`grpc.rs`): the concurrency budget, ingest-key authentication with its rate limit, targeted per-key load shedding
 //! (plans/proposals/Load-Shedding.md), and the decode and enqueue as the key's owner. A refusal carries an HTTP status,
 //! a message, and optional retry hints; gRPC maps it to a `tonic::Status`.
+// hemp: framework:interface/TelemetryIngest
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

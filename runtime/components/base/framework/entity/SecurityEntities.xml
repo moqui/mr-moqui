@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========================================================= -->
 
     <!-- ========== Artifact Group ========== -->
+    <!-- hemp: framework:data-statement/Access#ds0lu -->
     <entity entity-name="ArtifactGroup" package="moqui.security" use="configuration" short-alias="artifactGroups">
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -31,6 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.security.ArtifactAuthz" short-alias="authz">
             <key-map field-name="artifactGroupId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/Access#ds0lu -->
     <entity entity-name="ArtifactGroupMember" package="moqui.security" use="configuration">
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="artifactName" type="text-medium" is-pk="true">
@@ -81,6 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Artifact Authz ========== -->
 
+    <!-- hemp: framework:data-statement/Access#ddo0t -->
     <entity entity-name="ArtifactAuthz" package="moqui.security" use="configuration">
         <description>If an artifact in the group specified is accessed by any user in the AuthzGroup maxHitsCount
             times in maxHitsDuration seconds then the user/artifact will be blocked fir tarputDuration seconds.
@@ -125,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="All" enumCode="ALL" enumId="AUTHZA_ALL" enumTypeId="AuthzAction"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dctd6 -->
     <entity entity-name="ArtifactAuthzFailure" package="moqui.security" use="logging" cache="never">
         <field name="failureId" type="text-medium" is-pk="true"/>
         <field name="artifactName" type="text-medium"/>
@@ -156,6 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="AGM" name="filterMap"/>
     </view-entity>
 
+    <!-- hemp: framework:data-statement/Access#dzaol -->
     <entity entity-name="ArtifactAuthzFilter" package="moqui.security" use="configuration">
         <field name="artifactAuthzId" type="id" is-pk="true"/>
         <field name="entityFilterSetId" type="id" is-pk="true"/>
@@ -180,6 +185,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="S" name="setApplyCond" field="applyCond"/>
         <alias entity-alias="A" name="authorizationArea"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Access#dzaol -->
     <entity entity-name="EntityFilterSet" package="moqui.security" use="configuration">
         <field name="entityFilterSetId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -266,6 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== User ========== -->
 
+    <!-- hemp: framework:data-statement/UserAccount#dc71y -->
     <entity entity-name="UserAccount" package="moqui.security" use="transactional" short-alias="users">
         <field name="userId" type="id" is-pk="true"/>
         <field name="username" type="text-medium" enable-audit-log="true">
@@ -292,6 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="publicKey" type="text-long"><description>RSA public key for key based authentication</description></field>
         <field name="hasLoggedOut" type="text-indicator"><description>Set to Y when user logs out and to N when user logs in.
             If user is session authenticated on request and this is Y then treat as if user not authenticated.</description></field>
+        <!-- hemp: framework:data-statement/UserAccount#dnkd8 -->
         <field name="disabled" type="text-indicator" default="'N'" enable-audit-log="update"/>
         <field name="disabledDateTime" type="date-time"/>
         <field name="terminateDate" type="date-time" enable-audit-log="true">
@@ -302,6 +310,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="locale" type="text-short"/>
         <field name="timeZone" type="text-short"/>
         <field name="externalUserId" type="text-medium"/>
+        <!-- hemp: framework:data-statement/UserAccount#db4nh -->
         <field name="externalAuthFlowId" type="id" enable-audit-log="update"><description>The sign-in provider (AuthFlow)
             externalUserId is of: a provider's id is unique at that provider only, so only this provider signs the account
             in by it (crates/moqui-core/src/service/sso.rs, which sets it when a sign-in makes or links the account). Empty
@@ -355,6 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="receiveNotifications" entity-alias="NTU"/>
         <alias name="emailNotifications" entity-alias="NTU"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/UserAccount#d94oq -->
     <entity entity-name="UserAuthcFactor" package="moqui.security" use="configuration">
         <description>This entity is for recording User Authentication Factors.</description>
         <field name="factorId" type="id" is-pk="true"/>
@@ -387,6 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.security.UserAuthcFactor factorId="UserAccountEmail" userId="_NA_" factorTypeEnumId="UafEmail" fromDate="0" thruDate="0"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dylz9 -->
     <entity entity-name="UserGroup" package="moqui.security" use="configuration" short-alias="userGroups">
         <field name="userGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -406,6 +417,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.EnumerationType description="User Group Type" enumTypeId="UserGroupType"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dylz9 -->
     <entity entity-name="UserGroupMember" package="moqui.security" use="configuration" cache="true">
         <!-- the dates are audit-logged (Admin P3, impl-admin F23): a membership is a dated row, ended rather than deleted -->
         <field name="userGroupMemberId" type="id" is-pk="true"
@@ -439,6 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UGM"/>
         <alias-all entity-alias="UG"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Access#dkodr -->
     <entity entity-name="UserGroupPermission" package="moqui.security" use="configuration" cache="true" short-alias="userGroupPermissions">
         <field name="userGroupPermissionId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.security.UserGroupPermission')"/>
@@ -476,6 +489,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="worked" type="text-indicator"><description>Y once its request was worked.</description></field>
     </entity>
 
+    <!-- hemp: framework:data-statement/UserAccount#dzogs -->
     <entity entity-name="UserLoginKey" package="moqui.security" use="transactional" cache="never">
         <description>A login key is an alternate way to authenticate a user, generally issued for temporary use sort of
             like a session.</description>
@@ -536,6 +550,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="usedDate" type="date-time"/>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
+    <!-- hemp: framework:data-statement/UserAccount#d20ws -->
     <entity entity-name="UserAppPassword" package="moqui.security" use="transactional" cache="never">
         <description>A password for one device or app of a user, for one protocol (scope): the DAV servers, SSH and SFTP,
             git over HTTP, XMPP, or the LLM gateway with A2A and MCP take it (with the username) where the web login does
@@ -572,6 +587,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- Shared devices (mr-boss plan/design-crosscut.md CX-DEVICE, design-admin §6 Devices; impl-admin P18;
         docs/security/Shared-Devices.md): a browser registered to open one route group as a display account. -->
+    <!-- hemp: framework:data-statement/Access#dg463 -->
     <entity entity-name="DeviceRouteGroup" package="moqui.security" use="configuration" cache="true">
         <description>A route group a shared device may be registered for: seed data of the app that owns the screens
             (a trusted component definition). artifactGroupId is the allow-list of a device's requests, read as an
@@ -599,6 +615,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <relationship type="one-nofk" related="moqui.security.ArtifactGroup" short-alias="artifactGroup"/>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dg463 -->
     <entity entity-name="DeviceCredential" package="moqui.security" use="transactional" cache="never">
         <description>A registered shared device: one browser that may open one route group as a display account. The
             registration code is shown once to the registrar and kept only as registrationCodeHash; redeeming it once,
@@ -664,6 +681,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Keyed by an id of its own, not Java's [userId, fromDate], on which two logins of a user in one millisecond met
         (plans/archive/Data-Model-Review.md K1, fault B10); a Java database's rows take ids in fromDate order (docs/Run-Deploy.md,
         the upgrade steps). -->
+    <!-- hemp: framework:data-statement/UserAccount#drt6z -->
     <entity entity-name="UserLoginHistory" package="moqui.security" use="logging" cache="never">
         <field name="userLoginHistoryId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -700,6 +718,7 @@ along with this software (see the LICENSE.md file). If not, see
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <index name="USER_PWD_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dkodr -->
     <entity entity-name="UserPermission" package="moqui.security" use="configuration" short-alias="userPermissions">
         <field name="userPermissionId" type="id-long" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -738,6 +757,7 @@ along with this software (see the LICENSE.md file). If not, see
         carries and the artifact bindings (an app's launcher) that may be granted from it. It is descriptive metadata over the
         native rows: UserGroupPermission and ArtifactAuthz stay authoritative, and the framework evaluator decides access. Each
         component seeds its own rows; a row naming a missing group is logged by name when read and left out. -->
+    <!-- hemp: framework:data-statement/Access#dihbv -->
     <entity entity-name="CapabilityBundle" package="moqui.security" use="configuration" cache="true">
         <field name="userGroupId" type="id" is-pk="true"><description>The group a membership assigns</description></field>
         <field name="appName" type="text-short"><description>The app or domain the bundle belongs to, for grouping
@@ -835,6 +855,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== User Notifications ========== -->
 
+    <!-- hemp: framework:data-statement/Notification#dxp65 -->
     <entity entity-name="NotificationTopic" package="moqui.security.user" use="configuration" cache="true">
         <field name="topic" type="text-medium" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -882,6 +903,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="NotificationInbox" enumId="NinUpdates" enumCode="updates" sequenceNum="2" description="Updates"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Notification#de3wn -->
     <entity entity-name="NotificationTopicUser" package="moqui.security.user" use="configuration" cache="true">
         <field name="topic" type="text-medium" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -896,6 +918,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Notification#dlj8l -->
     <entity entity-name="NotificationMessage" package="moqui.security.user" use="nontransactional" cache="never">
         <field name="notificationMessageId" type="id" is-pk="true"/>
         <field name="topic" type="text-medium"/>
@@ -937,6 +960,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="NotificationReason" enumId="NrSystem" enumCode="system" sequenceNum="7" description="System"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Notification#dlj8l -->
     <entity entity-name="NotificationMessageUser" package="moqui.security.user" use="nontransactional" cache="never">
         <field name="notificationMessageId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -960,6 +984,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="NMU" name="emailMessageId"/>
         <alias entity-alias="NMU" name="digestDate"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Notification#dd59r -->
     <entity entity-name="WebPushSubscription" package="moqui.security.user" cache="never">
         <description>A device a user gets pushes on, by provider (pushProviderEnumId). PushWeb: a browser's Web Push
             subscription (the Push API's PushSubscription). A browser has one endpoint; storing it for another user moves
@@ -1018,6 +1043,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- ========== SSO (the moqui-sso component, in the framework; plans/archive/Sso.md) ========== -->
     <!-- OIDC and OAuth 2 flows run; a SAML flow reports that SAML is not available. -->
+    <!-- hemp: framework:data-statement/UserAccount#db4nh -->
     <entity entity-name="AuthFlow" package="moqui.security.sso">
         <field name="authFlowId" type="id" is-pk="true"/>
         <field name="authFlowTypeEnumId" type="id"/>
@@ -1287,6 +1313,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="ackDate" type="date-time"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/AuditLog#dgm6m -->
     <entity entity-name="SecretAccessLog" package="moqui.security" use="logging" cache="never">
         <description>The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): one row for each read of an
             encrypted field (accessKind decrypt), a count per minute and caller for a field read on a hot path
@@ -1314,6 +1341,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="SECRET_ACCESS_DATE"><index-field name="accessDate"/></index>
         <index name="SECRET_ACCESS_FIELD"><index-field name="entityName"/><index-field name="fieldName"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dh49z -->
     <entity entity-name="AuthzHistory" package="moqui.security" use="transactional" cache="never">
         <description>The dated history of the authorization rows that have no dates of their own (plans/archive/Sealed-Secrets.md
             §3.10, S13): each create, update and delete of an ArtifactGroupMember, ArtifactAuthz (an app gate or artifact

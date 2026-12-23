@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Chat encryption keys" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dqxkg">
+        <text>Chat Device is one browser's or app's and has public keys that do not change.</text>
+        <link type="designs" ref="story/Chat#a37tp"/>
+        <link type="designs" ref="story/Chat#a1vvc"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatDevice"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatDeviceKey"/>
+    </statement>
+    <statement id="dr1ka">
+        <text>User signs their own devices and the users they know.</text>
+        <link type="designs" ref="story/Chat#a1vvc"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatCrossSigningKey"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatKeySignature"/>
+    </statement>
+    <statement id="d2f1h">
+        <text>User can have a backup of room keys that only they can open.</text>
+        <link type="designs" ref="story/Chat#afj4z"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatKeyBackup"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatKeyBackupSession"/>
+    </statement>
+</data-concept>

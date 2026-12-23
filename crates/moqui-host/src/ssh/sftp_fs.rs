@@ -26,6 +26,7 @@
 //! user's channels and connections (a reader holds its window; [`Held`], SEC-FIL-61). A channel has at most
 //! [`MAX_HANDLES`] handles open.
 
+// hemp: framework:interface/DeviceSync
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};

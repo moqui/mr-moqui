@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- One exposed service: its row, saved with the version it was read at (a row someone else saved since is refused, and
     the form shows it as it is now), the class the service has of its own, and Remove. -->
+<!-- hemp: tools:outline/AgentTools -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Exposed Service" default-menu-index="2" default-menu-include="false">
 
@@ -38,6 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="No service is exposed as ${toolName ?? ''}." type="p" style="text-warning"/>
             </widgets><fail-widgets>
                 <label text="Saved with the version you opened (${exposure.lockVersion ?? 0}): if someone saved it since, your save is refused and this shows it as it is now. Each save moves the version on, so an approval asked for under the older one runs nothing." type="p"/>
+                <!-- hemp: tools:outline/AgentTools#ep7y4 -->
                 <form-single name="ExposureForm" map="exposure" transition="storeExposure">
                     <field name="toolName"><default-field title="Tool Name"><display/></default-field></field>
                     <field name="lockVersion"><default-field><hidden/></default-field></field>

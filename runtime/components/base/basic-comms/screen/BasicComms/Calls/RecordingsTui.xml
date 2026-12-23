@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The terminal twin of Recordings (style-guide §4.8): the call recordings the user may read
     (org.moqui.call.CallRecordingServices find#Recordings): when, who was in the call, its state and length, with Delete for
     the one who recorded it. There is no player in the terminal: a recording plays in the browser. -->
+<!-- hemp: basic-comms:outline/Recordings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Recordings" default-menu-include="false">
 
@@ -46,6 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <label type="p" text="Call recordings you may play: yours, and those of calls you host. They play in the browser." style="m-muted"/>
         <section name="NoRecordings" condition="!recordingList.length"><widgets><label type="p" text="No recordings yet."/></widgets></section>
+        <!-- hemp: basic-comms:outline/Recordings#e1kiq -->
         <form-list name="RecordingList" list="recordingList" skip-form="true">
             <field name="whenText"><default-field title="When"><display/></default-field></field>
             <field name="who"><default-field title="With"><display/></default-field></field>

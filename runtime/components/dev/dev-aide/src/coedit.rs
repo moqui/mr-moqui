@@ -22,6 +22,7 @@
 //! together (`dev-aide@coedit-max-total-bytes`); its line endings are LF, as the editor's are. Save stays
 //! the editor's own (`save#File`, by the hash of the file the user read).
 
+// hemp: dev-aide:outline/Workspace
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;

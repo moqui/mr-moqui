@@ -85,6 +85,7 @@ const description = letter =>
 const byKey = (plan, letter) =>
     (plan.records || []).find(record => record.key === "moqui.basic.Enumeration[enumId=" + id(letter) + "]") || {}
 
+// hemp: dev-aide:scenario/ModelData
 spec({
     stepwise: true,
     setupSpec() {

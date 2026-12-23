@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     the audience is never sent again), and Open in Maps for a user who may open the Maps app. Through LL1's LocationServices
     (find#MyShares, stop#Share, update#Share), which act on the caller's own shares only. A plain XML screen, so the
     browser, html and the terminal show the same list. Starting a share is Browse's (in the browser or the app). -->
+<!-- hemp: tools:outline/LocationShares -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="My location shares" default-menu-include="false">
 
@@ -126,6 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Your location shares could not be read: reload the page." style="text-warning"/></widgets></section>
         <section name="NoShares" condition="!readFailed &amp;&amp; !shareList.length"><widgets>
             <label type="p" text="You share your location with nobody now."/></widgets></section>
+        <!-- hemp: tools:outline/LocationShares#e4bkg -->
         <form-list name="MyShareList" list="shareList" skip-form="true">
             <field name="label"><default-field title="Shared as"><display/></default-field></field>
             <field name="whoText"><default-field title="Seen by"><display/></default-field></field>

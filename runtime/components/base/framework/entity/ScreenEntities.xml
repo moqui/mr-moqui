@@ -443,6 +443,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Database Defined Forms ========== -->
 
+    <!-- hemp: framework:data-statement/FormsAndPrint#dd588 -->
     <entity entity-name="DbForm" package="moqui.screen.form" use="configuration">
         <field name="formId" type="id" is-pk="true"/>
         <field name="purposeEnumId" type="id"/>
@@ -471,6 +472,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Survey" enumId="DbfpSurvey" enumTypeId="DbFormPurpose"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#dd588 -->
     <entity entity-name="DbFormField" package="moqui.screen.form" use="configuration">
         <field name="formId" type="id" is-pk="true"/>
         <field name="fieldName" type="text-medium" is-pk="true"/>
@@ -630,6 +632,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="formId" entity-alias="DBFUG"/>
     </view-entity>
 
+    <!-- hemp: framework:data-statement/FormsAndPrint#dd588 -->
     <entity entity-name="FormResponse" package="moqui.screen.form" use="nontransactional" cache="never">
         <field name="formResponseId" type="id" is-pk="true"/>
         <field name="formLocation" type="text-medium"/>

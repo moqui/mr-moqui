@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     instance administrator's: no app shows it under its root, and each transition that writes carries raw() as its
     condition (README, "Mounting the administration screens"). GroupDetail's forms of a group's authorizations and tarpits
     extend this screen's (CreateArtifactAuthz, ArtifactAuthzList, CreateArtifactTarpit, ArtifactTarpitList). -->
+<!-- hemp: tools:outline/AccessGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false">
@@ -89,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
             <econdition field-name="artifactGroupId"/><order-by field-name="userGroupId"/></entity-find>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/AccessGroups#enlwc -->
         <form-single name="ArtifactGroupForm" map="artifactGroup" transition="updateArtifactGroup">
             <field name="artifactGroupId"><default-field><display/></default-field></field>
             <field name="description"><default-field><text-line size="40"/></default-field></field>
@@ -99,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-header title="Artifact Members"/>
             <box-toolbar>
                 <container-dialog id="AddMemberDialog" button-text="Add Any Artifact/Pattern">
+                    <!-- hemp: tools:outline/AccessGroups#enlwc -->
                     <form-single name="CreateArtifactGroupMember" transition="createArtifactGroupMember">
                         <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                         <field name="artifactTypeEnumId"><default-field title="Artifact Type">
@@ -126,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- TODO: add screen form (autocomplete to avoid large drop-down) -->
             </box-toolbar>
             <box-body>
+                <!-- hemp: tools:outline/AccessGroups#enlwc -->
                 <form-list name="ArtifactGroupMemberList" list="memberList" transition="updateArtifactGroupMember">
                     <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                     <field name="artifactTypeEnumId"><default-field title="Artifact Type">
@@ -151,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-header title="Authorizations"/>
             <box-toolbar>
                 <container-dialog id="AddAuthzDialog" button-text="Add Authorization">
+                    <!-- hemp: tools:outline/AccessGroups#enlwc -->
                     <form-single name="CreateArtifactAuthz" transition="createArtifactAuthz">
                         <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="User Group">
@@ -185,6 +190,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container-dialog>
             </box-toolbar>
             <box-body>
+                <!-- hemp: tools:outline/AccessGroups#enlwc -->
                 <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz">
                     <row-actions>
                         <entity-find entity-name="moqui.security.ArtifactAuthzFilterAndSet" list="entityFilterSetList">
@@ -235,6 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-header title="Tarpits (Use Velocity Limits)"/>
             <box-toolbar>
                 <container-dialog id="AddTarpitDialog" button-text="Add Tarpit">
+                    <!-- hemp: tools:outline/AccessGroups#enlwc -->
                     <form-single name="CreateArtifactTarpit" transition="createArtifactTarpit">
                         <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="User Group">
@@ -253,6 +260,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container-dialog>
             </box-toolbar>
             <box-body>
+                <!-- hemp: tools:outline/AccessGroups#enlwc -->
                 <form-list name="ArtifactTarpitList" list="tarpitList" transition="updateArtifactTarpit">
                     <field name="artifactGroupId"><default-field><hidden/></default-field></field>
                     <field name="userGroupId"><default-field title="User Group">

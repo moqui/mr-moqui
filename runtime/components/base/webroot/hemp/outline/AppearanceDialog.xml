@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Appearance and windows" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Dialogs of the page around an application; a theme can lock what they offer.</description>
+    <link type="code" file="screen/webroot/js/WebrootFloats.js"/>
+    <link type="code" file="screen/webroot/js/WebrootLayouts.js"/>
+    <section id="sw280" title="Appearance">
+        <element id="eikz8" kind="form" label="Appearance…">
+            <shows>light or dark, colors, fonts, sizes, density and motion, as far as the theme leaves them to the
+                user</shows>
+            <response>the page changes at once</response>
+            <link type="designs" ref="story/FindTheWay#atoam"/>
+        </element>
+        <element id="efyoo" kind="button" label="Theme">
+            <link type="designs" ref="story/FindTheWay#a91cf"/>
+        </element>
+    </section>
+    <section id="sknnu" title="Windows">
+        <element id="ea2n3" kind="button" label="Undock">
+            <shows>Assist, a tray tab or a terminal in a window over the page</shows>
+            <link type="designs" ref="story/FindTheWay#a9snq"/>
+        </element>
+        <element id="eg2lo" kind="form" label="Layouts">
+            <shows>arrangements of windows kept by name</shows>
+            <link type="designs" ref="story/FindTheWay#a9snq"/>
+        </element>
+    </section>
+</screen-outline>

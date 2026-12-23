@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Phone calls ========== -->
 
+    <!-- hemp: framework:process/PlaceCall -->
     <service verb="place" noun="PhoneCall">
         <description>Call a phone number from the current user's number fromNumber (one of their caller-ID grants;
             their only one when empty), through its trunk. An emergency number (VoicePolicy emergencyNumbers) is checked first
@@ -188,6 +189,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.mail.EmailServices.apply#EdgeQueueItem"/>
     </service>
 
+    <!-- hemp: framework:interface/PhoneTrunks -->
     <service verb="get" noun="EngineConfig" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine, at start and on reload): the enabled trunks with
             their credentials decrypted (a trunk whose credentials do not read is logged and left out) and inboundDigest (true
@@ -214,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('trunkStatus', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:interface/PhoneTrunks framework:process/RouteCall -->
     <service verb="receive" noun="PhoneCall" transaction="cache" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): a call came in on a trunk to toNumber. Its
             PhoneNumber routes it to a user, who is rung as for any call (the ring bar, Web Push), from the caller's number and

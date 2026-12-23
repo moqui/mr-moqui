@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- A model: what is in effect (the conf with its row over it), its database row, Test (one call) and Probe (a live
     request per capability, stored as verdicts with their evidence), and the capability verdicts, where an admin's
     verdict is kept over any probe. -->
+<!-- hemp: tools:outline/Models -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Model" default-menu-index="2" default-menu-include="false">
 
@@ -106,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
                     confirmation="Remove the database row of this model? A conf model of this id applies again."/>
         </box-toolbar><box-body>
             <label text="Set a field to override this model's configured value. Leave it empty to use the configuration, then the framework default. Prices are per million tokens in the selected currency." type="p"/>
+            <!-- hemp: tools:outline/Models#e9v3p -->
             <form-single name="ModelRow" map="modelRowMap" transition="storeModel">
                 <field name="modelId"><default-field><hidden/></default-field></field>
                 <auto-fields-entity entity-name="moqui.llm.LlmModel" field-type="edit" include="nonpk"/>
@@ -176,6 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Capabilities"/><box-body>
             <label text="A probe's verdict comes with its evidence; a verdict set here is the admin's and no probe replaces it (empty removes it). Vision is whether the model is sent images: with no verdict a Claude model is and another is not, and no probe asks." type="p"/>
+            <!-- hemp: tools:outline/Models#e4yjd -->
             <form-list name="CapabilityList" list="capabilityRows" transition="setCapability">
                 <field name="modelId"><default-field><hidden/></default-field></field>
                 <field name="capability"><default-field><display/></default-field></field>

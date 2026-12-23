@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     view is restored, and which layers are shown. Only what an administrator enabled is offered, and the profile's allowed
     overrides decide what a preference changes (get#EffectiveConfig). Maps asks for no location unless Locate me is
     pressed, and keeps no history of what is viewed: the last view is kept only while its restoring is on. -->
+<!-- hemp: tools:outline/MapBrowse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Preferences" default-menu-index="3" menu-image="sym_o_tune" menu-image-type="icon">
 
@@ -67,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="MapPreferencesBox">
                     <box-header title="Defaults"/>
                     <box-body>
+                        <!-- hemp: tools:outline/MapBrowse#emobp -->
                         <form-single name="MapPreferences" transition="storePreferences" map="preferenceValues">
                             <field name="profileId">
                                 <default-field title="Map profile">

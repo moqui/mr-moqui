@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Serve a model call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ai/Gateway.md, Built-In-Models.md, docs/interfaces/Ml-Helper.md.</description>
+    <link type="designs" ref="story/AgentWork#a5d7l"/>
+    <link type="designs" ref="story/AgentWork#adw9r"/>
+    <link type="designs" ref="story/AgentWork#a4uyg"/>
+    <link type="designs" ref="story/AgentWork#a39fu"/>
+    <link type="designs" ref="story/AgentWork#auawp"/>
+    <link type="designs" ref="story/WorkByTheClock#a1v04"/>
+    <link type="implements" artifact="service:org.moqui.agent.LocalModelServices.add#LocalModel"/>
+    <link type="implements" artifact="service:org.moqui.agent.LocalModelServices.download#LocalModel"/>
+    <link type="implements" artifact="service:org.moqui.agent.LocalModelServices.load#LocalModel"/>
+    <link type="implements" artifact="service:org.moqui.agent.MlHelperServices.refresh#MlHelpers"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.rollup#LlmUsage"/>
+    <link type="implements" artifact="service:org.moqui.agent.AiTaskServices.execute#AiTask"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <trigger>An agent, a task in a field, or a program with a key asks for a model.</trigger>
+    <step id="t0pp5"><text>Find the model the name stands for, and where it is served: at a provider, on this server
+        or by a helper on another machine.</text></step>
+    <step id="t7y6v"><text>Check what the user, group or key may still spend.</text></step>
+    <step id="teyq6"><text>Call it; where it cannot be used or reached, call the fallback recorded for this kind of
+        work, else a local model that can take its place.</text></step>
+    <step id="t6ta0"><text>Record the call with its tokens, time and cost, and its text only where that is
+        kept.</text></step>
+    <step id="ticno"><text>Sum usage up by day every quarter of an hour.</text></step>
+</process-outline>

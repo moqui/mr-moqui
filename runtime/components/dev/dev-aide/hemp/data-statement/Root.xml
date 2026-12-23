@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Root" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A place the Workspace works in: a repository, a directory, a worktree or a branch hosted on the
+        server.</description>
+    <statement id="d2z2m">
+        <text>Root is developed here or taken from its maintainers.</text>
+        <link type="designs" ref="story/SetUpInstance#a3tds"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideRoot"/>
+    </statement>
+    <statement id="dp1xu">
+        <text>Root can be read only.</text>
+        <link type="designs" ref="story/SetUpInstance#afu8s"/>
+    </statement>
+    <statement id="db6bc">
+        <text>Root's instructions for agents are followed or are information. (instructionsTrusted)</text>
+        <link type="designs" ref="story/SetUpInstance#amm8r"/>
+    </statement>
+    <statement id="dlpvn">
+        <text>Root has a branch that Publish pushes to. (publishBranch)</text>
+        <link type="designs" ref="story/VersionAndPublish#afvhf"/>
+    </statement>
+    <statement id="dh0wh">
+        <text>Root can be hosted by a Group Server. (hostedServerId)</text>
+        <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
+    </statement>
+    <statement id="ddvj3">
+        <text>Worktree is of one Root and belongs to one Conversation. (worktreeOf, conversationId)</text>
+        <link type="designs" ref="story/DelegateToAgents#a7lfj"/>
+    </statement>
+    <statement id="dvkth">
+        <text>Hosted Root is one branch of a repository this server hosts. (gitRepositoryId, gitBranch)</text>
+        <link type="designs" ref="story/SetUpInstance#a7z0m"/>
+    </statement>
+</data-concept>

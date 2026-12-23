@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="XMPP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/XMPP.md.</description>
+    <link type="designs" ref="story/Chat#a4w0d"/>
+    <link type="designs" ref="story/Chat#ax73n"/>
+    <link type="designs" ref="story/Chat#apg8i"/>
+    <link type="designs" ref="story/Chat#agztq"/>
+    <link type="implements" artifact="service:org.moqui.chat.XmppServices.receive#RemoteStanza"/>
+    <link type="implements" artifact="service:org.moqui.chat.XmppServices.check#Credential"/>
+    <link type="implements" artifact="service:org.moqui.chat.XmppServices.receive#QueuedStanza"/>
+    <link type="code" file="crate://moqui-xmpp/src/lib.rs"/>
+    <format>XMPP stanzas.</format>
+    <transport>TCP with TLS or a web socket, from a user's own chat app and between servers.</transport>
+</system-interface>

@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="ETL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Transfers between an entity, a query, a file and an entity or a service. The terminal reads
+        mappings and runs, and changes none.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Etl.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Etl/Mappings.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Etl/Mapping.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Etl/ValueMaps.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Etl/Runs.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Etl/Run.xml"/>
+    <section id="s7gkd" title="Mappings">
+        <element id="exjb6" kind="table" label="Mappings">
+            <shows>each mapping with its source, target and owner</shows>
+            <interaction>New mapping; one opened, copied or deleted</interaction>
+            <link type="designs" ref="story/TransferBetweenSources#asqs2"/>
+            <link type="designs" ref="story/TransferBetweenSources#adn3l"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Mappings.xml#MappingList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Mappings.xml#FindMappings"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Mappings.xml#CopyMapping_${mappingId}"/>
+        </element>
+        <element id="e9p1x" kind="table" label="Value maps">
+            <interaction>a line for each value: what it is in the source, and what it becomes</interaction>
+            <link type="designs" ref="story/TransferBetweenSources#ar2cu"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/ValueMaps.xml#ValueMapList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/ValueMaps.xml#NewValueMap"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/ValueMaps.xml#EditValueMap_${valueMapId}"/>
+        </element>
+    </section>
+    <section id="s56yt" title="Mapping">
+        <element id="eec4r" kind="form" label="Source, Target">
+            <interaction>an entity, an SQL statement or a file chosen as the source, an entity or a service as the
+                target</interaction>
+            <link type="designs" ref="story/TransferBetweenSources#asqs2"/>
+            <link type="designs" ref="framework:story/Operate#aausk"/>
+            <field id="f2ybo" label="Load mode">
+                <description>whether records are created, updated or both</description>
+                <link type="maps" artifact="field:moqui.etl.EtlMapping.loadModeEnumId"/>
+            </field>
+            <field id="ft0p3" label="Match fields">
+                <description>the fields by which a record is found again</description>
+                <link type="maps" artifact="field:moqui.etl.EtlMapping.matchFields"/>
+            </field>
+            <field id="fuz3v" label="Batch size">
+                <description>empty for one transaction, so that one error undoes the whole run</description>
+                <link type="maps" artifact="field:moqui.etl.EtlMapping.batchSize"/>
+            </field>
+            <field id="fe62i" label="Stop at the first error">
+                <link type="maps" artifact="field:moqui.etl.EtlMapping.stopOnError"/>
+            </field>
+        </element>
+        <element id="e88yp" kind="table" label="Fields">
+            <shows>each target field with its source field or constant and what is done to the value</shows>
+            <interaction>Match columns, Add field; a format, a value map, a look up in another entity or an
+                expression given; Required or Skip the row when empty</interaction>
+            <link type="designs" ref="story/TransferBetweenSources#a5qtx"/>
+            <link type="designs" ref="story/TransferBetweenSources#azyrj"/>
+            <link type="designs" ref="story/TransferBetweenSources#ar2cu"/>
+        </element>
+        <element id="e9zh2" kind="table" label="Sample">
+            <shows>the first rows as they would be loaded, with the errors of each</shows>
+            <interaction>Check, or Test against another file</interaction>
+            <response>a check counts the rows and their errors and compares them with the database; nothing is
+                written</response>
+            <link type="designs" ref="story/TransferBetweenSources#aox19"/>
+        </element>
+        <element id="elrc7" kind="button" label="Run, Schedule">
+            <interaction>run now, or a cron expression given</interaction>
+            <response>the run goes on in the background, and its page opens</response>
+            <link type="designs" ref="story/TransferBetweenSources#ajix7"/>
+            <link type="designs" ref="story/TransferBetweenSources#ah7it"/>
+            <link type="designs" ref="framework:story/Operate#aausk"/>
+        </element>
+    </section>
+    <section id="szdhv" title="Runs">
+        <element id="e3qi7" kind="table" label="Runs">
+            <shows>each run with its mapping, state, counts and who started it</shows>
+            <link type="designs" ref="story/TransferBetweenSources#anm47"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Runs.xml#RunList"/>
+        </element>
+        <element id="e5yha" kind="table" label="Run">
+            <shows>how many rows were read, loaded and refused, and each error with its row</shows>
+            <interaction>Error file, to take out all rows that failed</interaction>
+            <link type="designs" ref="story/TransferBetweenSources#anm47"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Run.xml#RunInfo"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Run.xml#Counts"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Etl/Run.xml#ErrorList"/>
+        </element>
+        <element id="e45dp" kind="button" label="Run again from row">
+            <response>a new run begins after the last row that was loaded, so that none is loaded twice</response>
+            <link type="designs" ref="story/TransferBetweenSources#ajok9"/>
+        </element>
+    </section>
+</screen-outline>

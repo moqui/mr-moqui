@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Experiments" default-menu-index="1">
     <parameter name="datasetId"/>
     <transition name="startExperiment" method="post">
@@ -30,6 +31,7 @@
     </actions>
     <widgets>
         <label text="An experiment runs every item of a dataset through an agent (or a service) and scores each output with the scorers attached to the dataset. Agent runs start at once; a job each minute reads the runs that ended and scores them. Pick two experiments of one dataset to compare them." type="p"/>
+        <!-- hemp: tools:outline/Evals#ev7au -->
         <form-list name="Experiments" list="experimentRows" skip-form="true">
             <field name="experimentId"><default-field title="Experiment"><link url="experimentDetail" text="${experimentName || experimentId}" link-type="anchor"><parameter name="experimentId"/></link></default-field></field>
             <field name="datasetName"><default-field title="Dataset"><display/></default-field></field>
@@ -47,6 +49,7 @@
         <section name="StartSection" condition="canRun"><widgets>
             <label text="New experiment" type="h5"/>
             <label text="Agent runs are on the job surface as you, so the agent must serve job and they cost what a run costs. At most 200 items × trials." type="p"/>
+            <!-- hemp: tools:outline/Evals#ev7au -->
             <form-single name="StartExperiment" transition="startExperiment">
                 <field name="datasetId"><default-field title="Dataset"><drop-down><list-options list="datasetList" key="${agentDatasetId}" text="${datasetName} (v${versionNum || 0})"/></drop-down></default-field></field>
                 <field name="agentId"><default-field title="Agent"><drop-down allow-empty="true"><list-options list="agentOptions" key="${value}" text="${label}"/></drop-down></default-field></field>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Webhooks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/GitHosting#apxkp"/>
+    <link type="designs" ref="story/SystemMessages#a3rz8"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.send#GitWebhookDelivery"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.store#GitWebhook"/>
+    <format>JSON, with the event's name and a delivery number in the headers.</format>
+    <transport>HTTPS POST to the address recorded, signed with its secret.</transport>
+</system-interface>

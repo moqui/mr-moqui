@@ -3,6 +3,7 @@
 <!-- Released versions (plans/archive/Monitoring.md, Later: Regressions and incidents): each service's versions from the release
     markers, newest first, the instances on each now, and the regressions the detector found against the version before.
     MONITOR_INCIDENT is checked by the services. -->
+<!-- hemp: tools:outline/Releases -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Releases" default-menu-index="14" default-menu-group="Health" menu-image="sym_o_new_releases" menu-image-type="icon">
     <parameter name="serviceName"/>
     <!-- one instance's versions (System › Instances › Fleet): the releases it reports now -->
@@ -31,12 +32,14 @@
             <label text="Releases need the MONITOR_INCIDENT permission." type="p"/>
         </widgets><fail-widgets>
             <label text="Each version a service started with, from its release markers. A new version is compared with the one before it for a day; regressions found are linked from the version." type="p"/>
+            <!-- hemp: tools:outline/Releases#eu44v -->
             <form-single name="ReleaseFilter" transition=".">
                 <field name="serviceName"><default-field title="Service"><text-line/></default-field></field>
                 <field name="instanceId"><default-field title="Instance"><text-line/></default-field></field>
                 <field name="find"><default-field><submit text="Find"/></default-field></field>
             </form-single>
             <label condition="releaseList.length" text="Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
+            <!-- hemp: tools:outline/Releases#eu44v -->
             <form-list name="ReleaseList" list="releaseList" skip-form="true">
                 <field name="serviceName"><default-field title="Service"><display/></default-field></field>
                 <field name="version"><default-field title="Version"><link url="releaseDetail" text="${version}" parameter-map="{serviceName:serviceName, version:version}" link-type="anchor"/></default-field></field>

@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     Java stub kept, so UserServices.send#AuthcCodeSms sends sign-in codes through it. The logic is
     org/moqui/call/Sms.js; the provider's adapter is crates/moqui-channels. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:interface/TextMessages -->
     <service verb="send" noun="SmsMessage" authenticate="anonymous-view" allow-remote="false">
         <description>Send a text from fromNumber (empty: the system's number, VoicePolicy.smsSystemNumber, which needs a
             messaging bridge) straight to its provider, kept in no room, so a sign-in code is seen by nobody else. userId: who

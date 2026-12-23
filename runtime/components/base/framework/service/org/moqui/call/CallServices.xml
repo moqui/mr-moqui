@@ -57,6 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Calls ========== -->
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="start" noun="Call" transaction="cache">
         <description>Start a call: to the users of calleeUserIdList (a direct call to one, through their direct room;
             a group call of several, through the direct room of the set), or the call of chatRoomId (a member of it; a direct
@@ -89,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('start', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="answer" noun="Call">
         <description>Answer a call ringing for the current user. The first answer wins; a second (another tab)
             answers the leg already in the call (repeated). An end-to-end encrypted call is answered only by a browser that
@@ -124,6 +126,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('decline', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="Call">
         <description>Join a call: one ringing for the user is answered; a group call of a room the user is a member of
             is joined with a new leg. A removed participant cannot come back. An end-to-end encrypted call is joined only
@@ -159,6 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leave', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="end" noun="Call">
         <description>End a call for everyone: its host, or either side of a direct call.</description>
         <in-parameters>
@@ -235,6 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('holdOwn', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="set" noun="CallShareMode">
         <in-parameters><parameter name="callSessionId" required="true"/><parameter name="shareModeEnumId" required="true"/></in-parameters>
         <out-parameters><parameter name="call" type="Map"/><parameter name="reasonCode"/></out-parameters>
@@ -465,6 +470,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('checkToken', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="AsGuest" authenticate="anonymous-all">
         <description>A guest opens a call link with their name: the link's meeting (started when none is going) gets them as a
             participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
@@ -537,6 +543,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('guestBind', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="admit" noun="Guest">
         <description>Let a waiting guest (callParticipantId) into the call: someone in the call, or the link's owner.</description>
         <in-parameters>
@@ -666,6 +673,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('registerNode', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="get" noun="IceServers">
         <description>The ICE servers for the current user's leg in the call, for its RTCPeerConnection: the TURN servers of
             the call's media node and any external ones (media-server/turn-server@external-urls), with a short-lived credential for this leg
@@ -736,6 +744,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Cleanup and counts ========== -->
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="expire" noun="Calls" authenticate="anonymous-all" transaction="ignore">
         <description>The job every minute: a ringing call past its ring time ends (CerNoAnswer), a leg ringing past it
             times out (the callee missed it), an answered leg whose socket closed and did not come back within 30 seconds,

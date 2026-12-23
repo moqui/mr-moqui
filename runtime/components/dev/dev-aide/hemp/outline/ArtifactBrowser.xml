@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
                 label</shows>
             <interaction>Open in Text, Try, Data, Preview, List view, Doc or Copy name clicked</interaction>
             <response>the artifact opens in that tool</response>
+            <link type="designs" ref="story/FindArtifacts#aoptv"/>
             <link type="designs" ref="story/Implement#aq7zv"/>
         </element>
         <element id="ezq4m" kind="link" label="Trace">
@@ -71,6 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the row becomes the center, or its own side toward implementation shows in the next column</response>
             <link type="designs" ref="story/Implement#aq7zv"/>
             <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+            <link type="designs" ref="story/Implement#ak9e9"/>
+            <link type="designs" ref="story/Implement#afp4r"/>
             <field id="fw2ce" label="How"><description>the link's type (designs, analysed, prototype, implements), parent for
                 a design's file</description></field>
         </element>

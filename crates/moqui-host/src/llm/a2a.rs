@@ -22,6 +22,7 @@
 //! plans/archive/LLM-A2A-Assist2.md AS9): its preflight is answered here and its responses carry the origin, never
 //! `Access-Control-Allow-Credentials` (it signs in with its own header, not a cookie); the public card allows any origin.
 
+// hemp: framework:interface/AgentToAgent
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};

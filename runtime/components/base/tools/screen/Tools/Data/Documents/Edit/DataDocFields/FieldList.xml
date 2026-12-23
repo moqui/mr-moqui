@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataDocuments -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" standalone="true">
 
@@ -51,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Conditions"/><box-toolbar>
             <container-dialog id="AddConditionDialog" button-text="Add Condition">
+                <!-- hemp: tools:outline/DataDocuments#ebeh0 -->
                 <form-single name="AddCondition" transition="createDataDocumentCondition">
                     <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                     <field name="fieldNameAlias"><default-field title="Field"><drop-down>
@@ -66,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body-nopad>
+            <!-- hemp: tools:outline/DataDocuments#ebeh0 -->
             <form-list name="ConditionList" list="conditionList" transition="updateDataDocumentCondition">
                 <entity-find entity-name="moqui.entity.document.DataDocumentCondition">
                     <econdition field-name="dataDocumentId"/><order-by field-name="fieldNameAlias"/></entity-find>
@@ -89,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Fields"/><box-toolbar>
             <container-dialog id="AddFieldDialog" button-text="Add Field Manual">
+                <!-- hemp: tools:outline/DataDocuments#ebeh0 -->
                 <form-single name="AddField" transition="createDataDocumentField">
                     <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                     <field name="fieldPath"><default-field><text-line/></default-field></field>
@@ -104,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <label text="Each field must have a unique name, duplicates shown in red. Set an alias to resolve duplicates." type="p"/>
         </box-body><box-body-nopad>
+            <!-- hemp: tools:outline/DataDocuments#ebeh0 -->
             <form-list name="FieldList" list="ddFieldList" transition="updateDataDocumentField" multi="true">
                 <row-actions>
                     <set field="curField" from="fieldNameAlias || (fieldPath.includes(':') ? fieldPath.substring(fieldPath.lastIndexOf(':')+1) : fieldPath)"/>

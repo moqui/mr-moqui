@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take in map data" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/MapsAndLocation#a1vfn"/>
+    <link type="designs" ref="story/MapsAndLocation#ax12u"/>
+    <link type="designs" ref="story/MapsAndLocation#a4gkv"/>
+    <link type="designs" ref="story/MapsAndLocation#aua25"/>
+    <link type="designs" ref="story/MapsAndLocation#adznq"/>
+    <link type="implements" artifact="service:org.moqui.maps.GeoDataServices.import#GeoData"/>
+    <link type="implements" artifact="service:org.moqui.maps.GeoDataServices.acknowledge#GeoDataLicense"/>
+    <link type="implements" artifact="service:org.moqui.maps.OvertureServices.run#OvertureImport"/>
+    <link type="implements" artifact="service:org.moqui.maps.OvertureServices.activate#OvertureImport"/>
+    <link type="implements" artifact="service:org.moqui.maps.MapSourceServices.build#Package"/>
+    <link type="implements" artifact="service:org.moqui.maps.MapServices.check#Readiness"/>
+    <trigger>An administrator imports a data set, or a user asks for a package of an area.</trigger>
+    <step id="t5dia"><text>Refuse until the data's license is confirmed.</text></step>
+    <step id="tjg4n"><text>Read the whole of it in the background, changing nothing in use.</text></step>
+    <step id="tq198"><text>Refuse a set with no rows or far fewer than before, unless told to go on.</text></step>
+    <step id="t3i70"><text>Load postal codes and place names in batches, and end what the new edition no longer has
+        once all are loaded.</text></step>
+    <step id="tfyfv"><text>Put a region's places, buildings or addresses to use at once, and keep the release before
+        to go back to.</text></step>
+    <step id="tgvmw"><text>For a package, wait for its turn and build the area's map as a file of the user's
+        own.</text></step>
+</process-outline>

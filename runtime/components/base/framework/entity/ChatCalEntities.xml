@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     calendar entry is an app's (the chat-calendar provider hook), or the event's .ics file. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatCalEvent" package="moqui.chat" use="transactional" cache="never">
         <description>An event: the message eventSeq of chatRoomId. startDate and endDate are instants, shown and written in
             timeZone (an IANA zone); allDay Y is whole days in that zone (endDate the start of the day after the last).

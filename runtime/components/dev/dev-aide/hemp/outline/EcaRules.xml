@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="ECA Rule" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Rules.xml"/>
+    <link type="code" file="src/eca_specs.rs"/>
+    <section id="s8s9m" title="Rules">
+        <element id="e6lvc" kind="table" label="Rules in force">
+            <shows>the service, entity, mail and push rules in the order they load, a replaced one under the one
+                that replaced it</shows>
+            <interaction>filtered by kind, component, target and moment; one opened</interaction>
+            <link type="designs" ref="story/WriteLogic#ar4ef"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Rules.xml#EcaList"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Rules.xml#EcaFilter"/>
+        </element>
+    </section>
+    <section id="s8qke" title="Rule">
+        <element id="eosse" kind="form" label="Rule">
+            <shows>a rules file's rules with their attributes, condition and actions</shows>
+            <interaction>a rule added, changed, moved or removed</interaction>
+            <link type="designs" ref="story/WriteLogic#am5ho"/>
+        </element>
+        <element id="ef8zd" kind="form" label="Try the condition">
+            <interaction>the last try's values, a record, or a push that happened chosen as the context</interaction>
+            <response>whether the condition holds, and where the rule would not run at all</response>
+            <link type="designs" ref="story/WriteLogic#a6e3f"/>
+        </element>
+        <element id="eyesh" kind="button" label="Run the trigger in sim, Save as spec">
+            <response>the event runs with nothing kept and the rule's actions are marked; the spec repeats it</response>
+            <link type="designs" ref="story/WriteLogic#a6e3f"/>
+            <link type="designs" ref="story/WriteLogic#a7uoy"/>
+        </element>
+    </section>
+</screen-outline>

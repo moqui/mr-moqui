@@ -21,6 +21,7 @@
 //! Compare as it does a file changed on disk. A hosted root is not loaded or run, as a worktree is not (question 19):
 //! its files are checked, never reloaded into the server.
 
+// hemp: dev-aide:outline/Repositories
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;

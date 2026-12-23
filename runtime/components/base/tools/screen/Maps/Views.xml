@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     Browse. Below them, the user's overlays and saved places and, read-only, those whose file another user shared with
     them in Files (find#Overlays): sharing one is sharing its file there, and Remove takes one of one's own off the map,
     leaving its file. -->
+<!-- hemp: tools:outline/MapBrowse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Saved views" default-menu-index="2" menu-image="sym_o_bookmarks" menu-image-type="icon">
 
@@ -85,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="m-muted" condition="available &amp;&amp; !viewRows.length" text="No saved view yet. Open Browse, move the map where you want it and choose Save view."/>
         <section name="ViewSection" condition="viewRows.length">
             <widgets>
+                <!-- hemp: tools:outline/MapBrowse#efqk3 -->
                 <form-list name="SavedViewList" list="viewRows" skip-form="true" paginate="false">
                     <field name="description">
                         <default-field title="View">
@@ -128,6 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="m-muted" condition="!overlayRows.length" text="No overlay or saved place yet."/>
         <section name="OverlaySection" condition="overlayRows.length">
             <widgets>
+                <!-- hemp: tools:outline/MapBrowse#efqk3 -->
                 <form-list name="OverlayList" list="overlayRows" skip-form="true" paginate="false">
                     <field name="label"><default-field title="Overlay"><display/></default-field></field>
                     <field name="ownerText"><default-field title="Owner"><display/></default-field></field>

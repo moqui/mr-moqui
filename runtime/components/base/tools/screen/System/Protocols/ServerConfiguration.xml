@@ -29,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     linked where the mount has a route for one (supportSummary; template/AdminMount.js). Reading needs
     ADMIN_CONNECTION_VIEW, ADMIN_SETTINGS_VIEW or ADMIN_OPERATION_VIEW and a check ADMIN_CONNECTION_MANAGE, checked by
     the services. -->
+<!-- hemp: tools:outline/MailAndProtocols -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Server configuration" default-menu-index="4" menu-image="sym_o_dns" menu-image-type="icon">
     <parameter name="protocolKey"/>
@@ -107,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="The server configuration is not available to you."/>
         <section name="ConfigurationSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/MailAndProtocols#eu2xu -->
                 <form-single name="ProtocolFind" transition="." map="findValues">
                     <field name="protocolKey">
                         <default-field title="Protocol">
@@ -131,6 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Checks"/>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/MailAndProtocols#ep3dl -->
                         <form-list name="ProtocolChecks" list="checks" skip-form="true" paginate="false">
                             <field name="protocolTitle"><default-field title="Protocol">
                                 <!-- a protocol on a listener with a switch links to where it is turned on and off -->
@@ -155,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <container-dialog id="RunCheck_${dialogKey}" button-text="Run" icon="sym_o_travel_explore" width="560"
                                             title="Check the public address of ${protocolTitle}" condition="canTest &amp;&amp; external">
                                         <label type="p" text="This looks up the name the configuration gives clients and makes one connection to its port from this server, closed at once. Something leaves the server: the lookup and the connection are seen by whoever runs those names and addresses. Nothing is sent over the connection."/>
+                                        <!-- hemp: tools:outline/MailAndProtocols#ep3dl -->
                                         <form-single name="RunPublicCheck" transition="runCheck"
                                                 map="{checkProtocolKey:protocolKey, checkKey:checkKey, confirmed:'Y', protocolKey:(ec.web.parameters.protocolKey || '')}">
                                             <field name="checkProtocolKey"><default-field><hidden/></default-field></field>
@@ -177,6 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Effective settings"/>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/MailAndProtocols#eu2xu -->
                         <form-list name="EffectiveProtocolSettings" list="settings" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Setting"><display/></default-field></field>
                             <field name="groupText"><default-field title="Protocol"><display/></default-field></field>

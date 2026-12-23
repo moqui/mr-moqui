@@ -29,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="note"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/Worktree -->
     <service verb="create" noun="Worktree" type="rust" location="dev_aide::worktree::create_worktree" allow-remote="false" outside-effect="resource">
         <description>A worktree of rootId for an agent's session (conversationId), on branch (a new agent/[tag] by
             default, or a branch of the repository not checked out elsewhere): git worktree add under the runtime's
@@ -62,6 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="message"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/Worktree -->
     <service verb="end" noun="ConversationWorktrees" type="rust" location="dev_aide::worktree::end_conversation_worktrees"
             authenticate="false" allow-remote="false" outside-effect="resource">
         <description>The worktrees of an Assist conversation that ended (archived, or deleted), called once the write that
@@ -78,6 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="keptRootIds" type="List"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/Worktree -->
     <service verb="sweep" noun="ConversationWorktrees" type="rust" location="dev_aide::worktree::sweep_conversation_worktrees"
             authenticate="false" allow-remote="false" outside-effect="resource">
         <description>The ServiceJob of DevAideJobData.xml: every session's worktree whose conversation ended while a run

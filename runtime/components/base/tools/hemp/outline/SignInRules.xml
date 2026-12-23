@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Sign-in policy and identity providers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/SignInPolicy.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/IdentityProviders.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/IdentityProviderDetail.xml"/>
+    <section id="smmy4" title="Sign-in policy">
+        <element id="ee65y" kind="table" label="Rules this instance runs with">
+            <shows>the rules of passwords, lockout and sessions, the value of each and where it comes from</shows>
+            <link type="designs" ref="story/AdministerSignIn#aecd0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/SignInPolicy.xml#EffectiveSignInPolicy"/>
+        </element>
+        <element id="eaa77" kind="table" label="What groups require">
+            <shows>for each group whether a second factor is needed and which addresses are allowed</shows>
+            <interaction>Change chosen</interaction>
+            <link type="designs" ref="story/AdministerSignIn#aecd0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/SignInPolicy.xml#GroupRuleFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/SignInPolicy.xml#GroupSignInRules"/>
+        </element>
+        <element id="eckx3" kind="form" label="Sign-in rules of a group">
+            <interaction>the rules changed and reviewed, then saved with a reason</interaction>
+            <response>before it is saved it shows how many members it is for and how many administrators could still
+                sign in</response>
+            <link type="designs" ref="story/AdministerSignIn#aecd0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/SignInPolicy.xml#ChangeRule"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/SignInPolicy.xml#ConfirmRule"/>
+        </element>
+    </section>
+    <section id="sbbqe" title="Identity providers">
+        <element id="e93mz" kind="table" label="Identity providers">
+            <shows>each provider with its type, its state and the address to register there</shows>
+            <interaction>one chosen, or a new one started</interaction>
+            <link type="designs" ref="story/AdministerSignIn#a955t"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviders.xml#ProviderFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviders.xml#ProviderList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviders.xml#NewProvider"/>
+        </element>
+        <element id="e1e49" kind="form" label="Configuration">
+            <interaction>the client, its secret and the provider's addresses recorded</interaction>
+            <response>the provider is out of use until a test passes; a stored secret is never shown</response>
+            <link type="designs" ref="story/AdministerSignIn#a955t"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#OidcConfiguration"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#OauthConfiguration"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#SamlConfiguration"/>
+        </element>
+        <element id="emsyl" kind="table" label="Identity mappings, Role mappings">
+            <shows>which of the provider's data fills which account field, and which of its roles gives which
+                group</shows>
+            <interaction>a mapping added or removed; how existing accounts are linked and the default group
+                chosen</interaction>
+            <link type="designs" ref="story/AdministerSignIn#a955t"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#LinkRule"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#IdentityMappings"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#AddFieldMap"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#RoleMappings"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#AddRoleMap"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#DefaultGroup"/>
+        </element>
+        <element id="ei44n" kind="button" label="Test, Enable, Disable">
+            <shows>what the last test found</shows>
+            <response>the test makes no account and signs nobody in; once it passes the provider can be
+                enabled</response>
+            <link type="designs" ref="story/AdministerSignIn#a6ent"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#TestProvider"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#TestProviderAgain"/>
+        </element>
+    </section>
+</screen-outline>

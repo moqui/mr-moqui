@@ -28,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     directly, as the Service Jobs screen this one replaced did: any field of the job, any parameter, the users notified, and
     a run now on this thread's pool. No owner registration, bound or review applies there, so each of its transitions
     carries raw() as its condition and an app that shows this screen takes in only saveJob and runJob. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Job" default-menu-include="false">
     <parameter name="jobName" required="true"/>
@@ -193,6 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <container-dialog id="Run_${offer.action}" button-text="${offer.label}" icon="sym_o_play_arrow" width="600"
                                         title="${offer.label}: ${job.jobName}">
                                     <label type="p" text="${offer.consequence}"/>
+                                    <!-- hemp: tools:outline/JobsAndTopics#e14wl -->
                                     <form-single name="JobExecution" transition="runJob" map="offer.values">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -212,6 +214,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Configuration"/>
                     <box-body>
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                         <form-list name="JobFacts" list="facts" skip-form="true" paginate="false">
                             <field name="label"><default-field title=""><display/></default-field></field>
                             <field name="value"><default-field title=""><display/></default-field></field>
@@ -219,6 +222,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="m-muted q-mt-sm" condition="job.readOnlyReason" text="${job.readOnlyReason}."/>
                         <section name="JobConfigurationSection" condition="configurable">
                             <widgets>
+                                <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                                 <form-single name="JobConfiguration" transition="saveJob" map="configValues">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -257,6 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Parameters"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!parameters.length" text="It runs with its service's defaults."/>
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                         <form-list name="JobParameters" list="parameters" transition="saveJob" paginate="false">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -289,6 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="AddRecipientSection" condition="job.recipientsEditable"><widgets>
                         <container-dialog id="AddRecipientDialog" button-text="Add a recipient" icon="sym_o_person_add" width="500">
                             <label type="p" text="A recipient is told when a run ends with an error, with the run's errors, parameters and results, so only an account that holds ${job.recipientPermission} may be one."/>
+                            <!-- hemp: tools:outline/JobsAndTopics#etata -->
                             <form-single name="AddRecipient" transition="saveJob" map="recipientValues">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -306,6 +312,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 text="A recipient receives a failed run's notification only with a setting of their own on the Service Job Error topic (Notification topics): its default is not to notify."/>
                         <label type="p" style="m-muted" condition="!job.recipientsEditable &amp;&amp; job.registered &amp;&amp; !job.recipientPermission"
                                 text="Its owner registered nobody as its recipients here."/>
+                        <!-- hemp: tools:outline/JobsAndTopics#etata -->
                         <form-list name="JobNotifications" list="recipients" skip-form="true" paginate="false">
                             <field name="name"><default-field title="User"><display text="${name} (${username})"/></default-field></field>
                             <field name="stateText"><default-field title="Notifications"><display/></default-field></field>
@@ -335,6 +342,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 confirmation="Run ${jobName} now with its current parameters, whatever its schedule and state?"/>
                     </box-toolbar><box-body>
                         <label type="p" style="m-muted" text="Last run: ${runLock?.lastRunTime ? ec.l10n.format(runLock.lastRunTime, '') : 'none recorded'}"/>
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                         <form-single name="ServiceJobForm" map="serviceJob" transition="updateJob">
                             <field name="jobName"><default-field><display/></default-field></field>
                             <auto-fields-entity entity-name="moqui.service.job.ServiceJob" field-type="edit" include="nonpk"/>
@@ -360,6 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </row-col><row-col md="6">
                     <container-box><box-header title="All parameters"/><box-toolbar>
                         <container-dialog id="AddParameterDialog" button-text="Add parameter">
+                            <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                             <form-single name="CreateJobParameter" transition="createJobParameter">
                                 <field name="jobName"><default-field><hidden/></default-field></field>
                                 <field name="parameterName"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -368,6 +377,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </container-dialog>
                     </box-toolbar><box-body>
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                         <form-list name="UpdateJobParameter" transition="updateJobParameter" list="jobParameterList" paginate="false">
                             <field name="jobName"><default-field><hidden/></default-field></field>
                             <field name="parameterName"><default-field title="Name"><display/></default-field></field>
@@ -381,6 +391,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                     <container-box><box-header title="Users notified"/><box-toolbar>
                         <container-dialog id="AddUserDialog" button-text="Add user">
+                            <!-- hemp: tools:outline/JobsAndTopics#etata -->
                             <form-single name="CreateJobUser" transition="createJobUser">
                                 <field name="jobName"><default-field><hidden/></default-field></field>
                                 <field name="userId"><default-field title="User">
@@ -392,6 +403,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </container-dialog>
                     </box-toolbar><box-body>
+                        <!-- hemp: tools:outline/JobsAndTopics#etata -->
                         <form-list name="UpdateJobUser" transition="updateJobUser" list="userDetailList" paginate="false">
                             <field name="jobName"><default-field><hidden/></default-field></field>
                             <field name="userId">

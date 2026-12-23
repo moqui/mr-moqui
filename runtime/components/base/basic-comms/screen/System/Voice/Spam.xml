@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     (the texts it matched, and the Not spam and Report spam of their rooms), to add, change, turn off and remove; and the
     votes of numbers (Report spam, Not spam), where an admin trusts or reports a number for everyone or clears its votes.
     org.moqui.call.SmsSpamServices get#, update#SpamFilter, store# and delete#SmsSpamRule, store#SpamVote (VoiceAdmin). -->
+<!-- hemp: basic-comms:outline/CallGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Spam" default-menu-index="12">
 
@@ -78,6 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Spam filter"/><box-body>
             <label type="p" text="Texts from outside numbers that score at the threshold go to Spam &amp; blocked in each user's Chat, without notifying them; nothing is dropped. A number someone here knows, trusts or texted with is not judged."
                     style="text-caption m-muted q-mt-none"/>
+            <!-- hemp: basic-comms:outline/CallGroups#ey6nf -->
             <form-single name="SpamFilter" transition="updateFilter" map="filter">
                 <field name="smsSpamFilter"><default-field title="Filter"><radio><option key="Y" text="On"/><option key="N" text="Off"/></radio></default-field></field>
                 <field name="smsSpamThreshold"><default-field title="Spam at a score of" tooltip="The sum of the weights of the rules a text matches"><text-line size="6"/></default-field></field>
@@ -90,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Rules"/><box-body>
+            <!-- hemp: basic-comms:outline/CallGroups#ey6nf -->
             <form-list name="Rules" list="ruleList" skip-form="true" paginate="false">
                 <field name="typeText"><default-field title="Looks for"><display/></default-field></field>
                 <field name="patternText"><default-field title="Pattern"><display/></default-field></field>
@@ -102,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="deleteRule" link-type="hidden-form-link" text="Remove" icon="sym_o_delete" confirmation="Remove this rule?"><parameter name="smsSpamRuleId"/></link>
                 </default-field></field>
             </form-list>
+            <!-- hemp: basic-comms:outline/CallGroups#ey6nf -->
             <form-single name="NewRule" transition="storeRule" map="newRule">
                 <field name="ruleTypeEnumId"><default-field title="Looks for"><drop-down><list-options list="typeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                 <field name="pattern"><default-field title="Pattern" tooltip="Words, a host (bit.ly, *.example), a number or a prefix ending in *, a line type (nonFixedVoip)"><text-line size="30"/></default-field></field>
@@ -113,6 +117,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Votes"/><box-body>
             <label type="p" text="${trustNote}" style="text-caption m-muted q-mt-none"/>
             <section name="NoVotes" condition="!voteList.length"><widgets><label type="p" text="No votes yet."/></widgets></section>
+            <!-- hemp: basic-comms:outline/CallGroups#erpfq -->
             <form-list name="Votes" list="voteList" skip-form="true" paginate="false">
                 <field name="phoneNumber"><default-field title="Number"><display/></default-field></field>
                 <field name="votesText"><default-field title="Votes"><display/></default-field></field>
@@ -122,6 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
                             parameter-map="{phoneNumber: phoneNumber, vote: 'clear'}"/>
                 </default-field></field>
             </form-list>
+            <!-- hemp: basic-comms:outline/CallGroups#erpfq -->
             <form-single name="NewVote" transition="storeVote" map="newVote">
                 <field name="phoneNumber"><default-field title="Number, with its country code"><text-line size="20"/></default-field></field>
                 <field name="vote"><default-field title="Vote">

@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The Docker and Podman hosts (store#InstanceHost): a unix socket, https with a client certificate (whose key is the item
     InstanceHost:<id>:tlsClientKey of the host's vault, the environment's when empty), or http to this machine only. -->
+<!-- hemp: tools:outline/InstanceSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Hosts" default-menu-index="3">
 
@@ -26,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="StoreHostDialog" button-text="New host">
+            <!-- hemp: tools:outline/InstanceSetup#e87so -->
             <form-single name="StoreHost" transition="storeHost">
                 <field name="instanceHostId"><default-field title="Id"><text-line size="30"/></default-field></field>
                 <field name="hostTypeId"><default-field title="Type">
@@ -50,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/InstanceSetup#e87so -->
         <form-list name="HostList" list="hostList" skip-form="true">
             <field name="instanceHostId"><default-field title="Id"><display/></default-field></field>
             <field name="typeDescription"><default-field title="Type"><display/></default-field></field>

@@ -8,6 +8,7 @@
     delivery (ScheduledReportDetail, ReportDelivery), where a schedule that is checked for each recipient is made. The
     dashboard playlists are Playlists' (listed, made, shared and played there), which this screen links. This screen is
     not shown by another app. -->
+<!-- hemp: tools:outline/ReportDelivery -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Reports" default-menu-index="7"
         menu-image="sym_o_summarize" menu-image-type="icon">
     <transition name="createSchedule" method="post" authz-action="create">
@@ -50,6 +51,7 @@
                     </box-toolbar>
                     <box-body>
                         <section name="AvailableReportPreviews" condition="reportDefinitions.length"><widgets>
+                            <!-- hemp: tools:outline/ReportDelivery#elcbb -->
                             <form-list name="ReportPreviews" list="reportDefinitions" skip-form="true">
                                 <field name="title"><default-field title="Dashboard / report / CalcGrid"><display/></default-field></field>
                                 <field name="previewPdf"><default-field title="PDF"><link url="preview" text="Preview PDF" link-type="anchor" target-window="_blank" parameter-map="{definitionId:id,renderMode:'pdf'}" condition="!workbook"/></default-field></field>
@@ -75,6 +77,7 @@
                     </box-toolbar>
                     <box-body>
                         <label text="An owner-mode schedule is rendered as you and delivered to one address line, a group or a server location as set here. A schedule made on Scheduled reports is checked for each recipient instead. Either is paused, resumed and sent there. A CalcGrid document is sent as its workbook, in Excel." type="p"/>
+                        <!-- hemp: tools:outline/ReportDelivery#e8ziv -->
                         <form-single name="CreateReportSchedule" transition="createSchedule">
                             <field name="definitionId"><default-field title="Dashboard / report / CalcGrid"><drop-down><list-options list="reportDefinitions" key="${id}" text="${title}"/></drop-down></default-field></field>
                             <field name="cronExpression"><default-field title="Cron schedule"><text-line default-value="0 0 7 * * ?"/></default-field></field>

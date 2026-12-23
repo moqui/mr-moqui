@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     shown read only. CONF_EDIT, checked by the services. In the terminal the text is the `code` component (docs/ui/TUI.md,
     Components) over the form's hidden fileText: the problems in its gutter, checked again once the typing stops
     (checkText, check#ConfFile), and Ctrl+S submits the form. -->
+<!-- hemp: tools:outline/Configuration -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Edit as a form" default-menu-include="false">
     <parameter name="fileIndex"/>
@@ -76,6 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label text="Editing the conf files needs the CONF_EDIT permission." type="p" style="text-negative" condition="!canEditConf"/>
         <label text="${readError}" type="p" style="text-negative" condition="canEditConf &amp;&amp; readError"/>
         <section name="ConfFileForms" condition="fileFound"><widgets>
+            <!-- hemp: tools:outline/Configuration#evj2q -->
             <form-single name="ConfFiles" transition="." map="fileValues">
                 <field name="fileIndex">
                     <default-field title="Conf file">
@@ -87,6 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
             <section name="EditableSource" condition="confFile.file.editable"><widgets>
                 <render-mode><text type="tui"><![CDATA[${JSON.stringify(sourceEditor)}]]></text></render-mode>
+                <!-- hemp: tools:outline/Configuration#evj2q -->
                 <form-single name="ConfSource" transition="saveFile" map="sourceValues">
                     <field name="fileIndex"><default-field><hidden/></default-field></field>
                     <field name="expectedHash"><default-field><hidden/></default-field></field>
@@ -99,12 +102,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="${confFile.file.role == 'default' ? 'The default conf is read only here: a framework update replaces it. Override a setting in the runtime conf.' : 'The server cannot write this file.'}"/>
                 <render-mode><text type="tui"><![CDATA[${JSON.stringify(sourceEditor)}]]></text></render-mode>
                 <section name="ReadOnlySourceForm" condition="sri.getRenderMode() !== 'tui'"><widgets>
+                    <!-- hemp: tools:outline/Configuration#evj2q -->
                     <form-single name="ConfSourceReadOnly" map="sourceValues">
                         <field name="fileText"><default-field title="${confFile.file.path}"><text-area rows="24" cols="100" editor-type="code" language="xml" read-only="true"/></default-field></field>
                     </form-single>
                 </widgets></section>
             </fail-widgets></section>
             <section name="Problems" condition="problemRows.length"><widgets>
+                <!-- hemp: tools:outline/Configuration#evj2q -->
                 <form-list name="ConfProblems" list="problemRows" skip-form="true" paginate="false">
                     <field name="line"><default-field title="Line"><display/></default-field></field>
                     <field name="severity"><default-field title="Severity"><display/></default-field></field>

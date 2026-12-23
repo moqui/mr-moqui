@@ -4,10 +4,12 @@
          configured OTLP endpoint, and is waiting, loss or ready. Both describe export since this process started. -->
     <service verb="get" noun="SourceStatus" type="rust" location="moqui_core::monitor::source_status"><out-parameters><parameter name="counters" type="Map"/><parameter name="sources" type="List"/><parameter name="exporters" type="Map"/></out-parameters></service>
     <service verb="list" noun="IngestKeys" type="rust" location="moqui_core::monitor::list_keys"><out-parameters><parameter name="keys" type="List"/></out-parameters></service>
+    <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="create" noun="IngestKey" type="rust" location="moqui_core::monitor::create_key"><in-parameters><parameter name="source" required="true"/><parameter name="expireDays" type="Double"/></in-parameters><out-parameters><parameter name="keyId"/><parameter name="accessToken"/></out-parameters></service>
     <service verb="get" noun="BrowserSettings" type="rust" location="moqui_core::monitor::browser_settings">
         <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.</description>
         <out-parameters><parameter name="settings" type="Map"/></out-parameters></service>
+    <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="receive" noun="BrowserTelemetry" type="rust" location="moqui_core::monitor::receive_browser">
         <description>A signed-in page's OTLP/JSON spans or logs, from /rum/traces and /rum/logs (webroot rum.xml). The page's
             identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept.</description>
@@ -28,6 +30,7 @@
     <service verb="revoke" noun="IngestKey" type="rust" location="moqui_core::monitor::revoke_key"><in-parameters><parameter name="keyId" required="true"/></in-parameters></service>
     <!-- Regressions and incidents (plans/archive/Monitoring.md, Later: Regressions and incidents). The views and changes need
          MONITOR_INCIDENT and are logged on moqui.monitor.audit. -->
+    <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="detect" noun="Regressions" type="rust" location="moqui_core::monitor::detect_regressions" transaction="ignore">
         <description>One pass of the regression detector (telemetry/regressions), under a lease so one server runs it at a
             time: each service version with request metrics in the window is compared with its baseline; regressions are
@@ -58,6 +61,7 @@
         <in-parameters><parameter name="incidentId" required="true"/></in-parameters>
         <out-parameters><parameter name="incident" type="Map"/><parameter name="evidence" type="List"/><parameter name="causes" type="List"/>
             <parameter name="regressions" type="List"/><parameter name="recovery" type="Map"/></out-parameters></service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="create" noun="Incident" type="rust" location="moqui_core::monitor::create_incident">
         <in-parameters><parameter name="title" required="true"/><parameter name="severity"/><parameter name="serviceName"/>
             <parameter name="instanceId"/><parameter name="version"/><parameter name="summary"/><parameter name="onsetDate" type="Timestamp"/></in-parameters>
@@ -71,6 +75,7 @@
         <out-parameters><parameter name="incidentId"/></out-parameters></service>
     <!-- Recovery (plans/archive/Monitoring.md, Later: Recovery). Approving, refusing, completing, cancelling and reverting need
          MONITOR_RECOVER; policies, adapters and the emergency stop MONITOR_RECOVER_ADMIN. -->
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="run" noun="Recovery" type="rust" location="moqui_core::monitor::run_recovery" transaction="ignore" outside-effect="process">
         <description>One pass of the recovery state machine (telemetry/recovery): move active actions on, verify the
             actions whose verify time has come, and record a decision for each open incident whose matching policy
@@ -78,11 +83,13 @@
             the emergency stop is on.</description>
         <out-parameters><parameter name="decisions" type="Integer"/><parameter name="advanced" type="Integer"/>
             <parameter name="failed" type="List"/><parameter name="skipped"/></out-parameters></service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="approve" noun="RecoveryDecision" type="rust" location="moqui_core::monitor::approve_decision">
         <description>Run a proposed or waiting decision, if the incident still calls for it; a changed incident
             supersedes it with a new decision.</description>
         <in-parameters><parameter name="decisionId" required="true"/></in-parameters>
         <out-parameters><parameter name="decision" type="Map"/></out-parameters></service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="refuse" noun="RecoveryDecision" type="rust" location="moqui_core::monitor::refuse_decision">
         <in-parameters><parameter name="decisionId" required="true"/><parameter name="reason"/></in-parameters>
         <out-parameters><parameter name="decision" type="Map"/></out-parameters></service>
@@ -94,17 +101,20 @@
     <service verb="cancel" noun="RecoveryAction" type="rust" location="moqui_core::monitor::cancel_action">
         <in-parameters><parameter name="actionId" required="true"/></in-parameters>
         <out-parameters><parameter name="action" type="Map"/></out-parameters></service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="revert" noun="RecoveryAction" type="rust" location="moqui_core::monitor::revert_action" outside-effect="process">
         <description>Undo an in-process action that took effect: resume the job or rule, remove the deny, bring the
             instance back.</description>
         <in-parameters><parameter name="actionId" required="true"/></in-parameters>
         <out-parameters><parameter name="action" type="Map"/></out-parameters></service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="set" noun="RecoveryStop" type="rust" location="moqui_core::monitor::set_recovery_stop">
         <in-parameters><parameter name="stopped" required="true"/><parameter name="reason"/></in-parameters>
         <out-parameters><parameter name="stopped" type="Boolean"/></out-parameters></service>
     <service verb="list" noun="Recovery" type="rust" location="moqui_core::monitor::list_recovery">
         <out-parameters><parameter name="policies" type="List"/><parameter name="adapters" type="List"/>
             <parameter name="actions" type="List"/><parameter name="stopped" type="Boolean"/></out-parameters></service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="store" noun="RecoveryPolicy" type="rust" location="moqui_core::monitor::store_policy">
         <in-parameters><parameter name="policyId"/><parameter name="description"/><parameter name="disabled"/>
             <parameter name="sequenceNum" type="Integer"/><parameter name="serviceName"/><parameter name="minSeverity"/>

@@ -29,6 +29,7 @@
  * its MessageChannel, the reads through the proxy, the confirm of a submit drawn outside the frame and the kills. The frame
  * runtime is js/WebrootAssistSandbox.js.
  */
+// hemp: webroot:outline/AssistCanvas
 (function (root) {
     "use strict";
 

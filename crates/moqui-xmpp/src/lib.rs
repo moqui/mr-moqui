@@ -29,6 +29,7 @@
 //! What is advertised is one list ([`features`]), so service discovery and the docs' XEP-0479 claims cannot drift
 //! apart from what the session answers.
 
+// hemp: framework:interface/ChatFederation
 /// The element type stanzas are, for the host's federation code (moqui-host links no XML crate of its own).
 pub use minidom;
 

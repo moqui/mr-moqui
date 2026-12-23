@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Database server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The state of the database server, for each database the instance uses.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Overview.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Activity.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Queries.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Tables.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Settings.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/SpeedTest.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Connections.xml"/>
+    <section id="s33oa" title="State">
+        <element id="e5yb5" kind="label" label="Overview">
+            <shows>the server's version, size and time running, the embedded database's backup, what Tools can do on
+                it and why something is not available</shows>
+            <link type="designs" ref="story/WorkWithDatabase#ahcy1"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Overview.xml#FeatureList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Overview.xml#DatabaseList"/>
+        </element>
+        <element id="eoy41" kind="table" label="Settings">
+            <shows>the database's settings with their values and where they come from, and those that wait for a
+                restart; read only</shows>
+            <link type="designs" ref="story/WorkWithDatabase#ahcy1"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Settings.xml#ConfList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Settings.xml#SettingList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Settings.xml#FilterForm"/>
+        </element>
+        <element id="eptpa" kind="table" label="Speed Test">
+            <shows>for each operation the time a call takes and the calls in a second</shows>
+            <interaction>the number of calls given, and Run</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#au9p5"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/SpeedTest.xml#SelectBaseCalls"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/SpeedTest.xml#PerformanceResults"/>
+        </element>
+    </section>
+    <section id="skz6d" title="Work and size">
+        <element id="enxhj" kind="table" label="Activity">
+            <shows>each session with its statement and how long it runs, and who blocks whom</shows>
+            <interaction>Cancel or End, confirmed; a session of this server asks a second time</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#akeo2"/>
+            <link type="designs" ref="story/WorkWithDatabase#akf1f"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Activity.xml#SessionList"/>
+        </element>
+        <element id="e4s91" kind="table" label="Queries">
+            <shows>the statements this server ran and those the database counted, with their number, errors and
+                times, and what ran them</shows>
+            <interaction>Reset, to count from now</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#a8zkf"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Queries.xml#QueryStatsList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Queries.xml#DatabaseStatementList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Queries.xml#FilterForm"/>
+        </element>
+        <element id="e037t" kind="table" label="Tables">
+            <shows>each table with its rows, its size and its indexes' size, its dead rows and when it was last
+                cleaned; under Activity, the indexes that need care</shows>
+            <interaction>Count, or tables chosen and an action such as vacuum, analyze or reindex; one that locks
+                the table is confirmed</interaction>
+            <response>a job with its statements opens, to be run &gt; outline/DatabaseJobs</response>
+            <link type="designs" ref="story/WorkWithDatabase#ahcy1"/>
+            <link type="designs" ref="story/WorkWithDatabase#an17a"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Tables.xml#TableList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Tables.xml#FilterForm"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Tables.xml#PlanMaintenance"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Activity.xml#HealthList"/>
+        </element>
+    </section>
+    <section id="s590e" title="External databases">
+        <element id="eisgu" kind="table" label="Connections">
+            <shows>each connection with its host, database and the result of its last test, never its password; none
+                on a production instance</shows>
+            <interaction>one added, changed, tested or deleted</interaction>
+            <response>the database can be chosen in SQL and as a source of a transfer</response>
+            <link type="designs" ref="story/WorkWithDatabase#aou8r"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Connections.xml#ConnectionList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Connections.xml#NewConnection"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Connections.xml#EditConnection_${connectionId}"/>
+            <field id="fid4c" label="Read only">
+                <link type="maps" artifact="field:moqui.database.DatabaseConnection.readOnly"/>
+            </field>
+        </element>
+    </section>
+</screen-outline>

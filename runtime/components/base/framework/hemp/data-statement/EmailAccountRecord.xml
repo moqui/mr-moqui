@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Email account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dlb1r">
+        <text>Email Account is one user's own or shared, and has its servers and folders.</text>
+        <link type="designs" ref="story/Mail#axrtw"/>
+        <link type="designs" ref="story/Mail#aldfr"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailAccount"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailServer"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailFolder"/>
+    </statement>
+    <statement id="dyccq">
+        <text>Shared Email Account has users who may read it, send from it or manage it.</text>
+        <link type="designs" ref="story/Mail#axrtw"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailAccountUser"/>
+    </statement>
+    <statement id="dmezx">
+        <text>Email Account has identities, each an address with a name and a signature.</text>
+        <link type="designs" ref="story/Mail#a6tor"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailIdentity"/>
+    </statement>
+    <statement id="dwi9l">
+        <text>Email Server can be signed in to at its provider instead of by a password.</text>
+        <link type="designs" ref="story/Mail#art3m"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailServerAccessToken"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailOAuthProvider"/>
+    </statement>
+    <statement id="d8z2n">
+        <text>Email Account can have rules, each with its conditions, its actions and its place in the order.</text>
+        <link type="designs" ref="story/Mail#aspfw"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailRule"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailRuleCondition"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailRuleAction"/>
+    </statement>
+    <statement id="dr5ac">
+        <text>Email Account can have an automatic answer for a time.</text>
+        <link type="designs" ref="story/Mail#a3uok"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailOutOfOffice"/>
+    </statement>
+</data-concept>

@@ -43,6 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#FieldRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#updateField:any"/>
             <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+            <link type="designs" ref="story/Implement#anbte"/>
+            <link type="designs" ref="story/Implement#ak9e9"/>
         </element>
         <element id="efbih" kind="form" label="Maps to">
             <shows>the entity fields a field carries: the interface's data mapping</shows>

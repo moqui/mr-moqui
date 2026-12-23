@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     the gateway delivers, becomes active with no sync: the review says Hosted or Shared and that the gateway delivers.
     The account's page says the sync is under way when one starts, with the way to the Inbox and how far it is (the
     SyncProgress screen on the emailSyncProgress topic, here too while a sync of the account runs). -->
+<!-- hemp: basic-comms:outline/AddMailAccount -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Finish" default-menu-index="5" server-static="qvt" menu-image="sym_o_check_circle" menu-image-type="icon">
 
@@ -68,9 +69,11 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="Review" condition="hasAccount"><widgets>
             <container-box><box-header title="Ready"/><box-body>
                 <!-- the step form, first: the wizard's Start syncing submits the first form of the step -->
+                <!-- hemp: basic-comms:outline/AddMailAccount#exy3b -->
                 <form-single name="AccountFinish" transition="finishSetup" map="finish">
                     <field name="emailAccountId"><default-field><hidden/></default-field></field>
                 </form-single>
+                <!-- hemp: basic-comms:outline/AddMailAccount#exy3b -->
                 <form-single name="AccountReview" map="review">
                     <field name="accountName"><default-field title="Name"><display/></default-field></field>
                     <field name="emailAddress"><default-field title="Address"><display/></default-field></field>

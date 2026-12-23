@@ -34,6 +34,7 @@
 //! authorization on, and every read and write goes through the services that check access (`FileServices`, and the
 //! adapter's).
 
+// hemp: framework:interface/DeviceSync
 pub mod files;
 pub(crate) mod locks;
 pub(crate) mod pim;

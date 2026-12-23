@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_devkit::hemp::{self, registry, Reference};
+use moqui_devkit::index::{self, hemp::code_location};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
@@ -96,7 +97,7 @@ pub(crate) enum LinkTarget {
     Ref(String),
     /// An implementation artifact by its index id (`artifact`).
     Artifact(String),
-    /// A file of the component (`file`).
+    /// A file of the component, or a Rust file of the framework's crates (`file`).
     File(String),
 }
 
@@ -196,12 +197,10 @@ pub(crate) fn link_allowed(
             }
         }
         (registry::Target::File, LinkTarget::File(path)) => {
-            let path = path.trim_start_matches('/');
-            if path
-                .split('/')
-                .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-            {
-                return Err(LibError::new(format!("{path} is not a path in the component")));
+            if code_location("", path).is_none() {
+                return Err(LibError::new(format!(
+                    "{path} is not a path in the component, nor crate://<crate>/src/<path>.rs"
+                )));
             }
         }
         (to, _) => {
@@ -682,7 +681,7 @@ pub(crate) fn rewrite_everywhere(
         let shadowed: Vec<PathBuf> = super::sets(context)
             .into_iter()
             .filter(|set| set.indexed && standing_for.contains(set.component.as_str()))
-            .map(|set| set.component_dir())
+            .flat_map(|set| std::iter::once(set.component_dir()).chain(crates_of(&set)))
             .collect();
         let source = DbSource::new(std::sync::Arc::clone(&context.factory));
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -699,6 +698,9 @@ pub(crate) fn rewrite_everywhere(
     }
     for set in sets.iter().filter(|set| !set.indexed || !built) {
         tagged.extend(scan_tags(&set.component_dir(), &set.hemp_dir()));
+        if let Some(crates) = crates_of(set) {
+            tagged.extend(index::tagged_crate_files(&crates).into_iter().map(|file| file.path));
+        }
     }
     let mut done: HashSet<PathBuf> = HashSet::new();
     for path in tagged {
@@ -730,6 +732,13 @@ pub(crate) fn rewrite_everywhere(
         }
     }
     Ok(found)
+}
+
+/// The `crates/` that go with the framework's set, of its checkout or worktree: their tags are its component's.
+fn crates_of(set: &Set) -> Option<PathBuf> {
+    (set.component == index::CRATES_COMPONENT)
+        .then(|| index::crates_beside(&set.component_dir()))
+        .flatten()
 }
 
 /// The most files a scan for tags looks at in one component.

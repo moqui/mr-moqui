@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     directly, as the Message Types screen this one replaced did: any field, its service names typed. No owner registration or
     review applies there, so its transition carries raw() as its condition and an app that shows this screen takes in only
     saveType. -->
+<!-- hemp: tools:outline/SystemMessages -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Message type" default-menu-include="false">
     <parameter name="systemMessageTypeId" required="true"/>
@@ -117,12 +118,14 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="m-muted" condition="!messageType.configurable" text="${messageType.readOnlyReason}."/>
                         <section name="ContractRead" condition="!messageType.canChange">
                             <widgets>
+                                <!-- hemp: tools:outline/SystemMessages#eybhl -->
                                 <form-list name="MessageContractRead" list="contractRows" skip-form="true" paginate="false">
                                     <field name="label"><default-field title=""><display/></default-field></field>
                                     <field name="value"><default-field title=""><display/></default-field></field>
                                 </form-list>
                             </widgets>
                             <fail-widgets>
+                                <!-- hemp: tools:outline/SystemMessages#eybhl -->
                                 <form-single name="MessageContract" transition="saveType" map="contractValues">
                                     <field name="systemMessageTypeId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -164,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Use"/>
                     <box-body>
+                        <!-- hemp: tools:outline/SystemMessages#eybhl -->
                         <form-list name="MessageContractUse" list="handlerRows" skip-form="true" paginate="false">
                             <field name="roleText"><default-field title="Step"><display/></default-field></field>
                             <field name="currentText"><default-field title="Service now"><display/></default-field></field>
@@ -171,6 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                         <label type="p" style="text-caption m-muted q-mt-sm" text="Remotes of this type"/>
                         <label type="p" style="m-muted" condition="!remoteRows.length" text="No remote is of this type alone; any remote may carry it."/>
+                        <!-- hemp: tools:outline/SystemMessages#eybhl -->
                         <form-list name="MessageTypeRemotes" list="remoteRows" skip-form="true" paginate="false">
                             <field name="description">
                                 <default-field title="Remote">
@@ -182,6 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="text-caption m-muted q-mt-sm" text="Recovery of its messages"/>
                         <label type="p" style="m-muted" condition="!recoveryRows.length"
                                 text="No owner has registered a recovery for this type: its failed messages are read in System messages and recovered by its owner, or by an instance administrator."/>
+                        <!-- hemp: tools:outline/SystemMessages#eybhl -->
                         <form-list name="MessageTypeRecovery" list="recoveryRows" skip-form="true" paginate="false">
                             <field name="ownerApp"><default-field title="Owner"><display/></default-field></field>
                             <field name="title"><default-field title="For"><display text="${title} (${directionText})"/></default-field></field>
@@ -206,6 +212,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="All fields"/>
                     <box-body>
+                        <!-- hemp: tools:outline/SystemMessages#eybhl -->
                         <form-single name="SystemMessageTypeForm" map="systemMessageType" transition="updateMessageType">
                             <field name="systemMessageTypeId"><default-field title="Type ID"><display/></default-field></field>
                             <auto-fields-entity entity-name="moqui.service.message.SystemMessageType" field-type="edit" include="nonpk"/>

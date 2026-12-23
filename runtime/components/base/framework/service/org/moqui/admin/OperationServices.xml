@@ -270,6 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Recovery (OperationRecovery.js; impl-admin P13) ========== -->
 
+    <!-- hemp: framework:process/RecoverWork -->
     <service verb="preview" noun="Recovery" allow-remote="false">
         <description>What may be done now to each of up to 25 operational records of one kind (targetKind: SystemMessage, or
             ServiceJob, a scheduled job by its jobName, whose one action is retry: a run outside its schedule),
@@ -295,6 +296,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationRecovery.js').execute('previewRecovery', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RecoverWork -->
     <service verb="execute" noun="Recovery" allow-remote="false" transaction-timeout="1800">
         <description>The registered action (retry, requeue, reconcile with a resolution done or notDone, cancel) on each of
             up to 25 records of one kind, with the reason (required, kept in the audit log), each named with the revision
@@ -351,6 +353,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationRecovery.js').execute('callOwnerService', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RecoverWork -->
     <service verb="find" noun="RecoveryTargets" type="interface">
         <description>What the owner of a registered recovery answers about its records (moqui.server.RecoveryDescriptor
             describeService): for those of the given ids that are its own (targetList: targetId, ownerRef the owner's own
@@ -446,6 +449,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationJobs.js').execute('getJob', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RunJob -->
     <service verb="store" noun="Job" allow-remote="false">
         <description>Change what a job's owner registered as changed here (moqui.server.JobRegistration), at the revision
             read; every change is checked before any is written. cronExpression: only where the schedule is registered
@@ -490,6 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationJobs.js').execute('storeJob', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RunJob -->
     <service verb="find" noun="JobRuns" allow-remote="false">
         <description>Job runs (moqui.service.job.ServiceJobRun), newest first, a page at a time (runList, runCount),
             within a bounded range: from fromDate (by default defaultDays days back, at most rangeDays) to thruDate.
@@ -565,6 +570,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationJobs.js').execute('getJobRunItems', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RunJob -->
     <service verb="apply" noun="JobRecovery" allow-remote="false">
         <description>Internal to execute#Recovery (in no group's grant; it checks ADMIN_OPERATION_MANAGE itself): one step
             on a job in a transaction of its own, its lock row locked, the job still as it was read and no run holding

@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     overrides the conf entry with its id field by field, so saving a conf entry here makes a row that changes only what
     is set in it. A worker agent's feature that nothing binds is listed too, with the manager's model, so one can be
     picked for it. -->
+<!-- hemp: tools:outline/Models -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Models" default-menu-index="1">
 
@@ -45,6 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="ProblemSection" condition="problemRows.length"><widgets>
             <container-box><box-header title="Problems"/><box-body>
+                <!-- hemp: tools:outline/Models#eq0wp -->
                 <form-list name="ProblemList" list="problemRows" skip-form="true">
                     <field name="problem"><default-field title="Left out of the configuration"><display/></default-field></field>
                 </form-list>
@@ -57,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Endpoints"/><box-toolbar>
             <container-dialog id="CreateEndpointDialog" button-text="Add Endpoint">
+                <!-- hemp: tools:outline/Models#egmdo -->
                 <form-single name="CreateEndpoint" transition="createEndpoint">
                     <field name="llmEndpointId"><default-field title="ID"><text-line size="20"/></default-field></field>
                     <field name="protocol"><default-field><drop-down>
@@ -68,6 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body>
+            <!-- hemp: tools:outline/Models#eq0wp -->
             <form-list name="EndpointList" list="endpointList" skip-form="true">
                 <field name="endpointId"><default-field title="ID"><link url="endpointDetail" text="${endpointId}" link-type="anchor"/></default-field></field>
                 <field name="protocol"><default-field><display/></default-field></field>
@@ -82,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Models"/><box-toolbar>
             <container-dialog id="CreateModelDialog" button-text="Add Model">
+                <!-- hemp: tools:outline/Models#e4kbu -->
                 <form-single name="CreateModel" transition="createModel">
                     <field name="modelId"><default-field title="ID"><text-line size="20"/></default-field></field>
                     <field name="llmEndpointId"><default-field title="Endpoint"><drop-down>
@@ -94,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body>
+            <!-- hemp: tools:outline/Models#e4kbu -->
             <form-list name="ModelList" list="modelList" skip-form="true">
                 <field name="modelId"><default-field title="ID"><link url="modelDetail" text="${modelId}" link-type="anchor"/></default-field></field>
                 <field name="endpointId"><default-field title="Endpoint"><link url="endpointDetail" text="${endpointId}" link-type="anchor"/></default-field></field>
@@ -110,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Feature Bindings"/><box-toolbar>
             <container-dialog id="CreateBindingDialog" button-text="Bind Feature">
+                <!-- hemp: tools:outline/Models#e518m -->
                 <form-single name="CreateBinding" transition="storeBinding">
                     <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, transcribe, transcribe-live, speak, text-action, auto-approve, or a component's own">
                         <text-line size="20"/></default-field></field>
@@ -125,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body>
+            <!-- hemp: tools:outline/Models#e518m -->
             <form-list name="BindingList" list="bindingList" transition="storeBinding">
                 <field name="featureId"><default-field title="Feature"><display/></default-field></field>
                 <field name="workers"><default-field title="Workers" tooltip="The worker agents whose model it is"><display/></default-field></field>

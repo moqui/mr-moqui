@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The API clients: who each calls as, its credential's kind (never the credential), its scopes, aliases and limits,
     and its last use; a new client from an app password or a login key of its user (store#LlmApiClient). -->
+<!-- hemp: tools:outline/Gateway -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Clients" default-menu-index="1">
 
@@ -24,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <widgets>
         <container-dialog id="CreateClientDialog" button-text="New Client">
+            <!-- hemp: tools:outline/Gateway#ev4lu -->
             <form-single name="CreateClient" transition="createClient">
                 <field name="clientId"><default-field title="Client ID" tooltip="Empty for a generated id"><text-line size="20"/></default-field></field>
                 <field name="userId"><default-field title="User ID" tooltip="The user the client calls as"><text-line size="20"/></default-field></field>
@@ -35,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/Gateway#ev4lu -->
         <form-list name="ClientList" list="clientList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.llm.LlmApiClient" list="clientList">
                 <search-form-inputs default-order-by="llmApiClientId"/></entity-find>

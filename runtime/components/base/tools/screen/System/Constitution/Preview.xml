@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     language gets it from the global document: the shared instructions, each rule's id, title and agent instructions,
     and the reference hint. Never cut; its size counts toward the model's context. Human descriptions, provenance and
     references are not in it. -->
+<!-- hemp: tools:outline/Constitution -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Agent Prompt" default-menu-index="3">
     <parameter name="locale"/>
@@ -34,6 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label text="${preview.characters ?? 0} characters, ${preview.bytes ?? 0} bytes in UTF-8, in ${preview.locale ?? locale}. A run keeps the section it started with; a change applies from the next run." type="p"/>
             <section name="FallbackSection" condition="fallbackList.length"><widgets>
                 <label text="These texts have no ${preview.locale ?? locale} translation and come from another language:" type="p" style="text-warning"/>
+                <!-- hemp: tools:outline/Constitution#ek32r -->
                 <form-list name="FallbackList" list="fallbackList" skip-form="true">
                     <field name="path"><default-field title="Field"><display/></default-field></field>
                     <field name="locale"><default-field title="From"><display/></default-field></field>

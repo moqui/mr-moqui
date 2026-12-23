@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     Mantle or an app. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/BackUp -->
     <service verb="get" noun="Coverage" allow-remote="false">
         <description>What is backed up and how it last went (coverage): the database (embedded, external, both or
             unknown) and its provider; state and stateText, from the backup job's runs: success only for a run that
@@ -69,6 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Backups.js').execute('findArchives', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/BackUp -->
     <service verb="run" noun="Backup" allow-remote="false">
         <description>Ask for a backup now: one run of the backup job with its stored parameters (the instance's
             directory, mode, counts and mirror; nothing of this request), recorded as a job run, whose outcome

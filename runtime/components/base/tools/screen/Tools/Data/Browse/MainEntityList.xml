@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/BrowseRecords -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Entities" default-menu-index="1">
@@ -23,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="masterEntityList" from="ec.entity.getAllEntitiesInfo(orderByField || 'fullEntityName', null, true, true).filter(info => !info.deprecated)"/>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/BrowseRecords#e4l78 -->
         <form-single name="SelectEntity" transition="find">
             <field name="aen"><default-field title="All Entities">
                 <drop-down allow-empty="true">
@@ -32,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="submitButton"><default-field title="Select"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="aen"/><field-ref name="submitButton"/></field-row-big></field-layout>
         </form-single>
+        <!-- hemp: tools:outline/BrowseRecords#e4l78 -->
         <form-list name="EntityList" list="masterEntityList" skip-form="false">
             <!-- the pretty name is looked up for each row on the server, so a server-static template reads it from the row -->
             <row-actions><set field="entityPrettyName" from="ec.entity.getEntityDefinition(entityName).getPrettyName(null, null)"/></row-actions>

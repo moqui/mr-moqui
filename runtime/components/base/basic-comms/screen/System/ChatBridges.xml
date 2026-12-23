@@ -34,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     healthJson: BlueBubbles' version, macOS, the Private API, the Apple ID, the webhook and when it was checked, in the
     warning colour when the Private API is off, there is no webhook, or the check is three rounds old.
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
+<!-- hemp: basic-comms:outline/ChatNetworks -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
 
@@ -274,6 +275,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="m-muted" text="No bridges yet. A network's bridge is set up with its adapter."/>
             </widgets></section>
             <section name="BridgeBox" condition="bridgeList.length"><widgets><container-box><box-body-nopad>
+                <!-- hemp: basic-comms:outline/ChatNetworks#em47k -->
                 <form-list name="BridgeList" list="bridgeList" skip-form="true" paginate="false">
                     <field name="name"><default-field title="Bridge"><display style="text-weight-medium"/></default-field></field>
                     <field name="networkText"><default-field title="Network"><display/></default-field></field>
@@ -326,6 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label type="p" text="${radio.airtimeLine}" style="text-caption q-mb-xs" condition="radio.airtimeLine"/>
                     <label type="p" text="Its airtime is short: room messages wait or come as a digest; commands and direct messages go first." style="text-caption text-warning q-mb-xs" condition="radio.limitedNow"/>
                     <label type="p" text="Its channel touches an alarm band, where it may not send: nothing goes until its region preset is changed on the radio." style="text-caption text-negative q-mb-xs" condition="radio.channelBlocked"/>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#ed63l -->
                     <form-single name="RadioBudget" transition="storeRadioBudget" map="radio.budgetForm">
                         <field name="meshRadioId"><default-field><hidden/></default-field></field>
                         <field name="airtimeBudgetPct"><default-field title="Airtime budget (%)" tooltip="The share of time it may send, never above the region's limit for its channel; empty for half that limit and at most 1% (1% where none is known)"><text-line size="6" maxlength="8"/></default-field></field>
@@ -350,6 +353,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                     <label type="p" text="${radio.keyResult}" style="text-caption q-mb-xs" condition="radio.keyResult"/>
                     <label type="p" text="${radio.positionLine}" style="text-caption q-mb-xs"/>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#ed63l -->
                     <form-single name="RadioPosition" transition="setRadioPosition" map="radio.positionForm">
                         <field name="meshRadioId"><default-field><hidden/></default-field></field>
                         <field name="latitude"><default-field title="Latitude" tooltip="Degrees, north positive"><text-line size="10" maxlength="12"/></default-field></field>
@@ -362,6 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </widgets></section>
                     <section name="RadioContacts" condition="radio.contactRows.length"><widgets>
                         <label type="p" text="What it hears" style="text-weight-medium q-mb-none"/>
+                        <!-- hemp: basic-comms:outline/ChatNetworks#e6sv8 -->
                         <form-list name="RadioContactList" list="radio.contactRows" skip-form="true" paginate="false">
                             <field name="name"><default-field title="Radio"><display/></default-field></field>
                             <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
@@ -371,6 +376,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                     </widgets></section>
                     <section name="RadioMessages" condition="radio.messageRows.length"><widgets>
+                        <!-- hemp: basic-comms:outline/ChatNetworks#e6sv8 -->
                         <form-list name="RadioMessageList" list="radio.messageRows" skip-form="true" paginate="false">
                             <field name="whenText"><default-field title="When"><display style="text-caption"/></default-field></field>
                             <field name="kind"><default-field title="Kind"><display style="text-caption"/></default-field></field>
@@ -378,6 +384,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="text"><default-field title="Message"><display style="text-caption"/></default-field></field>
                         </form-list>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#e6sv8 -->
                     <form-single name="RadioTest" transition="sendRadioTest" map="radio.testForm">
                         <field name="meshRadioId"><default-field><hidden/></default-field></field>
                         <field name="toKey"><default-field title="Send a test to">
@@ -387,6 +394,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-layout><field-row><field-ref name="toKey"/><field-ref name="text"/><field-ref name="submitButton"/></field-row></field-layout>
                     </form-single>
                     <label type="p" text="${radio.testText}" style="text-caption q-mb-xs" condition="radio.testText"/>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#eh3ga -->
                     <form-single name="RadioToRoom" transition="addRadioToRoom" map="radio.memberForm">
                         <field name="chatBridgeId"><default-field><hidden/></default-field></field>
                         <field name="externalKey"><default-field title="Put a radio it hears">
@@ -402,6 +410,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="AddRadioDialog" button-text="Add a radio" icon="sym_o_add" width="560" title="Add a mesh radio">
                 <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000); or a radio running Meshtastic on USB or its network port (4403), which needs moqui-gpl-helper on this server (GPL-3.0, beside moqui in the packages; otherwise cargo install --git https://github.com/moqui/mr-gpl-helper). Mesh is for the unlicensed bands the radio's firmware uses."
                         style="text-caption m-muted"/>
+                <!-- hemp: basic-comms:outline/ChatNetworks#eaapz -->
                 <form-single name="AddRadio" transition="storeRadio" map="newRadio">
                     <field name="name"><default-field title="Name"><text-line size="30" maxlength="100"/></default-field></field>
                     <field name="networkEnumId"><default-field title="It runs">
@@ -422,6 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="Problems" condition="problemList.length"><widgets>
                 <label type="h6" text="Deliveries that did not go" style="q-mt-md"/>
                 <container-box><box-body-nopad>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#eqg9y -->
                     <form-list name="ProblemList" list="problemList" skip-form="true" paginate="false">
                         <field name="messageText"><default-field title="Message"><display style="text-weight-medium"/></default-field></field>
                         <field name="bridgeName"><default-field title="Bridge"><display/></default-field></field>

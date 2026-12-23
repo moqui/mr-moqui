@@ -10,6 +10,7 @@
         <field name="revoked" type="text-indicator"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d1pyw -->
     <entity entity-name="ScrapeTarget" package="moqui.monitor" use="configuration" cache="never">
         <description>A Prometheus-text endpoint that scrape#Targets reads into otel_metrics each intervalSeconds.</description>
         <field name="scrapeTargetId" type="id" is-pk="true"/>
@@ -29,6 +30,7 @@
         <field name="lastSamples" type="number-integer"/>
         <field name="lastError" type="text-long"/>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d1pyw -->
     <entity entity-name="SyntheticCheck" package="moqui.monitor" use="configuration" cache="never">
         <description>An HTTP request run#Checks makes each intervalSeconds, recorded as a root span with the request as its child.</description>
         <field name="syntheticCheckId" type="id" is-pk="true"/>
@@ -49,6 +51,7 @@
         <field name="lastTraceId" type="text-short"/>
     </entity>
     <!-- Regressions and incidents (plans/archive/Monitoring.md, Later: Regressions and incidents). -->
+    <!-- hemp: framework:data-statement/Incident#dmnpn -->
     <entity entity-name="MonitorBaseline" package="moqui.monitor" use="transactional" cache="never">
         <description>The stats of a service version over a window, kept so a comparison does not change as raw telemetry
             ages out.</description>
@@ -65,6 +68,7 @@
         <field name="computedDate" type="date-time"/>
         <index name="MON_BASELINE_SCOPE"><index-field name="serviceName"/><index-field name="version"/><index-field name="baselineKind"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#dmnpn -->
     <entity entity-name="MonitorRegression" package="moqui.monitor" use="transactional" cache="never">
         <field name="monitorRegressionId" type="id" is-pk="true"/>
         <field name="serviceName" type="text-medium"/>
@@ -106,6 +110,7 @@
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MrgResolved" toStatusId="MrgDismissed" transitionName="Dismiss"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d9f7d -->
     <entity entity-name="MonitorIncident" package="moqui.monitor" use="transactional" cache="never">
         <field name="monitorIncidentId" type="id" is-pk="true"/>
         <field name="title" type="text-medium"/>
@@ -156,6 +161,7 @@
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicResolved" toStatusId="MicReopened" transitionName="Reopen"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d9f7d -->
     <entity entity-name="MonitorIncidentEvidence" package="moqui.monitor" use="transactional" cache="never">
         <description>One row of an incident's timeline.</description>
         <field name="monitorIncidentId" type="id" is-pk="true"/>
@@ -171,6 +177,7 @@
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d9f7d -->
     <entity entity-name="MonitorIncidentCause" package="moqui.monitor" use="transactional" cache="never">
         <description>A ranked probable cause, with its supporting and contradicting evidence. A hypothesis until an
             operator confirms or rejects it.</description>
@@ -198,6 +205,7 @@
         </seed-data>
     </entity>
     <!-- Recovery (plans/archive/Monitoring.md, Later: Recovery). -->
+    <!-- hemp: framework:data-statement/Incident#d93v8 -->
     <entity entity-name="RecoveryPolicy" package="moqui.monitor" use="configuration" cache="never">
         <description>Which incidents a policy applies to, the actions it may take, least disruptive first, and how: advisory
             (the default) records the recommendation, approval waits for a MONITOR_RECOVER approval, automatic runs it
@@ -246,6 +254,7 @@
             addresses, as a controller inside the cluster is; set only by MONITOR_RECOVER_ADMIN</description></field>
         <field name="instructions" type="text-long"><description>What an operator does, for a manual adapter</description></field>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d94f7 -->
     <entity entity-name="RecoveryDecision" package="moqui.monitor" use="transactional" cache="never">
         <field name="recoveryDecisionId" type="id" is-pk="true"/>
         <field name="monitorIncidentId" type="id"/>
@@ -289,6 +298,7 @@
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdAwaitingApproval" toStatusId="RcdSuperseded" transitionName="Supersede"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d94f7 -->
     <entity entity-name="RecoveryAction" package="moqui.monitor" use="transactional" cache="never">
         <description>An action, persisted before it runs, with one active action per scope.</description>
         <field name="recoveryActionId" type="id" is-pk="true"/>
@@ -353,6 +363,7 @@
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaSucceeded" toStatusId="RcaReverted" transitionName="Revert"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Incident#d94f7 -->
     <entity entity-name="RecoveryVerification" package="moqui.monitor" use="transactional" cache="never">
         <field name="recoveryActionId" type="id" is-pk="true"/>
         <field name="verificationSeqId" type="id" is-pk="true"/>

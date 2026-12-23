@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One conversation: its metadata and runs for any admin; its transcript (messages with tool calls and results) only for
     its own user or with AgentAudit, each such read logged in AgentAuditLog (get#AgentAuditView). Nobody drives another
     user's conversation from here. -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Conversation" default-menu-index="2" default-menu-include="false">
 
@@ -37,6 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <label text="${audit?.reason ?? ''}" type="p" condition="!audit?.shown"/>
             <label text="This read of another user's conversation is logged." type="p" condition="audit?.audited"/>
+            <!-- hemp: tools:outline/AgentRuns#eycgf -->
             <form-single name="ConversationDetail" map="conversation">
                 <field name="conversationId"><default-field title="Conversation"><display/></default-field></field>
                 <field name="userId"><default-field title="User"><display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/></default-field></field>
@@ -54,6 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Runs"/><box-body>
+            <!-- hemp: tools:outline/AgentRuns#eycgf -->
             <form-list name="RunList" list="runList" skip-form="true">
                 <field name="runId"><default-field title="Run"><link url="runDetail" text="${runId}" link-type="anchor" parameter-map="{runId:runId}"/></default-field></field>
                 <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
@@ -69,6 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <section name="TranscriptSection" condition="audit?.shown"><widgets>
             <container-box><box-header title="Transcript"/><box-body>
+                <!-- hemp: tools:outline/AgentRuns#eycgf -->
                 <form-list name="MessageList" list="messageList" skip-form="true">
                     <field name="messageSeq"><default-field title="#"><display/></default-field></field>
                     <field name="role"><default-field><display/></default-field></field>

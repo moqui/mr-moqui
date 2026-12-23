@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     These are moqui.* entities, which entity filters never apply to: screens reach them only through ChatKeyServices. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatEncryptionKeys#dqxkg -->
     <entity entity-name="ChatDevice" package="moqui.chat" use="transactional" cache="never">
         <description>A user's crypto device (one browser's store), deviceId unique within the user as in Matrix. Its public
             identity keys (curve25519Key, ed25519Key) and the signed device_keys object as the device uploaded it
@@ -61,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_DEVICE_CHANGED"><index-field name="listChangedDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatEncryptionKeys#dqxkg -->
     <entity entity-name="ChatDeviceKey" package="moqui.chat" use="transactional" cache="never">
         <description>A device's signed one-time key (isFallback N) or fallback key (Y), keyId as Matrix names it
             (signed_curve25519:AAAAHg), keyJson the signed key object as uploaded. A one-time key is handed out once: the
@@ -111,6 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Cross-signing (Matrix keys/device_signing/upload, keys/signatures/upload) ========== -->
 
+    <!-- hemp: framework:data-statement/ChatEncryptionKeys#dr1ka -->
     <entity entity-name="ChatCrossSigningKey" package="moqui.chat" use="transactional" cache="never">
         <description>A user's cross-signing key of one usage (keyUsage: master, self_signing, user_signing), as uploaded
             (keyJson, the Matrix CrossSigningKey object) with its single ed25519 public key (publicKey, unpadded base64). The
@@ -125,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatEncryptionKeys#dr1ka -->
     <entity entity-name="ChatKeySignature" package="moqui.chat" use="transactional" cache="never">
         <description>A signature a user uploaded (upload#KeySignatures) over a device (targetKeyId a deviceId) or a
             cross-signing key (targetKeyId its public key) of targetUserId, by the signer's key signerKeyId
@@ -142,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Key backup (Matrix room_keys) ========== -->
 
+    <!-- hemp: framework:data-statement/ChatEncryptionKeys#d2f1h -->
     <entity entity-name="ChatKeyBackup" package="moqui.chat" use="transactional" cache="never">
         <description>A version of a user's server-side key backup (Matrix room_keys, m.megolm_backup.v1.curve25519-aes-sha2):
             versions are "1", "2", ... per user and never reused; the current one is the latest not deleted. algorithm and
@@ -159,6 +164,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="userId"/><key-map field-name="version"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatEncryptionKeys#d2f1h -->
     <entity entity-name="ChatKeyBackupSession" package="moqui.chat" use="transactional" cache="never">
         <description>One backed-up Megolm session of a backup version: roomId (the Matrix room ID the browser names) and
             sessionId as given, the KeyBackupData fields (firstMessageIndex, forwardedCount, isVerified) by which a better

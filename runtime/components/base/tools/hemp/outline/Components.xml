@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Components" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Components.xml"/>
+    <section id="sqrn2" title="Add">
+        <element id="ej3l3" kind="table" label="Found in a Component Directory">
+            <shows>the components on the server that are not loaded</shows>
+            <interaction>Preview chosen</interaction>
+            <link type="designs" ref="story/ConfigureInstance#arqpo"/>
+            <link type="designs" ref="framework:story/Operate#ak2ks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#FoundList"/>
+        </element>
+        <element id="eavu9" kind="form" label="Load">
+            <shows>what keeps it from being loaded, its new and changed entities and what it changes in the
+                configuration</shows>
+            <interaction>the kinds of data to load chosen, and whether now or at the next start</interaction>
+            <link type="designs" ref="story/ConfigureInstance#arqpo"/>
+            <link type="designs" ref="framework:story/Operate#ak2ks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#RefusalList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#ConfChangeList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#LoadForm"/>
+        </element>
+        <element id="exb6u" kind="form" label="Deploy from Git">
+            <interaction>the address and branch of a repository and how to keep it recorded; Fetch and Preview
+                chosen</interaction>
+            <link type="designs" ref="story/ConfigureInstance#arqpo"/>
+            <link type="designs" ref="framework:story/Operate#ak2ks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#DeployForm"/>
+        </element>
+        <element id="esaya" kind="table" label="Staged">
+            <shows>what was fetched, with what stands against it and what it changes</shows>
+            <interaction>Deploy, At Next Start, Deploy and Restart or Discard chosen</interaction>
+            <link type="designs" ref="story/ConfigureInstance#arqpo"/>
+            <link type="designs" ref="framework:story/Operate#ak2ks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#StagedList"/>
+        </element>
+    </section>
+    <section id="sn2w8" title="Loaded">
+        <element id="erizk" kind="table" label="Deployed">
+            <shows>the components deployed here with their source and state</shows>
+            <interaction>Check for Update, Update, Update and Restart or Remove chosen</interaction>
+            <response>the commits and changes show before an update; one removed is left out at the next start, and
+                changes in it not yet pushed are named first</response>
+            <link type="designs" ref="story/ConfigureInstance#a2gzm"/>
+            <link type="designs" ref="framework:story/Operate#ak2ks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#DeployedList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#DirtyList"/>
+        </element>
+        <element id="erhiu" kind="table" label="Conf Waiting for a Restart">
+            <shows>what a component changed in the configuration that a restart brings</shows>
+            <link type="designs" ref="story/ConfigureInstance#arqpo"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#PendingList"/>
+        </element>
+        <element id="emlhu" kind="form" label="Loaded, Load Data">
+            <shows>every component that runs, with its version and what it depends on</shows>
+            <interaction>a component and the kinds of its data chosen</interaction>
+            <response>the data is loaded</response>
+            <link type="designs" ref="story/ConfigureInstance#ayuf1"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#LoadedList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#LoadDataForm"/>
+        </element>
+    </section>
+</screen-outline>

@@ -22,6 +22,7 @@
 //! What a build is doing and what came of it is kept in memory, one for each user ([`BUILDS`]): it is of the process that runs
 //! it, which a restart ends, and what counts on the card is in the kept spec runs, which the card reads again.
 
+// hemp: dev-aide:process/CleanBuild
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

@@ -18,6 +18,7 @@
 //! and `GIT_OPTIONAL_LOCKS=0` for reads so status polling never takes the index lock from the developer's terminal. One
 //! write at a time per repository; reads in parallel; reads time out after 15 s and network commands after 300 s.
 
+// hemp: dev-aide:outline/Changes dev-aide:outline/History
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

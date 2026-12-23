@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="What a visitor meets" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://demo/screen/Disabled.xml"/>
+    <link type="implements" artifact="screen-extend:component://demo/screen-extend/mr-boss/template/CustomerServiceChannels.xml"/>
+    <section id="s3tvo" title="Sign in">
+        <element id="etynq" kind="button" label="Test Login">
+            <shows>on the sign-in page, while the shared login still has its known password</shows>
+            <link type="designs" ref="story/TryDemo#akqrj"/>
+        </element>
+    </section>
+    <section id="s1gvn" title="Public sites">
+        <element id="ejp9u" kind="form" label="Public reply">
+            <shows>on a case's public reply, the message made for the visitor and why</shows>
+            <interaction>New message, or the reply published</interaction>
+            <response>the message shown is the one that is published</response>
+            <link type="designs" ref="story/TryDemo#avxfm"/>
+        </element>
+    </section>
+    <section id="sw8vh" title="Turned off">
+        <element id="ei5qe" kind="label" label="This screen is disabled on this demo server.">
+            <shows>in place of each screen a demo does not have</shows>
+            <link type="designs" ref="story/TryDemo#aqzle"/>
+        </element>
+    </section>
+</screen-outline>

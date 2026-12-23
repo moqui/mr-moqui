@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.edge.EdgeServices; the link is crates/moqui-host/src/edge_link/. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/EdgeNode#dtp4z -->
     <entity entity-name="EdgePairingCode" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>A one-use pairing code an edge node's operator made (System › Edge Clients), good until expireDate
             (an hour by default). Only its hash is kept (codeHash, as other single-use codes). Pairing sets usedDate and
@@ -61,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CLIENT_PAIR_CODE_HASH" unique="true"><index-field name="codeHash"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/EdgeNode#dtp4z -->
     <entity entity-name="EdgeClient" package="moqui.edge" use="transactional" cache="never">
         <description>A local node paired with this edge node, by its instance id. keyHash is the SHA-256 of the
             public key of the client certificate it paired with (hex): a link is taken only from that key, while statusId
@@ -152,6 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========== How work crosses the link (plans/archive/Edge-Node.md §5.2): queue and replicate ========== -->
+    <!-- hemp: framework:data-statement/EdgeNode#d08qn -->
     <entity entity-name="EdgeQueueItem" package="moqui.edge" use="transactional" cache="never">
         <description>One unit of work queued for the other end of the link: on an edge node the items for a local node
             (EqdToLocal), on a local node its outbox for the edge node (EqdToEdge). pairedNodeId is the local node of
@@ -240,6 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="EQI" name="payloadBytes" field="payloadSize" function="sum"/>
     </view-entity>
 
+    <!-- hemp: framework:data-statement/EdgeNode#d08qn -->
     <entity entity-name="EdgeReceipt" package="moqui.edge" use="transactional" cache="never">
         <description>A queue item this node applied, from the other end of the link, by the sender's queueItemId:
             written in the transaction that applied it, so a redelivery (its acknowledgement was lost) finds it and is

@@ -20,6 +20,7 @@
 //! ended by its task: removed with its branch once its work was taken, removed when dropped (the branch stays), and kept where it
 //! has changes that are in no commit.
 
+// hemp: dev-aide:outline/Sessions
 use moqui_core::entity::Condition;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::approval::{ActPlace, ApprovalRequest, PreviewMode, TargetKind};
