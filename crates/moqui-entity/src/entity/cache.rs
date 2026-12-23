@@ -2972,8 +2972,8 @@ fn cmp_order(left: &Value, right: &Value, descending: bool, nulls_first: bool) -
     }
 }
 
-/// `condition` with each text value converted to its field's date, time or number type, as a condition binds it in
-/// SQL (`moqui_db::sql::typed_value`): a script passes a time as epoch millis text, and a held row compared with it in
+/// `condition` with each value converted to its field's type, as a condition binds it in SQL
+/// (`moqui_db::sql::typed_value`): a script passes a time as epoch millis text, and a held row compared with it in
 /// memory has the time. `None` when the condition needs no change.
 pub(crate) fn typed_condition(
     facade: &EntityFacade,
@@ -2990,11 +2990,13 @@ pub(crate) fn typed_condition(
 /// [`typed_condition`] on one condition; `None` when nothing in it changes.
 fn retype(entity: &moqui_db::model::EntityDefinition, condition: &Condition) -> Option<Condition> {
     let typed = |field: &FieldRef, value: &Value| -> Option<Value> {
-        if field.entity_alias.is_some() || !matches!(value, Value::String(_)) {
+        if field.entity_alias.is_some() {
             return None;
         }
         let converted = moqui_db::sql::typed_value(entity.java_type_of(&field.name), value.clone());
-        (converted != *value).then_some(converted)
+        // by kind too: a number equals its text here
+        let changed = std::mem::discriminant(&converted) != std::mem::discriminant(value) || converted != *value;
+        changed.then_some(converted)
     };
     let one = |field: &FieldRef, value: &Value, make: fn(FieldRef, Value) -> Condition| {
         typed(field, value).map(|value| make(field.clone(), value))

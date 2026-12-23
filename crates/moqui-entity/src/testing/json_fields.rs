@@ -973,6 +973,79 @@ pub fn check_same_key(facade: &EntityFacade) {
     assert!(audits(facade, "S1").contains(&"customFields.k: first > second".to_string()));
 }
 
+/// A number or a yes/no value given for a text field is compared as its text, and the same find or write given a text
+/// after it still finds only that text: MySQL compares a prepared statement's column as numbers once a number was bound
+/// to it, where every text that is no number is 0.
+pub fn check_numbers_for_text(facade: &EntityFacade) {
+    let row = |id: &str, medium: &str| {
+        let mut value = value_of(facade, CUSTOM, id, None);
+        value.set("testMedium", text(medium));
+        value
+    };
+    for (id, medium) in [("100001", "100001"), ("NX", "true"), ("NY", "y")] {
+        row(id, medium).create(facade).unwrap();
+    }
+    let number = Value::I64(100_001);
+    let one = |entity: &str, id: Value| -> Vec<String> {
+        let found = facade
+            .find(entity)
+            .unwrap()
+            .eq("testId", id)
+            .use_cache(false)
+            .one()
+            .unwrap();
+        found
+            .iter()
+            .map(|row| to_plain_string(row.get("testId").unwrap()))
+            .collect()
+    };
+    for entity in [CUSTOM, VIEW] {
+        assert_eq!(one(entity, number.clone()), ["100001"], "{entity}");
+        assert_eq!(one(entity, text("NY")), ["NY"], "{entity}");
+        // each shape of a condition: first with the number, then with a text
+        type Shape = fn(&str, Value) -> Condition;
+        let shapes: [(&str, Shape); 4] = [
+            ("equals", |field, value| Condition::equals(field, value)),
+            ("in", |field, value| {
+                Condition::is_in(field, vec![value, Value::string("-")])
+            }),
+            ("between", |field, value| {
+                Condition::between(field, value.clone(), value)
+            }),
+            ("like", |field, value| Condition::like(field, value)),
+        ];
+        for (name, shape) in shapes {
+            for (given, expected) in [(&number, "100001"), (&Value::Bool(true), "NX"), (&text("y"), "NY")] {
+                let rows = found(facade, entity, shape("testMedium", given.clone()));
+                assert_eq!(rows, expected, "{entity} {name} {given:?}");
+            }
+        }
+    }
+    // a write by the key, and a held row found by a number
+    facade.begin(CUSTOM, None).unwrap();
+    let mut value = row("100001", "7");
+    value.set("testId", number.clone());
+    value.update(facade).unwrap();
+    assert_eq!(
+        found(facade, CUSTOM, Condition::equals("testMedium", Value::I32(7))),
+        "100001"
+    );
+    facade.commit(CUSTOM).unwrap();
+    row("NY", "8").update(facade).unwrap();
+    let medium = |id: &str| to_plain_string(read(facade, CUSTOM, id).get("testMedium").unwrap());
+    assert_eq!(
+        ["100001", "NX", "NY"].map(medium),
+        ["7", "true", "8"],
+        "each write changed its own row"
+    );
+    let before = facade.find(CUSTOM).unwrap().count().unwrap();
+    value.delete(facade).unwrap();
+    row("NX", "").delete(facade).unwrap();
+    assert_eq!(facade.find(CUSTOM).unwrap().count().unwrap(), before - 2);
+    let gone = facade.find(CUSTOM).unwrap().eq("testMedium", Value::I32(8));
+    assert_eq!(gone.delete_all().unwrap(), 1);
+}
+
 /// The index of a key made by several callers at once: each is told it is there, it is, and no one undoes another's
 /// work. `ready` tells how many usable indexes of the table have a name that starts with what it is given.
 pub fn check_index_races(facade: &EntityFacade, ready: &dyn Fn(&str) -> i64) {

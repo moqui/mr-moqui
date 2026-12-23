@@ -61,6 +61,7 @@ fn check_all(facade: &EntityFacade, driver: &Arc<dyn DbDriver>, ready: &str) {
     checks::check_cached_lists(facade);
     checks::check_concurrent_writes(facade);
     checks::check_same_key(facade);
+    checks::check_numbers_for_text(facade);
 }
 
 #[cfg(all(unix, feature = "embedded-postgres"))]

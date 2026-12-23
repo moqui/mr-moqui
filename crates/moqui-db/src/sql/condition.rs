@@ -25,6 +25,7 @@ use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
 use crate::json_field::{compared_whole, JSON_JAVA_TYPE};
+use crate::model::is_text_java_type;
 
 use super::ident::quote_ident;
 use super::json::{json_negation, JsonColumn};
@@ -591,8 +592,8 @@ pub fn render_condition(condition: &Condition, dialect: &Dialect) -> Result<Stat
 pub(crate) struct Column {
     pub sql: String,
     pub text: Option<bool>,
-    /// The field's Java type when the entity or view knows it. A text value compared to a date, time, or number
-    /// field is converted to it before binding, as Java's condition does with the field type.
+    /// The field's Java type when the entity or view knows it. A value compared to the field is converted to it before
+    /// binding ([`typed_value`]), as Java's condition does with the field type.
     pub java_type: Option<String>,
     /// The generated full-text column of a `text-fts` field of a plain entity, Java's `{column}_tsv` on Postgres.
     pub fts: Option<String>,
@@ -626,19 +627,32 @@ impl Column {
         self.text != Some(false)
     }
 
-    /// A text value converted to the column's date, time, or number type; anything else as given. Scripts carry
-    /// dates as epoch millis text, so that form is read as a moment. Timestamp text without an offset is in the
-    /// session time zone ([`moqui_lib::object::text_time_zone`]), as a parameter or a data file reads it.
+    /// [`typed_value`] for the column. Scripts carry dates as epoch millis text, so that form is read as a moment.
+    /// Timestamp text without an offset is in the session time zone ([`moqui_lib::object::text_time_zone`]), as a
+    /// parameter or a data file reads it.
     fn typed(&self, value: Value) -> Value {
         typed_value(self.java_type.as_deref(), value)
     }
 }
 
-/// A text value converted to a field's date, time, or number Java type, as a condition binds it; anything else as
-/// given. For a caller that binds a statement rendered once ([`Column::typed`] for the rest).
+/// A value converted to a field's Java type, as a condition binds it: a text for a date, time or number field, and a
+/// number or a yes/no value for a text field, which is its text (`100000`, `true`); anything else as given. For a caller
+/// that binds a statement rendered once ([`Column::typed`] for the rest).
+///
+/// Postgres takes a number for a text column as its text. MySQL would compare the column as a number, and from then on
+/// every text bound to the same prepared statement too, so a find by one key would return another row.
 pub fn typed_value(java_type: Option<&str>, value: Value) -> Value {
-    let (Some(java_type), Value::String(text)) = (java_type, &value) else {
+    let Some(java_type) = java_type else {
         return value;
+    };
+    let text = match &value {
+        Value::String(text) => text,
+        Value::Bool(_) | Value::I32(_) | Value::I64(_) | Value::F64(_) | Value::Decimal(_)
+            if is_text_java_type(java_type) =>
+        {
+            return Value::String(to_plain_string(&value));
+        }
+        _ => return value,
     };
     let simple = java_type.rsplit('.').next().unwrap_or(java_type);
     let temporal = matches!(simple, "Date" | "Timestamp" | "Time");
@@ -1154,6 +1168,22 @@ mod typed_tests {
             column("String").typed(Value::string("1791936000000")),
             Value::string("1791936000000")
         );
+        // and a number or a yes/no value for a text field is its text
+        for (given, text) in [
+            (Value::I64(100_000), "100000"),
+            (Value::F64(100_000.0), "100000"),
+            (Value::F64(0.5), "0.5"),
+            (Value::Bool(true), "true"),
+            (Value::I32(-7), "-7"),
+        ] {
+            assert_eq!(
+                typed_value(Some("java.lang.String"), given.clone()),
+                Value::string(text)
+            );
+            assert!(matches!(typed_value(Some("String"), given.clone()), Value::String(_)));
+            assert_eq!(typed_value(Some("Long"), given.clone()), given);
+            assert_eq!(typed_value(None, given.clone()), given);
+        }
         assert_eq!(
             column("Date").typed(Value::string("not a date")),
             Value::string("not a date")
