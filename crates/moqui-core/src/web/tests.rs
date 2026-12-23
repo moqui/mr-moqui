@@ -285,6 +285,29 @@ fn percent_decode_keeps_bad_escapes_and_never_panics() {
     assert_eq!(percent_decode("%C3%A9"), "\u{e9}");
 }
 
+/// v5.0.0-3.3.1, v5.0.0-3.3.3: over https the visitor cookie is `__Host-moqui.visitor`; the plain name is read when it is
+/// the only one, and is not the current one, so the answer sets the visitor again under its own.
+#[test]
+fn an_https_request_prefers_the_host_prefixed_visitor_cookie() {
+    let mut request = super::WebRequest::new("GET", "/apps");
+    let seen = |request: &super::WebRequest| {
+        (
+            super::visitor_cookie_of(request).unwrap_or_default(),
+            super::visitor_cookie_is_current(request),
+        )
+    };
+    request.set_header("cookie", "moqui.visitor=V1");
+    assert_eq!(seen(&request), ("V1".to_string(), true));
+    request.https = true;
+    assert_eq!(seen(&request), ("V1".to_string(), false));
+    request.set_header("cookie", "moqui.visitor=V1; __Host-moqui.visitor=V2");
+    assert_eq!(seen(&request), ("V2".to_string(), true));
+    let cookie = crate::user::format_visitor_cookie("V2", true);
+    assert!(cookie.starts_with("__Host-moqui.visitor=V2;"), "{cookie}");
+    assert!(cookie.contains("; Secure") && cookie.contains("; Path=/"), "{cookie}");
+    assert!(!cookie.to_ascii_lowercase().contains("domain="), "{cookie}");
+}
+
 /// Over https the session cookie is `__Host-moqui.session` only: a plain `moqui.session`, which another host of the
 /// domain or a plain-http page could have set, is no session there (SEC-WEB-05). Over http the plain name is read.
 #[test]

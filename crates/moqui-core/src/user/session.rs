@@ -164,6 +164,18 @@ fn dev_cookie_port(https: bool) -> Option<u16> {
         .filter(|port| *port != 0)
 }
 pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
+/// The visitor cookie's name over https, as [`SECURE_SESSION_COOKIE_NAME`]. The plain name is still read there and set
+/// again under this one, since it names a visitor and signs nobody in.
+pub const SECURE_VISITOR_COOKIE_NAME: &str = "__Host-moqui.visitor";
+
+/// The visitor cookie's name for a request over https or plain http.
+pub fn visitor_cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_VISITOR_COOKIE_NAME
+    } else {
+        VISITOR_COOKIE_NAME
+    }
+}
 
 const HTTP_SESSION: &str = "moqui.server.HttpSession";
 const VISITOR: &str = "moqui.server.Visitor";
@@ -610,10 +622,11 @@ pub fn format_session_cookie(session_id: &str, https: bool) -> Result<String, Er
     ))
 }
 
-/// `moqui.visitor` cookie. `Max-Age` is one year. `Secure` only when `https` is set.
+/// `moqui.visitor` cookie, over `https` `__Host-moqui.visitor` with `Secure`. `Max-Age` is one year.
 pub fn format_visitor_cookie(visitor_id: &str, https: bool) -> String {
     format!(
-        "{VISITOR_COOKIE_NAME}={visitor_id}{}",
+        "{}={visitor_id}{}",
+        visitor_cookie_name(https),
         cookie_flags(https, Some(VISITOR_MAX_AGE))
     )
 }
