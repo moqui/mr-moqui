@@ -718,6 +718,18 @@ along with this software (see the LICENSE.md file). If not, see
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <index name="USER_PWD_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
+    <entity entity-name="UserResetPassword" package="moqui.security" use="nontransactional" cache="never">
+        <description>The reset passwords mailed before UserAccount.resetPassword, the last one: each stays good for its own
+            password.@email-expire-hours, so a request by someone else does not end the one the owner has. reset#Password
+            keeps the few in date, and a password change deletes them.</description>
+        <field name="userResetPasswordId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.security.UserResetPassword')"/>
+        <field name="userId" type="id" not-null="true" create-only="true"/>
+        <field name="resetPassword" type="text-medium" create-only="true"><description>Its argon2 hash</description></field>
+        <field name="fromDate" type="date-time" not-null="true" create-only="true"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="USER_RESET_PWD_USER"><index-field name="userId"/></index>
+    </entity>
     <!-- hemp: framework:data-statement/Access#dkodr -->
     <entity entity-name="UserPermission" package="moqui.security" use="configuration" short-alias="userPermissions">
         <field name="userPermissionId" type="id-long" is-pk="true"/>

@@ -115,6 +115,7 @@ pub(super) static WEB: HostClass = HostClass {
         method!("ec.web", "getHostName", [OptBool], get_host_name),
         method!("ec.web", "getResourceDistinctValue", [], get_resource_distinct_value),
         method!("ec.web", "rotateSession", [], rotate_session),
+        method!("ec.web", "renewSession", [], renew_session),
         method!("ec.web", "declineSession", [], decline_session),
         method!("ec.web", "noteAuthFailure", [], note_auth_failure),
     ],
@@ -467,6 +468,12 @@ fn write_session_attribute(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// Rotate a frontend session after its authority verifies a delegated login.
 fn rotate_session(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::session::rotate_on_password_login().map_err(HostError::Context)?;
+    Ok(Ret::Undefined)
+}
+
+/// Start the browser's session over as a logout does: a new id and token, no user, and none of its attributes.
+fn renew_session(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::session::renew_after_logout().map_err(HostError::Context)?;
     Ok(Ret::Undefined)
 }
 

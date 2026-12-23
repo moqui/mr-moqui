@@ -36,6 +36,7 @@ use moqui_core::service::call::{sync_checked, CallOptions};
 
 const RENDER: &str = "org.moqui.resource.WikiServices.render#WikiPage";
 const ACCESS: &str = "org.moqui.resource.WikiServices.get#WikiPageAccess";
+const PAGE_ID: &str = "org.moqui.resource.WikiServices.get#WikiPageId";
 const HIDDEN: &str = "org.moqui.chat.ChatServices.find#AgentHiddenRooms";
 /// The most pages listed.
 const LISTED: usize = 50;
@@ -43,7 +44,8 @@ const LISTED: usize = 50;
 const LOOKED_AT: i64 = 400;
 
 /// `name` called as the caller; with `internal`, with authorization off, for a service that answers for the current user
-/// alone (`get#WikiPageAccess` with no `userId`, `find#AgentHiddenRooms`) and so is not granted to MCP users.
+/// alone (`get#WikiPageAccess` with no `userId`, `find#AgentHiddenRooms`), or whose answer is only checked here
+/// (`get#WikiPageId`), and so is not granted to MCP users.
 fn call(name: &str, parameters: &[(&str, Value)], internal: bool) -> Option<BTreeMap<String, Value>> {
     let parameters: BTreeMap<String, Value> = parameters
         .iter()
@@ -234,14 +236,55 @@ pub(super) fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
     out
 }
 
+/// The space and path of the page an address names: its own, for one that moved and left an alias at the address; the
+/// address itself for a page with no record. None when it cannot be told.
+fn address_now(ctx: &Ctx<'_>, space: &str, path: &str) -> Option<(String, String)> {
+    let found = call(
+        PAGE_ID,
+        &[("wikiSpaceId", Value::string(space)), ("pagePath", Value::string(path))],
+        true,
+    )?;
+    let page_id = found
+        .get("wikiPageId")
+        .map(moqui_lib::object::to_plain_string)
+        .filter(|id| !id.is_empty());
+    let Some(page_id) = page_id else {
+        return Some((space.to_string(), path.to_string()));
+    };
+    let page = crate::run::quietly(|| {
+        ctx.facade
+            .find("moqui.resource.wiki.WikiPage")?
+            .eq("wikiPageId", Value::string(&page_id))
+            .disable_authz()
+            .one()
+    });
+    match page {
+        Ok(Some(page)) => Some((
+            text_of(&page, "wikiSpaceId")?,
+            text_of(&page, "pagePath").unwrap_or_default(),
+        )),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::error!("wiki page {page_id} could not be read for an MCP resource: {error}");
+            None
+        }
+    }
+}
+
 pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
     let (space, path) = uri.segments.split_first()?;
-    if !role_permits(ctx, RENDER) || !Spaces::new(ctx).agent_may_read(space) {
+    let spaces = Spaces::new(ctx);
+    if !role_permits(ctx, RENDER) || !spaces.agent_may_read(space) {
         return None;
     }
     let path = path.join("/");
+    // a moved page is read by its old address too: the rule is asked of the space it is in now
+    let (space, path) = address_now(ctx, space, &path)?;
+    if !spaces.agent_may_read(&space) {
+        return None;
+    }
     let mut parameters = vec![
-        ("wikiSpaceId", Value::string(space)),
+        ("wikiSpaceId", Value::string(&space)),
         ("pagePath", Value::string(&path)),
         ("textOnly", Value::Bool(true)),
     ];
@@ -263,7 +306,7 @@ pub(super) fn read(ctx: &Ctx<'_>, uri: &MoquiUri) -> Option<Read> {
             mime_type: mime_type.to_string(),
             text,
         },
-        last_modified: last_changed(ctx, space, &path),
+        last_modified: last_changed(ctx, &space, &path),
     })
 }
 

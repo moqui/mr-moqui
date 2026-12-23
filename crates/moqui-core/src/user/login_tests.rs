@@ -123,7 +123,7 @@ fn codes_sent_at_once_are_gated_and_each_counted() {
             let context = factory.new_context();
             let _entered = context.enter();
             let _web = crate::web::install(BTreeMap::new());
-            session::set_session_attribute(PRE_AUTHC_USERNAME, Some("codes"));
+            awaits_code(&entity_facade().unwrap(), "codes");
             let parameters = BTreeMap::from([("code".to_string(), Value::string(code))]);
             let out = crate::service::sync(super::super::factor::VALIDATE_CODE, &parameters).unwrap();
             let errors = context.message().errors().join("; ");
@@ -284,6 +284,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use moqui_lib::object::{basic_convert, Value};
 
 use super::super::password::{passwords_match, simple_hash};
+use super::super::pre_authc::PRE_AUTHC_USERNAME;
 use super::super::session;
 
 use super::*;
@@ -702,24 +703,25 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
     let _guard = ctx.enter();
     create_user(&facade, "ada", "Secret1!", |_| {});
     crate::web::take_auth_failure();
-    assert!(check_old_password("ada", "Secret1!").unwrap());
+    assert_eq!(check_old_password("ada", "Secret1!").unwrap(), Some(Proof::Password));
     assert!(!crate::web::take_auth_failure());
     for _ in 0..4 {
-        assert!(!check_old_password("ada", "wrong").unwrap());
+        assert_eq!(check_old_password("ada", "wrong").unwrap(), None);
         assert!(crate::web::take_auth_failure());
     }
     let locked = load_user(&facade, "ada");
     assert_eq!(text(&locked, "disabled"), "Y");
     assert_eq!(i64_field(&locked, "successiveFailedLogins"), 4);
-    assert!(
-        !check_old_password("ada", "Secret1!").unwrap(),
+    assert_eq!(
+        check_old_password("ada", "Secret1!").unwrap(),
+        None,
         "the lock window refuses the right one"
     );
     assert!(crate::web::take_auth_failure());
     assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 5);
 
-    assert!(!check_old_password("nobody", "Secret1!").unwrap());
-    assert!(!check_old_password("", "Secret1!").unwrap());
+    assert_eq!(check_old_password("nobody", "Secret1!").unwrap(), None);
+    assert_eq!(check_old_password("", "Secret1!").unwrap(), None);
     assert!(crate::web::take_auth_failure());
 
     let reset_hash = hash_password("Reset-1234").unwrap();
@@ -727,15 +729,32 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
         value.set("resetPassword", Value::string(&reset_hash));
         value.set("resetPasswordSetDate", stamp(now_millis()));
     });
-    assert!(check_old_password("bob", "Reset-1234").unwrap());
+    assert_eq!(
+        check_old_password("bob", "Reset-1234").unwrap(),
+        Some(Proof::ResetPassword)
+    );
+    // one mailed before the last is good for its own time
+    for (id, plain, hours) in [("EARLIER", "Reset-5678", 47), ("ENDED", "Reset-9012", 49)] {
+        let mut earlier = facade.make_value(RESET_PASSWORD).unwrap();
+        earlier.set("userResetPasswordId", Value::string(id));
+        earlier.set("userId", Value::string("bob"));
+        earlier.set("resetPassword", Value::string(hash_password(plain).unwrap()));
+        earlier.set("fromDate", stamp(now_millis() - hours * 3_600_000));
+        earlier.create(&facade).unwrap();
+    }
+    assert_eq!(
+        check_old_password("bob", "Reset-5678").unwrap(),
+        Some(Proof::ResetPassword)
+    );
+    assert_eq!(check_old_password("bob", "Reset-9012").unwrap(), None);
     update_user(
         &facade,
         "bob",
         &[("resetPasswordSetDate", stamp(now_millis() - 49 * 3_600_000))],
     )
     .unwrap();
-    assert!(!check_old_password("bob", "Reset-1234").unwrap());
-    assert_eq!(i64_field(&load_user(&facade, "bob"), "successiveFailedLogins"), 1);
+    assert_eq!(check_old_password("bob", "Reset-1234").unwrap(), None);
+    assert_eq!(i64_field(&load_user(&facade, "bob"), "successiveFailedLogins"), 2);
     session::reset_session();
 }
 
@@ -1276,8 +1295,7 @@ fn a_password_login_and_a_finished_second_factor_are_recent_sign_ins_an_internal
     assert!(!recent_auth(300_000));
     // the internal login that finishes a second factor (the password was checked, then the code)
     logout().unwrap();
-    session::set_session_attribute(PRE_AUTHC_USERNAME, Some("bob"));
-    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
+    awaits_code(&facade, "bob");
     internal_login_user("bob").unwrap();
     assert!(recent_auth(300_000));
     session::reset_session();
@@ -1300,8 +1318,7 @@ fn a_strong_sign_in_is_a_second_factor_sso_or_a_devices_key_and_recent() {
     // the internal login that finishes a second factor (the password was checked, then the code)
     logout().unwrap();
     // without the caller saying it verified the code, the session's flags alone are no strong sign-in
-    session::set_session_attribute(PRE_AUTHC_USERNAME, Some("bob"));
-    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
+    awaits_code(&facade, "bob");
     internal_login_user("bob").unwrap();
     assert!(recent_auth(300_000));
     assert!(!strong_recent_auth(300_000));
@@ -1310,8 +1327,7 @@ fn a_strong_sign_in_is_a_second_factor_sso_or_a_devices_key_and_recent() {
     internal_login_user_verified("bob", true).unwrap();
     assert!(!strong_recent_auth(300_000));
     logout().unwrap();
-    session::set_session_attribute(PRE_AUTHC_USERNAME, Some("bob"));
-    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
+    awaits_code(&facade, "bob");
     internal_login_user_verified("bob", true).unwrap();
     assert!(strong_recent_auth(300_000));
     assert!(!strong_recent_auth(-1));
@@ -1563,7 +1579,10 @@ fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     login_user("ada", "Secret1!").unwrap();
     assert_eq!(session::current_username().unwrap().as_deref(), Some("ada"));
     logout().unwrap();
+    // A password change asks the address as a sign-in does.
+    assert!(check_old_password("ada", "Secret1!").unwrap().is_some());
     from("192.168.0.4");
+    assert!(check_old_password("ada", "Secret1!").unwrap().is_none());
     // SEC-WEB-90: refused before the password is compared, with the invalid login error, so the right password and a
     // wrong one get the same answer there and neither names the address
     let refused = login_user("ada", "Secret1!").unwrap_err().to_string();
@@ -1802,6 +1821,13 @@ fn create_user(facade: &EntityFacade, username: &str, password: &str, fill: impl
     value.set("passwordHint", Value::string("original"));
     fill(&mut value);
     value.create(facade).unwrap();
+}
+
+/// The session as the password step of `username`'s sign-in leaves it when a code is asked next.
+fn awaits_code(facade: &EntityFacade, username: &str) {
+    let account = load_user(facade, username);
+    pre_authc::note(&account, &text_field(&account, "currentPassword"), Proof::SignIn).unwrap();
+    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
 }
 
 fn load_user(facade: &EntityFacade, username: &str) -> EntityValue {
@@ -2101,7 +2127,7 @@ fn guesses_on_every_password_path_share_one_count() {
     let _guard = ctx.enter();
     create_user(&facade, "ada", "Secret1!", |_| {});
     assert!(login_user("ada", "wrong").is_err());
-    assert!(!check_old_password("ada", "wrong").unwrap());
+    assert_eq!(check_old_password("ada", "wrong").unwrap(), None);
     assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 2);
     login_user("ada", "Secret1!").unwrap();
     assert!(reauth_password("ada", "wrong").is_err());

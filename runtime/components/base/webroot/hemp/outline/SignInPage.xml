@@ -60,7 +60,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="framework:story/SignIn#atkjj"/>
         </element>
         <element id="ejz3d" kind="form" label="Change Password">
-            <shows>opened by itself when the password has expired or must be changed; the rule for a new one</shows>
+            <shows>opened by itself when the password has expired or must be changed; the rule for a new one; a choice to end the
+                account's keys, app passwords and connected AI clients too</shows>
             <response>the user is signed in</response>
             <link type="designs" ref="story/EnterApplications#a9fwd"/>
         </element>

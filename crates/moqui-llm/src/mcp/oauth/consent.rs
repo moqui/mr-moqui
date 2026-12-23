@@ -473,13 +473,13 @@ fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth
     let who = if client.cimd {
         let host = uri_host(&client.client_id).map(|(_, host)| host).unwrap_or_default();
         format!(
-            "<strong>{}</strong>, described by <strong>{}</strong>",
+            "<strong><bdi>{}</bdi></strong>, described by <strong>{}</strong>",
             escape(&client.display_name()),
             escape(&host)
         )
     } else {
         format!(
-            "<strong>{}</strong> (the name it gave when it registered; not verified)",
+            "<strong><bdi>{}</bdi></strong> (the name it gave when it registered; not verified)",
             escape(&client.display_name())
         )
     };

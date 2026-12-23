@@ -145,6 +145,7 @@
     "moqui.security.UserLoginKeyUse",
     "moqui.security.UserPasswordHistory",
     "moqui.security.UserPermission",
+    "moqui.security.UserResetPassword",
     "moqui.security.UserSshKey",
     "moqui.security.public.DelegatedSession",
     "moqui.security.public.SsoHandoff",

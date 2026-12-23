@@ -24,7 +24,7 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-2.3.1 | 1 | Multi-step flows run in order, no skips | Application | `StatusFlowTransition` on entity-auto update (`service/call.rs` `check_status`); sign-in holds the second-factor step (`moquiPreAuthcUsername`) | PASS: mr-mantle `order/ShopCheckout` "an order changed after its submit is not placed; its approved payment is kept for staff" |
+| v5.0.0-2.3.1 | 1 | Multi-step flows run in order, no skips | Application | `StatusFlowTransition` on entity-auto update (`service/call.rs` `check_status`); sign-in holds the second-factor step (`moquiPreAuthc`, `user/pre_authc.rs`) | PASS: mr-mantle `order/ShopCheckout` "an order changed after its submit is not placed; its approved payment is kept for staff" |
 | v5.0.0-2.3.2 | 2 | Business limits enforced as documented | Application | `AccountServices.record#Attempt`, `ArtifactTarpit` | - |
 | v5.0.0-2.3.3 | 2 | Business operations commit whole or roll back | Framework | `service/define.rs` default `TransactionAttribute::UseOrBegin`; a failed service rolls back (`service/call.rs`) | `a_body_failure_is_recorded_rolled_back_and_returns_empty_results` (`service/call_tests.rs`); PASS: mr-mantle `order/ShopCheckout` "a placement that fails after the provider's success keeps the payment and attempt ..." |
 | v5.0.0-2.3.4 | 2 | Locks keep scarce things from being sold twice | Application | `EntityFind.forUpdate` (`entity/find.rs` `for_update`), optimistic lock (`entity/value.rs`) | PASS: mr-mantle `work/EventRegistrations` "six requests at once for the last two seats: ... never more seats than the offer has" |

@@ -254,8 +254,7 @@ fn send_otp(call: &Call<'_>) -> Result<bool, Error> {
 
 /// Finish a login the password started: a valid code logs the pre-authenticated user in.
 fn verify_otp(call: &Call<'_>) -> Result<bool, Error> {
-    let pre_authc = user::session::session_attribute(user::PRE_AUTHC_USERNAME).unwrap_or_default();
-    if pre_authc.is_empty() {
+    if user::pre_authenticated(user::Step::SignIn)?.is_none() {
         web::send_json_error(401, "No user pre-authenticated, cannot send code");
         return Ok(true);
     }
