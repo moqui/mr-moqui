@@ -630,9 +630,10 @@ along with this software (see the LICENSE.md file). If not, see
             The custom fields defined for an entity (docs/data/Custom-Fields.md, On screens) that the user sees and that
             are on this screen: in a form-single an input or a display each, in a form-list a column each, with a
             condition in the find options and in the column picker as defined. They are named customFields.[key]. In a
-            form-single the values are those of the customFields of the form's map, and an empty or null map is a new
-            record, which gets the defaults. A field the form has itself is left as it is. Each render merges them for
-            its user; a form that gets none is rendered as without this element.
+            form-single the values are those of the customFields of the form's map, and a map without the entity's
+            primary key is a new record, which gets the defaults and is asked for what is required. A field the form has
+            itself is left as it is. Each render merges them for its user; a form that gets none is rendered as without
+            this element.
         </xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="entity-name" type="name-full" use="required"/>
         <xs:attribute name="field-type" default="edit">

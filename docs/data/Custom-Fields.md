@@ -400,16 +400,26 @@ The transition passes on all that the form posted, as a service gets only the pa
   key. When one is refused, each has its error, on its field, and nothing is stored. A field the user may not change has the
   error of one that is not there. No `values` at all is an error of the caller. Of a date, eight digits alone are a day
   (`20261231`) and fewer are refused.
-- **Two people at once.** A form posts what each field started from (`customFieldsRead`), so a field its user left alone keeps
-  what someone else gave it meanwhile, and one that both changed is refused with who changed it to what. This holds for any
-  entity, with `optimistic-lock` or not. A caller without a form passes the `lastUpdatedStamp` it read instead, which refuses
-  the whole save when the record has another now. **Compare the stamp once**: a service that stores the record's own fields
-  first compares it before that, and leaves it out here, as its own write has changed it.
-- **What is required.** With `isCreate`, for a new record, a required field of the screen that the user may change must be
-  given; a field that is not given gets its default, one the user does not see too, without telling. For an existing record a
-  required field may be left out, as one made required later has no value yet, but not emptied. A value that is left as it is
-  is not checked again, so a rule made stricter later never blocks a form.
-- The screen is the one the form was on (`customFieldsScreen`, which a form posts); `screenPath` says another.
+- **What was left alone.** A form posts what each field started from (`customFieldsRead`). A field that the form gives back as
+  it was given is untouched: both are read as the field's type, so `"2.50"` is 2.5, a moment is one without the seconds a form
+  does not show, and one in the hour a clock change repeats is itself. Nothing of it is written, checked or refused, so it
+  keeps a value that is none of its type, and neither a rule made stricter since nor a limit to other groups blocks the form.
+  A value from a caller with no form is what it says, to the millisecond.
+- **Two people at once.** So a field its user left alone keeps what someone else gave it meanwhile, and one that both changed
+  is refused with who changed it to what. This holds for any entity, with `optimistic-lock` or not. A caller without a form
+  passes the `lastUpdatedStamp` it read instead, which refuses the whole save when the record has another now. **Compare the
+  stamp once**: a service that stores the record's own fields first compares it before that, and leaves it out here, as its
+  own write has changed it.
+- **A new record.** Say `isCreate`: everything the form shows is then stored, what a copy or a form filled beforehand started
+  from too, by the rules a value has today. A required field of the screen that the user may change must be given; a field that
+  is not given gets its default, one the user does not see too, without telling, unless the record has a value already. For an
+  existing record a required field may be left out, as one made required later has no value yet, but not emptied.
+- **Of another record type.** A form posts the fields it hides when the user chooses another type, so what a form or a new
+  record gives for a field that is not of the record's type is left out: it is neither asked for nor stored. Another call for
+  an existing record that gives one is refused.
+- The screen is the one the form was on (`customFieldsScreen`, which a form posts); `screenPath` says another. What the
+  browser posts can be changed: a request made by hand can name another screen, and is then neither asked for the required
+  fields of this one nor given their defaults. Where a field must be given whoever calls, the service passes its `screenPath`.
 - Call it after the record's own fields are stored: the record's type says which fields it has.
 - **`get#CustomFieldValues`** answers `fieldList`: `name`, `key`, `label`, `help`, `type`, `required`, `mayChange`, `value`,
   `text` (the value as shown) and `options`, of the fields the user sees. Give this in a service's answer, as an answer that
@@ -424,7 +434,8 @@ for a record's `customFields`, and `sensitive::generic_access` for any field, a 
 ### On screens
 
 `auto-fields-custom` in a form adds the fields defined for an entity that the user sees and that are on this screen, each
-named `customFields.<key>`. A field that ended is left out, and one the form has itself stays as it is.
+named `customFields.<key>`. A field that ended is left out, and one the form has itself stays as it is; what that one started
+from is posted with the others.
 
 ```xml
 <form-single name="EditTask" transition="updateTask" map="task">
@@ -443,12 +454,14 @@ named `customFields.<key>`. A field that ended is left out, and one the form has
 | `after` | The form's field the new ones follow; the one before the element when left out. In a `field-layout` they go below that field's line, or where `fields-not-referenced` is |
 | `per-row` | How many of them share a line of the `field-layout`, 1 by default and up to 4 |
 
-- **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. An empty or
-  null map is a new record, which gets the defaults; opening a record that has no value gives it none, and does not ask for
-  it. A field for some types of record shows and is required by the form's own type field when that is an input, else by the
-  record's type. The form also posts what its fields started from and the screen they were chosen for, in two hidden fields,
-  so the transition passes all of `ec.web.parameters` on to its service, as [above](#the-values-of-a-record), and one of a
-  shared screen need not know where it is shown.
+- **In a `form-single`** the values are those of `customFields` in the form's `map`, so name the record there. A map that
+  does not have the entity's primary key is a new record, which shows the defaults and asks for what is required: an empty
+  or null one, one with what the screen knows beforehand, or a copy, `Object.assign({}, task.getMap(), {workEffortId:
+  null})`. Opening a record that has no value gives it none, and does not ask for it. A field for some types of record
+  shows and is required by the form's own type field when that is an input, else by the record's type. The form also posts
+  what its fields started from and the screen they were chosen for, in two hidden fields, so the transition passes all of
+  `ec.web.parameters` on to its service, as [above](#the-values-of-a-record), and one of a shared screen need not know
+  where it is shown.
 - **In a `form-list`** the fields marked `showInList` are columns and those marked `isFilter` are find options; the user can
   choose any of them as a column. The list's `entity-find` selects them with their types, so numbers and dates sort and
   compare as such. Rows from a service show them when each has its `customFields` map, and the service filters and sorts with

@@ -178,7 +178,7 @@ pub(super) fn merged(
     let node = form.node()?;
     let mut inputs = Vec::new();
     for (auto, fields) in &shown {
-        inputs.extend(add_fields(&node, auto, fields));
+        inputs.extend(add_fields(&node, auto, fields)?);
     }
     if !inputs.is_empty() {
         add_read_values(&node, inputs, screen.as_deref());
@@ -284,9 +284,16 @@ fn shown_fields(auto: &AutoFields, path: Option<&str>) -> Result<ShownFields, Er
 const READ_FIELD: &str = "customFieldsRead";
 const SCREEN_FIELD: &str = "customFieldsScreen";
 
+/// A custom field that a form of one record posts.
+struct Input {
+    key: String,
+    /// The value its record has, null for none; `None` in a form of a new record.
+    started: Option<Value>,
+}
+
 /// Add the hidden fields that tell `store#CustomFieldValues` what each input started from, so it keeps what someone else
 /// changed meanwhile, and the screen of the form, for the fields it asks for. A form of a new record has the screen alone.
-fn add_read_values(form: &MNode, inputs: Vec<(String, Option<Value>)>, screen: Option<&str>) {
+fn add_read_values(form: &MNode, inputs: Vec<Input>, screen: Option<&str>) {
     let hidden = |name: &str, value: &str| {
         let field = form.append("field");
         field.set_attribute("name", name);
@@ -297,30 +304,33 @@ fn add_read_values(form: &MNode, inputs: Vec<(String, Option<Value>)>, screen: O
     if let Some(screen) = screen.filter(|path| !path.is_empty()) {
         hidden(SCREEN_FIELD, &template_literal(screen));
     }
-    if Record::of(form).is_new() {
+    let read: serde_json::Map<_, _> = inputs
+        .into_iter()
+        .filter_map(|input| Some((input.key, moqui_lib::json::to_json(&input.started?))))
+        .collect();
+    if read.is_empty() {
         return;
     }
-    let read = inputs
-        .into_iter()
-        .map(|(key, value)| {
-            let value = value.map_or(serde_json::Value::Null, |value| moqui_lib::json::to_json(&value));
-            (key, value)
-        })
-        .collect();
     // nothing in it is run as a template, or taken for markup by a check of what is posted
     let text = serde_json::Value::Object(read).to_string();
     hidden(READ_FIELD, &text.replace('$', "\\u0024").replace('<', "\\u003c"));
 }
 
-/// Add the fields the form does not have of its own, and answer those it lets the user change, each with the value its
-/// record has.
-fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Vec<(String, Option<Value>)> {
+/// Add the fields the form does not have of its own, and answer the ones it posts, its own too.
+fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Result<Vec<Input>, Error> {
     let is_list = form.has_name("form-list");
-    let record = if is_list { None } else { Some(Record::of(form)) };
+    let record = if is_list {
+        None
+    } else {
+        Some(Record::of(form, &auto.entity_name))
+    };
     let mut after = auto.after.clone();
     let mut columns: Vec<String> = Vec::new();
     let mut line = None;
-    let mut inputs = Vec::new();
+    let mut inputs = match &record {
+        Some(record) => own_inputs(form, auto, fields, record)?,
+        None => Vec::new(),
+    };
     // the form's own columns, which it may leave to its fields
     let own_columns = is_list.then(|| super::form::list_column_fields(form, None));
     for (field, may_change) in fields.iter() {
@@ -335,7 +345,7 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Vec<(Str
             Some(record) => match single_field(auto, field, may_change, record) {
                 Some(made) => {
                     if may_change && !auto.shows_text() {
-                        inputs.push((field.key.clone(), record.value_of(field)));
+                        inputs.push(record.input(field));
                     }
                     made
                 }
@@ -356,7 +366,31 @@ fn add_fields(form: &MNode, auto: &AutoFields, fields: &ShownFields) -> Vec<(Str
     if let Some(own_columns) = own_columns {
         add_columns(form, &auto.after, &own_columns, &columns);
     }
-    inputs
+    Ok(inputs)
+}
+
+/// The custom fields that the form has of its own and the user sees, whatever screens they are defined for. A widget that
+/// shows a value posts it too. None of a form in which nothing can be changed.
+fn own_inputs(form: &MNode, auto: &AutoFields, fields: &ShownFields, record: &Record) -> Result<Vec<Input>, Error> {
+    let own: Vec<(&CustomField, bool)> = form
+        .named_iter("field")
+        .filter_map(|field| {
+            let name = field.attribute("name")?;
+            let found = fields.defined.field(name.strip_prefix(FIELD)?.strip_prefix('.')?)?;
+            Some((found, record.inputs.contains(&name)))
+        })
+        .collect();
+    if own.is_empty() || (auto.shows_text() && !own.iter().any(|(_, changes)| *changes)) {
+        return Ok(Vec::new());
+    }
+    let facade = super::saved_finds::facade()?;
+    let full_name = facade.with_entity(&auto.entity_name, |entity, _, _| Ok(entity.full_name.clone()))?;
+    let access = custom_field_access(&facade, &full_name);
+    Ok(own
+        .into_iter()
+        .filter(|(field, _)| access.may_see(&field.key))
+        .map(|(field, _)| record.input(field))
+        .collect())
 }
 
 fn insert_after(form: &MNode, after: &str, field: MNode) {
@@ -376,10 +410,14 @@ struct Record {
     value: Value,
     /// The names of the fields the form lets the user change.
     inputs: Vec<String>,
+    /// Whether it is one that is not stored yet: with no map, or with one that does not have the primary key of the entity,
+    /// as a copy of a record or what a screen knows of a new one.
+    is_new: bool,
 }
 
 impl Record {
-    fn of(form: &MNode) -> Self {
+    /// The record of `form`, whose custom fields are those of `entity_name`.
+    fn of(form: &MNode, entity_name: &str) -> Self {
         let map = form
             .attribute("map")
             .filter(|map| !map.is_empty())
@@ -400,14 +438,22 @@ impl Record {
             })
             .filter_map(|field| field.attribute("name"))
             .collect();
-        Self { map, value, inputs }
+        let has =
+            |name: &String| script::value_field(&value, name).is_some_and(|key| !moqui_lib::object::is_empty(&key));
+        let is_new = is_nothing(&value)
+            || super::form::entity_shape(entity_name).is_ok_and(|shape| !shape.pk_fields.iter().all(has));
+        Self {
+            map,
+            value,
+            inputs,
+            is_new,
+        }
     }
 
-    fn is_new(&self) -> bool {
-        match &self.value {
-            Value::Null => true,
-            Value::Map(entries) => entries.is_empty(),
-            _ => false,
+    fn input(&self, field: &CustomField) -> Input {
+        Input {
+            key: field.key.clone(),
+            started: (!self.is_new).then(|| self.value_of(field).unwrap_or(Value::Null)),
         }
     }
 
@@ -433,6 +479,15 @@ impl Record {
             .or_else(|| script::context_value(name))
             .map(|value| to_plain_string(&value))
             .unwrap_or_default()
+    }
+}
+
+/// Whether a form's or a widget's map is of no record at all.
+fn is_nothing(record: &Value) -> bool {
+    match record {
+        Value::Null => true,
+        Value::Map(entries) => entries.is_empty(),
+        _ => false,
     }
 }
 
@@ -480,8 +535,7 @@ fn single_field(auto: &AutoFields, field: &CustomField, may_change: bool, record
         return Some(node);
     }
     // a field made required after the record was made, which has no value of it, is not asked for with every other change
-    let required =
-        field.required && (record.is_new() || record.value_of(field).is_some() || !record.has_type_of(field));
+    let required = field.required && (record.is_new || record.value_of(field).is_some() || !record.has_type_of(field));
     add_input(&sub, auto, field, record, required);
     if let Some(type_field) = when {
         let types = field.record_types.join(",");
@@ -506,7 +560,7 @@ fn add_input(sub: &MNode, auto: &AutoFields, field: &CustomField, record: &Recor
     let default = field
         .default_value
         .as_deref()
-        .filter(|_| record.is_new())
+        .filter(|_| record.is_new)
         .map(template_literal);
     let set_default = |widget: &MNode, name: &str| {
         if let Some(default) = &default {
@@ -830,14 +884,16 @@ pub(super) fn has_custom_fields(
     active: &str,
     may_change: bool,
 ) -> Result<bool, Error> {
-    let record = Record {
-        map: map.to_string(),
-        value: script::eval_value(map).unwrap_or(Value::Null),
-        inputs: Vec::new(),
-    };
-    if record.is_new() {
+    let value = script::eval_value(map).unwrap_or(Value::Null);
+    if is_nothing(&value) {
         return Ok(false);
     }
+    let record = Record {
+        map: map.to_string(),
+        value,
+        inputs: Vec::new(),
+        is_new: false,
+    };
     let auto = AutoFields {
         entity_name: entity_name.to_string(),
         field_type: "display".to_string(),

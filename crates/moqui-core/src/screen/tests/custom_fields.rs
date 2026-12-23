@@ -36,7 +36,9 @@ const SCREEN: &str = r#"<screen require-authentication="false">
         <!-- a row as a find that selects the keys has it, and one with the whole field, as a service has it -->
         <script>rows = [{testId: 'R1', testMedium: 'M1', 'customFields.weight': '9.5', 'customFields.severity': 'old', 'customFields.shut': 'value-for-few',
                 'customFields.tags': '["t1","t2"]'},
-            {testId: 'R2', testMedium: 'M2', customFields: {weight: '10', severity: 'low', tags: ['t2'], paid: 'Y', shut: null}}]</script>
+            {testId: 'R2', testMedium: 'M2', customFields: {weight: '10', severity: 'low', tags: ['t2'], paid: 'Y', shut: null}}]
+            // of a record that is not there yet, what the screen knows
+            known = {testId: '', testTypeEnumId: 'KB', customFields: {paid: 'Y'}}</script>
     </actions>
     <widgets>
         <section name="One" condition="testId != 'list'"><widgets>
@@ -50,6 +52,19 @@ const SCREEN: &str = r#"<screen require-authentication="false">
             <form-single name="Show" map="record">
                 <field name="testTypeEnumId"><default-field title="Kind"><display/></default-field></field>
                 <auto-fields-custom entity-name="moqui.test.TestCustomLocked" field-type="display"/>
+            </form-single>
+        </widgets></section>
+        <section name="New" condition="testId == 'none'"><widgets>
+            <form-single name="Known" map="known">
+                <field name="testTypeEnumId"><default-field><hidden/></default-field></field>
+                <auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>
+            </form-single>
+        </widgets></section>
+        <section name="Mine" condition="testId == 'R3'"><widgets>
+            <form-single name="Own" map="record">
+                <field name="customFields.elsewhere"><default-field title="Elsewhere"><text-line/></default-field></field>
+                <field name="customFields.shut"><default-field title="Shut"><display/></default-field></field>
+                <auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>
             </form-single>
         </widgets></section>
         <section name="Many" condition="testId == 'list'"><widgets>
@@ -381,6 +396,15 @@ fn a_records_form_has_the_custom_fields_of_its_user() {
     let html = site.get("ada", "html", &[("testId", "none")]);
     assert!(html.contains("<option value=\"low\" selected>Low</option>"), "{html}");
     assert!(!html.contains("customFieldsRead"), "{html}");
+    // so has one the screen knows something of, by a map without the record's key, and it is asked for what is required
+    let known = part(&html, "Known", "</form>");
+    assert_eq!(keys(known), without(&["notes"]), "{known}");
+    assert!(
+        known.contains("<option value=\"low\" selected>Low</option>")
+            && known.contains("<option value=\"Y\" selected>Yes</option>")
+            && part(known, "Known_customFields.weight", "</div>").contains(" required"),
+        "{known}"
+    );
     // nor asked for a required one, but by the type field that would make it so; and the element may name the screen
     let html = site.get("ada", "html", &[("testId", "R3"), ("at", "other/Screen")]);
     assert!(!html.contains("<option value=\"low\" selected>"), "{html}");
@@ -395,6 +419,12 @@ fn a_records_form_has_the_custom_fields_of_its_user() {
         "{edit}"
     );
     assert!(edit.contains("value=\"other/Screen\""), "{edit}");
+    // the form's own fields are posted with what they started from too: one for another screen, and one it only shows
+    let read = part(part(&html, "Own", "</form>"), "Own_customFieldsRead", ">").replace("&quot;", "\"");
+    assert!(
+        read.contains(r#""elsewhere":null"#) && read.contains(r#""shut":null"#) && read.contains(r#""weight":null"#),
+        "{read}"
+    );
 
     let qvt = site.get("ada", "qvt", &[("testId", "R1")]);
     assert!(

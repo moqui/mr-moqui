@@ -694,18 +694,39 @@ function readValues(values) {
     throw new Error("customFieldsRead is not the JSON text of a map of values by key")
 }
 
-// Whether a posted value is the stored one: line ends, spaces around a text and the order of a list are a form's own, and
-// so is a moment without the seconds that a form does not show.
-function isSame(type, posted, stored) {
-    const none = value => value == null || value === "" || (Array.isArray(value) && !value.length)
-    if (none(posted) || none(stored)) return none(posted) && none(stored)
-    const plain = value => String(value).replace(/\r\n?/g, "\n").trim()
-    if (type === "CftChoices") return JSON.stringify([...list(posted)].sort()) === JSON.stringify([...list(stored)].sort())
-    if (type === "CftDateTime") {
-        const [a, b] = [posted, stored].map(plain)
-        return a === b || a === b.slice(0, 19) + ".000Z" || a === b.slice(0, 16) + ":00.000Z"
+// The type in which a form and a comparison read a stored value; the others are texts, or lists of them.
+const READ_AS = {CftInteger: "BigDecimal", CftDecimal: "BigDecimal", CftDate: "Date", CftDateTime: "Timestamp"}
+
+const isNone = value => value == null || (typeof value === "object" && !(value instanceof Date) && value.length === 0) || String(value).trim() === ""
+
+// Whether two values of a type are one, however each is written: stored or read as the type (valueOfType). Nothing is
+// rounded; line ends, the spaces around a text and the order of a list say nothing.
+function isSame(type, a, b) {
+    if (isNone(a) || isNone(b)) return isNone(a) && isNone(b)
+    const plain = value => {
+        if (type === "CftChoices") return JSON.stringify((valueOfType(type, value).value ?? [String(value)]).sort())
+        const read = READ_AS[type] ? basicConvert(value, READ_AS[type]) : type === "CftYesNo" ? valueOfType(type, value).value ?? value : value
+        const text = String(read).replace(/\r\n?/g, "\n").trim()
+        return NUMBERS.includes(type) && text.includes(".") ? text.replace(/\.?0+$/, "") : text
     }
-    return plain(posted) === plain(stored)
+    return plain(a) === plain(b)
+}
+
+// Whether a form gives back what it was given, `start`: the user left the field alone. It shows a moment without its
+// seconds, and in the hour that a clock change repeats without which of the two; a number to twelve decimals; and of a
+// list, where one value is chosen, the first.
+function isUntouched(type, posted, start) {
+    const value = isNone(posted) ? null : valueOfType(type, posted).value ?? posted
+    if (isSame(type, value, start)) return true
+    if (isNone(value) || isNone(start)) return false
+    if (type === "CftChoice") return isSame(type, value, String(list(start)[0]).split(",")[0])
+    if (NUMBERS.includes(type)) {
+        const shown = ec.l10n.format(basicConvert(start, type === "CftInteger" ? "Long" : "BigDecimal"), null)
+        return isSame(type, value, valueOfType(type, shown).value)
+    }
+    if (type !== "CftDateTime") return false
+    const [given, shown] = [value, start].map(toMillis).map(at => (at == null ? null : ec.l10n.format(String(at), "yyyy-MM-dd HH:mm:ss.SSS")))
+    return given != null && shown != null && shown.startsWith(given.replace(/(:00)?\.000$/, ""))
 }
 
 // The value a field has now, which someone gave it meanwhile, in the words of the record pages: who and when, if the audit
@@ -735,9 +756,10 @@ function storeValues(p) {
     const record = find(entityName, p.primaryKey).forUpdate(true).one()
     if (!record) throw new Error(`${entityName} ${JSON.stringify(p.primaryKey)} not found`)
     const refuseValue = (name, message) => ec.message.addValidationError(null, name, SERVICES + "store#CustomFieldValues", message)
-    const read = readValues(p.values)
+    // a new record is given all that its form shows, what it started from too: a copy's values, or some known beforehand
+    const read = p.isCreate ? null : readValues(p.values)
     // a form says what each field started from; for another caller the record is one version
-    if (!read && p.lastUpdatedStamp != null && toMillis(p.lastUpdatedStamp) !== toMillis(record.lastUpdatedStamp)) {
+    if (!read && !p.isCreate && p.lastUpdatedStamp != null && toMillis(p.lastUpdatedStamp) !== toMillis(record.lastUpdatedStamp)) {
         ec.message.addError(localize("Someone else changed this record since you opened it. Open it again and make your change"))
         return {changedNames: []}
     }
@@ -757,26 +779,30 @@ function storeValues(p) {
             else if (suffix === "op" && !names.has(PREFIX + widgetKey)) given.set(widgetKey, null)
         }
     }
-    const fields = new Map(fieldsFor(entityName, screenPath, record).map(field => [field.key, field]))
+    const fields = new Map(fieldsFor(entityName, screenPath, record, true).map(field => [field.key, field]))
     const values = record.customFields || {}
     const patch = {}
     for (const [key, raw] of given) {
         const field = fields.get(key)
         const name = PREFIX + key
-        const now = values[key] ?? null
-        const empty = raw == null || (typeof raw === "object" && !(raw instanceof Date) && raw.length === 0) || String(raw).trim() === ""
-        const wanted = empty || !field ? null : valueOfType(field.type, raw).value ?? raw
         const start = read && Object.hasOwn(read, key) ? read[key] : undefined
-        // what the user left as the form showed it is not theirs to change, nor to be refused: another may have changed it,
-        // or what the field asks
-        if (field && start !== undefined && isSame(field.type, wanted, start)) continue
-        if (!field || !field.mayChange) {
-            // one the user may not change says the same as one that is not there
-            refuseValue(name, say("There is no custom field ${key} that you may change", {key}))
-        } else if (isSame(field.type, wanted, now)) {
+        const empty = isNone(raw)
+        if (!field?.maySee || !field.mayChange) {
+            // what the user left as the form showed it is not theirs to change, nor to be refused: the field may have been
+            // limited since. One the user may not change says the same as one that is not there, so its type is not asked
+            const leftAlone = p.isCreate ? empty : start !== undefined && TYPES.some(type => isUntouched(type, raw, start))
+            if (!leftAlone) refuseValue(name, say("There is no custom field ${key} that you may change", {key}))
+            continue
+        }
+        // another may have changed it, or what the field asks
+        if (start !== undefined && isUntouched(field.type, raw, start)) continue
+        // a form posts the fields of every type of record, and shows those of the type chosen
+        if (!field.ofType && (read || p.isCreate)) continue
+        const now = values[key] ?? null
+        if (isSame(field.type, empty ? null : valueOfType(field.type, raw).value ?? raw, now)) {
             // it is so already; only a new record must have what it requires
             if (p.isCreate && empty && field.required) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
-        } else if (start !== undefined && !sameValue(start, now)) {
+        } else if (start !== undefined && !isSame(field.type, start, now)) {
             refuseValue(name, say("Not saved, as this changed meanwhile: ${changes}",
                 {changes: `${localize(field.label)} (${changedText(entityName, record, field, now)})`}))
         } else if (field.ended || !field.ofType) {
@@ -794,8 +820,9 @@ function storeValues(p) {
     }
     if (p.isCreate) {
         // a default is set for a field the user does not see too, without telling
-        for (const field of fieldsFor(entityName, screenPath, record, true)) {
-            if (given.has(field.key) || field.ended || !field.ofType || !field.here) continue
+        for (const field of fields.values()) {
+            if ((given.has(field.key) && field.maySee && field.mayChange) || !isNone(values[field.key])) continue
+            if (field.ended || !field.ofType || !field.here) continue
             if (field.defaultValue != null) {
                 const checked = checkValue(field, defaultOf(field))
                 // else an option or a user that ended since the default was set
@@ -811,7 +838,7 @@ function storeValues(p) {
     const changed = Object.fromEntries(changedNames.map(typed => [typed, patch[typed]]))
     ec.service.sync().name("update#" + entityName).parameters(Object.assign({}, record.getPrimaryKeys(), {customFields: changed})).call()
     if (ec.message.hasError()) return {changedNames: []}
-    return {changedNames: changedNames.map(typed => typed.split(":")[0]).filter(key => fields.has(key)).map(key => PREFIX + key)}
+    return {changedNames: changedNames.map(typed => typed.split(":")[0]).filter(key => fields.get(key).maySee).map(key => PREFIX + key)}
 }
 
 const sameValue = (a, b) => (Array.isArray(a) ? JSON.stringify(a) === JSON.stringify(list(b)) : String(a ?? "") === String(b ?? ""))

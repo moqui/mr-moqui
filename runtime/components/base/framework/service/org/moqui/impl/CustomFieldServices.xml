@@ -140,7 +140,8 @@ along with this software (see the LICENSE.md file). If not, see
             of its field, and then nothing is stored. A field the user may not see is unknown to them. Call it after the
             record's own fields are stored, as the record's type says which fields it has. The record is locked until the
             transaction ends, so no save undoes another: a value that still is what the form was opened with is left as it is
-            now, and one that someone else changed meanwhile to something else is refused by its label.</description>
+            now, whatever the field asks, and one that someone else changed meanwhile to something else is refused by its
+            label. A form's value of a field for another type of record is left out.</description>
         <in-parameters>
             <parameter name="entityName" required="true"/>
             <parameter name="primaryKey" type="Map" required="true"/>
@@ -150,9 +151,11 @@ along with this software (see the LICENSE.md file). If not, see
                 customFieldsScreen, its screen. Any other name is left alone, so a service may pass all that was
                 posted.</description></parameter>
             <parameter name="screenPath"><description>The screen the values were given on, in place of the posted
-                customFieldsScreen: a required field of another one is not asked for.</description></parameter>
-            <parameter name="isCreate" type="Boolean" default="false"><description>The record is new: a required field that the
-                user may change must be given, and one that is not given gets its default value.</description></parameter>
+                customFieldsScreen, which the browser may change: a required field of another one is not asked
+                for.</description></parameter>
+            <parameter name="isCreate" type="Boolean" default="false"><description>The record is new: all that is given is
+                stored, what the form was opened with too, as of a copy. A required field that the user may change must be
+                given, and one that is not given gets its default value.</description></parameter>
             <parameter name="lastUpdatedStamp" type="Timestamp"><description>The version of the record the values were made
                 from, for a caller with no customFieldsRead: nothing is stored when it has another now. A service that stored
                 the record's own fields before leaves it out, as it has changed the version itself.</description></parameter>

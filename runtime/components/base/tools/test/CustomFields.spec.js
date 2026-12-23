@@ -13,8 +13,9 @@
  */
 
 // The custom fields defined for an entity (org.moqui.impl.CustomFieldServices, docs/data/Custom-Fields.md): who defines
-// what, the checks of a definition and of a value, and that only a service calls the value services. The test app
-// (test/screen/CustomFieldsApp.xml, test/MoquiConf.xml) manages one screen for the users of CUSTOM_FIELD_TEST.
+// what, the checks of a definition and of a value, what a form gives back, and that only a service calls the value services.
+// The test app (test/screen/CustomFieldsApp.xml, test/MoquiConf.xml) manages one screen for the users of CUSTOM_FIELD_TEST,
+// and test/screen/CustomFieldsForms.xml has the forms that are posted.
 // Run: ./moq test tools --spec CustomFields
 const ENTITY = "moqui.test.TestCustomLocked"
 const HERE = "customFieldsTest/Record"
@@ -397,6 +398,103 @@ feature("a manager of one app defines fields of its screens alone, and limits on
         admin.sees.value == "mine" && !admin.sees.mayChange && "customFields.private" in admin.set
         admin.defined.groupsText == "Testers" && admin.defined.mayEdit && admin.defined.mayLimit
         record("CF1").customFields.private == "mine"
+    }
+})
+
+feature("a form saved as it was opened changes nothing, however its values are stored, and is not refused for what was left alone", {
+    when() {
+        make("note", {label: "Note", fieldTypeEnumId: "CftText", defaultValue: "usual", sequenceNum: 30})
+        make("pieces", {label: "Pieces", fieldTypeEnumId: "CftInteger", sequenceNum: 31})
+        make("kind", {label: "Kind", fieldTypeEnumId: "CftChoice", options: [{optionValue: "a", label: "A"}, {optionValue: "b", label: "B"}], sequenceNum: 32})
+        const [locale, timeZone] = [ec.user.locale, ec.user.timeZone]
+        ec.user.setLocale("es")
+        ec.user.setTimeZone("Europe/Madrid")
+        try {
+            // the second time it is 02:30 that night, and a moment with its seconds; more digits than a form shows
+            raw("FORM1", {weight: "2.50", everywhere: "007", due: "12/31/2026", seen: "2026-10-25T01:30:00.000Z", kind: "a,b", tags: "red", note: " as is ", typed: "too long"})
+            raw("FORM2", {weight: "12.1234567890123456789", seen: "1767261637123", due: "2025-01-01", kind: "purple", everywhere: 1234567, note: "n"})
+            raw("FORM3", {weight: "3", note: "from the source", typed: "abc", kind: "b", pieces: 4})
+            forms = openForms()
+            const unchanged = ["FORM1", "FORM2", "FORM3"].map(id => {
+                const before = JSON.stringify(record(id).customFields)
+                const {errors, changedNames} = save(id, forms[id])
+                return `${errors}${changedNames}${JSON.stringify(record(id).customFields) === before}`
+            })
+            // another person's change stays, as does a value that a rule made stricter since would refuse
+            save("FORM1", {"customFields.weight": "3", "customFields.seen": "2026-11-05T07:30:00Z"})
+            // a definition that is saved as its dialog shows it keeps its limits too, in the user's own numbers
+            const limits = () => attempt(SERVICES + "find#CustomField", {customFieldId: ids.weight}).fieldList[0]
+            const {minValue} = ec.resource.script("component://tools/template/CustomFieldForm.js").values(limits())
+            const kept = [{minValue}, {label: "Weight"}].map(change => define(Object.assign({customFieldId: ids.weight}, change)).errors + limits().minValue)
+            kept.push(minValue)
+            define({customFieldId: ids.weight, minValue: "20"})
+            const left = ["FORM1", "FORM2"].map(id => save(id, Object.assign({}, forms[id], {"customFields.pieces": "5"})).errors)
+            const {weight, seen, pieces} = record("FORM1").customFields
+            // the form's own field is one of them
+            save("FORM1", {"customFields.note": "someone else's"})
+            const own = save("FORM1", Object.assign({}, forms.FORM1, {"customFields.note": "mine"})).fields["customFields.note"]
+            // a service that gives a moment means that one, and a number that one
+            const exact = save("FORM2", {"customFields.seen": "2026-01-01T10:00:00.000Z", "customFields.weight": toDecimal("20.123456789012")})
+            return {unchanged, kept, left, now: [weight, seen, pieces].join(), own, exact, last: record("FORM2").customFields}
+        } finally {
+            ec.user.setLocale(locale)
+            ec.user.setTimeZone(timeZone)
+            define({customFieldId: ids.weight, minValue: "0.5"})
+        }
+    },
+    then({unchanged, kept, left, now, own, exact, last}) {
+        unchanged.join() == "true,true,true" && kept.join() == "0.5,0.5,0,5"
+        left.join() == "," && now == "3,2026-11-05T07:30:00.000Z,5"
+        own.startsWith("Not saved, as this changed meanwhile: ") && own.includes("someone else's")
+        exact.errors == "" && last.seen == "2026-01-01T10:00:00.000Z" && last.weight == "20.123456789012"
+    }
+})
+
+feature("a new record saves what its form shows, is asked for what its type and screen require, and gets the defaults", {
+    when() {
+        const make = (id, form, more, type = "CftDate") => {
+            raw(id, null, type)
+            // a copy posts the stamp of its source, which a service may pass on
+            const {errors, fields} = save(id, Object.assign({}, form, {testTypeEnumId: type}, more), {isCreate: true, lastUpdatedStamp: record("FORM3").lastUpdatedStamp})
+            return {errors, asked: Object.keys(fields).join(), now: record(id).customFields}
+        }
+        const {New, Known, Copy} = forms
+        return {starts: [New, Known, Copy].map(form => [form["customFields.note"], form["customFields.theirs"], "customFieldsRead" in form].join()),
+            empty: [New, Known].map((form, at) => make("NEW" + (1 + at), form, {}).asked),
+            // the field for another type is posted, as the form only hides it, and neither asked for nor stored
+            typed: make("NEW3", New, {}, "CftText").asked, hidden: make("NEW4", New, {"customFields.weight": "1", "customFields.typed": "too long"}),
+            known: make("NEW5", Known, {"customFields.weight": "1"}), copy: make("NEW6", Copy, {}, "CftText"),
+            changed: make("NEW7", Copy, {"customFields.note": "", "customFields.weight": ""}, "CftText").asked}
+    },
+    then({starts, empty, typed, hidden, known, copy, changed}) {
+        // a map that does not name a record is a new one, whatever it has
+        starts.join(" ") == "usual,theirs,false usual,theirs,false from the source,theirs,false"
+        empty.join(" ") == "customFields.weight customFields.weight" && typed == "customFields.weight,customFields.typed"
+        hidden.errors == "" && !("typed" in hidden.now) && hidden.now.note == "usual"
+        known.errors == "" && known.now.note == "usual" && known.now.theirs == "theirs" && known.now.weight == "1"
+        copy.errors == "" && [copy.now.note, copy.now.weight, copy.now.typed, copy.now.kind].join() == "from the source,3,abc,b"
+        changed == "customFields.weight"
+    }
+})
+
+feature("a field limited to others while a form was open is left alone, and only a change of it is refused", {
+    when() {
+        const {customFields} = record("FORM3")
+        define({customFieldId: ids.pieces, limitToGroups: "Y", userGroups: [{userGroupId: "CUSTOM_FIELD_TEST", mayChange: "Y"}]})
+        const post = values => save("FORM3", Object.assign({"customFields.pieces": "4", "customFields.nothing": "2.5",
+            customFieldsRead: JSON.stringify(Object.assign({nothing: "2.50"}, customFields))}, values))
+        return asUser("cf.other", () => {
+            const [left, both] = [post({"customFields.note": "new"}), post({"customFields.pieces": "5", "customFields.nothing": "3"})]
+            // of a new record it says nothing either when it was given nothing
+            raw("NEW0", null)
+            return {left, both, made: save("NEW0", {"customFields.weight": "1", "customFields.typed": "t", "customFields.pieces": ""}, {isCreate: true}).errors}
+        })
+    },
+    then({left, both, made}) {
+        left.errors == "" && left.changedNames.join() == "customFields.note"
+        // a field that is there says the same as one that is not
+        both.fields["customFields.pieces"].replace("pieces", "nothing") == both.fields["customFields.nothing"] && Object.keys(both.fields).length == 2
+        made == ""
     }
 })
 
