@@ -189,6 +189,28 @@ fn failures_block_a_source_for_a_while_and_not_another() {
 }
 
 #[test]
+fn unfinished_sign_ins_have_a_wider_limit_of_their_own() {
+    let policy = GuardPolicy {
+        limit: 2,
+        window: Duration::from_secs(60),
+        block: Duration::from_secs(600),
+    };
+    let mut guard = SourceGuard::new(policy);
+    let now = Instant::now();
+    let phone: IpAddr = "203.0.113.9".parse().unwrap();
+    for n in 1..2 * UNFINISHED_PER_FAILURE {
+        assert_eq!(guard.unfinished(phone, now), Failure::Counted(n));
+    }
+    assert!(!guard.is_blocked(phone, now));
+    assert_eq!(guard.failure(phone, now), Failure::Counted(1), "counted apart");
+    // the next window starts over
+    assert_eq!(
+        guard.unfinished(phone, now + Duration::from_secs(61)),
+        Failure::Counted(1)
+    );
+}
+
+#[test]
 fn an_ipv6_source_counts_as_its_64_and_a_full_table_keeps_its_blocks() {
     let policy = GuardPolicy {
         limit: 2,

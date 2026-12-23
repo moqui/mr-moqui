@@ -614,7 +614,8 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   accounts loaded before the form was kept whose names give one form have one JID, and none of them signs in over XMPP.
   A new account of a name whose form another has is refused (`UserAccountCanonicalUsername`).
 - **Failures** are counted per source address (moqui-lib `source_guard.rs`, as the SIP engine counts failed digests):
-  5 in 10 minutes block the address for an hour, a /64 for IPv6; the account is never locked. The counter is in memory
+  5 in 10 minutes block the address for an hour, a /64 for IPv6; the account is never locked. A SCRAM exchange started and
+  not finished counts apart, 50 in 10 minutes (`SourceGuard::unfinished`). The counter is in memory
   in each node's process (`Server.guard`): it is not shared between nodes, not kept across a restart, and not the web sign-in's.
   Over WebSocket the
   address is the HTTP listener's `ClientAddr` (the client a trusted proxy names), the value web protection uses. Over

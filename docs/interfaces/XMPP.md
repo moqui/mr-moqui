@@ -288,6 +288,8 @@ with a second factor signs in with an app password, which is made after it.
 - **Failures** count against the source address, as the SIP engine counts failed digests (moqui-lib
   `source_guard.rs`): 5 in 10 minutes block the address (an IPv6 /64) for an hour. The account is never locked.
 
+  A sign-in started and never finished (the client starts another, or the connection ends in the middle) counts apart: 50
+  in 10 minutes block the address as well.
 ## Limits
 
 - A stanza (or a stream header) is at most 256 KiB, nested at most 32 deep (`framing.rs` `MAX_DEPTH`; minidom works
