@@ -120,12 +120,14 @@ The script host function `resource_extract_archive` (`crates/moqui-core/src/scri
 
 The image services (`crates/moqui-core/src/service/images.rs`) decode with the format guessed from the bytes and refuse an input wider or taller than 30000 pixels. A resize is refused past 16383 pixels a side or 50000000 pixels in all. A rich text image is at most 8 MiB.
 
+Sound is read in the server's own process by `crates/moqui-audio`: WAV, Ogg Opus and the Opus of a WebM, for voice notes, voicemail, a recording's waveform and transcripts. Each Opus packet is checked before the decoder reads it, and a panic of the decoder is caught (`opus.rs`). Every other sound and video format goes to the media helper, a process of its own ([Media-Helper](../interfaces/Media-Helper.md)).
+
 ## Open questions
 
 These are gaps in this pass. A line that was read is stated above and is not repeated here.
 
 - `moqui_lib::node`, the parser under the DAV XML reader, was read only at its depth limit.
-- The bodies of `FileServices` `find#Resources`, `find#Recent`, the version and share services, `download#Zip`, `get#Preview`, `clean#DriveTempFiles` and `index#DriveFiles` were not read past their `get#DriveAccess` calls.
+- The bodies of `FileServices` `find#Resources`, `find#Recent`, the version and share services, `download#Zip`, `clean#DriveTempFiles` and `index#DriveFiles` were not read past their `get#DriveAccess` calls.
 - The path check of `GitServices.init#GitRepository` was not read.
 - The stream helpers of `crates/moqui-core/src/sftp.rs` (after line 700) were not read.
 - The image services refuse an image of more than 64 megapixels from its header, before decoding, with the `image` crate's `max_alloc` set to what that needs, and every decode (`write#Image`, the rich-text upload, `decode_at` for the `ec.files` thumbnails) waits for a place in `image_slot` (`image-max-concurrent`, 2 by default; `crates/moqui-core/src/service/images.rs`, SEC-SCR-85). A file is read by its location in that place too: none over 183 MiB (`MAX_INPUT_BYTES`), and for a thumbnail nothing past its first bytes when they are of no image. `get#Preview` keeps that a version has no thumbnail, so it is not read at each view.

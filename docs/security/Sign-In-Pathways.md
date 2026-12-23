@@ -47,11 +47,11 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | **SSH and terminal** | | | | | |
 | Password | account password | refused when one is owed | count | `ssh-server`, on, port 2222 | `ssh/server.rs` |
 | App password, "ssh" scope | app password; drives only | none | SSH's own per-address failures | per app password | `ssh/server.rs` |
-| Public key | key signature | none | SSH's own per-address failures | per key | `ssh/server.rs` |
+| Public key | key signature | none | SSH's own per-address failures | per key; Git over SSH on a connection signed in by password only with `git-password-auth`, off | `ssh/server.rs` |
 | Sign-in dialog | password | asked | count | with SSH | `ssh/server.rs`; `tui.rs` |
-| Terminal client link, `/termws` | device key; ticket of 300 s | at the key's making | not traced | terminal settings | `tui.rs`; `termws.rs` |
+| Terminal client link, `/termws` | device key; random ticket of 300 s | at the key's making | ban for the key | terminal settings | `tui.rs`; `termws.rs` |
 | **Other protocols** | | | | | |
-| Git over HTTP | access token, app password or password | password refused when one is owed; others none | count for the password; ban | `git-server`, on; `git-password-auth` | `moqui-git/src/server/mod.rs` |
+| Git over HTTP | access token, app password or password | password refused when one is owed; others none | count for the password; ban | `git-server`, on | `moqui-git/src/server/mod.rs` |
 | Git LFS | HMAC token, 1 h, from a Git sign-in | at that sign-in | not applicable | with Git | `moqui-git` `lfs.rs` |
 | Smithy API | access token, Git scope | none | ban | with mr-pass | `SmithyApi.js` |
 | DAV and CardDAV | app password; account password if allowed | password refused when one is owed | count for the password | `account-password`, off | `moqui-dav`, login |
@@ -63,16 +63,25 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | **Machines, no user account of a person** | | | | | |
 | `/rest/sm` | the remote's stored verifier (login, HMAC, URL token) | not applicable | peer failures counted | per SystemMessageRemote | `system_sync/message.rs` |
 | PASS client | client secret | not applicable | peer failures counted | per client | `PassApi.js`; gRPC transport |
-| Edge link, cluster, instance link | pinned key; pairing token once, 15 minutes | not applicable | single use | edge, cluster and instance settings | `edge/delegate.rs`; `moqui-instance` `link.rs` |
+| Edge link, cluster, instance link | pinned key; pairing code once, 15 minutes for an instance, for an edge node as long as its maker sets | not applicable | single use | edge, cluster and instance settings | `edge/delegate.rs`; `moqui-instance` `link.rs` |
 | CI runner, Monitor ingest | token or key hash | not applicable | own ban for CI tokens | per runner or key | `moqui-git` `ci/`; `monitor/receiver.rs` |
 | **Guests and visitors, never a user** | | | | | |
 | Call guest | link token, then lobby or policy | none | 20 joins a minute; guest cap | per call link | `Calls.js`; `notws/rtc.rs` |
 | `/s`, `/cal` | token; optional password | none | 10 a link and 30 a requester in 10 minutes (`/s`); own password limit (`/cal`) | per share or calendar | FileServices; CalendarServices |
 | `/location` | selector and secret | none | locked at 10; 30 views a minute | per link | LocationServices |
 | `/r` | project or queue token | none | 30 an hour; 5 an address; CAPTCHA | per project or queue | RequestServices |
-| `/u` | mail token | none | none | per mailing | ConsentServices |
+| `/u` | mail token | none | 100 a requester in 10 minutes | per mailing | ConsentServices |
 | `/join` | invite token and a signed-in user | the user's own | 30 an hour | per invite | ChatInviteServices |
 | `/i` | invitation token, and the invited account or a new one | factor key set up at acceptance | wrong codes counted | per invitation | `Invitations.js` |
+| Portal links | record token; for a change of an order a mailed code too | none | 100 a requester in 10 minutes; a mailed code takes 5 tries | per record | mr-mantle `ExternalAccess.js` |
+| Shop cart | cart token in the site's session | none | by requester | per store | mr-mantle `ShopCart.js` |
+| Theme preview | random preview token on the site's preview host; its maker's rights are asked again | none | none; the token is random | per preview | mr-mantle `ThemeAuthoring.js` |
+| Event ticket code | the code, at a registered device or by the event's staff | none | by device or user | per event | mr-mantle `EventCheckIn.js` |
+| Kiosk badge and PIN | badge number and PIN, at a registered device | the PIN | wrong PINs lock the badge, longer each time, and many in a day stop it | per badge | mr-mantle `KioskIdentity.js` |
+| Voicemail PIN | the box's PIN, on a call to it | none | wrong PINs close the box to PINs for a time; a count for each calling number too | per box | `Voicemail.js` |
+| `/xmpp-upload` | slot token, one PUT | none | none; the token is random | `xmpp-server`, off | `xmpp/upload.rs` |
+| `/channels/<bridge>/media` | signed address with an end | none | not applicable | `channels@webhooks-enabled`, off | `channels.rs` |
+| Radio link code; command key | a code sent over the radio once; a key per message | none | by radio and by the server's radio | per bridge | `Mesh.js` |
 | **Internal** | | | | | |
 | Jobs, queued work, run-as | a stored user id, through the account gate | none | not applicable | per job | `login.rs` `internal_login`; callers of `internalLoginUser` |
 

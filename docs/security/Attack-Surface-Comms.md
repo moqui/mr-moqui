@@ -35,13 +35,13 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
   room made carries its label, so a default the server picked shows.
 - **Chat apps and app passwords.** `Settings/ChatApps` has the transitions `createXmppPassword` and `revokeAppPassword`, which call `org.moqui.impl.UserServices.create#UserAppPassword` and `revoke#UserAppPassword` for the session's user. `create#UserAppPassword` takes a `name` and a `scope` (`xmpp` here) and makes 20 characters from a 31-symbol alphabet. It stores the SHA-256 login key hash and the SCRAM-SHA-256 salt, iteration count, stored keys and server keys (`UserAppPassword.scram*`, fields not encrypted). It needs a sign-in in the last five minutes (`require#RecentAuth`; a refused form asks the user to confirm and sends again) and sets no expiry. The screen keeps the new password in the session attribute `newXmppPassword` until the screen is next rendered. The password is bound to XMPP: each protocol's login takes only a row made for it, or one made before scopes, which each takes (`login_app_password`, SEC-COM-21; [login, lockout and passwords](Attack-Surface-Web.md#login-lockout-and-passwords)). mr-boss `Commons/Settings/Sync.xml` calls the same services.
 - **System › Voice.** `System/Voice` has eleven subscreens: `Status`, `Trunks`, `Numbers`, `CallerIds`, `Fraud`, `Emergency`, `Phones`, `RingGroups`, `Schedules`, `IvrMenus` and `Queues`. The screens are authorized by the System app's group (`SYSTEM_APP`, `ADMIN` always; [Attack-Surface-Admin.md](Attack-Surface-Admin.md)). Every service behind them refuses a caller without the `VoiceAdmin` permission with `notAllowed`; `VoiceSetupData.xml` gives the permission to `ADMIN`. The families are `VoiceServices` (trunks, phone numbers, caller ID grants, emergency locations, the voice policy, user settings, auth blocks, the status), `IvrServices` (menus, options, prompts, call target options), `CallQueueServices` (queues, their agents and audio) and `CallHandlingServices` (ring groups, their members, the shared schedules). A trunk's password is written only: `find#VoiceTrunks` answers `hasPassword`. Three transitions take an audio upload: `IvrMenus/uploadPrompt`, `Queues/uploadAudio` and `RingGroups/uploadGreeting`. Each file is at most 10 MB, is checked as WAV or Ogg Opus by its first 96 bytes, and is stored under `dbresource://moqui/call/prompt/menu/<ivrMenuId>/`, `dbresource://moqui/call/prompt/queue/<callQueueId>/` or `dbresource://moqui/call/voicemail/greeting/<voicemailBoxId>/`. No screen transition serves a prompt or hold music file (no screen names `get#IvrPromptAudio`). `RingGroups/greeting` serves a ring group's greeting to a voice administrator. The shared transitions `searchUsers` and `searchTargets` (`template/VoiceTransitions.xml`) read `UserAccount` with authorization disabled and check no permission of their own.
-- **System › ChatBridges.** `System/ChatBridges` is authorized by the System app's group too. It has three transitions, `setDisabled` (`ChatBridgeServices.store#Bridge`, with `chatBridgeId` and `disabled` only), `retryDelivery` and `replayRefused` (`replay#RefusedWebhooks`). The services check `ChatBridgeAdmin` themselves ([Chat bridges](#chat-bridges)).
+- **System › ChatBridges.** `System/ChatBridges` is authorized by the System app's group too. Its transitions are `setDisabled` (`ChatBridgeServices.store#Bridge`, with `chatBridgeId` and `disabled` only), `retryDelivery`, `replayRefused` (`replay#RefusedWebhooks`), and nine for the mesh radios: what a radio is and may send, its test, clock, position and room, and the key it is known by (keep, give, forget). The services check `ChatBridgeAdmin` themselves ([Chat bridges](#chat-bridges)).
 
 ## Chat
 
 `org.moqui.chat.ChatServices` (`runtime/components/base/framework/service/org/moqui/chat/ChatServices.xml`) holds rooms, members, messages, files, polls, read markers and presence. It is reached from the BasicComms `Chat` screen, from the root chat transitions, the `/ChatKeys` transitions and `/notws` ([Attack-Surface-Routes.md](Attack-Surface-Routes.md)), from XMPP sessions ([XMPP](#xmpp)) and from bridges ([Chat bridges](#chat-bridges)).
 
-- **Who reaches a room.** Entity filters do not apply to `moqui.chat.*`, so each service that takes a `chatRoomId` asks `get#RoomAccess` for the current user. It answers yes for a current member (a direct room's members always), for any user when the room's visibility is `CrvUsers`, and for a record room when the theme's `STRT_RECORD_VISIBLE_SERVICE` answers yes for the user. A room the user cannot reach is "not found". An external user (`EXTERNAL_USER`) reaches no room bound to a record and no public room they are not a member of.
+- **Who reaches a room.** Entity filters do not apply to `moqui.chat.*`, so each service that takes a `chatRoomId` asks `get#RoomAccess` for the current user. It answers yes for a current member (a direct room's members always), for any user when the room's visibility is `CrvUsers`, and for a record room when the theme's `STRT_RECORD_VISIBLE_SERVICE` answers yes for the user. A room the user cannot reach is "not found". The message search goes by the visibility a room had when a message was indexed: a room whose talk should stay with its members is best made members-only from the start. An external user (`EXTERNAL_USER`) reaches no room bound to a record and no public room they are not a member of.
 - **Roles.** Members post, react, pin, and edit or delete their own messages. Moderators and owners delete others' messages and change members. Owners change visibility and archive. The user who makes a room is its owner.
 - **Members.** A member adds an enabled account to a room that is not direct (`add#Member`), and a user starts a direct room with one (`create#Room`), only when the apps' `chat-target` providers do not refuse it; a refused user is answered "User X not found", as one that does not exist, and an external user reaches only the people of their own rooms. A public room's mention of a non-member asks the same hook. A provider runs as its app by the user's own grant of the app, with that grant's entity filters, never by an inheritable grant of its caller: `add#Member` and `send#Message` are XMPP client services that `ALL_USERS` may always run (`XmppSecurityData.xml`), and under that grant mr-boss's `get#CallTarget` read every organization's people and answered no one as refused (DC-UI-043, fixed in `screen/shell.rs` `run_in_app`). The account added is not asked. Calls ask the apps' `call-target` providers ([SIP](#sip)).
 - **Acting as another user.** A parameter that names another user or actor (`get#RoomAccess.userId`, `send#Message.senderUserId` and `senderActorId`, `signal#Typing.userId`, `set#UserStatus.userId`, `get#UnreadCounts.userId`) is taken only when `ec.artifactExecution.authzDisabled()` is true. `create#Room` skips the record visibility check when authorization is disabled. The root transitions (`/setUserStatus`, `/chatTyping`, `/chatUnread`), the Chat screen's bridge transitions and `/notws` call chat services with authorization disabled; each builds its parameters from named fields and passes no `userId`.
@@ -145,14 +145,14 @@ stored unless `calls/captions@store` is `true`.
 `_edge_` takes only a call whose media is on the edge node. Each caption goes to every leg of the room, a guest's too,
 as `{rtc: 'caption', leg, participant, name, seq, text}`; the text is the provider's answer, trimmed only
 (`crates/moqui-host/src/rtc/captions.rs`). Caption jobs run on the service pool, at most half its workers for all calls
-of the node. The captions thread decodes every browser's Opus and has no `catch_unwind`. A stored caption is a
+of the node. The captions thread decodes every browser's Opus with moqui-audio's decoder, which checks each packet and catches a panic. A stored caption is a
 `CallTranscript` row with `callSessionId` and `callLegId` and no `callRecordingId` (`store#CallTranscript`, which takes
 only a leg of that call). Only a kept transcript's services read them, and only those tagged for it (below): a caption
 kept by `calls/captions@store` alone is read by no service. `expire#Recordings` deletes a live caption (no recording,
 no voicemail, no voice note) older
 than `calls/captions@retention-days` (30; 0 keeps them); other `CallTranscript` rows are deleted by `callRecordingId`
-(a recording's) and by `voicemailId`. The call's participants have no reader of them, and the notice does not say the
-text is kept. A reader of the entity (the database, entity
+(a recording's) and by `voicemailId`. The call's participants have no reader of them; the notice of the captions says that the
+text is kept, and for how many days. A reader of the entity (the database, entity
 REST for `ADMIN`) reaches them. `stop#Captions` is refused with `captionsOff` once `calls/captions@enabled` is turned
 off, so captions already on then stop only with the call.
 
@@ -423,7 +423,7 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   `SipDeviceServices.create#SipDevice` gives any signed-in user a credential for their own account (another user's only
   with `VoiceAdmin`), at most 10 active devices a user, with the registrar on or off. It asks for no recent sign-in. The
   credential holds until `rotate#SipDeviceCredential` or `revoke#SipDevice`, until an administrator's
-  `revoke#AccountAccess`, or while the account is disabled (`get#SipDeviceAuth` answers nothing for a disabled user); a
+  `revoke#AccountAccess`, or while the account is disabled or past its end date (`get#SipDeviceAuth` answers nothing then); a
   password change does not end it. `find#SipDevices` returns each binding's source address, port and user agent to the
   device's owner and to a voice administrator, never a verifier.
 - **Failed digests block the source.** `authFailureLimit` failures in `authFailureWindowSeconds` from one address
@@ -556,7 +556,7 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   closed after `sip-server/limits@unauthenticated-seconds` (30), and a source with no trunk address, phone binding or
   authenticated connection holds at most `sip-server/limits@max-connections-per-unknown-source` (10) (SEC-COM-26). A SIP message over a stream is at most 65,535 bytes.
 - **Limits.** A leg's jitter buffer holds 10 packets; a leg's consumer queue a second of frames; datagrams over 2 KiB
-  are cut. A leg's RTP socket is read until it is empty each tick, with no count. The engine registers its node (`SipNode`) every 20 seconds.
+  are cut. A leg reads at most 64 datagrams of its RTP socket each tick (`MAX_DATAGRAMS_PER_TICK`). The engine registers its node (`SipNode`) every 20 seconds.
 - **Settings that name addresses and audio.** `sip-server@public-address` is the address put in Contact headers and SDP, and
   is required when a SIP host binds every address. `sip-server@domain` is the digest realm (`sip-server@public-address`, else `moqui`,
   when empty). `voicemail@prompt-location`, `calls@hold-music-location`, `calls/recording@prompt-audio` and
@@ -866,7 +866,7 @@ webhook has no signature: its proof is a secret in the URL's query.
   A room linked to another network's room or group counts as one with people from outside from the link on, before one of
   them writes (`moqui_core::service::chat::outside_rooms`, one rule for `find#AgentHiddenRooms`, the chat agents, remote
   members and a call's assistant).
-- **Output.** A room's messages go only to the networks an administrator mapped it to; a link to an external room grants
+- **Output.** A room's messages go only to the networks it is mapped to; a link to an external room grants
   no rights. Delivery rows keep no message text. Two other entities do: a refused queued webhook is kept whole in
   `ChatBridgeWebhookRefused.requestJson` for 30 days (the body, the headers but cookie and authorization, the
   signature header), at most 1,000 a bridge, and a batch keeps its items in `ChatBridgeInbound.batchJson` until it is

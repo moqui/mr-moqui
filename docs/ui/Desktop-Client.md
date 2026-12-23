@@ -761,7 +761,8 @@ page cannot pin a key.
   when they change (`Here: <host:port>, ...`, [Chat-Mesh](../interfaces/Chat-Mesh.md#an-apps-radio)); the app keeps
   them as the announced addresses of the accounts of that server with a pin (`Routes::heard_by_mesh`), and the next
   request scans them at once, without the 15 seconds' wait. The pin is checked on use as always.
-- **Not covered.** Sign-in, the key's renewal and the vault's server calls go over the configured address only.
+- **Not covered.** Sign-in, the key's renewal, the vault's server calls and the phone's contacts sync go over the
+  configured address only.
 
 ## The mesh radio
 

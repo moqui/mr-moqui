@@ -937,7 +937,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
 | `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
-| `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
+| `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()` that has not asked for the private network with `allowInternal()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
 | `resource-facade@script-recheck` | `false` | `true` has a production server check its script files' modified times as a development one does, so a deploy of script files only needs no restart |
@@ -1777,8 +1777,8 @@ wrapped, and nothing usable alone ([where secrets live](#where-secrets-live)).
 
 **The operator socket** is root's: where it is and who may use it come from nothing the server's user can write (not
 the conf, `runtime/.env` or the environment), so a child of the server can neither replace it nor read what an operator
-enters there. Root and the socket's group run every command; the server's own user, and so every child and job of the
-server, runs only `status`. Reach it at the console, or through the host's own sshd running `moqui operator`.
+enters there. Root and the socket's group run every command. The server's own user, and so every child and job of the
+server, may do no more than `status`, and the socket's file mode keeps it from connecting at all. Reach it at the console, or through the host's own sshd running `moqui operator`.
 
 - **Under systemd**, `systemd/moqui-operator.socket` makes `/run/moqui-operator/moqui.sock` (the directory root's, mode
   0755; the socket root's, group `moqui-operator`, mode 0660) and hands it to the service. `systemd/moqui.sysusers`
@@ -1851,7 +1851,7 @@ removing their `UserPreferenceKey` enumeration rows.
 
 | Method | Unattended reboot | For |
 |---|---|---|
-| `tpm` | Yes: `systemd-creds` with the TPM2, bound to its PCRs (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path) | A home or office server; the default for BOSS |
+| `tpm` | Yes: `systemd-creds` with the TPM2 (`/usr/bin/systemd-creds`, or `seal@systemd-creds-command`, an absolute path); it names no PCRs, so systemd's default decides which boot measurements bind it | A home or office server; the default for BOSS |
 | `passphrase` | No: Argon2id at m=256 MiB, t=3; a production instance refuses less | A laptop, or the highest care |
 | `shamir` | No: `seal@threshold` of `seal@shares` operators each enter a share | Separation of duties |
 | `kms` | Yes: a cloud KMS key wraps the root key, and unwraps it at each start (below) | A cloud host; the default for an edge node in the cloud |
