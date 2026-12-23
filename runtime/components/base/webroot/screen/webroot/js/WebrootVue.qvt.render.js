@@ -9549,7 +9549,7 @@
               ]))
             }
         } },
-        "m-editable": { hash: "a4a5ae3b", make: function (Vue) {
+        "m-editable": { hash: "e64fd219", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withCtx: _withCtx, resolveDynamicComponent: _resolveDynamicComponent, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -9584,7 +9584,8 @@
                     ref: "editor",
                     cover: "",
                     class: "q-popup-edit",
-                    onBeforeShow: _ctx.beforeShow
+                    onBeforeShow: _ctx.beforeShow,
+                    onBeforeHide: $event => (_ctx.open = _ctx.refused = false)
                   }, {
                     default: _withCtx(() => [
                       (_ctx.widgetType === 'select')
@@ -9642,8 +9643,9 @@
                               flat: "",
                               color: "primary",
                               label: _ctx.clearLabel,
+                              disable: _ctx.saving,
                               onClick: $event => (_ctx.save(''))
-                            }, null, 8, ["label", "onClick"]))
+                            }, null, 8, ["label", "disable", "onClick"]))
                           : _createCommentVNode("", true),
                         _withDirectives(_createVNode(_component_q_btn, {
                           flat: "",
@@ -9657,12 +9659,13 @@
                           color: "primary",
                           label: _ctx.submit,
                           disable: _ctx.loading,
+                          loading: _ctx.saving,
                           onClick: $event => (_ctx.save(_ctx.editValue))
-                        }, null, 8, ["label", "disable", "onClick"])
+                        }, null, 8, ["label", "disable", "loading", "onClick"])
                       ])
                     ]),
                     _: 1
-                  }, 8, ["onBeforeShow"])
+                  }, 8, ["onBeforeShow", "onBeforeHide"])
                 ]),
                 _: 1
               }, 8, ["id", "class", "title", "aria-busy"]))

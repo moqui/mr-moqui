@@ -2787,7 +2787,9 @@
     // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
     // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
     // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
-    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved).
+    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved). The editor
+    // is open until the answer is there, and stays open, or opens again, with what was typed when the save is refused: it then
+    // starts from what is saved now, so that a second save writes over a change that the first was refused for.
     component("m-editable", {
         name: "mEditable",
         props: { id: { type: String, required: true }, labelType: { type: String, default: "span" }, labelValue: { type: String, default: "" },
@@ -2803,7 +2805,7 @@
                 const match = (this.options || []).find((option) => String(option.label) === text);
                 current = match ? String(match.value) : text;
             }
-            return { shown: this.labelValue || "", current, editValue: "", startValue: "", mayClear: false, saving: false, loadedOptions: null, loading: false };
+            return { shown: this.labelValue || "", current, editValue: "", startValue: "", mayClear: false, saving: false, open: false, refused: false, loadedOptions: null, loading: false };
         },
         computed: {
             isEmpty() { return !String(this.shown || "").replace(/<[^>]*>/g, "").trim(); },
@@ -2816,7 +2818,7 @@
             '<component :is="labelType" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
                 ' :title="saving ? indicator : tooltip" :aria-busy="saving" tabindex="0" role="button">' +
                 '<span v-if="isEmpty" class="m-muted m-editable-placeholder" v-text="placeholder || tooltip"></span><span v-else v-html="shown"></span>' +
-                '<q-menu ref="editor" cover class="q-popup-edit" @before-show="beforeShow">' +
+                '<q-menu ref="editor" cover class="q-popup-edit" @before-show="beforeShow" @before-hide="open = refused = false">' +
                     '<q-select v-if="widgetType === \'select\'" v-model="editValue" :options="selectOptions" emit-value map-options dense outlined options-dense autofocus' +
                         ' :loading="loading" class="m-editable-select"></q-select>' +
                     '<div v-else-if="isDate" class="row no-wrap q-gutter-sm m-editable-date">' +
@@ -2826,19 +2828,21 @@
                     '<q-input v-else v-model="editValue" dense autofocus :type="widgetType === \'textarea\' ? \'textarea\' : \'text\'" :loading="loading"' +
                         ' @keyup.enter="widgetType === \'textarea\' ? null : save(editValue)"></q-input>' +
                     '<div class="q-popup-edit__buttons row justify-center no-wrap">' +
-                        '<q-btn v-if="mayClear && startValue" flat color="primary" :label="clearLabel" @click="save(\'\')"></q-btn>' +
+                        '<q-btn v-if="mayClear && startValue" flat color="primary" :label="clearLabel" :disable="saving" @click="save(\'\')"></q-btn>' +
                         '<q-btn flat color="primary" :label="cancel" v-close-popup></q-btn>' +
-                        '<q-btn flat color="primary" :label="submit" :disable="loading" @click="save(editValue)"></q-btn>' +
+                        '<q-btn flat color="primary" :label="submit" :disable="loading" :loading="saving" @click="save(editValue)"></q-btn>' +
                     '</div>' +
                 '</q-menu>' +
             '</component>',
         methods: {
-            // the value the editor starts from, and whether it may be cleared
+            // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it
             start(value, mayClear) {
-                this.editValue = this.startValue = value === null || value === undefined ? "" : String(value);
+                this.startValue = value === null || value === undefined ? "" : String(value);
+                if (!this.refused) this.editValue = this.startValue;
                 this.mayClear = mayClear === true;
             },
             beforeShow() {
+                this.open = true;
                 this.start(this.current);
                 if (!this.loadUrl || !this.loadUrl.length) return;
                 this.loading = true;
@@ -2858,14 +2862,16 @@
                 }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
             },
             save(value) {
-                this.$refs.editor.hide();
+                if (this.saving) return;
+                const editor = this.$refs.editor;
                 const text = value === null || value === undefined ? "" : String(value);
-                if (text === this.startValue) return;
+                if (text === this.startValue) { editor.hide(); return; }
                 const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
                 moqui.request(this.url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     this.current = text;
+                    if (editor) editor.hide();
                     const answer = result.json || {};
                     // a select shows the label of the option chosen
                     const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
@@ -2873,7 +2879,14 @@
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params } }));
-                }, (err) => { this.saving = false; moqui.handleAjaxError(err); });
+                }, (err) => {
+                    this.saving = false;
+                    this.refused = true;
+                    this.editValue = text;
+                    moqui.handleAjaxError(err);
+                    if (this.open) this.beforeShow();
+                    else if (editor) editor.show();
+                });
             }
         }
     });

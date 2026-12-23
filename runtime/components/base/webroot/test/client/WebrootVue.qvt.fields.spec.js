@@ -4,8 +4,9 @@ spec({ server: false, timeout: 60 })
 
 // BOSS PR-UI-042: required on a drop-down reached its search input, which is empty once an option is chosen, so the
 // browser refused a completed form. Required now checks the selected value.
-// And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText.
-feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves", {
+// And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText. A
+// refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
+feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
@@ -15,6 +16,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
             <m-editable id="priority" label-value="High (3)" url="/save" :url-parameters="{field:'priority'}" widget-type="select" load-url="/load" :load-parameters="{field:'priority'}"></m-editable>
+            <m-editable id="title" label-value="Old title" url="/title" widget-type="text-line" load-url="/loadTitle"></m-editable>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.requests=[];
@@ -24,6 +26,14 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
                 if(String(url)==='/staff'){requests.push(sent);return answer({messageInfos:['Requested']});}
                 if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
                 if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)'});}
+                if(String(url)==='/loadTitle')return answer({value:window.savedTitle||'Old title'});
+                if(String(url)==='/title'){
+                    requests.push(sent);
+                    if(window.held)await new Promise(resolve=>{window.release=resolve;});
+                    if(sent.currentValue!==(window.savedTitle||'Old title'))return new Response(JSON.stringify({errors:'Bob set Bob title'}),
+                        {status:400,headers:{'Content-Type':'application/json'}});
+                    return answer({});
+                }
                 return realFetch(url,init);
             };
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
@@ -51,6 +61,30 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
         page.waitFor(() => document.getElementById('priority').textContent === 'High (2)')
         assert.deepEqual(page.evaluate(() => [requests[1].field, requests[1].currentValue, requests[1].value]), ['priority', '4', '2'])
+
+        page.allowProblems(/^notification: warning Bob set Bob title at/)
+        const field = '.q-popup-edit input'
+        const save = () => page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
+        page.locator('#title').click()
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Old title')
+        page.evaluate(() => { window.savedTitle = 'Bob title'; window.held = true; return true })
+        page.locator(field).fill('My title')
+        save()
+        page.waitFor(() => !!window.release)
+        page.locator('.q-popup-edit').getByText('Cancel', {exact: true}).click()
+        page.waitFor(() => !document.querySelector('.q-popup-edit'))
+        page.evaluate(() => { window.held = false; window.release(); return true })
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'My title')
+        page.waitFor(() => !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        assert.equal(page.evaluate(() => document.getElementById('title').textContent), 'Old title')
+        page.evaluate(() => { window.savedTitle = 'Ann title'; return true })
+        save()
+        page.waitFor(() => requests.length === 4)
+        page.waitFor(() => !document.querySelector('.q-popup-edit .q-btn[disabled]') && !document.querySelector('.q-popup-edit .q-btn--loading'))
+        assert.equal(page.evaluate(() => document.querySelector('.q-popup-edit input').value), 'My title', 'open with what was typed')
+        save()
+        page.waitFor(() => document.getElementById('title').textContent === 'My title' && !document.querySelector('.q-popup-edit'))
+        assert.deepEqual(page.evaluate(() => requests.slice(2).map(sent => sent.currentValue)), ['Old title', 'Bob title', 'Ann title'])
     },
 })
 
