@@ -67,12 +67,12 @@ A requirement met only in part takes the status of the part that is not met, and
 | [V10 OAuth and OIDC](V10-OAuth-and-OIDC.md) | 36 | 27 | 0 | 0 | 4 | 5 |
 | [V11 Cryptography](V11-Cryptography.md) | 24 | 16 | 2 | 0 | 6 | 0 |
 | [V12 Secure Communication](V12-Secure-Communication.md) | 12 | 4 | 5 | 0 | 3 | 0 |
-| [V13 Configuration](V13-Configuration.md) | 21 | 10 | 3 | 0 | 8 | 0 |
+| [V13 Configuration](V13-Configuration.md) | 21 | 11 | 3 | 0 | 7 | 0 |
 | [V14 Data Protection](V14-Data-Protection.md) | 13 | 3 | 0 | 3 | 7 | 0 |
 | [V15 Secure Coding and Architecture](V15-Secure-Coding-and-Architecture.md) | 21 | 7 | 3 | 4 | 7 | 0 |
 | [V16 Security Logging and Error Handling](V16-Security-Logging-and-Error-Handling.md) | 17 | 12 | 3 | 0 | 2 | 0 |
 | [V17 WebRTC](V17-WebRTC.md) | 12 | 9 | 0 | 0 | 3 | 0 |
-| **All** | 345 | 192 | 32 | 31 | 75 | 15 |
+| **All** | 345 | 193 | 32 | 31 | 74 | 15 |
 
 ## Running the proofs
 

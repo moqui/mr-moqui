@@ -20,32 +20,52 @@
 //! - names a root other than the codec's own (a wiki page's fragment, a board's three maps, a text's one text);
 //! - adds a nested type of a kind the codec does not use (a page has XML elements and texts; a board and a text none),
 //!   or a sub-document;
-//! - names a client twice, or skips clocks past the document's state for a client (an item yrs would put after a
-//!   hole);
+//! - names a client twice, or, for a page, skips clocks past the document's state for a client (an item yrs would put
+//!   after a hole);
+//! - has a block or a deleted range that ends past the bound for whom it is from ([`EDITOR_CLOCK`],
+//!   [`SERVER_CLOCK`]): yrs adds and compares clocks as 32-bit numbers without a check of its own;
+//! - has content of the old JSON kind, which Yjs no longer writes, or, in a board or a text, an item put under another
+//!   item;
 //! - adds an item whose place cannot be told from the update and the document (its parent, or the items it is put
-//!   between), or a type that would be more than [`MAX_TYPE_DEPTH`] levels below its root.
+//!   between, or the one before it of the same client), or a type that would be more than [`MAX_TYPE_DEPTH`] levels
+//!   below its root.
 //!
 //! The parent depth of each item of the document is kept per room ([`Nesting`]), text included (a run typed in one go
 //! is one entry), from the updates applied and, when an update names an item of the document that is not kept (one a
 //! seed or a merge added, or one from before the room's depths were read), from a scan of the whole document's state,
-//! at most once for each state. What is kept is never written over: an update that claims an item the document has
-//! (yrs skips it) gets that item's true depth, never the one the update claims. The update is read with yrs's own
-//! decoder, block by block, as `Update::decode` reads it, so nothing of it is integrated before it passes.
+//! at most once for each state. What is kept is never written over. An update of a page that claims items the document
+//! has is cut to what the document lacks first, so what it claims for those is neither kept nor applied, and the rest
+//! of a block that begins among them goes beside its own part before it. The update is read with yrs's own decoder,
+//! block by block, as `Update::decode` reads it, so nothing of it is integrated before it passes, and only what passed
+//! is applied ([`Nesting::apply`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use yrs::block::{
-    ItemContent, BLOCK_GC_REF_NUMBER, BLOCK_SKIP_REF_NUMBER, HAS_ORIGIN, HAS_PARENT_SUB, HAS_RIGHT_ORIGIN,
+    ItemContent, BLOCK_GC_REF_NUMBER, BLOCK_ITEM_JSON_REF_NUMBER, BLOCK_SKIP_REF_NUMBER, HAS_ORIGIN, HAS_PARENT_SUB,
+    HAS_RIGHT_ORIGIN,
 };
 use yrs::encoding::read::{Cursor, Read};
 use yrs::types::TypeRef;
-use yrs::updates::decoder::{Decoder, DecoderV1};
+use yrs::updates::decoder::{Decode as _, Decoder, DecoderV1};
 use yrs::updates::encoder::Encode;
-use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, ID};
+use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, Update, WriteTxn as _, ID};
 
 /// How many levels a shared type may be below its root: far more than an editor nests (a page's quotes and lists are
 /// written at most [`crate::markdown::MAX_DEPTH`] deep), and far fewer than a worker's stack takes in yrs's delete.
 pub const MAX_TYPE_DEPTH: u32 = 256;
+
+/// The highest clock a range of an editor's update may end at: far more than an editor's session writes.
+pub(crate) const EDITOR_CLOCK: u32 = 1 << 30;
+
+/// The highest clock a range of a stored state or of another server's update may end at: above [`EDITOR_CLOCK`], so what
+/// a server itself writes after an editor's last clock still reads, and low enough that no sum or signed difference of
+/// two clocks leaves 32 bits in yrs.
+pub(crate) const SERVER_CLOCK: u32 = 3 << 29;
+
+/// Why an update is refused: the status the caller answers and the text.
+type Refused = (u16, String);
 
 /// The depth kept for an item yrs garbage-collected, or will (one whose parent is gone): it holds nothing.
 const GONE: u32 = u32::MAX;
@@ -80,7 +100,7 @@ enum Place {
     Gone,
 }
 
-/// One item of an update (or a part of one): its first id and length, where it goes, and whether it is a nested type.
+/// One item of an update: its first id and length, where it goes, and whether it is a nested type.
 #[derive(Clone, Debug)]
 struct Item {
     id: ID,
@@ -89,11 +109,14 @@ struct Item {
     is_type: bool,
 }
 
-/// An update that passed [`Nesting::check`]: the parent depths of the items it adds, kept by [`Nesting::keep`] once
-/// the update is applied.
-#[derive(Debug, Default)]
+/// An update that passed [`Nesting::check`], cut to what the document lacks, with the parent depths of the items it
+/// adds, for [`Nesting::apply`].
+#[derive(Debug)]
 #[must_use]
-pub(crate) struct Checked {
+pub(crate) struct Checked<'a> {
+    update: Cow<'a, [u8]>,
+    /// Whether all of it is integrated at once (a page's): nothing may be left waiting.
+    whole: bool,
     added: Vec<(ID, u32, u32)>,
 }
 
@@ -122,22 +145,6 @@ impl Nesting {
     fn parent_depth(&self, id: &ID) -> Option<u32> {
         let (start, (len, depth)) = self.parents.get(&id.client)?.range(..=id.clock).next_back()?;
         (id.clock < start + len).then_some(*depth)
-    }
-
-    /// Whether every clock of `len` from `id` is kept.
-    fn covers(&self, id: &ID, len: u32) -> bool {
-        let Some(runs) = self.parents.get(&id.client) else {
-            return false;
-        };
-        let end = id.clock.saturating_add(len);
-        let mut at = id.clock;
-        while at < end {
-            match runs.range(..=at).next_back() {
-                Some((start, (run, _))) if at < start + run => at = start + run,
-                _ => return false,
-            }
-        }
-        true
     }
 
     /// Keep `depth` for the clocks of `len` from `id` that are not kept yet: what is kept is never written over. A run
@@ -173,117 +180,132 @@ impl Nesting {
         }
     }
 
-    /// Check an update against `shape` and the document `doc` it is for; the depths it adds are kept by
-    /// [`Nesting::keep`] once it is applied.
+    /// Check an editor's update against `shape` and the document `doc` it is for.
     ///
     /// # Errors
     ///
     /// Why the update is refused (the caller answers 422), or that it does not read (400).
-    pub(crate) fn check(&mut self, doc: &Doc, shape: Shape, update: &[u8]) -> Result<Checked, (u16, String)> {
-        let items = scan(update, shape)?;
+    pub(crate) fn check<'a>(&mut self, doc: &Doc, shape: Shape, update: &'a [u8]) -> Result<Checked<'a>, Refused> {
+        self.check_to(doc, shape, update, EDITOR_CLOCK)
+    }
+
+    /// [`Self::check`] for a stored state or another server's update.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check`].
+    pub(crate) fn check_server<'a>(
+        &mut self,
+        doc: &Doc,
+        shape: Shape,
+        update: &'a [u8],
+    ) -> Result<Checked<'a>, Refused> {
+        self.check_to(doc, shape, update, SERVER_CLOCK)
+    }
+
+    fn check_to<'a>(
+        &mut self,
+        doc: &Doc,
+        shape: Shape,
+        update: &'a [u8],
+        max_clock: u32,
+    ) -> Result<Checked<'a>, Refused> {
+        let mut items = scan(update, shape, max_clock)?;
+        let mut update = Cow::Borrowed(update);
         if shape.nested == Nested::None {
-            // no nested type is taken at all ([`scan`]), so nothing nests
-            return Ok(Checked::default());
+            // no nested type is taken at all ([`scan`]), so nothing nests, and an item after a hole (an update sent
+            // before the one ahead of it was refused) needs no depth: yrs keeps the hole until it is filled
+            return Ok(Checked {
+                update,
+                whole: false,
+                added: Vec::new(),
+            });
         }
         let state = doc.transact().state_vector();
+        if items.iter().any(|item| item.id.clock < state.get(&item.id.client)) {
+            // what the document has is left out before the depths are told and before it is applied, so the rest of a
+            // block that begins there goes beside its own part before it
+            let rest = yrs::diff_updates_v1(&update, &state.encode_v1())
+                .map_err(|err| (400, format!("not a Yjs update: {err}")))?;
+            items = scan(&rest, shape, max_clock)?;
+            update = Cow::Owned(rest);
+        }
         no_skipped_clocks(&items, &state)?;
-        let mut parts = self.parts(&items, &state);
-        let mut resolved = self.resolve(&parts);
-        if self.misses_the_document(&parts, &resolved, &state) {
+        let mut resolved = self.resolve(&items);
+        if self.misses_the_document(&items, &resolved, &state) {
             // an item of the document that is not kept (a seed, a merge): once for each state, the whole document is
             // read; an item the document does not have either (above its state) never costs a read
             let encoded = state.encode_v1();
             if self.complete_at.as_ref() != Some(&encoded) {
                 self.rebuild(doc);
                 self.complete_at = Some(encoded);
-                parts = self.parts(&items, &state);
-                resolved = self.resolve(&parts);
+                resolved = self.resolve(&items);
             }
         }
         let mut added = Vec::new();
-        for (part, depth) in parts.iter().zip(&resolved) {
+        for (item, depth) in items.iter().zip(&resolved) {
             let Some(depth) = *depth else {
                 return Err((
                     422,
                     "the update adds an item whose place in the document is unknown".into(),
                 ));
             };
-            if part.is_type && depth != GONE && depth + 1 > MAX_TYPE_DEPTH {
+            if item.is_type && depth != GONE && depth + 1 > MAX_TYPE_DEPTH {
                 return Err((422, format!("shared types nest at most {MAX_TYPE_DEPTH} levels deep")));
             }
-            added.push((part.id, part.len, depth));
+            added.push((item.id, item.len, depth));
         }
-        Ok(Checked { added })
-    }
-
-    /// Keep the depths of an update [`Nesting::check`] passed, once it is applied.
-    pub(crate) fn keep(&mut self, checked: Checked) {
-        for (id, len, depth) in checked.added {
-            self.insert(&id, len, depth);
-        }
-    }
-
-    /// The parts of `items` the document does not have kept: an item below the document's state that is kept whole is
-    /// one yrs skips, and its part above the state is put after the part below, as yrs splits it.
-    fn parts(&self, items: &[Item], state: &StateVector) -> Vec<Item> {
-        let mut parts = Vec::new();
-        for item in items {
-            let known = state.get(&item.id.client);
-            let end = item.id.clock.saturating_add(item.len);
-            if item.id.clock < known {
-                let below = known.min(end) - item.id.clock;
-                if !self.covers(&item.id, below) {
-                    // not kept: a hole the document has (yrs fills it), or an item not read yet ([`Self::rebuild`])
-                    parts.push(Item {
-                        len: below,
-                        ..item.clone()
-                    });
-                }
-                if end > known {
-                    let place = match &item.place {
-                        Place::Gone => Place::Gone,
-                        Place::Beside { right, .. } => Place::Beside {
-                            left: Some(ID::new(item.id.client, known - 1)),
-                            right: *right,
-                        },
-                        Place::Root | Place::Under(_) => Place::Beside {
-                            left: Some(ID::new(item.id.client, known - 1)),
-                            right: None,
-                        },
-                    };
-                    parts.push(Item {
-                        id: ID::new(item.id.client, known),
-                        len: end - known,
-                        place,
-                        is_type: item.is_type,
-                    });
-                }
-            } else {
-                parts.push(item.clone());
-            }
-        }
-        parts
-    }
-
-    /// Whether `parts` name an item below the document's state that is not kept: a part itself, or what an unplaced
-    /// part rests on.
-    fn misses_the_document(&self, parts: &[Item], resolved: &[Option<u32>], state: &StateVector) -> bool {
-        let in_document = |id: &ID| id.clock < state.get(&id.client) && self.parent_depth(id).is_none();
-        parts.iter().zip(resolved).any(|(part, depth)| {
-            in_document(&part.id)
-                || (depth.is_none()
-                    && match &part.place {
-                        Place::Under(id) => in_document(id),
-                        Place::Beside { left, right } => left.iter().chain(right.iter()).any(&in_document),
-                        Place::Root | Place::Gone => false,
-                    })
+        Ok(Checked {
+            update,
+            whole: true,
+            added,
         })
     }
 
-    /// The parent depth of each of `parts`: what is kept for an item first (the document's own, never what an update
-    /// claims for it), then the update's other parts. A part may rest on one later in the update, so each is followed
-    /// to what it rests on with a stack of its own (no recursion, each part once); a cycle, or an item neither kept nor
-    /// in the update, resolves to none.
+    /// Apply to `doc` an update [`Self::check`] passed for its present state, and keep the depths of its items.
+    ///
+    /// # Errors
+    ///
+    /// The update was not applied. yrs may have taken its blocks before the one it stopped at: the depths kept are
+    /// dropped then, and read from the document again when they are next needed.
+    pub(crate) fn apply(&mut self, doc: &Doc, checked: Checked<'_>) -> Result<(), Refused> {
+        let update = Update::decode_v1(&checked.update).map_err(|err| (400, format!("not a Yjs update: {err}")))?;
+        let mut txn = doc.transact_mut();
+        let mut applied = txn.apply_update(update).map_err(|err| err.to_string());
+        if applied.is_ok() && checked.whole && txn.store().pending_update().is_some() {
+            txn.prune_pending();
+            applied = Err("part of it waits for an item this document does not have".into());
+        }
+        drop(txn);
+        if let Err(err) = applied {
+            self.parents.clear();
+            self.complete_at = None;
+            return Err((400, format!("the update was not applied: {err}")));
+        }
+        for (id, len, depth) in checked.added {
+            self.insert(&id, len, depth);
+        }
+        Ok(())
+    }
+
+    /// Whether an unplaced one of `items` rests on an item of the document that is not kept.
+    fn misses_the_document(&self, items: &[Item], resolved: &[Option<u32>], state: &StateVector) -> bool {
+        let in_document = |id: &ID| id.clock < state.get(&id.client) && self.parent_depth(id).is_none();
+        items.iter().zip(resolved).any(|(item, depth)| {
+            depth.is_none()
+                && match &item.place {
+                    Place::Under(id) => in_document(id),
+                    Place::Beside { left, right } => left.iter().chain(right.iter()).any(&in_document),
+                    Place::Root | Place::Gone => false,
+                }
+        })
+    }
+
+    /// The parent depth of each of `parts`: what is kept for an item first (the document's own), then the update's
+    /// other parts. A part may rest on one later in the update, and rests on the one before it of the same client, so
+    /// each is followed to what it rests on with a stack of its own (no recursion, each part once). A cycle, or an item
+    /// neither kept nor in the update, resolves to none, and so does what follows it: what resolves is what yrs
+    /// integrates at once, with nothing left waiting.
     fn resolve(&self, parts: &[Item]) -> Vec<Option<u32>> {
         let mut index: HashMap<ClientID, BTreeMap<u32, usize>> = HashMap::new();
         for (at, part) in parts.iter().enumerate() {
@@ -296,6 +318,13 @@ impl Nesting {
         const NEW: u8 = 0;
         const VISITING: u8 = 1;
         const DONE: u8 = 2;
+        // the part just before each of the same client: yrs integrates a client's blocks in order
+        let mut before: Vec<Option<usize>> = vec![None; parts.len()];
+        for of_client in index.values() {
+            for (first, second) in of_client.values().zip(of_client.values().skip(1)) {
+                before[*second] = Some(*first);
+            }
+        }
         let mut depths: Vec<Option<u32>> = vec![None; parts.len()];
         let mut state = vec![NEW; parts.len()];
         for first in 0..parts.len() {
@@ -306,6 +335,18 @@ impl Nesting {
                     continue;
                 }
                 state[at] = VISITING;
+                if let Some(earlier) = before[at] {
+                    if state[earlier] == NEW {
+                        stack.push(earlier);
+                        continue;
+                    }
+                    if depths[earlier].is_none() {
+                        // the one before waits for this one, or has no place itself
+                        state[at] = DONE;
+                        stack.pop();
+                        continue;
+                    }
+                }
                 // the parent depth of the item `id` holds: kept, or of a part done (or none: a cycle, or unknown)
                 let mut wait = None;
                 let mut parent_depth = |id: &ID| -> Option<u32> {
@@ -353,7 +394,7 @@ impl Nesting {
     fn rebuild(&mut self, doc: &Doc) {
         let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
         let mut items = Vec::new();
-        match read_items(&state, |item, _, _| {
+        match read_items(&state, SERVER_CLOCK, |item, _, _| {
             items.push(item);
             Ok(())
         }) {
@@ -385,7 +426,7 @@ impl Nesting {
 
 /// Refuse `items` that skip clocks past the document's `state` for a client: yrs would put a hole before them, which a
 /// later update fills with an item the depths kept do not tell.
-fn no_skipped_clocks(items: &[Item], state: &StateVector) -> Result<(), (u16, String)> {
+fn no_skipped_clocks(items: &[Item], state: &StateVector) -> Result<(), Refused> {
     let mut ends: HashMap<ClientID, u32> = HashMap::new();
     for item in items {
         let end = ends.entry(item.id.client).or_insert_with(|| state.get(&item.id.client));
@@ -401,10 +442,10 @@ fn no_skipped_clocks(items: &[Item], state: &StateVector) -> Result<(), (u16, St
 }
 
 /// The items of an encoded update, checked against `shape`: a root it does not have, a nested type of a kind it does
-/// not use, or a sub-document refuses the update.
-fn scan(update: &[u8], shape: Shape) -> Result<Vec<Item>, (u16, String)> {
+/// not use, an item under another where no type nests, or a sub-document refuses the update.
+fn scan(update: &[u8], shape: Shape, max_clock: u32) -> Result<Vec<Item>, Refused> {
     let mut items = Vec::new();
-    read_items(update, |item, root, kind| {
+    read_items(update, max_clock, |item, root, kind| {
         if let Some(root) = root {
             if !shape.roots.contains(&root) {
                 return Err((
@@ -422,6 +463,9 @@ fn scan(update: &[u8], shape: Shape) -> Result<Vec<Item>, (u16, String)> {
                 }
             }
         }
+        if shape.nested == Nested::None && matches!(item.place, Place::Under(_)) {
+            return Err((422, "the update puts an item under one that holds none".into()));
+        }
         items.push(item);
         Ok(())
     })?;
@@ -436,13 +480,23 @@ enum Kind {
     Type(bool),
 }
 
+/// The clock after `len` clocks from `clock`, which is what yrs counts on to: an error past `max_clock`.
+fn clock_after(clock: u32, len: u32, max_clock: u32) -> Result<u32, Refused> {
+    clock
+        .checked_add(len)
+        .filter(|end| *end <= max_clock)
+        .ok_or_else(|| (422, format!("the update has a clock past {max_clock}")))
+}
+
 /// Each block of an encoded v1 update, as yrs's `Update::decode` reads it, with the root it names (when it names one)
 /// and its kind: an item, or a garbage-collected range (gone); a skip block only moves the clock. A client named twice
-/// refuses it. The delete set after the blocks is not read.
+/// refuses it, and so does a block, or a range of the delete set after the blocks, that ends past `max_clock`, and
+/// content of the JSON kind.
 fn read_items(
     update: &[u8],
-    mut each: impl FnMut(Item, Option<&str>, Kind) -> Result<(), (u16, String)>,
-) -> Result<(), (u16, String)> {
+    max_clock: u32,
+    mut each: impl FnMut(Item, Option<&str>, Kind) -> Result<(), Refused>,
+) -> Result<(), Refused> {
     let malformed = |err: yrs::encoding::read::Error| (400, format!("not a Yjs update: {err}"));
     let mut decoder = DecoderV1::new(Cursor::new(update));
     let clients: u32 = decoder.read_var().map_err(malformed)?;
@@ -459,10 +513,11 @@ fn read_items(
             match info {
                 BLOCK_SKIP_REF_NUMBER => {
                     let len: u32 = decoder.read_var().map_err(malformed)?;
-                    clock = clock.saturating_add(len);
+                    clock = clock_after(clock, len, max_clock)?;
                 }
                 BLOCK_GC_REF_NUMBER => {
                     let len = decoder.read_len().map_err(malformed)?;
+                    let end = clock_after(clock, len, max_clock)?;
                     if len > 0 {
                         let item = Item {
                             id: ID::new(client, clock),
@@ -472,7 +527,7 @@ fn read_items(
                         };
                         each(item, None, Kind::Plain)?;
                     }
-                    clock = clock.saturating_add(len);
+                    clock = end;
                 }
                 info => {
                     let origin = if info & HAS_ORIGIN != 0 {
@@ -503,6 +558,10 @@ fn read_items(
                         }
                         place
                     };
+                    // no editor writes this kind any more; refused before it is read
+                    if info & 0b1111 == BLOCK_ITEM_JSON_REF_NUMBER {
+                        return Err((422, "the update has content of a kind no longer written".into()));
+                    }
                     let content = ItemContent::decode(&mut decoder, info).map_err(malformed)?;
                     let len = content.len_utf16();
                     let kind = match &content {
@@ -522,10 +581,22 @@ fn read_items(
                         place,
                         is_type: matches!(kind, Kind::Type(_) | Kind::Doc),
                     };
-                    clock = clock.saturating_add(len);
+                    clock = clock_after(clock, len, max_clock)?;
                     each(item, root.as_deref(), kind)?;
                 }
             }
+        }
+    }
+    // the delete set, as yrs's `IdSet::decode` reads it: each client's ranges
+    let clients: u32 = decoder.read_var().map_err(malformed)?;
+    for _ in 0..clients {
+        decoder.reset_ds_cur_val();
+        let _client: u64 = decoder.read_var().map_err(malformed)?;
+        let ranges: u32 = decoder.read_var().map_err(malformed)?;
+        for _ in 0..ranges {
+            let clock = decoder.read_ds_clock().map_err(malformed)?;
+            let len = decoder.read_ds_len().map_err(malformed)?;
+            clock_after(clock, len, max_clock)?;
         }
     }
     Ok(())

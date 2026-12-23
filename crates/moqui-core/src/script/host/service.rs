@@ -346,9 +346,14 @@ fn parameters(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Arg::WholeContext => match declared_from_context(call)? {
             Some(entries) => entries,
             None => {
-                let mut visible = call.ops.whole_context()?;
-                visible.retain(|_, value| !matches!(value, Value::Bytes(_)));
-                visible
+                let name = {
+                    let builder = call.this::<Builder>()?;
+                    let state = builder
+                        .try_read()
+                        .map_err(|_| HostError::message("the service call is running"))?;
+                    state.name.clone()
+                };
+                undeclared_context(call, &name)?
             }
         },
         // a plain object, or an entity value whose fields are the parameters
@@ -371,6 +376,21 @@ fn declared_from_context(call: &mut Call<'_>) -> Result<Option<moqui_lib::object
         (state.name.clone(), state.options.multi)
     };
     declared_for(call, &name, multi)
+}
+
+/// The whole context for a call of the service `name` that has no declared parameters to choose from it: every value but
+/// bytes, and no map or list of maps where the service would store them
+/// ([`crate::service::call::context_without_maps`]).
+fn undeclared_context(call: &mut Call<'_>, name: &str) -> Result<moqui_lib::object::ValueMap, HostError> {
+    let mut visible = call.ops.whole_context()?;
+    let no_maps = crate::service::call::context_without_maps(name);
+    let holds_maps = |value: &Value| match value {
+        Value::Map(_) => true,
+        Value::List(items) => items.iter().any(|item| matches!(item, Value::Map(_))),
+        _ => false,
+    };
+    visible.retain(|_, value| !matches!(value, Value::Bytes(_)) && !(no_maps && holds_maps(value)));
+    Ok(visible)
 }
 
 /// [`declared_from_context`] of the service `name`: a multi call reads each row's `name_N`, which only the whole
@@ -557,11 +577,7 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Arg::WholeContext => {
             let entries = match declared_for(call, &name, options.multi)? {
                 Some(entries) => entries,
-                None => {
-                    let mut visible = call.ops.whole_context()?;
-                    visible.retain(|_, value| !matches!(value, Value::Bytes(_)));
-                    visible
-                }
+                None => undeclared_context(call, &name)?,
             };
             parameters.extend(entries);
         }

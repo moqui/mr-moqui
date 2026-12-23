@@ -17,8 +17,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use moqui_db::model::{EntityDefinition, MemberEntity};
-use moqui_db::sql::Condition;
+use moqui_db::model::{EntityDefinition, MemberEntity, Relationship};
+use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::authz::{authz_enabled_for, context_entered, generation};
@@ -29,7 +29,10 @@ use crate::entity::{EntityFacade, EntityValue};
 /// Add `EntityFilter` terms when a context is entered and entity authz is on.
 ///
 /// `moqui.*` finds are unchanged. No matching filter returns `condition` as given.
-/// A missing view alias with `allowMissingAlias` not `Y` fails closed (`1 = 0`).
+/// A missing view alias with `allowMissingAlias` not `Y` fails closed (`1 = 0`). The view of a data document
+/// (`DataDocument.{id}`), whose fields a person chose, needs no alias: each member is held to the filter by its own columns
+/// ([`document_conditions`]). For a user held to their organizations it fails closed when it reads records no filter holds
+/// ([`unheld_member`]).
 pub fn apply_entity_filters(entity_name: &str, condition: Option<Condition>) -> Option<Condition> {
     apply_filters(&Target::Named(entity_name), condition)
 }
@@ -110,23 +113,214 @@ fn with_user_context<T>(body: impl FnOnce() -> T) -> T {
 
 fn extra_conditions(target: &Target<'_>) -> Result<Vec<Condition>, Error> {
     let facade = entity_facade()?;
-    let filters = applicable_filters()?;
-    // the entities a filter of this find names, for a view member filtered through another member (`filter-through`)
-    let filtered: BTreeSet<String> = filters
-        .iter()
-        .filter(|(_, filter)| !text(filter, "filterMap").is_empty())
-        .map(|(_, filter)| text(filter, "entityName"))
-        .collect();
+    let Applicable { filters, of_member } = applicable_filters()?;
+    let filtered = filtered_entities(&filters);
+    if of_member && target.name().starts_with(DOCUMENT_PREFIX) {
+        let scoped = scoped_entities(&filters);
+        if let Some(name) = target.with(&facade, |view| unheld_member(&facade, view, &scoped))? {
+            return Err(Error::new(format!(
+                "no filter holds the records of {name} to the user's organizations"
+            )));
+        }
+    }
     let mut extra = Vec::new();
     // A set often gives several members of a view the same map (an order's header, parts and items), and a map may read
     // the database, so each expression runs once for the find.
     let mut maps = HashMap::new();
-    for (allow_missing, filter) in filters {
+    for AppliedFilter {
+        allow_missing, filter, ..
+    } in filters
+    {
         if let Some(condition) = one_filter(&facade, target, &filter, allow_missing, &filtered, &mut maps)? {
             extra.push(condition);
         }
     }
     Ok(extra)
+}
+
+/// The entities a filter of this find names: a view's member may be filtered through another that is (`filter-through`).
+fn filtered_entities(filters: &[AppliedFilter]) -> BTreeSet<String> {
+    entities_of(filters.iter())
+}
+
+/// The entities a filter by organization names, of a set with an `organizationScope`: a document's members among them are
+/// held. A filter of another set, or one marked `someRecordsOnly`, keeps back some kinds of record and lets the others of
+/// every organization through.
+fn scoped_entities(filters: &[AppliedFilter]) -> BTreeSet<String> {
+    entities_of(filters.iter().filter(|applied| applied.by_organization))
+}
+
+fn entities_of<'a>(filters: impl Iterator<Item = &'a AppliedFilter>) -> BTreeSet<String> {
+    filters
+        .filter(|applied| !text(&applied.filter, "filterMap").is_empty())
+        .map(|applied| text(&applied.filter, "entityName"))
+        .collect()
+}
+
+/// The entity in data document `id` whose records no filter holds to the organizations of the user in place, so a find on
+/// its view reads nothing; `None` when each is held, or the user is not held to organizations.
+///
+/// # Errors
+///
+/// The document has no view, or a filter's apply condition fails.
+pub(crate) fn document_unheld_entity(id: &str) -> Result<Option<String>, Error> {
+    let view = format!("{DOCUMENT_PREFIX}{id}");
+    if !entity_filters_apply(&view) {
+        return Ok(None);
+    }
+    let facade = entity_facade()?;
+    let Applicable { filters, of_member } = with_user_context(applicable_filters)?;
+    if !of_member {
+        return Ok(None);
+    }
+    let scoped = scoped_entities(&filters);
+    Target::Named(&view).with(&facade, |view| unheld_member(&facade, view, &scoped))
+}
+
+/// The member of a data document's view whose records no filter by organization (`scoped`) holds. A member is held by a
+/// filter on its entity, or as a record's own: the one record another member names by its key (a type, a product, a party),
+/// or a part of another member's record (its key holds that record's key). The entity the document starts from may be a part
+/// too, of a filtered record the document reads (an entry of a transaction); an entity of the framework has no organization.
+///
+/// The key of a party holds nothing but the party ([`is_party`]): most parties are shared by every organization, and what is
+/// kept by a party's key is not (an employee's tax setup, a reminder of a task, a vote). Only the party's own person or
+/// organization, a record the party's definition names as its one, is held with it.
+fn unheld_member(
+    facade: &EntityFacade,
+    view: &EntityDefinition,
+    scoped: &BTreeSet<String>,
+) -> Result<Option<String>, moqui_lib::error::Error> {
+    // whether the join holds each key field of `whole` in a key field of `part`: (field of whole, field of part)
+    let part_of = |whole: &str, part: &str, joined: &[(&str, &str)]| -> Result<bool, moqui_lib::error::Error> {
+        let part_key = key_fields(facade, part)?;
+        let within = key_fields(facade, whole)?.iter().all(|field| {
+            joined
+                .iter()
+                .any(|(of_whole, of_part)| of_whole == field && part_key.iter().any(|key| key == of_part))
+        });
+        Ok(within && (!is_party(facade, whole)? || names_one(facade, whole, part)?))
+    };
+    for member in &view.member_entities {
+        if scoped.contains(&member.entity_name) {
+            continue;
+        }
+        let from = member.join_from_alias.as_deref().and_then(|alias| view.member(alias));
+        let held = if let Some(from) = from {
+            let joined: Vec<(&str, &str)> = join_fields(member).collect();
+            let one = key_fields(facade, &member.entity_name)?
+                .iter()
+                .all(|field| joined.iter().any(|(_, related)| related == field));
+            (one && !kept_by_party(facade, &member.entity_name)?)
+                || part_of(&from.entity_name, &member.entity_name, &joined)?
+        } else {
+            let mut held = member.entity_name.starts_with("moqui.");
+            for whole in &view.member_entities {
+                if held {
+                    break;
+                }
+                if whole.join_from_alias.as_deref() == Some(member.entity_alias.as_str())
+                    && scoped.contains(&whole.entity_name)
+                {
+                    let joined: Vec<(&str, &str)> = join_fields(whole).map(|(from, to)| (to, from)).collect();
+                    held = part_of(&whole.entity_name, &member.entity_name, &joined)?;
+                }
+            }
+            held
+        };
+        if !held {
+            return Ok(Some(member.entity_name.clone()));
+        }
+    }
+    Ok(None)
+}
+
+fn key_fields(facade: &EntityFacade, name: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
+    facade.with_entity(name, |entity, _, _| {
+        Ok(entity.pk_field_names().into_iter().map(str::to_string).collect())
+    })
+}
+
+/// Whether the entity's records are the organizations themselves, with the people and companies they deal with (the owner of
+/// a party is a party), or the one record of a party its definition names: its person or its organization.
+fn is_party(facade: &EntityFacade, name: &str) -> Result<bool, moqui_lib::error::Error> {
+    if owns_its_kind(facade, name)? {
+        return Ok(true);
+    }
+    for whole in keyed_by(facade, name)? {
+        if owns_its_kind(facade, &whole)? && names_one(facade, &whole, name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn owns_its_kind(facade: &EntityFacade, name: &str) -> Result<bool, moqui_lib::error::Error> {
+    facade.with_entity(name, |entity, _, _| {
+        Ok(entity
+            .relationships
+            .iter()
+            .any(|owner| to_one(owner) && owner.title.as_deref() == Some("Owner") && owner.related == entity.full_name))
+    })
+}
+
+/// Whether a record of the entity is kept by a party's key: its own key holds the key of a party it relates to, and the
+/// party's definition does not name it as its one record.
+fn kept_by_party(facade: &EntityFacade, name: &str) -> Result<bool, moqui_lib::error::Error> {
+    let mut kept = false;
+    for whole in keyed_by(facade, name)? {
+        if is_party(facade, &whole)? {
+            if names_one(facade, &whole, name)? {
+                return Ok(false);
+            }
+            kept = true;
+        }
+    }
+    Ok(kept)
+}
+
+/// The other entities whose key is in this one's own key, as its relationships state.
+fn keyed_by(facade: &EntityFacade, name: &str) -> Result<BTreeSet<String>, moqui_lib::error::Error> {
+    facade.with_entity(name, |entity, _, _| {
+        Ok(entity
+            .relationships
+            .iter()
+            .filter(|one| to_one(one) && one.related != entity.full_name && by_key(entity, one))
+            .map(|one| one.related.clone())
+            .collect())
+    })
+}
+
+/// Whether the definition of `whole` names `part` as its one record, by its key.
+fn names_one(facade: &EntityFacade, whole: &str, part: &str) -> Result<bool, moqui_lib::error::Error> {
+    facade.with_entity(whole, |entity, _, _| {
+        Ok(entity
+            .relationships
+            .iter()
+            .any(|one| to_one(one) && one.related == part && by_key(entity, one)))
+    })
+}
+
+/// Whether the relationship's fields on the entity are all in the entity's key.
+fn by_key(entity: &EntityDefinition, relationship: &Relationship) -> bool {
+    let key = entity.pk_field_names();
+    !relationship.key_pairs.is_empty()
+        && relationship
+            .key_pairs
+            .iter()
+            .all(|(field, _)| key.contains(&field.as_str()))
+}
+
+/// A relationship to one record that the entity's own definition states, not the reverse of another entity's.
+fn to_one(relationship: &Relationship) -> bool {
+    !relationship.is_auto_reverse && relationship.relationship_type.starts_with("one")
+}
+
+/// A member's join, as (field of the member it is joined from, field of its own).
+fn join_fields(member: &MemberEntity) -> impl Iterator<Item = (&str, &str)> {
+    member.key_map.iter().map(|key| {
+        let from = key.field_name.as_str();
+        (from, key.related.as_deref().unwrap_or(from))
+    })
 }
 
 /// `ec.artifactExecution.getFindFiltersForUser(entityName)`: the `EntityFilter` records that apply to a find on
@@ -138,7 +332,7 @@ pub fn find_filters_for_user(entity_name: &str) -> Result<Vec<EntityValue>, Erro
     }
     let facade = entity_facade()?;
     let mut found = Vec::new();
-    for (_, filter) in with_user_context(applicable_filters)? {
+    for AppliedFilter { filter, .. } in with_user_context(applicable_filters)?.filters {
         let filter_entity = text(&filter, "entityName");
         let applies = facade
             .with_entity(entity_name, |entity, _, _| Ok(applies_to(entity, &filter_entity)))
@@ -150,16 +344,30 @@ pub fn find_filters_for_user(entity_name: &str) -> Result<Vec<EntityValue>, Erro
     Ok(found)
 }
 
-/// The `EntityFilter` records of every filter set the authorizing record names whose apply conditions pass, each with
-/// its set's `allowMissingAlias`.
-fn applicable_filters() -> Result<Vec<(bool, EntityValue)>, Error> {
+/// The `EntityFilter` records of every filter set the authorizing record names whose apply conditions pass, and whether
+/// one of the sets holds the user to their organizations (`organizationScope` Member).
+#[derive(Default)]
+struct Applicable {
+    filters: Vec<AppliedFilter>,
+    of_member: bool,
+}
+
+/// An `EntityFilter` record with its set's `allowMissingAlias`, and whether it holds the entity's records by organization: the
+/// set has an `organizationScope`, and the filter is not for some of the records only (`someRecordsOnly`).
+struct AppliedFilter {
+    allow_missing: bool,
+    by_organization: bool,
+    filter: EntityValue,
+}
+
+fn applicable_filters() -> Result<Applicable, Error> {
     // The filters come from the record that authorized this find, the frame on top of the stack.
     // A find that was not authorized by a record, or was inherited from no record, has none.
     // In a session narrowed by what the user turned off for agents, the record that authorized the frame without the
     // narrowing gives its filters too (user/withhold.rs): the filters are all applied, so the narrowing only adds to
     // them, and a withheld filtered record never leaves the find to an unfiltered one.
     let Some(info) = ExecutionContext::with_current(|ec| ec.top_authz_info()).flatten() else {
-        return Ok(Vec::new());
+        return Ok(Applicable::default());
     };
     let shadow = info.unnarrowed.as_deref().and_then(|shadow| shadow.aacv.as_ref());
     let mut authz_ids: Vec<&str> = Vec::with_capacity(2);
@@ -168,14 +376,19 @@ fn applicable_filters() -> Result<Vec<(bool, EntityValue)>, Error> {
             authz_ids.push(&check.artifact_authz_id);
         }
     }
-    let mut applicable = Vec::new();
+    let mut applicable = Applicable::default();
     for authz_id in authz_ids {
         for set in filter_sets(authz_id)?.iter() {
             if !condition_passes(&set.authz_apply_cond)? || !condition_passes(&set.set_apply_cond)? {
                 continue;
             }
+            applicable.of_member |= set.of_member;
             for filter in &set.filters {
-                applicable.push((set.allow_missing, filter.clone()));
+                applicable.filters.push(AppliedFilter {
+                    allow_missing: set.allow_missing,
+                    by_organization: set.by_organization && text(filter, "someRecordsOnly") != "Y",
+                    filter: filter.clone(),
+                });
             }
         }
     }
@@ -188,6 +401,8 @@ struct FilterSet {
     authz_apply_cond: String,
     set_apply_cond: String,
     allow_missing: bool,
+    by_organization: bool,
+    of_member: bool,
     filters: Vec<EntityValue>,
 }
 
@@ -259,6 +474,8 @@ fn read_filter_sets(authz_id: &str) -> Result<Vec<FilterSet>, Error> {
             authz_apply_cond: text(authz_filter, "applyCond"),
             set_apply_cond: text(&set, "applyCond"),
             allow_missing: text(&set, "allowMissingAlias") == "Y",
+            by_organization: !text(&set, "organizationScope").is_empty(),
+            of_member: text(&set, "organizationScope") == "Member",
             filters: filters.into_values(),
         });
     }
@@ -330,6 +547,8 @@ enum Relation<'a> {
     /// One member of the view, by its entity alias, when the view has several of the filter's entity
     /// ([`conditions_for`]).
     OneMember(&'a str),
+    /// One member of the view, by its entity alias and its own columns, whatever aliases the view has.
+    Columns(&'a str),
     None,
 }
 
@@ -370,6 +589,9 @@ fn conditions_for(
     };
     if relation == Relation::None {
         return Ok(None);
+    }
+    if relation == Relation::Member && entity.full_name.starts_with(DOCUMENT_PREFIX) {
+        return document_conditions(entity, filter_entity, map, (join_or, comparison));
     }
     // A view with several members of the filter's entity (two parties of an invoice): each member is held to the
     // whole map on its own and the members' conditions are ANDed, so `(a null or a = me) and (b null or b = me)`. Each
@@ -425,6 +647,39 @@ fn conditions_for(
         (join_or, comparison),
         allow_missing,
     )
+}
+
+/// The name of a data document's view: `DataDocument.{dataDocumentId}`.
+const DOCUMENT_PREFIX: &str = "DataDocument.";
+
+/// A filter on a data document's view: each member of the filter's entity is held to the map by the member's own columns,
+/// whether the document has the fields or not (and not by an alias, which may be an aggregate). A record that has none of an
+/// optional member's records stays.
+fn document_conditions(
+    entity: &EntityDefinition,
+    filter_entity: &str,
+    map: &BTreeMap<String, Value>,
+    how: (bool, &str),
+) -> Result<Option<Condition>, moqui_lib::error::Error> {
+    let mut parts = Vec::new();
+    for member in &entity.member_entities {
+        if member.entity_name != filter_entity {
+            continue;
+        }
+        let alias = member.entity_alias.as_str();
+        let Some(held) = map_conditions(entity, filter_entity, Relation::Columns(alias), map, how, false)? else {
+            continue;
+        };
+        parts.push(match member.key_map.first().filter(|_| member.join_optional) {
+            // a joined row always has a value in the column it is joined by
+            Some(key) => {
+                let joined_by = key.related.as_deref().unwrap_or(&key.field_name);
+                Condition::or(vec![Condition::is_null(FieldRef::aliased(alias, joined_by)), held])
+            }
+            None => held,
+        });
+    }
+    Ok(join_conditions(parts, false))
 }
 
 /// The fields a filter map names, in its `_list` maps too.
@@ -487,10 +742,11 @@ fn map_conditions(
         if field.starts_with('_') {
             continue;
         }
-        let names = match relation {
-            Relation::Direct => vec![field.clone()],
+        let names: Vec<FieldRef> = match relation {
+            Relation::Direct => vec![FieldRef::new(field.as_str())],
             Relation::Member => member_aliases(entity, filter_entity, field, None),
             Relation::OneMember(member) => member_aliases(entity, filter_entity, field, Some(member)),
+            Relation::Columns(member) => vec![FieldRef::aliased(member, field.as_str())],
             Relation::None => Vec::new(),
         };
         // a field this member has no alias for, where another member has one, is that member's
@@ -566,7 +822,7 @@ fn comparison_enum(operator: &str) -> Result<String, moqui_lib::error::Error> {
 
 /// View aliases that read `field` of the member entity `member_name`, of the one member with entity alias `only` when
 /// it is given. `aliases` already holds what each `alias-all` expands to.
-fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, only: Option<&str>) -> Vec<String> {
+fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, only: Option<&str>) -> Vec<FieldRef> {
     let mut names = Vec::new();
     for alias in &entity.aliases {
         let Some(entity_alias) = alias.entity_alias.as_deref() else {
@@ -583,7 +839,7 @@ fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, onl
         }
         let source = alias.field.as_deref().unwrap_or(alias.name.as_str());
         if source == field {
-            names.push(alias.name.clone());
+            names.push(FieldRef::new(alias.name.as_str()));
         }
     }
     names
@@ -591,45 +847,47 @@ fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, onl
 
 /// One filter entry. With no comparison a list is `IN` and anything else is equality, as Java
 /// does; an enum id such as `ENTCO_LESS` picks the operator.
-fn value_condition(field: &str, value: &Value, comparison: &str) -> Result<Condition, moqui_lib::error::Error> {
+fn value_condition(field: &FieldRef, value: &Value, comparison: &str) -> Result<Condition, moqui_lib::error::Error> {
     let list = |value: &Value| match value {
         Value::List(items) => items.clone(),
         Value::Null => Vec::new(),
         other => vec![other.clone()],
     };
     let condition = match comparison {
-        "" if matches!(value, Value::List(_)) => Condition::is_in(field, list(value)),
-        "" | "ENTCO_EQUALS" if value.is_null() => Condition::is_null(field),
-        "" | "ENTCO_EQUALS" => Condition::equals(field, value.clone()),
-        "ENTCO_NOT_EQUALS" if value.is_null() => Condition::is_not_null(field),
-        "ENTCO_NOT_EQUALS" => Condition::not_equals(field, value.clone()),
-        "ENTCO_LESS" => Condition::less(field, value.clone()),
-        "ENTCO_GREATER" => Condition::greater(field, value.clone()),
-        "ENTCO_LESS_EQ" => Condition::less_equal(field, value.clone()),
-        "ENTCO_GREATER_EQ" => Condition::greater_equal(field, value.clone()),
-        "ENTCO_IN" => Condition::is_in(field, list(value)),
-        "ENTCO_NOT_IN" => Condition::not_in(field, list(value)),
+        "" if matches!(value, Value::List(_)) => Condition::is_in(field.clone(), list(value)),
+        "" | "ENTCO_EQUALS" if value.is_null() => Condition::is_null(field.clone()),
+        "" | "ENTCO_EQUALS" => Condition::equals(field.clone(), value.clone()),
+        "ENTCO_NOT_EQUALS" if value.is_null() => Condition::is_not_null(field.clone()),
+        "ENTCO_NOT_EQUALS" => Condition::not_equals(field.clone(), value.clone()),
+        "ENTCO_LESS" => Condition::less(field.clone(), value.clone()),
+        "ENTCO_GREATER" => Condition::greater(field.clone(), value.clone()),
+        "ENTCO_LESS_EQ" => Condition::less_equal(field.clone(), value.clone()),
+        "ENTCO_GREATER_EQ" => Condition::greater_equal(field.clone(), value.clone()),
+        "ENTCO_IN" => Condition::is_in(field.clone(), list(value)),
+        "ENTCO_NOT_IN" => Condition::not_in(field.clone(), list(value)),
         "ENTCO_BETWEEN" | "ENTCO_NOT_BETWEEN" => {
             let mut bounds = list(value).into_iter();
             let (Some(low), Some(high)) = (bounds.next(), bounds.next()) else {
                 return Err(moqui_lib::error::Error::new(format!(
-                    "filter on {field} needs a low and a high value for between"
+                    "filter on {} needs a low and a high value for between",
+                    field.name
                 )));
             };
-            let between = Condition::between(field, low, high);
+            let between = Condition::between(field.clone(), low, high);
             if comparison == "ENTCO_NOT_BETWEEN" {
                 Condition::negate(between)
             } else {
                 between
             }
         }
-        "ENTCO_LIKE" => Condition::like(field, value.clone()),
-        "ENTCO_NOT_LIKE" => Condition::not_like(field, value.clone()),
-        "ENTCO_IS_NULL" => Condition::is_null(field),
-        "ENTCO_IS_NOT_NULL" => Condition::is_not_null(field),
+        "ENTCO_LIKE" => Condition::like(field.clone(), value.clone()),
+        "ENTCO_NOT_LIKE" => Condition::not_like(field.clone(), value.clone()),
+        "ENTCO_IS_NULL" => Condition::is_null(field.clone()),
+        "ENTCO_IS_NOT_NULL" => Condition::is_not_null(field.clone()),
         other => {
             return Err(moqui_lib::error::Error::new(format!(
-                "unknown filter comparison {other} on {field}"
+                "unknown filter comparison {other} on {}",
+                field.name
             )));
         }
     };

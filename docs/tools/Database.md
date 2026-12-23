@@ -482,11 +482,12 @@ both whatever calls them.
 - **Read only by default.** `run#Sql` runs statements in a read-only transaction (`SET TRANSACTION READ ONLY`,
   `START TRANSACTION READ ONLY`), so the database refuses writes. A read-only run takes only a query, without the
   calls that reach past the tables (the server's files, other sessions, `pg_notify`, `set_config`, the functions that
-  run SQL text, MySQL's `LOAD_FILE` and `INTO OUTFILE`), and on Postgres a superuser's run is the role
-  `moqui_sql_reader`'s (`pg_read_all_data`, `pg_monitor`), which the embedded cluster makes at its start and an external
-  server's administrator makes; without it a superuser's read-only run is refused. A MySQL `/*! … */` comment is refused
-  too, since MySQL runs it. A run with changes is the connection's own role, the bootstrap superuser's on
-  the embedded cluster. That is why SQL is an `ADMIN_ADV` permission.
+  run SQL text, MySQL's `LOAD_FILE` and `INTO OUTFILE`), and on Postgres it runs as the role
+  `moqui_sql_reader` where the connection may take it: the embedded cluster makes that role at its start, and an external
+  server's administrator may; without it a superuser's read-only run is refused. A MySQL `/*! … */` comment is refused
+  too, since MySQL runs it. A run with changes is the connection's own role: on the
+  embedded cluster `moqui_app`, which owns the databases and is no superuser, so `CREATE DATABASE`, `CREATE ROLE`,
+  `ALTER SYSTEM`, a server file and an extension that is not trusted are refused there.
 - **Allow changes:**
   - With the switch on, Run first asks `classify#Sql`, which lists the statements that may change data.
   - The confirmation gives a one-time token (`moqui.database.SqlRunToken`) for this user, `db` and text, good for ten
@@ -1112,8 +1113,9 @@ are sealed permissions, beside `SQL_RUNNER_WEB` and `GROOVY_SHELL_WEB`: a `UserG
 written only by a caller who has it.
 
 SQL and ETL from SQL read past the entity facade's authorization and field encryption; an encrypted column shows its
-ciphertext. On the embedded cluster they run as the database superuser. That is why they need `ADMIN_ADV`
-permissions.
+ciphertext. That is why they need `ADMIN_ADV` permissions. On the embedded cluster they run as the owner of the
+databases, not as the superuser
+([Roles of the embedded cluster](../security/Attack-Surface-Data.md#roles-of-the-embedded-cluster)).
 
 The public demo replaces SQL, Data Load, Export and Snapshots, Activity, Queries, Connections and Speed Test with a
 disabled screen (`runtime/components/dev/demo/MoquiConf.xml`).
@@ -1139,7 +1141,6 @@ services. The generic tools, entity REST, request loads, ETL targets and every e
 
 - The spreadsheet features and the other items deferred by the plan:
   - saving grid edits to an external database;
-  - SQL on the embedded cluster as a role without superuser;
   - query stats gathered from every cluster member;
   - a load that skips failed rows.
   - Listed in [plans/Remaining-Work.md](../../plans/Remaining-Work.md).

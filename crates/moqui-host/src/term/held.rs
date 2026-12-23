@@ -163,7 +163,7 @@ impl Holder {
         helper_line.extend(helper.1);
         let request = serde_json::json!({
             "op": "open", "id": id, "argv": launch.argv, "arg0": launch.arg0, "helper": helper_line,
-            "directory": launch.directory.to_string_lossy(), "env": launch.env, "cols": launch.cols, "rows": launch.rows,
+            "directory": launch.helper_directory().to_string_lossy(), "env": launch.helper_env(), "cols": launch.cols, "rows": launch.rows,
             "replay": replay, "meta": meta, "record": record.map(super::record::Keep::to_json),
         });
         let (stream, _) = self.stream(&request).await?;

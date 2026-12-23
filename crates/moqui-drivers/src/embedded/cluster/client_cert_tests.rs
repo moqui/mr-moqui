@@ -94,7 +94,12 @@ fn a_datasource_signs_in_to_a_real_server_by_its_client_certificate() {
     let dir = temp_cluster_dir();
     let _guard = DirGuard(dir.clone());
     let (mut cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
-    let mut conn = driver.connect_postgres().unwrap();
+    // the server's own role makes no other
+    let (superuser, password) = cluster.superuser();
+    let mut conn = cluster
+        .driver_as(&superuser, &password, "postgres")
+        .connect_postgres()
+        .unwrap();
     conn.query_once(&format!("CREATE ROLE {ROLE} LOGIN"), &[]).unwrap();
     drop((conn, driver));
     let (data_dir, install_root) = (cluster.data_dir().to_path_buf(), dir.join("install"));

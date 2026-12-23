@@ -919,6 +919,120 @@ fn every_sign_in_moves_a_brought_session_to_a_new_id() {
     assert_eq!(made.session_id(), id);
 }
 
+/// Two sign-ins sent on one session (a second click of the button): the first moves it to a new id, and the second,
+/// bound to it before that, starts a session of its own with what it signed in, nothing of the replaced one's.
+#[test]
+fn a_second_sign_in_of_a_replaced_session_starts_its_own() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    let first = bind(&factory, None, None, false).unwrap();
+    let brought = first.session_id();
+    set_session_attribute("basket", Some("three apples"));
+    drop(first);
+    let cookie = format_session_cookie(&brought, false).unwrap();
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let moved = {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+        assert_eq!(session_attribute("basket").as_deref(), Some("three apples"));
+        first_click.session_id()
+    };
+    login::login_user("ada", "Secret1!").unwrap();
+    let own = second_click.session_id();
+    assert!(own != moved && own != brought, "a session of its own");
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    assert_eq!(session_attribute("basket"), None);
+    assert!(login::recent_auth(60_000));
+    drop(second_click);
+
+    flush_dirty(&factory).unwrap();
+    for id in [&moved, &own] {
+        assert_eq!(text(&load_session(&facade, id), "userId"), "ada");
+    }
+    let again = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert!(![&brought, &moved, &own].contains(&&again.session_id()));
+    assert!(current_username().unwrap().is_none(), "the replaced id signs nobody in");
+}
+
+/// Two clicks of Login as on one session: the second starts a session of its own, with the time of the sign-in both are
+/// of, from which the absolute limit counts ([`absolute_millis`]).
+#[test]
+fn a_second_login_as_keeps_the_time_of_the_sign_in() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "cleo", "Secret1!");
+    create_user(&facade, "ada", "Secret1!");
+    let first = bind(&factory, None, None, false).unwrap();
+    login::login_user("cleo", "Secret1!").unwrap();
+    set_signed_in_at(now_millis() - 60_000);
+    let signed_in = signed_in_at();
+    let cookie = format_session_cookie(&first.session_id(), false).unwrap();
+    drop(first);
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    let moved = {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::internal_login_user("ada").unwrap();
+        assert_eq!(signed_in_at(), signed_in);
+        first_click.session_id()
+    };
+    login::internal_login_user("ada").unwrap();
+    assert_ne!(second_click.session_id(), moved);
+    assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
+    assert_eq!(signed_in_at(), signed_in);
+}
+
+/// A second click whose sign-in waits for its second factor: its own session has that sign-in's first step, and not the
+/// user the replaced session had.
+#[test]
+fn a_second_sign_in_waiting_for_its_factor_has_no_user_yet() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "cleo", "Secret1!");
+    create_user(&facade, "ada", "Secret1!");
+    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+    group.set("userGroupId", Value::string("STRICT"));
+    group.set("requireAuthcFactor", Value::string("Y"));
+    group.create(&facade).unwrap();
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("STRICT"));
+    member.set("userId", Value::string("ada"));
+    member.set("fromDate", stamp(1));
+    member.create(&facade).unwrap();
+    let first = bind(&factory, None, None, false).unwrap();
+    login::login_user("cleo", "Secret1!").unwrap();
+    let cookie = format_session_cookie(&first.session_id(), false).unwrap();
+    drop(first);
+
+    let second_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+    assert_eq!(current_username().unwrap().as_deref(), Some("cleo"));
+    {
+        let other = factory.new_context();
+        let _other = other.enter();
+        let _first_click = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        login::login_user("ada", "Secret1!").unwrap();
+    }
+    login::login_user("ada", "Secret1!").unwrap();
+    let own = second_click.session_id();
+    assert!(current_username().unwrap().is_none());
+    assert_eq!(
+        session_attribute(super::super::pre_authc::PRE_AUTHC_USERNAME).as_deref(),
+        Some("ada")
+    );
+    drop(second_click);
+    flush_dirty(&factory).unwrap();
+    assert_eq!(text(&load_session(&facade, &own), "userId"), "");
+}
+
 /// The session of ada, signed in by the login form in an earlier request, and its cookie.
 fn signed_in_ada(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> (String, String) {
     create_user(facade, "ada", "Secret1!");

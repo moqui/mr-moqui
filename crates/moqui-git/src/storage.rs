@@ -353,16 +353,18 @@ impl GitProvider {
         Ok(Directory::Removed(target))
     }
 
-    /// The `localPath` of `repository_id`'s row when [`GitProvider::path_of`] refuses it; `None` when the row has
-    /// none, an accepted one, or there is no row.
+    /// The place of `repository_id`'s row when [`GitProvider::path_of`] refuses it: its `localPath`, or its id when it
+    /// has none; `None` when it is accepted or there is no row.
     fn refused_local_path(&self, entity: &EntityFacade, repository_id: &str) -> Result<Option<String>, Error> {
         let row = entity
             .find(GIT_REPOSITORY)?
             .eq("repositoryId", Value::string(repository_id))
             .select_field("localPath")
             .one()?;
-        let local_path = row.and_then(|row| text(row.get("localPath")));
-        Ok(local_path.filter(|path| self.path_of(repository_id, Some(path.clone())).is_err()))
+        let Some(row) = row else { return Ok(None) };
+        let local_path = text(row.get("localPath"));
+        let refused = self.path_of(repository_id, local_path.clone()).is_err();
+        Ok(refused.then(|| local_path.unwrap_or_else(|| repository_id.to_string())))
     }
 
     /// Mark a repository as going, in a transaction of its own that commits now: its `archivedDate` is set, which
@@ -482,7 +484,7 @@ impl GitProvider {
     pub(crate) fn delete_repository(&self, repository_id: &str) -> Result<Directory, Error> {
         let _rows = rows_guard();
         let entity = self.entity()?;
-        // a row whose localPath is refused (plans/archive/Sealed-Secrets.md §3.7) is still deleted: its directory is no
+        // a row whose localPath, or id, is refused (plans/archive/Sealed-Secrets.md §3.7) is still deleted: its directory is no
         // place of the server's, so it stays where it is
         let (definition, refused_path) = match self.definition(repository_id) {
             Ok(definition) => (Some(definition), None),

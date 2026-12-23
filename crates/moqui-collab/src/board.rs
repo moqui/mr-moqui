@@ -156,7 +156,7 @@ pub(crate) fn validate_update(doc: &Doc, shadow: &mut Option<Doc>, bytes: &[u8])
         let candidate = Doc::new();
         let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
         // The source is yrs's own encoded document.
-        super::merge_into("board validation", &candidate, &state);
+        super::merge_into("board validation", super::Codec::Board, &candidate, &state);
         candidate
     });
     let result = (|| {
@@ -390,7 +390,7 @@ pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal
     }
     let scratch = Doc::new();
     let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
-    super::merge_into("board edit", &scratch, &state);
+    super::merge_into("board edit", super::Codec::Board, &scratch, &state);
     let map = scratch.get_or_insert_map("elements");
     let before = scratch.transact().state_vector();
     {

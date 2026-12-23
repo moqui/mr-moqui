@@ -20,6 +20,15 @@ along with this software (see the LICENSE.md file). If not, see
             for (const field of ["clientIpAddress", "clientHostName"]) if (entityValue.get(field)) entityValue.set(field, "hidden")
         ]]></script></actions>
     </eeca>
+    <eeca id="DemoAuthzFailureAddress" entity="moqui.security.ArtifactAuthzFailure" on-create="true" on-update="true" run-before="true">
+        <actions><script>if (entityValue.get("clientIpAddress")) entityValue.set("clientIpAddress", "hidden")</script></actions>
+    </eeca>
+    <eeca id="DemoTerminalAddress" entity="moqui.terminal.TerminalSession" on-create="true" on-update="true" run-before="true">
+        <actions><script>if (entityValue.get("clientIp")) entityValue.set("clientIp", "hidden")</script></actions>
+    </eeca>
+    <eeca id="DemoGitUpdateAddress" entity="moqui.resource.GitUpdate" on-create="true" on-update="true" run-before="true">
+        <actions><script>if (entityValue.get("remoteAddress")) entityValue.set("remoteAddress", "hidden")</script></actions>
+    </eeca>
 
     <!-- The records the demo's public sites read as they are: a visitor's write that would show there is refused, whichever
         screen or service makes it (service/demo/PublicText.js, "guarded", says which fields and records; SEC-DEV-201). -->
