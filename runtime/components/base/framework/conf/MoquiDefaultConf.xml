@@ -419,11 +419,13 @@
         (a further one is refused busy: each holds its speech models' compute for the call; auto: two per 16 GB of the
         engine helper's GPU, within its memory at the speech families' GPU variants, 1 on a CPU);
         calls/agent@services, a comma list of the services an agent user's moqui.call.agentService preference may name
-        (empty: no agent is asked to join a call). -->
+        (empty: no agent is asked to join a call); calls/agent@event-services, a comma list of the services join#AgentLeg
+        may name for an agent's events, besides those (empty: only those). For a paired node's call, on the edge or
+        all-in-one node its media is on, an event service must be one of edge's delegate elements. -->
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
             direct-path="true" forward-ring-seconds="30" forward-max-hops="5" prompt-voice="" prompt-speak-seconds="15"
             prompt-cache-mb="256">
-        <agent url="" token="" token-file="" services="" local-legs="1"/>
+        <agent url="" token="" token-file="" services="" event-services="" local-legs="1"/>
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
@@ -1968,12 +1970,13 @@
         <replicate set="xmppBlocks">
             <entity name="moqui.xmpp.XmppRemoteDomain" fields="blockedDate"/>
         </replicate>
-        <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
+        <!-- calls with the edge node as media node (E7): its media events, its agents' ends and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link
             itself (Link.Signal), not one of these. -->
         <delegate service="org.moqui.call.CallServices.note#MediaEvent"/>
         <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
+        <delegate service="org.moqui.call.CallAgentServices.leave#AgentLeg"/>
         <delegate service="org.moqui.call.CallCaptionServices.store#CallTranscript"/>
         <delegate service="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"/>
         <delegate service="org.moqui.call.CallCaptionServices.hear#CallAssist"/>

@@ -867,6 +867,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/agent@url`, `calls/agent@token`, `calls/agent@token-file` | empty | The agent bridge of voice agents in calls ([Call-Agent](interfaces/Call-Agent.md)): `local:` for the built-in speech worker (options as a query, `local:?hear=barge`), or an external worker's `ws://` URL and its bearer token (a secret) or a file with it |
 | `calls/agent@local-legs` | `1` | The most voice agent legs on the built-in speech worker (`local:`) one node runs at once; a further one is refused `busy` ([Call-Agent](interfaces/Call-Agent.md#the-built-in-worker)) |
 | `calls/agent@services` | empty | A comma list of the services an agent user's `moqui.call.agentService` preference may name; empty asks no agent to join a call ([Call-Agent](interfaces/Call-Agent.md)) |
+| `calls/agent@event-services` | empty | A comma list of the services an app's agent may name for its events (`join#AgentLeg` `eventService`), besides those of `calls/agent@services`; another is refused ([Call-Agent](interfaces/Call-Agent.md)) |
 | `calls/presenter@enabled` | `false` | Whether a call's host may add Assist as a presenter ([Assist, Presenter](ai/Assist.md#presenter-in-a-call)) |
 | `calls/presenter@worker-urls`, `calls/presenter@token`, `calls/presenter@token-file` | empty | The browser workers this node dials (`ws://` URLs, comma separated) and their bearer token (a secret) or a file with it; empty starts a child worker on this machine, for development |
 | `calls/presenter@server-url`, `calls/presenter@max-sessions` | empty, `2` | The origin the worker's browser opens this server at, also for Assist's [screenshots](ai/Assist.md#screenshots) with the presenter off (empty: this server's own port on `localhost`, HTTPS unless that listener is off; set it behind a proxy that ends TLS); the sessions a child worker runs at once |
@@ -2352,6 +2353,15 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    `EvrPending` is kept, not deleted, since event registrations may refer to it; with Mantle, loading its seed data
    again gives the row its own description back.
+
+   Since late December 2026 an app whose voice agent names a service for its events (`eventService` of
+   `join#AgentLeg`) lists it in `calls/agent@event-services`, or the agent does not join
+   ([Call-Agent](interfaces/Call-Agent.md)). With a paired node's calls on an edge or all-in-one node the service is one
+   of the `delegate` elements of `edge` on both, and both load the seed data again: it grants `_EDGE_` the end of an
+   agent's leg (`EdgeSetupData.xml`).
+   Hold music and prompt folders that a paired node's conf names (`calls@hold-music-location`,
+   `calls/queue@prompt-location`) are set alike in the edge node's, which plays only what its own conf names and the
+   paired node's uploads.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

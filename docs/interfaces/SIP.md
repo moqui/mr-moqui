@@ -495,6 +495,8 @@ a transfer: a `CallQueueEntry`, waiting.
   its text spoken, [Prompts from text](#prompts-from-text)), then
   the place as digits when `calls/queue@prompt-location` has `0.wav` to `9.wav`, else a pip a place (a long tone past 9).
 - **Offers.** Every `calls/queue@tick-seconds` the engine asks `tick#QueueCall`. The waiting calls are offered oldest
+  An edge or all-in-one node plays a paired node's uploads, and hold music or prompt folders of its own conf: set those
+  settings alike on both.
   first to the queue's free agents (`CallQueueAgent`: logged in, not paused, not in a call, out of wrap-up, not ringing
   for another queue call) by its strategy: the agent idle longest (since their last queue call ended, else since they
   logged in), round robin (after the last one offered) or all at once. An offer rings the agents' tabs and phones as

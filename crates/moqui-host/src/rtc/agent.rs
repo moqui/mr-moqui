@@ -26,8 +26,9 @@
 //!   and held here; at most [`LEAD`] frames wait in the source, so a `clear` drops at most that much that was already
 //!   on its way;
 //! - the worker's JSON messages go, in order, to the leg's event service (`eventService`, `events` filter) on the
-//!   service pool, and the ones named in `roomEvents` go to every leg of the call as `{rtc: 'agent', leg, event}`
-//!   (mouth shapes for a talking avatar, `clear`, `barge`), their times moved to the leg's played clock; a
+//!   service pool (one the conf lists: [`takes_event_service`]), and the ones named in `roomEvents` go to every leg of
+//!   the call as `{rtc: 'agent', leg, event}` (mouth shapes for a talking avatar, `clear`, `barge`), their times moved to
+//!   the leg's played clock; a
 //!   `{rtc: 'agent', leg, clock: {playedMs, queuedMs}}` frame goes out each [`CLOCK_EVERY`] while the agent speaks;
 //! - the worker's `clear` drops what is held here and queued in the source (barge-in);
 //! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`);
@@ -98,7 +99,7 @@ pub(crate) struct StartOptions {
     pub call: String,
     /// The agent's `callLegId`, its id in the room.
     pub leg: String,
-    /// Called with `{callSessionId, callLegId, event}` for each event in `events`.
+    /// Called with `{callSessionId, callLegId, event}` for each event in `events`; one [`takes_event_service`] takes.
     pub event_service: Option<String>,
     /// More fields of the worker's `session.start` (its rates are this side's).
     pub session: serde_json::Map<String, Json>,
@@ -165,8 +166,48 @@ pub(crate) fn endpoint(property: &dyn Fn(&str) -> String) -> Result<(String, Opt
     ))
 }
 
-/// Starts the agent of a leg on this node (one running for the leg already is left as it is).
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options: StartOptions) {
+/// Whether the agent of a call of `room` may have `service` for its events, as a message names it and it is called as
+/// internal work. For this server's own call: one of `calls/agent@event-services` or `calls/agent@services`. For a paired
+/// node's call (`startAgent` came over its link): only a service this node's conf delegates, which runs on that node.
+fn takes_event_service(factory: &ExecutionContextFactory, room: &str, service: &str) -> bool {
+    use moqui_core::edge::owner::Owner;
+    match moqui_core::edge::media::room_owner(room) {
+        Owner::Paired(_) => moqui_core::edge::delegate::delegates_name(factory, service),
+        Owner::Own => ["calls/agent@event-services", "calls/agent@services"]
+            .iter()
+            .any(|name| {
+                moqui_core::context::conf_env::setting_or_property(name)
+                    .split(',')
+                    .any(|listed| listed.trim() == service)
+            }),
+    }
+}
+
+/// Starts the agent of a leg on this node (one running for the leg already is left as it is). An event service that
+/// [`takes_event_service`] refuses: the agent does not start, and leaves the call.
+pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, mut options: StartOptions) {
+    if let Some(service) = options.event_service.as_deref() {
+        if !takes_event_service(factory, room, service) {
+            tracing::warn!(
+                "call agent of leg {} did not start: its event service {service} is not one this node's conf lists",
+                options.leg
+            );
+            super::note(
+                factory,
+                room,
+                LEAVE_SERVICE,
+                vec![
+                    ("callLegId", Value::string(&options.leg)),
+                    ("reason", Value::string("eventServiceRefused")),
+                ],
+            );
+            return;
+        }
+    }
+    // a paired node's user is no user here: the calls of its agent's models count against none
+    if moqui_core::edge::media::room_owner(room) != moqui_core::edge::owner::Owner::Own {
+        options.user = None;
+    }
     let mut table = lock(running());
     if table.contains_key(&options.leg) {
         return;
@@ -258,8 +299,14 @@ impl EventSink {
                     let owner = owner.clone();
                     let done = factory.service_pools().call(move || {
                         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+                        // a paired node named it: it runs there or not at all
+                        let paired = matches!(owner, moqui_core::edge::owner::Owner::Paired(_));
                         moqui_core::edge::owner::with(owner, || {
-                            moqui_core::service::sync(&service, &parameters).map(|_| ())
+                            if paired {
+                                moqui_core::edge::delegate::sync_delegated(&service, &parameters).map(|_| ())
+                            } else {
+                                moqui_core::service::sync(&service, &parameters).map(|_| ())
+                            }
                         })
                     });
                     if let Err(err) = done {

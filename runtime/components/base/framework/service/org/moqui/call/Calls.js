@@ -791,8 +791,14 @@ const AGENT_SERVICE_PREF = 'moqui.call.agentService'
  * The services an agent's preference may name (calls/agent@services). A user sets their own preferences and a room
  * owner may make a member an agent, so the preference alone would let anyone run any service as a call's starter.
  */
-const agentServices = () => new Set(String(ec.factory.getConfValue('calls/agent@services') || '').split(',')
+const agentServices = () => listedServices('calls/agent@services')
+const listedServices = (setting) => new Set(String(ec.factory.getConfValue(setting) || '').split(',')
   .map((name) => name.trim()).filter((name) => name))
+/**
+ * Whether join#AgentLeg may name a service for the agent's events (calls/agent@event-services, or one of the services
+ * above): the media node calls it as internal work, so the conf says which, there too (rtc/agent.rs).
+ */
+const isEventService = (service) => listedServices('calls/agent@event-services').has(service) || agentServices().has(service)
 
 /**
  * A call started in a room with agent members: each agent whose user has the moqui.call.agentService preference has
@@ -834,6 +840,10 @@ function joinAgent(p) {
   if (!session) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so an agent cannot hear it')
+  if (p.eventService && !isEventService(p.eventService)) {
+    ec.logger.warn(`The event service ${p.eventService} of join#AgentLeg is not in calls/agent@event-services: the agent does not join call ${session.callSessionId}`)
+    return refuse('eventServiceRefused', 'This service cannot take an agent\'s events: it is not in calls/agent@event-services')
+  }
   if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
   const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
     .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
@@ -971,6 +981,9 @@ function sendAgent(p) {
 function leaveAgent(p) {
   const { refusal, session, leg } = agentLegOf(p.callLegId)
   if (refusal) return refusal
+  if (!edgeCallerAllowed(session, leg)) {
+    return refuse('notAllowed', 'The edge node ends agent legs only of calls whose media is on it')
+  }
   if (leg.statusId !== 'ClsAnswered' || session.statusId === 'CssEnded') return { repeated: true }
   mediaControl(session, { action: 'stopAgent', callLegId: leg.callLegId })
   const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
