@@ -273,6 +273,22 @@ A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, a
 left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
 is one.
 
+| Path | What it does with a field the user does not see |
+|---|---|
+| Entity REST, entity services called from a request, an entity resource of Service REST, Tools' data screens and grid, an agent's `data` on an entity | Leaves it out of a record; refuses a write of it as of a name that is no field |
+| Input of a search form | Takes no condition on it, and a bulk change that names it is refused |
+| Export to a file, a load's comparison, an ETL source | Leaves it out. A full backup, and an entity sync, have everything |
+| Approval of an agent's change | Shows that it changes and neither value |
+| Report lookups | Leaves it out. A report dataset with a limited field is refused, as every reader of the report would see it |
+| Data documents, feeds and the search index | Leave a limited field out for everyone, with a warning in the log |
+| The audit log | Leaves the changes of it out of a search, and their values out of a single row |
+| A service's REST answer, `sendJsonResponse`, the data of a static screen | Leaves the whole `customFields` map out of every record in it |
+| A script's own finds and writes, a data file, the SQL screen, System › Audit's raw log (for the instance administrator) | Not limited |
+
+In the last but one the records are plain maps that no longer say their entity, so there is nothing to limit by. A service
+that means to answer the values gives the list of `get#CustomFieldValues`. Only a map is left out: a list or a text under
+that name, as another system's JSON may have, stays.
+
 ### Who defines a field
 
 `org.moqui.impl.CustomFieldServices` makes and changes definitions:
@@ -322,7 +338,8 @@ calls them has**, so [only a service may call them](../logic/Services.md#a-servi
   default. Without it a required field may be left out, but not emptied.
 - Call it after the record's own fields are stored: the record's type says which fields it has.
 - **`get#CustomFieldValues`** answers `fieldList`: `name`, `key`, `label`, `help`, `type`, `required`, `mayChange`, `value`,
-  `text` (the value as shown) and `options`, of the fields the user sees. Without a `primaryKey` it answers a new record's.
+  `text` (the value as shown) and `options`, of the fields the user sees. Give this in a service's answer, as an answer that
+  has a `customFields` map loses it ([Who sees a field](#who-sees-a-field)). Without a `primaryKey` it answers a new record's.
 
 A script reads the definitions with [`ec.entity.getCustomFields`](../dev/JS-Core-API.md#entity-definitions-and-admin-calls),
 and an audit list leaves the changes of limited fields out with `ec.entity.customFieldAuditCondition`.

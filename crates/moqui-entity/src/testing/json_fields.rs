@@ -110,6 +110,45 @@ pub fn define(facade: &EntityFacade, entity: &str, keys: &[(&str, &str)]) {
     }
 }
 
+/// A `TestCustom` record `LIMITED` with the fields `open`, which everyone sees, and `shut`, which is limited to a group
+/// the user is not in. For the test of a path that shows records or takes values: it may show [`OPEN_VALUE`] and never
+/// [`SHUT_VALUE`].
+pub fn limited_record(facade: &EntityFacade) {
+    define(facade, CUSTOM, &[("open", "CftText"), ("shut", "CftText")]);
+    let mut field = facade
+        .find("moqui.entity.CustomField")
+        .unwrap()
+        .eq("customFieldId", text("TestCustom.shut"))
+        .one()
+        .unwrap()
+        .unwrap();
+    field.set("limitToGroups", text("Y"));
+    field.update(facade).unwrap();
+    let mut group = facade.make_value("moqui.entity.CustomFieldUserGroup").unwrap();
+    group.set("customFieldId", text("TestCustom.shut"));
+    group.set("userGroupId", text("NOBODY_HERE"));
+    group.set("mayChange", text("Y"));
+    group.create(facade).unwrap();
+    let mut record = facade.make_value(CUSTOM).unwrap();
+    record.set("testId", text("LIMITED"));
+    let values = [("open", OPEN_VALUE), ("shut", SHUT_VALUE)];
+    record.set(
+        "customFields",
+        Value::Map(
+            values
+                .map(|(key, value)| (key.into(), text(value)))
+                .into_iter()
+                .collect(),
+        ),
+    );
+    record.create(facade).unwrap();
+}
+
+/// The value of [`limited_record`] everyone sees.
+pub const OPEN_VALUE: &str = "value-for-all";
+/// The value of [`limited_record`] the user may not see.
+pub const SHUT_VALUE: &str = "value-for-few";
+
 fn read(facade: &EntityFacade, entity: &str, id: &str) -> EntityValue {
     facade
         .find(entity)

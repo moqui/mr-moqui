@@ -39,6 +39,7 @@ use crate::screen::PendingWrite;
 use moqui_core::context::framework_thread;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::cache::{self, SimChange};
+use moqui_core::entity::custom_fields::CustomFieldLimits;
 use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::screen::{RenderOrigin, TransitionGate};
 use moqui_core::user::withhold::Withheld;
@@ -410,7 +411,9 @@ pub(super) fn compared_to(
                 .collect())
         })
         .unwrap_or_default();
+    let custom = CustomFieldLimits::of(facade, &change.entity);
     let is_hidden = |field: &str| match JsonKey::split(field) {
+        Some(_) if custom.hides(field) => true,
         Some((field, key)) => hidden.iter().any(|name| name == field) || crate::tools::data::secret_name(key),
         None => hidden.iter().any(|name| name == field),
     };
@@ -551,6 +554,31 @@ mod tests {
         assert!(!shown.to_string().contains("private-name"));
         assert!(shown.get("fields").is_none());
         moqui_core::user::session::reset_session();
+    }
+
+    /// A custom field the user does not see is shown changed, and neither value.
+    #[test]
+    fn a_previewed_custom_field_limited_to_others_is_shown_without_its_values() {
+        use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE};
+        let facade = moqui_core::testing::open();
+        limited_record(&facade);
+        let after = [("open", "new-for-all"), ("shut", "new-for-few")];
+        let after = after.map(|(key, value)| (key.into(), Value::string(value)));
+        let shown = compared(
+            &facade,
+            &SimChange {
+                entity: "moqui.test.TestCustom".into(),
+                key: vec![("testId".into(), "LIMITED".into())],
+                values: Some(BTreeMap::from([(
+                    "customFields".into(),
+                    Value::Map(after.into_iter().collect()),
+                )])),
+            },
+        )
+        .to_string();
+        assert!(shown.contains(OPEN_VALUE) && shown.contains("new-for-all"), "{shown}");
+        assert!(!shown.contains(SHUT_VALUE) && !shown.contains("new-for-few"), "{shown}");
+        assert!(shown.contains("customFields.shut"), "{shown}");
     }
 
     /// An encrypted or secret-named field of a previewed row is shown changed, never its value.

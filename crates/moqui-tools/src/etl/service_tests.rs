@@ -349,3 +349,51 @@ fn the_run_audit_detail_is_json_with_each_value_under_its_key() {
     assert_eq!(parsed["loaded"], 3);
     assert!(parsed.get("admin").is_none(), "{text}");
 }
+
+/// Of a record's custom fields a source row has the ones the user sees, and a target takes no other.
+#[test]
+fn a_mapping_reads_and_writes_the_custom_fields_the_user_may() {
+    use super::Mapping;
+    use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE};
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    limited_record(&facade);
+    let text = |value: &str| Value::string(value);
+    let map = |pairs: &[(&str, Value)]| -> indexmap::IndexMap<String, Value, _> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone()))
+            .collect()
+    };
+    let field = map(&[("targetField", text("testId")), ("sourceColumn", text("testId"))]);
+    let mapping = Mapping::from_map(&map(&[
+        ("sourceTypeEnumId", text("EtlsEntity")),
+        ("sourceEntityName", text("moqui.test.TestCustom")),
+        ("targetTypeEnumId", text("EtltEntity")),
+        ("targetName", text("moqui.test.TestCustom")),
+        ("fields", Value::List(vec![Value::Map(field)])),
+    ]))
+    .unwrap();
+    let source = source::open(&facade, &mapping, &SourceOptions::default()).unwrap();
+    let rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut etl = SimpleEtl::from_boxes(source.extractor, Box::new(super::Collect(std::rc::Rc::clone(&rows))));
+    etl.process();
+    let seen = Value::Map([("open".into(), text(OPEN_VALUE))].into_iter().collect());
+    assert_eq!(rows.borrow()[0].get("customFields"), Some(&seen));
+
+    let write = |key: &str| {
+        let fields = Value::Map([(key.into(), text("written"))].into_iter().collect());
+        let values = BTreeMap::from([("customFields".to_string(), fields)]);
+        crate::etl::run::refuse_custom_fields(&facade, "moqui.test.TestCustom", &values)
+    };
+    write("open").unwrap();
+    assert!(write("shut").is_err());
+}

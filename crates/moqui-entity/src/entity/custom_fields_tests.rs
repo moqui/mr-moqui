@@ -281,3 +281,35 @@ fn the_audit_log_shows_no_change_of_a_limited_field() {
     assert_eq!(names("customFields.open").len(), 4);
     assert_eq!(names("testMedium").len(), 4);
 }
+
+#[test]
+fn a_document_leaves_a_limited_field_out() {
+    let facade = crate::testing::open();
+    crate::testing::json_fields::limited_record(&facade);
+    row(
+        &facade,
+        "moqui.entity.document.DataDocument",
+        &[("dataDocumentId", "CfDoc"), ("primaryEntityName", CUSTOM)],
+    );
+    for (seq, path, alias) in [
+        ("1", "testId", "id"),
+        ("2", "customFields.open", "open"),
+        ("3", "customFields.shut", "shut"),
+        ("4", "customFields", "all"),
+    ] {
+        let fields = [
+            ("dataDocumentId", "CfDoc"),
+            ("fieldSeqId", seq),
+            ("fieldPath", path),
+            ("fieldNameAlias", alias),
+            // its default is a script, and there is no script runtime here
+            ("sequenceNum", seq),
+        ];
+        row(&facade, "moqui.entity.document.DataDocumentField", &fields);
+    }
+    let info = crate::entity::document::document_info(&facade, "CfDoc").unwrap();
+    assert_eq!(
+        info.omitted,
+        ["shut (moqui.test.TestCustom)", "all (moqui.test.TestCustom)"]
+    );
+}

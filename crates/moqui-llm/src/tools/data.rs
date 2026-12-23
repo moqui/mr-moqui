@@ -704,10 +704,13 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
     let secrets = conf
         .conf()
         .data_entity_secrets(&text_of("packageName"), &text_of("entityName"));
+    // the custom fields the user sees, of a view's aliases too
+    let limits = moqui_core::entity::custom_fields::CustomFieldLimits::of(&facade, &full);
     let names: Vec<&str> = all_fields
         .iter()
         .filter(|(name, encrypted, _)| !encrypted && (secrets || !secret_name(name)))
         .map(|(name, _, _)| name.as_str())
+        .filter(|name| !limits.hides(name))
         .collect();
     let unknown = |field: &str| {
         ToolError::new(
@@ -768,9 +771,14 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         }
         read.fields.to_vec()
     };
+    // the audit log has the values of custom fields too
+    let unseen = limits.audit_condition();
     let find = || -> Result<moqui_core::entity::EntityFind, moqui_lib::error::Error> {
         let mut find = facade.find(&full)?.disable_authz();
         for condition in &conditions {
+            find = find.condition(condition.clone());
+        }
+        if let Some(condition) = &unseen {
             find = find.condition(condition.clone());
         }
         Ok(find)
@@ -792,6 +800,17 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         .limit(i64::try_from(read.limit).unwrap_or(25))
         .list()
         .map_err(failed)?;
+    // of a record's custom fields, the ones the user sees whose name says no secret
+    let cell = |field: &str, value: &Value| match limits.document(field) {
+        Some(_) => match limits.limit(field, value.clone()) {
+            Value::Map(mut keys) => {
+                keys.retain(|key, _| secrets || !secret_name(key));
+                moqui_lib::json::to_json(&Value::Map(keys)).to_string()
+            }
+            _ => String::new(),
+        },
+        None => to_plain_string(value),
+    };
     let rows: Vec<Vec<String>> = rows
         .values()
         .iter()
@@ -801,7 +820,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
                 .map(|field| {
                     row.get(field)
                         .filter(|value| !value.is_null())
-                        .map(to_plain_string)
+                        .map(|value| cell(field, value))
                         .unwrap_or_default()
                 })
                 .collect()

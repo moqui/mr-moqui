@@ -375,3 +375,24 @@ fn a_replica_carries_the_ciphertext_and_an_answer_only_whether_the_field_is_set(
         "nothing was opened"
     );
 }
+
+/// Of a record's custom fields an export has the ones the user sees, in each file type; a full backup has all.
+#[test]
+fn an_export_has_the_custom_fields_the_user_sees() {
+    use crate::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE};
+    let facade = crate::testing::open();
+    limited_record(&facade);
+    for file_type in [DataFileType::Xml, DataFileType::Json, DataFileType::Csv] {
+        for full in [false, true] {
+            let mut writer = EntityDataWriter::new(&facade);
+            writer
+                .entity_name("moqui.test.TestCustom")
+                .file_type(file_type)
+                .full(full);
+            let (text, written) = writer.text().unwrap();
+            assert_eq!(written, 1, "{text}");
+            assert!(text.contains(OPEN_VALUE), "{text}");
+            assert_eq!(text.contains(SHUT_VALUE), full, "full {full}: {text}");
+        }
+    }
+}

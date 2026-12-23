@@ -908,8 +908,11 @@ fn run_service(name: &str, auth: &str, params: &BTreeMap<String, Value>) -> Resu
     anonymous.apply_anonymous(auth)?;
     let mut result = call::sync(name, params)?;
     remove_result_nulls(&mut result);
-    // As Java's `RestResult`, the password fields of a `UserAccount` are left out wherever they are in the result.
-    Ok(sensitive::strip_user_account_secrets(value_map(result)))
+    // As Java's `RestResult`, the password fields of a `UserAccount` are left out wherever they are in the result, and so
+    // are the `customFields` of the records in it
+    Ok(crate::entity::custom_fields::strip_custom_fields(
+        sensitive::strip_user_account_secrets(value_map(result)),
+    ))
 }
 
 /// Java's `nestedRemoveNullsFromResultMap`: the null out-parameters are left out, and the null fields of an entity
@@ -981,6 +984,12 @@ fn run_entity(
             if operation != "delete" && sensitive::is_user_account_entity(&full_name) {
                 sensitive::remove_user_account_secrets(&mut parms);
                 sensitive::remove_user_account_identity(&mut parms);
+            }
+            // its custom fields too: only the ones the user may change
+            if operation != "delete" {
+                if let Some(refusal) = crate::entity::custom_fields::write_refusal(&facade, name, params) {
+                    return Err(Error::of_kind(ErrorKind::Validation, refusal));
+                }
             }
             // a posted `lastUpdatedStamp` is not written: the write takes the transaction's (call::posted_stamp_kept)
             if !call::posted_stamp_kept(&facade, operation, name, &parms) {

@@ -709,8 +709,7 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
                         ))
                     })
             })?;
-            // an encrypted field or a password field is not put in a document, whose rows are read with
-            // authorization off, decrypted, and indexed (plans/archive/Security-Review-Medium.md SEC-DAT-02)
+            // a custom field limited to groups is not put in a document, as every reader of the document sees all of it
             if super::custom_fields::is_limited(facade, &entity_name, last)? {
                 omitted.push(format!("{alias} ({entity_name})"));
                 tracing::warn!(
@@ -719,6 +718,8 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
                 );
                 continue;
             }
+            // an encrypted field or a password field is not put in a document, whose rows are read with
+            // authorization off, decrypted, and indexed (plans/archive/Security-Review-Medium.md SEC-DAT-02)
             if encrypted || super::sensitive::USER_ACCOUNT_SECRET_FIELDS.contains(&last.as_str()) {
                 omitted.push(format!("{alias} ({entity_name})"));
                 tracing::warn!(

@@ -186,6 +186,7 @@ fn bed_with_cap(name: &str, cap: usize) -> Bed {
                 <bind feature="assist" model="{endpoint}" reasoning="none"/>
                 <data-entity package="moqui.basic"/>
                 <data-entity package="moqui.test" entity="TestEntity"/>
+                <data-entity package="moqui.test" entity="TestCustom"/>
                 <data-entity package="moqui.maps" entity="LocationLatest"/>
                 <data-entity package="moqui.security" entity="UserGroupMemberUser"/>
             </llm-facade></moqui-conf>"#,
@@ -477,6 +478,7 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
 fn data_reads_basic_entities_directly_and_refuses_the_rest() {
     let bed = bed("entity");
     let _entered = bed._ctx.enter();
+    moqui_core::testing::json_fields::limited_record(&bed.facade);
     let (_, results) = run_turn(
         &bed,
         request("Read types"),
@@ -504,6 +506,22 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
                 tool("e6", "data", json!({"entity": "LocationLatest"})),
                 // and a view over one (UserGroupMember, group membership)
                 tool("e7", "data", json!({"entity": "moqui.security.UserGroupMemberUser"})),
+                // of a record's custom fields, the ones the user sees; a filter on all of them would read the others
+                tool(
+                    "e8",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "fields": ["customFields"]}),
+                ),
+                tool(
+                    "e9",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "where": {"customFields": "%few%"}}),
+                ),
+                tool(
+                    "e10",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "where": {"customFields.shut": "x"}}),
+                ),
             ]),
             fake::Reply::text("Done."),
         ],
@@ -545,6 +563,14 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
         "{}",
         results[3]
     );
+    assert!(
+        results[7].contains(r#"{"open":"value-for-all"}"#) && !results[7].contains("value-for-few"),
+        "{}",
+        results[7]
+    );
+    for refused in &results[8..10] {
+        assert!(refused.starts_with("{\"error\":"), "{refused}");
+    }
 }
 
 #[test]

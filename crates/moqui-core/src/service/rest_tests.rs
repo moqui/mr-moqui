@@ -457,6 +457,8 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
                     <id name="entitySyncId"><method type="get"><entity name="moqui.entity.sync.EntitySync" operation="one"/></method></id></resource>
                 <resource name="enums"><method type="get"><entity name="moqui.basic.Enumeration" operation="list"/></method></resource>
                 <resource name="audit"><method type="post"><entity name="moqui.entity.EntityAuditLog" operation="create"/></method></resource>
+                <resource name="custom"><id name="testId"><method type="get"><entity name="moqui.test.TestCustom" operation="one"/></method>
+                    <method type="patch"><entity name="moqui.test.TestCustom" operation="update"/></method></id></resource>
             </resource>"#,
     )
     .unwrap();
@@ -520,6 +522,38 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
         crate::context::ErrorKind::Unauthorized,
         "{err}"
     );
+
+    // of a record's custom fields, the ones the user sees, and a write of no other
+    use crate::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE};
+    limited_record(&facade);
+    let path = ["enc", "custom", "LIMITED"];
+    let read = || format!("{:?}", run(&path, "get", &BTreeMap::new()).unwrap());
+    assert!(
+        read().contains(OPEN_VALUE) && !read().contains(SHUT_VALUE),
+        "{}",
+        read()
+    );
+    let write = |key: &str| {
+        let fields = Value::Map([(key.into(), Value::string("written"))].into_iter().collect());
+        run(&path, "patch", &BTreeMap::from([("customFields".to_string(), fields)]))
+    };
+    let err = write("shut").unwrap_err();
+    assert_eq!(
+        err.message().replace("shut", "none"),
+        write("none").unwrap_err().message(),
+        "a limited field is one that is not there"
+    );
+    write("open").unwrap();
+    assert!(read().contains("written"), "{}", read());
+    // and as the Tools app shows a record
+    crate::script::run_script(
+        "const plain = ec.entity.find('moqui.test.TestCustom').condition('testId', 'LIMITED').one().getPlainValueMap(0);
+         const shown = WebUtilities.genericRecord(plain);
+         if (shown.customFields.open !== 'written' || shown.customFields.shut !== undefined || shown.testId !== 'LIMITED') {
+             throw new Error(JSON.stringify(shown));
+         }",
+    )
+    .unwrap();
 }
 
 #[test]
@@ -914,7 +948,7 @@ fn service_results_lose_user_account_secrets_and_nulls() {
                     <actions><script>
                         account = {userId: "U1", currentPassword: "hash", passwordSalt: "salt", note: null};
                         accounts = [{userId: "U2", resetPassword: "reset", passwordHashType: "SHA", note: null}];
-                        nested = {party: {users: [{userId: "U3", passwordBase64: "b64"}], kept: null}, gone: null};
+                        nested = {party: {users: [{userId: "U3", passwordBase64: "b64", customFields: {grade: "A"}}], kept: null}, gone: null};
                         nothing = null;
                     </script></actions>
                 </service>

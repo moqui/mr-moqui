@@ -145,7 +145,7 @@ fn a_lookup_labels_only_the_rows_the_frame_names() {
 /// field, a condition that is not a plain value, a restricted entity and a view over one.
 #[test]
 fn a_lookup_refuses_secret_fields_other_keys_and_restricted_entities() {
-    let (ctx, _facade) = setup();
+    let (ctx, facade) = setup();
     let _entered = ctx.enter();
     let refused = |lookup: Json| refusal(&ctx, &lookup).unwrap_or_default();
     assert!(refused(
@@ -186,6 +186,17 @@ fn a_lookup_refuses_secret_fields_other_keys_and_restricted_entities() {
         &json!({"entityName":"moqui.basic.Uom","keyField":"uomId","conditions":{"uomTypeId":"UT_CURRENCY_MEASURE"}})
     )
     .is_none());
+    // a custom field the user does not see, and all of a record's
+    {
+        let _authz = ctx.disable_authz();
+        moqui_core::testing::json_fields::limited_record(&facade);
+    }
+    let shown =
+        |field: &str| refused(json!({"entityName":"moqui.test.TestCustom","keyField":"testId","displayField":field}));
+    assert_eq!(shown("customFields.open"), "");
+    for field in ["customFields.shut", "customFields.shut:id", "customFields"] {
+        assert!(shown(field).contains("limited"), "{field}: {}", shown(field));
+    }
 }
 
 /// A view's alias of an account's identity field is refused by its origin, whatever its name and through a view of a

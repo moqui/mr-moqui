@@ -2257,6 +2257,9 @@ interface MoquiWebUtilities {
     /** isRestrictedGenericEntity, or an entity only its own services write: a generic tool's write refuses it. With a
      * field name, also a field no generic write takes: a password field, or an identity field of UserAccount. */
     isGenericWriteRefused(entityName: string, fieldName?: string): boolean;
+    /** What EntityValue.getPlainValueMap gives, as a generic tool shows it: no password field, `<field>IsSet` for an
+     * encrypted one, the custom fields the user sees, and no record of an entity those tools do not read. */
+    genericRecord(plainValueMap: MoquiMap | null): MoquiMap | null;
     /** The response text of a POST of the body, or of a GET with none. */
     simpleHttpStringRequest(location: string, requestBody?: string | null, contentType?: string | null): string | null;
     /** The response text of a POST of the parameters as a form. */
