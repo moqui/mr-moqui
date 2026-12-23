@@ -18,6 +18,7 @@
 //! - `test-report`: `release-test-<version>.md` from a `./moq release-test` results directory (test_report.rs);
 //! - `version`: the version set in every place versions.rs knows (set_version.rs);
 //! - `tag`: `v<version>` tags and the release branch in each repository of the release (tag.rs);
+//! - `known-issues`: the project's open issues in the file a self audit reads (known_issues.rs);
 //! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs);
 //! - `sbom`: the inventory of a release's third-party components, as CycloneDX JSON (sbom.rs);
 //! - `advisories`: the security advisories of the crates against the patching deadlines (advisories.rs).
@@ -26,6 +27,7 @@ mod advisories;
 mod audit;
 mod authors;
 mod cmd;
+mod known_issues;
 mod licenses;
 mod notices;
 mod report;
@@ -48,6 +50,7 @@ const USAGE: &str = "usage:
   moqui-release test-report --dir DIR [--root DIR] [--version X] [--out FILE]
   moqui-release version <version> [component...] [--check] [--root DIR]
   moqui-release tag [--version X] [--push] [--sign] [--root DIR]
+  moqui-release known-issues [owner/repository] [--root DIR]
   moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]
   moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--version X] [--out FILE] [--root DIR]
   moqui-release advisories [--release] [--app DIR=TARGET]... [--root DIR]";
@@ -145,6 +148,10 @@ fn main() -> ExitCode {
             apps: args.apps,
             release: args.release,
         }),
+        "known-issues" => {
+            let repository = args.positional.first().map_or("moqui/mr-moqui", String::as_str);
+            known_issues::run(&root, repository).map(|out| print!("{out}"))
+        }
         "tag" => tag::run(
             &root,
             &tag::Options {

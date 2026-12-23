@@ -1985,10 +1985,20 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>How long the run engine's data is kept (clean#AgentData, the daily job
                     clean_AgentData_daily, read when it runs): a conversation of the native engine goes conversation-days
                     after its last message with its runs, messages and files, unless a run of it has not ended or an
-                    evaluation cites one; a run with no conversation goes run-days after it ended. The audit log,
+                    evaluation cites one; a private one goes private-days after its last message, or after it was made
+                    private when that is later, whatever cites it; a run with no conversation goes run-days after it ended. The audit log,
                     lessons, memories and usage are kept. 0 keeps them.</xs:documentation></xs:annotation>
                 <xs:attribute name="run-days" type="xs:string" default="90"/>
                 <xs:attribute name="conversation-days" type="xs:string" default="365"/>
+                <xs:attribute name="private-days" type="xs:string" default="7"/>
+            </xs:complexType></xs:element>
+            <xs:element name="self-audit" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>Self audits (docs/ai/Self-Audit.md). One is deleted days after it started, with
+                    its findings and reports; 0 keeps them. A person files its reports: the one for the project at issue-url,
+                    the one of security problems by mail to security-address. The server sends nothing to either.</xs:documentation></xs:annotation>
+                <xs:attribute name="days" type="xs:string" default="365"/>
+                <xs:attribute name="issue-url" type="xs:string"/>
+                <xs:attribute name="security-address" type="xs:string"/>
             </xs:complexType></xs:element>
             <xs:element name="constitution" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The Constitution in an agent's prompt: on a model whose context window is
@@ -4161,6 +4171,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:documentation>On a manager: how long after an instance's link went down a link of it from another
                 address is refused (and told to the administrators) unless an operator confirms the move; while its link
                 is live, such a link is always refused unless confirmed.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="address-confirm-hours" type="xs:string" default="24"><xs:annotation><xs:documentation>On a
+                manager: how long an operator's confirmation that an instance moves (or a pairing) lets its next link
+                come from a new address when no link uses it. 0: until one does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="monitor-url" type="xs:string" default=""><xs:annotation><xs:documentation>On a manager:
                 where its mr-moqui instances send their telemetry (OTLP/HTTP, telemetry@otlp-endpoint), which a
                 provision gives each with its ingest key (plans/archive/Vault-Instances.md §4.8). Empty: the origin of link-url,

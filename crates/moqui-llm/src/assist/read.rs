@@ -107,6 +107,29 @@ pub(crate) fn surface_agents(
         .collect())
 }
 
+/// When the last completed self audit began (docs/ai/Self-Audit.md); `None` for none, and when it cannot be read.
+fn last_audit(facade: &EntityFacade) -> Option<i64> {
+    let read = quietly(|| {
+        facade
+            .find("moqui.agent.AgentSelfAudit")?
+            .eq("statusId", Value::string("SaCompleted"))
+            .select_field("startedDate")
+            .order_by("startedDate", true)
+            .limit(1)
+            .list()
+    });
+    match read {
+        Ok(rows) => rows
+            .values()
+            .first()
+            .and_then(|row| row.get("startedDate").and_then(crate::millis_of)),
+        Err(error) => {
+            tracing::error!("the last self audit could not be read: {error}");
+            None
+        }
+    }
+}
+
 /// `GET bootstrap`.
 pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let llm = crate::facade(&caller.factory);
@@ -181,6 +204,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 // who judges in Auto-approve and how it did in our test, by the tier the user picks; null without the mode
                 "judge": judge(None),
                 "judgeByTier": judge_by_tier,
+                // how long a private conversation is kept, and where it goes with no local model
+                "private": super::private::of_agent(&registry, agent),
             })
         })
         .collect();
@@ -230,6 +255,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "languages": languages(Some(&moqui_core::l10n::locale())),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
+            // when conversations were last read by a self audit, which its users are told of; null for never
+            "lastAudit": last_audit(&caller.facade),
             "admin": caller.has_permission("AgentAdmin"),
             "audit": caller.has_permission("AgentAudit"),
         },
@@ -438,6 +465,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
                 "createdDate": millis(row, "createdDate"),
                 "recordEntityName": text_of(row, "recordEntityName"),
                 "recordId": text_of(row, "recordId"),
+                "private": super::private::is_marked(row),
             })
         })
         .collect();
@@ -943,6 +971,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
             "mode": super::mode::now(caller, &row)?,
             "modes": super::mode::of_conversation(caller, &row),
+            "private": super::private::state(caller, &row)?,
             // a worker's: where its user came from, as it is shown to be read
             "openedFrom": super::workers::opened_from(caller, &row)?,
         },

@@ -309,6 +309,9 @@ pub struct ToolSpec {
     /// repositories. Neither offered to nor run by a worker whose words may not leave this server
     /// ([`crate::run::wall::refuse_out`]).
     pub goes_out: bool,
+    /// What goes out goes to the model bound to a feature here, and to no other system: a private conversation holds it as
+    /// its other model calls, to a local endpoint or the one its user was told of, and does not ask ([`crate::private`]).
+    pub to_model: bool,
 }
 
 impl ToolSpec {
@@ -327,6 +330,7 @@ impl ToolSpec {
             lazy: false,
             mcp: false,
             goes_out: false,
+            to_model: false,
         }
     }
 

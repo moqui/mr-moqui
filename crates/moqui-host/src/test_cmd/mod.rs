@@ -39,6 +39,8 @@ mod interrupt;
 #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
 mod judge;
 pub(crate) mod report;
+#[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+mod self_audit;
 #[cfg(feature = "embedded-postgres")]
 mod serve;
 #[cfg(feature = "llm")]
@@ -123,6 +125,8 @@ pub struct TestArgs {
     pub agents: bool,
     /// `--auto-approve`: with `--agents`, evaluate the model that judges in Auto-approve instead of the agents.
     pub auto_approve: bool,
+    /// `--self-audit`: with `--agents`, evaluate a model for self audits instead of the agents.
+    pub self_audit: bool,
     /// `--kind name`: only the cases of this kind.
     pub kind: Option<String>,
     /// `--tuning`: only the cases the policy may be tuned on, none of those held out.
@@ -176,6 +180,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         coverage_report: None,
         agents: false,
         auto_approve: false,
+        self_audit: false,
         kind: None,
         tuning: false,
         llm_profile: None,
@@ -232,6 +237,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
             }
             "--agents" => parsed.agents = true,
             "--auto-approve" => parsed.auto_approve = true,
+            "--self-audit" => parsed.self_audit = true,
             "--kind" => parsed.kind = Some(value("--kind")?),
             "--tuning" => parsed.tuning = true,
             "--skills" => parsed.skills = true,
@@ -802,6 +808,11 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
             "--auto-approve goes with --agents, and --kind and --tuning with both\nRun 'moqui help test' for details.",
         ));
     }
+    if args.self_audit && (!args.agents || args.auto_approve || args.write_baseline) {
+        return Err(Error::new(
+            "--self-audit goes with --agents, and not with --auto-approve or --write-baseline\nRun 'moqui help test' for details.",
+        ));
+    }
     if args.baseline_file.is_some() && !args.auto_approve {
         return Err(Error::new(
             "--write-baseline takes a file only with --auto-approve\nRun 'moqui help test' for details.",
@@ -814,6 +825,10 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
         if args.auto_approve {
             return judge::dispatch(&args, &runtime, &framework);
+        }
+        #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+        if args.self_audit {
+            return self_audit::dispatch(&args, &runtime, &framework);
         }
         #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
         return agents::dispatch(&args, &runtime, &framework);

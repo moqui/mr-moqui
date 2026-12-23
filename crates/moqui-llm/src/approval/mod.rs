@@ -352,6 +352,9 @@ pub struct ApprovalRequest {
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
+    /// A read of another system, asked for only because its conversation is private ([`crate::private`]): the agent needs no
+    /// leave to write for it, and Plan does not refuse it.
+    pub outside_read: bool,
     /// Why the user decides it in Auto-approve, where its tool knows more than the arguments say ([`auto::file_asks`]).
     pub asks: Option<String>,
     /// What the server knows of the act, for Auto-approve's classifier ([`auto`]): facts of the tool's own, never a word
@@ -760,6 +763,9 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// is the card it would have been, with the reason on it. Whatever the mode, an Allow once of the user's for exactly this
 /// call is taken before anything is judged.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
+    // what takes words of a private conversation to another system is its user's alone to decide
+    let private = crate::private::must_ask(ctx, request);
+    let request = private.as_ref().unwrap_or(request);
     // the round's calls began in a mode that a stop, or the user, may have ended since
     // a call the user's leave may let through is as good as judged: it never runs by a mode they have ended
     if mode::judging(ctx) || (request.document.is_some() && !mode::planning(ctx)) {
@@ -771,7 +777,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     let rule = ctx.approvals.write_rule;
     let class = request.classification;
     let is_plan = request.target_kind == TargetKind::Plan;
-    if !is_plan && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive)) {
+    if !is_plan
+        && !request.outside_read
+        && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive))
+    {
         return Requested::Refused(format!(
             "this agent may not make {} calls with {}, so nothing was changed",
             class.as_str(),

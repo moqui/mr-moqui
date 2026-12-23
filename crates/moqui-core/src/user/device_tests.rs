@@ -215,11 +215,11 @@ fn a_replaced_secret_presented_after_its_grace_stops_the_device() {
     assert!(text(&device(&facade), "previousHash").is_empty());
     let second = {
         let mut guard = active(&first).unwrap();
-        cookie_of_header(guard.rotate().unwrap().first().expect("a new secret"))
+        cookie_of_header(&guard.rotate().unwrap().expect("a new secret"))
     };
     assert_ne!(first, second);
     assert!(
-        active(&first).is_some_and(|mut guard| guard.rotate().unwrap().is_empty()),
+        active(&first).is_some_and(|mut guard| guard.rotate().unwrap().is_none()),
         "the grace"
     );
     assert!(active(&second).is_some());
@@ -398,55 +398,42 @@ fn a_device_refused_for_now_is_a_503_and_for_good_a_403() {
     }
 }
 
-/// v5.0.0-3.3.1, v5.0.0-3.3.3: over https the cookie is `__Host-`, which no other host of the domain can set. A device
-/// that still holds the plain name stays signed in, and its next answer replaces the secret under the new name and removes
-/// the old cookie; over plain http the plain name is the cookie, with no such change.
+/// v5.0.0-3.3.1, v5.0.0-3.3.3: over https the cookie is `__Host-`, which no other host of the domain can set, and the only
+/// one read: the plain name, which another host could have set, is no device there. Over plain http the plain name is.
 #[test]
-fn an_https_device_moves_to_the_host_prefixed_cookie_and_stays_signed_in() {
+fn an_https_device_has_the_host_prefixed_cookie_only() {
     let (_lock, ctx, facade, _key) = setup();
     let _entered = ctx.enter();
-    let code = register(&facade);
-    let first = cookie_of_header(&redeem(&code, "", "", false).unwrap().unwrap().set_cookie);
-    let begin = |cookie: &str, https: bool| {
+    let set_cookie = redeem(&register(&facade), "", "", true).unwrap().unwrap().set_cookie;
+    assert!(
+        set_cookie.starts_with("__Host-moqui.device=D1.")
+            && set_cookie.contains("; Path=/;")
+            && set_cookie.ends_with("; Secure"),
+        "{set_cookie}"
+    );
+    assert!(!set_cookie.to_ascii_lowercase().contains("domain="), "{set_cookie}");
+    let secret = cookie_of_header(&set_cookie);
+    let is_device = |cookie: String, https: bool| {
         let mut request = WebRequest::new("GET", "/apps/AppList");
         request.https = https;
-        request.set_header("cookie", cookie);
-        match begin_request(&request).unwrap() {
-            DeviceRequest::Active(guard) => Some(guard),
-            _ => None,
-        }
+        request.set_header("cookie", &cookie);
+        matches!(begin_request(&request).unwrap(), DeviceRequest::Active(_))
     };
-    let plain = format!("moqui.device={first}");
-    assert_eq!(
-        begin(&plain, false).unwrap().rotate().unwrap(),
-        Vec::<String>::new(),
-        "nothing changes over http"
-    );
-    let cookies = begin(&plain, true).expect("still the device").rotate().unwrap();
-    let [renewed, removed] = cookies.as_slice() else {
-        panic!("{cookies:?}");
-    };
+    assert!(is_device(format!("__Host-moqui.device={secret}"), true));
     assert!(
-        renewed.starts_with("__Host-moqui.device=D1.") && renewed.contains("; Path=/;") && renewed.ends_with("; Secure"),
-        "{renewed}"
+        !is_device(format!("moqui.device={secret}"), true),
+        "the plain name over https"
     );
-    assert!(!renewed.to_ascii_lowercase().contains("domain="), "{renewed}");
+    assert!(is_device(format!("moqui.device={secret}"), false));
+    // a plain one another host planted beside it changes nothing
+    let planted = "x".repeat(SECRET_LENGTH);
+    assert!(is_device(
+        format!("moqui.device=D1.{planted}; __Host-moqui.device={secret}"),
+        true
+    ));
+    let removed = expired_cookie(true);
     assert!(
-        removed.starts_with("moqui.device=.;") && removed.contains("Max-Age=0"),
+        removed.starts_with("__Host-moqui.device=.;") && removed.contains("Max-Age=0"),
         "{removed}"
     );
-    let second = cookie_of_header(renewed);
-    assert_ne!(first, second);
-    // the prefixed one is read before a plain one another host planted beside it
-    let both = format!("moqui.device=D1.{}; __Host-moqui.device={second}", "x".repeat(SECRET_LENGTH));
-    assert!(begin(&both, true).expect("the device").rotate().unwrap().is_empty());
-    // a refused one is removed under both names
-    let mut refused = WebRequest::new("GET", "/apps/AppList");
-    refused.https = true;
-    refused.set_header("cookie", &plain);
-    let names: Vec<String> = expired_cookies(&refused)
-        .iter()
-        .map(|cookie| cookie.split('=').next().unwrap().to_string())
-        .collect();
-    assert_eq!(names, ["__Host-moqui.device", "moqui.device"]);
 }

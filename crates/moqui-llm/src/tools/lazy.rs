@@ -801,6 +801,13 @@ fn run_add_on(
         return refused;
     }
     ctx.approvals.inner_tool = Some(entry.name.clone());
+    if entry.classification.is_read() {
+        let guard = fence::enter(format!("tool {}", entry.name));
+        let mut asked = |ctx: &mut TurnContext<'_>, args: Json| tool.call(ctx, args);
+        if let Some(outcome) = crate::private::outside(ctx, tool, &repaired.args, input, &mut asked) {
+            return fenced_refusal(&entry.name, &guard).unwrap_or(outcome);
+        }
+    }
     let call = |ctx: &mut TurnContext<'_>| match input {
         Some(input) => tool.resume(ctx, repaired.args.clone(), input),
         None => tool.call(ctx, repaired.args.clone()),
@@ -1222,6 +1229,7 @@ fn approval_request(
         preview: exposure.preview,
         handoff: None,
         always_asks: false,
+        outside_read: false,
         place: approval::ActPlace::Live,
         kept: Json::Null,
         plan_allows: None,
