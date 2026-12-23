@@ -338,7 +338,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 3 | Orders | fixed, payments in review 4 |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | done, merges with the first commit of 7 |
+| 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | building |
 | 8 | Tasks | |
 | 9 | Tasks | |
