@@ -294,7 +294,8 @@ along with this software (see the LICENSE.md file). If not, see
             "w":{"kind":"submit","text":"Create Initial Admin Account"}}
     ]},
     {"t":"text","id":"InitialAdminRules","style":"quote","text":${JSON.stringify("The password: at least " + minLength
-        + " characters, " + minDigits + (minDigits == 1 ? " digit, " : " digits, ") + minOthers + (minOthers == 1 ? " other" : " others"))}}${setupSecretRequired
+        + " characters" + (minDigits > 0 ? ", " + minDigits + (minDigits == 1 ? " digit" : " digits") : "")
+        + (minOthers > 0 ? ", " + minOthers + (minOthers == 1 ? " other" : " others") : ""))}}${setupSecretRequired
         ? ',{"t":"text","id":"InitialAdminSecretHint","style":"quote","text":' + JSON.stringify('The setup secret is in the startup log of the server (moqui.log), in the line that begins "No user account exists yet".') + '}' : ''},
     {"t":"text","id":"InitialAdminAdvancedNote","style":"quote","text":${JSON.stringify(advancedNote)}}
 ]]]></text></render-mode>

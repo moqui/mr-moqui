@@ -69,7 +69,8 @@ pub struct AdminSetup {
 }
 
 impl AdminSetup {
-    /// The rules as the dialog says them: "at least 12 characters, 1 digit, 1 other".
+    /// The rules as the dialog says them: "at least 12 characters, 1 digit, 1 other", without the ones the conf
+    /// does not ask for.
     pub fn hint(&self) -> String {
         let mut parts = vec![format!("at least {} characters", self.min_length)];
         if self.min_digits > 0 {

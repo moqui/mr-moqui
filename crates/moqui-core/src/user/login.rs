@@ -79,6 +79,22 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// [`login_user`] for a request that gives the second factor's code beside the password, as the Desktop, Mobile and remote
+/// terminal clients do at `/rest/login`: a session whose sign-in already waits for this account's code stays in that
+/// attempt, so the code that was sent for it is taken. A wrong password ends the attempt.
+///
+/// # Errors
+///
+/// Returns the [`login_user`] errors.
+pub fn login_user_with_code_to_come(username: &str, password: &str) -> Result<(), Error> {
+    let waiting = pre_authc::waiting_attempt()?;
+    login_user(username, password)?;
+    if let Some(waiting) = waiting {
+        pre_authc::keep_attempt(&waiting);
+    }
+    Ok(())
+}
+
 /// The session attribute that holds the stored hash of the login key that began the session's login. The login goes on
 /// by the session's cookie only while the key is in date ([`key_login_stands`]). A sign-in by a person takes it off.
 pub(crate) const KEY_LOGIN: &str = "moquiKeyLogin";
@@ -462,7 +478,7 @@ pub fn take_factor_code(factor_id: &str, step: Option<i64>) -> Result<bool, Erro
 
 /// Take a single-use code whose `thruDate` was read as `read`, at `now` (epoch millis): one already ended is not taken,
 /// and the update matches only the `thruDate` read, so of two takes that read it only the first ends the code,
-/// whatever the time of each (a printed code ends in a year and a sent one in a day, so the row's own date is not
+/// whatever the time of each (a printed code ends in a year and a sent one in minutes, so the row's own date is not
 /// enough: a later take's update, which the database re-checks once the first commits, would match a date set by the
 /// first after its own `now`).
 fn take_single_use(
@@ -1534,11 +1550,11 @@ pub fn login_app_password(username: &str, password: &str, scope: &str) -> Result
     check_app_password(username, password, scope)
 }
 
-/// Whether `password` has the form of an app password ([`new_app_password`]): 20 of its letters and digits once the
+/// Whether `password` has the form of an app password ([`new_app_password`]): as many of its letters and digits once the
 /// dashes and spaces are gone. A protocol server tries such a password as an app password before the account password.
 pub fn looks_like_app_password(password: &str) -> bool {
     let key = app_password_key(password);
-    key.len() == 20
+    key.len() == APP_PASSWORD_LENGTH
         && key
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
@@ -1722,17 +1738,25 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
     Ok(())
 }
 
-/// A new app password: 20 letters and digits that are not easily mistaken for each other (about 99 bits), in groups of
-/// four with dashes, as a device's settings screen shows it.
+/// The symbols of an app password: 28 of 31 are about 138 bits (OWASP ASVS v5.0.0-11.5.1 asks 128).
+const APP_PASSWORD_LENGTH: usize = 28;
+
+/// A new app password: letters and digits that are not easily mistaken for each other, in groups of four with dashes, as
+/// a device's settings screen shows it.
 ///
 /// # Errors
 ///
 /// Returns an error when the system random source fails.
 pub fn new_app_password() -> Result<String, Error> {
+    readable_secret(APP_PASSWORD_LENGTH)
+}
+
+/// `length` random letters and digits that are not easily mistaken for each other, in groups of four with dashes.
+pub(super) fn readable_secret(length: usize) -> Result<String, Error> {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    let mut out = String::with_capacity(24);
+    let mut out = String::with_capacity(length + length / 4);
     let mut count = 0;
-    while count < 20 {
+    while count < length {
         let mut byte = [0_u8; 1];
         getrandom::fill(&mut byte).map_err(|err| Error::new(format!("random source failed: {err}")))?;
         // 248 is the largest multiple of 31 under 256, so every symbol is equally likely
@@ -2743,6 +2767,9 @@ pub fn change_password(user_id: &str, new_password: &str) -> Result<(), Error> {
         .ok_or_else(|| Error::new(format!("Cannot update password, account not found with ID {user_id}")))?;
     if password_ok(&account, new_password)? {
         return Err(Error::new("New password is same as current password"));
+    }
+    if let Some(refused) = super::screen::password_refused(new_password, user_id)? {
+        return Err(Error::new(refused));
     }
     reject_history(&facade, &account, user_id, new_password)?;
     let hashed = hash_password(new_password)?;

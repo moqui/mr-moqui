@@ -271,6 +271,10 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
   an operator puts the others with `moqui operator secret put` ([where secrets live](#where-secrets-live)). Without
   the recovery bundle (`seal.json`) the encrypted fields cannot be read.
 - **Data**: no demo data, so no `john.doe` with password `moqui` ([first start](#data-and-the-first-start)).
+- **Passwords and sign-in codes**: a new password is refused when it is common or breached, or has a name of the person,
+  the server or the organization in it. Put your own words (products, sites, projects) in
+  `user-facade/password@refuse-words`. `user-facade/login@phone-codes` `false` takes no codes by text message
+  ([passwords and sign-in codes](#passwords-and-sign-in-codes)).
 - **HTTPS**: a certificate in `runtime/cert`, or a proxy in front with `webapp-list/webapp[webroot]@trusted-proxies` set
   ([HTTPS](#https-ports-and-proxies)). Until one is there HTTPS serves a self-signed certificate, which the System
   home lists under Needs attention ([certificates](#certificates)).
@@ -1124,6 +1128,26 @@ cat > adv.xml <<'EOF'
 EOF
 moqui load location=$PWD/adv.xml
 ```
+
+### Passwords and sign-in codes
+
+These are attributes of `user-facade` in the runtime conf, or of the environment as `moqui_conf__user_facade__...`
+([settings](#settings-and-the-environment)). None of them stops a sign-in with a password that was set before.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `password@min-length` | 8 | The fewest characters of a new password |
+| `password@min-digits`, `password@min-others` | 0 | Digits, and characters that are no letter or digit, a new password must have |
+| `password@screen` | `true` | Refuses a new password that is common or breached, or has a name of the account, the server's domain or the organization in it |
+| `password@refuse-words` | empty | More words a new password may not contain, comma separated |
+| `password@refuse-words-service` | empty | A service that answers the organization's names as the list `words`; mr-mantle sets its own |
+| `login@sent-code-minutes` | 10 | How long a code sent by email or text message is good for; 10 is the most |
+| `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
+| `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |
+| `login@phone-codes` | `true` | Whether a text message to a phone may be a second factor |
+
+What each rule refuses, and which second factor a sign-in asks for, is in
+[Sign-in pathways](security/Sign-In-Pathways.md#what-a-new-password-may-not-be).
 
 ## Database and search
 

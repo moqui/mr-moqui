@@ -1544,3 +1544,78 @@ pub fn dev_agent_rows() -> String {
     })
     .concat()
 }
+
+/// An account with john.doe's password.
+#[allow(dead_code)]
+pub fn add_user_like_john(facade: &moqui_core::entity::EntityFacade, user_id: &str, username: &str) {
+    use moqui_lib::object::Value;
+    let accounts = facade.find("moqui.security.UserAccount").unwrap();
+    let john = accounts
+        .eq("username", Value::string("john.doe"))
+        .one()
+        .unwrap()
+        .unwrap();
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    for field in ["currentPassword", "passwordHashType", "passwordSalt", "passwordBase64"] {
+        if let Some(value) = john.get(field) {
+            account.set(field, value.clone());
+        }
+    }
+    account.set("userId", Value::string(user_id));
+    account.set("username", Value::string(username));
+    account.create(facade).unwrap();
+}
+
+/// `mail.user` (`MAIL_USER`), with john.doe's password and the email factor `MAIL_FACTOR`.
+#[allow(dead_code)]
+pub fn add_mail_user(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>) {
+    use moqui_lib::object::Value;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    add_user_like_john(&facade, "MAIL_USER", "mail.user");
+    let mut factor = facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    for (field, value) in [
+        ("factorId", "MAIL_FACTOR"),
+        ("userId", "MAIL_USER"),
+        ("factorTypeEnumId", "UafEmail"),
+        ("factorOption", "mail.user@example.com"),
+    ] {
+        factor.set(field, Value::string(value));
+    }
+    factor.set("fromDate", Value::I64(0));
+    factor.create(&facade).unwrap();
+}
+
+/// Make the code just sent to `user_id` be `code`, which only the mail has: its row, with the attempt it was sent for, is
+/// the server's own. The row's time goes back, as a factor gets one code in half a minute.
+#[allow(dead_code)]
+pub fn know_sent_code(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    user_id: &str,
+    code: &str,
+) {
+    use moqui_lib::object::Value;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    let mut row = facade
+        .find("moqui.security.UserAuthcFactor")
+        .unwrap()
+        .eq("userId", Value::string(user_id))
+        .eq("factorTypeEnumId", Value::string("UafSingleUse"))
+        .order_by("fromDate", true)
+        .limit(1)
+        .one()
+        .unwrap()
+        .expect("a code was sent");
+    let from = moqui_lib::object::to_plain_string(row.get("fromDate").unwrap());
+    row.set("fromDate", Value::I64(from.parse::<i64>().expect("millis") - 60_000));
+    row.set(
+        "factorOption",
+        Value::string(moqui_core::user::single_use_hash(code).unwrap()),
+    );
+    row.update(&facade).unwrap();
+}

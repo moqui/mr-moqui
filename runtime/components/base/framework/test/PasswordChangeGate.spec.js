@@ -11,8 +11,8 @@ const FACTOR = "PWGATE_SPEC_FACTOR"
 const RESET = "PWGATE_SPEC_RESET"
 const ENDS = "PWGATE_SPEC_ENDS"
 const KEYS = "PWGATE_SPEC_KEYS"
-const PASSWORD = "Gate-spec-9!"
-const NEW_PASSWORD = "Gate-spec-10!"
+const PASSWORD = "Lagoon-quartz-9!"
+const NEW_PASSWORD = "Lagoon-quartz-10!"
 const USER = "org.moqui.impl.UserServices."
 const REFUSED = "Password could not be updated with the information provided."
 
@@ -168,14 +168,14 @@ feature("a password change ends the account's keys and app passwords when asked,
                 newPasswordVerify: newPassword}, more))
             return {out, ended: ended()}
         }
-        const plain = set(PASSWORD, "Gate-keys-1!")
-        const asked = set("Gate-keys-1!", "Gate-keys-2!", {endCredentials: true})
+        const plain = set(PASSWORD, "Cobalt-river-1!")
+        const asked = set("Cobalt-river-1!", "Cobalt-river-2!", {endCredentials: true})
         sys(() => {
             const user = ec.entity.find(SEC + "UserAccount").condition("userId", KEYS).one()
             user.setFields({resetPassword: ec.user.hashPassword("Mailed-reset-1"), resetPasswordSetDate: ec.user.nowTimestamp}, true, null, null)
             user.update()
         })
-        const reset = set("Mailed-reset-1", "Gate-keys-3!")
+        const reset = set("Mailed-reset-1", "Cobalt-river-3!")
         return {plain, asked, reset}
     },
     then({plain, asked, reset}) {

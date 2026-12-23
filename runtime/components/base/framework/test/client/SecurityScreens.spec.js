@@ -22,7 +22,7 @@ const formSession = (username, password) => {
 const USER = params.user ?? "john.doe"
 const PASSWORD = params.password ?? "moqui"
 const VIEW_USER = "sec.view.only"
-const VIEW_PASSWORD = "SecView1!!"
+const VIEW_PASSWORD = "Heath-ridge-83!"
 
 // test_a01_more.py: test_echopath_extra_path_is_html_escaped. Moqui Java's sample echopath screen is gone (SEC-RTE-89):
 // the path is not served, and nothing of it is echoed.
@@ -162,7 +162,7 @@ feature("a GET of a writing transition that another site started is refused; the
 // that says another site started it (a frame inside the page) is refused as a browser's is; the page's own, and a
 // program's with no fetch metadata, run. The login key is ClientFixtures' (sec.key.http).
 const KEY_USER = "sec.key.http"
-const KEY_PASSWORD = "SecKeyHttp1!!"
+const KEY_PASSWORD = "Nectar-ridge-64!"
 const KEY = "sec-test-login-key-fixed-40-chars-value"
 feature("a key-signed GET of a writing transition that says another site started it is refused", {
     when() {

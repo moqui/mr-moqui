@@ -205,7 +205,13 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
     let key = truthy(call.parameters.get("createLoginKey")).then(|| text_param(call.parameters, "deviceName"));
     let username = text_param(call.parameters, "username");
     let password = text_param(call.parameters, "password");
-    if let Err(err) = login_user(&username, &password) {
+    let code = text_param(call.parameters, "code");
+    let checked = if code.is_empty() {
+        login_user(&username, &password)
+    } else {
+        user::login_user_with_code_to_come(&username, &password)
+    };
+    if let Err(err) = checked {
         web::record_login_error(err.message());
         web::send_json_error(401, err.message());
         return Ok(true);
@@ -223,7 +229,6 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
             return Ok(true);
         }
     }
-    let code = text_param(call.parameters, "code");
     if !code.is_empty() {
         let Some(validated) = call_user_service(VALIDATE_CODE, &[("code", &code)])? else {
             return Ok(true);

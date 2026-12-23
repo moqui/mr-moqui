@@ -7,7 +7,7 @@
 // Run: ./moq test framework --spec RecentAuth
 const A = "RECENTAUTH_SPEC_A"
 const B = "RECENTAUTH_SPEC_B"
-const PASSWORD = "Recent-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 const SERVICES = "org.moqui.sso.RecentAuthServices."
 
 function sys(run) {
@@ -136,6 +136,9 @@ feature("factor presentation omits authenticator secrets and recovery hashes; ex
             const totp = as(null, users + "create#UserAuthcFactorTotp", {userId: B})
             const email = as(null, users + "create#UserAuthcFactorEmail", {userId: B, factorOption: "recent.auth@example.invalid"})
             const sms = as(null, users + "create#UserAuthcFactorSms", {userId: B, factorOption: "+15555550123"})
+            // a phone counts and is offered once it was verified (SignInCodes.spec.js 6.6.1)
+            sys(() => ec.service.sync().name("update#moqui.security.UserAuthcFactor")
+                .parameters({factorId: sms.factorId, needsValidation: "N"}).call())
             const child = as(null, users + "create#SingleUseAuthcFactor", {userId: B, fromFactorId: email.factorId})
             const hash = sys(() => ec.entity.find("moqui.security.UserAuthcFactor").condition("factorId", child.factorId).one()).factorOption
             const expired = as(null, users + "create#UserAuthcFactorTotp", {userId: B, thruDate: Date.now() - 1000})
@@ -157,7 +160,7 @@ feature("factor presentation omits authenticator secrets and recovery hashes; ex
                 redacted: app.factorOption == null && recovery.factorOption == null &&
                     !JSON.stringify(info).includes(totp.factorOption) && !JSON.stringify(info).includes(hash),
                 metadata: app.userId === B && app.factorTypeEnumId === "UafTotp" && app.fromDate != null &&
-                    app.thruDate != null && app.needsValidation === "Y" && recovery.fromFactorId === email.factorId,
+                    app.thruDate == null && app.needsValidation === "Y" && recovery.fromFactorId === email.factorId,
                 onlyActive: rows.length === 4 && !rows.some(row => row.factorId === expired.factorId),
                 parentSummary: JSON.stringify(info.factorTypeEnumIds) === JSON.stringify(["UafEmail", "UafSms", "UafTotp"]),
                 destinations: info.sendableFactors.length === 2 && info.sendableFactors.some(row => row.factorId === email.factorId && row.factorOption === "recent.auth@example.invalid") &&
