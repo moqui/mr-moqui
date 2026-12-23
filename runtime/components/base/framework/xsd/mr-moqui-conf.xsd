@@ -3288,6 +3288,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>Voicemail (docs/interfaces/Voicemail.md).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="max-seconds" type="xs:string" default="120"/>
+            <xs:attribute name="max-messages" type="xs:string" default="500"><xs:annotation><xs:documentation>The most messages a box holds, its trash not counted; a full box tells the caller so and takes no more until some are deleted. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="prompt-location" type="xs:string"/>
             <xs:attribute name="trash-days" type="xs:string" default="30"/>
             <xs:attribute name="transcribe" type="xs:string" default="false"/>

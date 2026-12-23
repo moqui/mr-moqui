@@ -22,6 +22,7 @@
 //!   `greeting.wav`), a beep, then the caller's audio, decoded by the leg (M0) and written as Ogg Opus (W5's writer, through
 //!   [`moqui_audio::ogg::OpusFile`]) to a spool under `runtime/tmp/voicemail`, until the caller hangs up, presses `#`, or
 //!   `voicemail@max-seconds` passes. The file goes to `store#Voicemail`; one shorter than a second is dropped.
+//!   A box that takes no message now (`begin#Voicemail`'s `full`) has the caller told so, and the call ends.
 //! - **Phone access.** `*` during the greeting, or the access number after a box number and `#`, asks for the PIN and
 //!   `#` (`check#VoicemailPin`, which limits failures per box and per source). Then the new messages one by one: `7`
 //!   deletes, `9` saves (heard), `#` skips to the next; after the last, goodbye. Three refusals in a call, or a block, end
@@ -30,7 +31,7 @@
 //!
 //! The prompts are tone patterns; the deployment's recorded speech plays after each when `voicemail@prompt-location`
 //! names a folder with `greeting.wav`, `enter-box.wav`, `enter-pin.wav`, `pin-refused.wav`, `menu.wav`,
-//! `no-messages.wav` and `goodbye.wav` (any resource location; 16-bit PCM WAV). Moqui ships no recorded speech. A
+//! `no-messages.wav`, `mailbox-full.wav` and `goodbye.wav` (any resource location; 16-bit PCM WAV). Moqui ships no recorded speech. A
 //! greeting may be text (plans/archive/Machine-Learning.md §2.6): the box's `greetingText` when it has no recording,
 //! and the deployment's `voicemail@greeting-text` when there is no `greeting.wav`, spoken by the model bound to `speak`
 //! ([`super::prompt::text_audio`]); one that cannot be spoken plays as before.
@@ -88,8 +89,13 @@ pub(crate) enum Say {
     /// After a message: 7 delete, 9 save, # next.
     Menu,
     NoMessages,
+    /// The box takes no message now.
+    Full,
     Goodbye,
 }
+
+/// What [`Say::Full`] says where the deployment has no recording of it and text is spoken.
+const FULL_TEXT: &str = "This mailbox is full and takes no more messages now. Please try again later.";
 
 impl Say {
     /// Its tones: (Hz, milliseconds), 0 Hz a silence.
@@ -104,6 +110,7 @@ impl Say {
             Say::Message(_) => &[],
             Say::Menu => &[(700.0, 100), (0.0, 80), (900.0, 100)],
             Say::NoMessages => &[(600.0, 300)],
+            Say::Full => &[(480.0, 400), (0.0, 200), (480.0, 400), (0.0, 200), (480.0, 400)],
             Say::Goodbye => &[(880.0, 150), (660.0, 150), (440.0, 300)],
         }
     }
@@ -117,6 +124,7 @@ impl Say {
             Say::Refused => "pin-refused.wav",
             Say::Menu => "menu.wav",
             Say::NoMessages => "no-messages.wav",
+            Say::Full => "mailbox-full.wav",
             Say::Goodbye => "goodbye.wav",
             Say::Beep | Say::MessageStart | Say::Message(_) => return None,
         })
@@ -210,6 +218,8 @@ pub(crate) struct Machine {
     idles: u32,
     /// `*` in the greeting opens nothing (an edge node's fallback, E8).
     no_access: bool,
+    /// The box takes no message: the announcement in the greeting's place ends the call.
+    full: bool,
 }
 
 impl Machine {
@@ -226,6 +236,15 @@ impl Machine {
         let (mut machine, actions) = Machine::deposit();
         machine.no_access = true;
         (machine, actions)
+    }
+
+    /// A caller of a box that takes no message now: they hear so and the call ends, and `*` still opens the phone access,
+    /// so the box's owner can delete some.
+    pub(crate) fn full() -> (Machine, Vec<Action>) {
+        let mut machine = Machine::new(Phase::Greeting, false);
+        machine.full = true;
+        let play = machine.play(vec![Say::Full]);
+        (machine, vec![play])
     }
 
     /// A caller on the access number: the box number first.
@@ -248,6 +267,7 @@ impl Machine {
             keyed: false,
             idles: 0,
             no_access: false,
+            full: false,
         }
     }
 
@@ -304,6 +324,7 @@ impl Machine {
             self.keyed = true;
         }
         match (self.phase, event) {
+            (Phase::Greeting, Event::Played(tag)) if self.full && current(tag, self) => self.end(Vec::new()),
             (Phase::Greeting, Event::Played(tag)) if current(tag, self) => {
                 self.phase = Phase::Recording;
                 vec![Action::Record]
@@ -631,6 +652,12 @@ fn audio_for(
     greeting_text: Option<&GreetingText>,
     call: &str,
 ) -> Option<Vec<i16>> {
+    if matches!(say, Say::Full) {
+        return recorded_audio_for(factory, say, None, call).or_else(|| {
+            let text = super::prompt::notice_text(factory, FULL_TEXT);
+            super::prompt::text_audio(factory, &text, audio::MAX_GREETING_SECONDS, None, "prompt:voicemail")
+        });
+    }
     if !matches!(say, Say::Greeting) || greeting.is_some() {
         return recorded_audio_for(factory, say, greeting, call);
     }
@@ -768,6 +795,9 @@ impl Engine {
             Machine::access()
         } else if fallback {
             Machine::deposit_only()
+        } else if super::flag(&out, "full") {
+            tracing::info!("SIP leg {leg}: its voicemail box is full, the caller is told");
+            Machine::full()
         } else {
             Machine::deposit()
         };
