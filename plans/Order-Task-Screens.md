@@ -22,6 +22,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   link of Sales opens because of it.
 - O5. A held order that was approved or sent before the hold still counts as approved: it changes, and is cancelled, only by a proposal,
   so a hold is no way round one. The same holds for each part of an order approved part by part.
+- O6. Releasing a hold never authorizes a payment again that was authorized before it (the user, 2026-12-23). One not authorized yet
+  is, as when the order is placed.
 
 **Custom fields**
 
@@ -38,7 +40,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - F6. A write may name the type of a key as a find does (`"weight:number-decimal"`): the value is checked against the type and stored in
   its one form. The services always write that way, from the definition.
 - F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
-  A record made from one of another kind (an invoice from an order, a task from a request) does not. Batch 11 brings the copies in line.
+  A record made from one of another kind (an invoice from an order, a task from a request) does not: carrying values
+  between kinds is for later ([Future-Plans](Future-Plans.md#custom-fields)). Batch 11 brings the copies in line.
 
 **Tasks**
 
@@ -51,6 +54,11 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - T4. A command by email or commit has the rights of the person it is from, never more. One refused changes nothing and says why to
   the sender only.
 - T5. Every way of changing a work item goes through the same services, so history, notices and rules are the same for each.
+- T6. A refused completion names an item only to who may open it, and tells staff the number of the others. Someone outside the
+  organization (a public tracker, a client) gets a general text with neither names nor numbers.
+- T7. Completing an item completes its duplicates by the ordinary services, with their rules. A duplicate that repeats, or that the user
+  may not change, stays open, and the message says so to who may see it.
+- T8. The audit log keeps the id of the transaction that wrote each row, and the history groups by it.
 
 ## Context
 
@@ -322,7 +330,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 3 | Orders | review 1 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | in review |
+| 6 | Tasks | review 1 done, fixing |
 | 7 | Tasks | |
 | 8 | Tasks | |
 | 9 | Tasks | |
