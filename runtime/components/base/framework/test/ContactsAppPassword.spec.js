@@ -138,7 +138,7 @@ feature("after a re-authentication the app gets a carddav password bound to its 
     },
     then({phone, first, again, third, sshRevoke, revoked, firstRow, againRow, sshRow}) {
         first.status == 200
-        first.json.password.length == 24
+        first.json.password.length == 34
         first.json.username == "john.doe"
         first.json.addressBooksUrl.endsWith("/dav/addressbooks/john.doe/")
         firstRow.scope == "carddav"
@@ -149,7 +149,7 @@ feature("after a re-authentication the app gets a carddav password bound to its 
         again.json.appPasswordId != first.json.appPasswordId
         revoked.json.revoked == true
         againRow.revokedDate != null
-        third.status == 200 && third.json.password.length == 24
+        third.status == 200 && third.json.password.length == 34
         sshRevoke.json.revoked == false
         sshRow.revokedDate == null
     }

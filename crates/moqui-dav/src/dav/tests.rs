@@ -150,7 +150,7 @@ fn an_app_password_logs_a_device_in_and_the_web_password_does_not() {
     user(&facade, "alice");
     user(&facade, "bob");
     let (id, password) = app_password("alice", "Phone");
-    assert_eq!(password.len(), 24, "{password}");
+    assert_eq!(password.len(), 34, "28 in groups of four: {password}");
     assert!(moqui_core::user::looks_like_app_password(&password));
     let factory = context.factory();
     let anonymous = Client {
