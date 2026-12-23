@@ -1172,71 +1172,18 @@ function addExternalMember(p) {
         return refuse("keyLinked", "That radio is a user's address: they follow rooms themselves")
     if (room.roomTypeEnumId === "CrtDirect" || room.encrypted === "Y")
         return refuse("notBridged", "A direct or encrypted room is not carried on the mesh")
-    const now = ec.user.nowTimestamp
-    let external = Array.from(find(EXTERNAL_USER).condition({chatBridgeId: bridge.chatBridgeId, externalUserId: key}).list())[0]
-    if (!external) {
-        external = ec.entity.makeValue(EXTERNAL_USER)
-        external.setSequencedIdPrimary()
-        external.setFields(
-            {
-                chatBridgeId: bridge.chatBridgeId,
-                externalUserId: key,
-                displayName: blank(p.displayName) ? fingerprintOf(key) : String(p.displayName).slice(0, 60),
-                createdDate: now
-            },
-            true,
-            null,
-            null
-        )
-        external.create()
-    }
-    let actor = Array.from(find(ACTOR).condition("chatExternalUserId", external.chatExternalUserId).list())[0]
-    if (!actor) {
-        actor = ec.entity.makeValue(ACTOR)
-        actor.setSequencedIdPrimary()
-        actor.setFields(
-            {kindEnumId: "CakExternal", chatExternalUserId: external.chatExternalUserId, createdDate: now},
-            true,
-            null,
-            null
-        )
-        actor.create()
-    }
-    let member = one(MEMBER, {chatRoomId: room.chatRoomId, chatActorId: actor.chatActorId})
-    if (member && member.leftDate) return refuse("notMember", "That radio was taken out of the room")
-    if (!member) {
-        member = ec.entity.makeValue(MEMBER)
-        member.setFields(
-            {
-                chatRoomId: room.chatRoomId,
-                chatActorId: actor.chatActorId,
-                userId: null,
-                roleEnumId: "CmrMember",
-                joinedDate: now,
-                lastReadEventSeq: Number(room.lastEventSeq || 0),
-                notificationLevelEnumId: "CnlNone",
-                isPinned: "N",
-                isMuted: "N"
-            },
-            true,
-            null,
-            null
-        )
-        member.create()
-        ec.service
-            .sync()
-            .name("org.moqui.chat.ChatServices.append#Event")
-            .parameters({
-                chatRoomId: room.chatRoomId,
-                eventTypeEnumId: "CetMembership",
-                senderActorId: actor.chatActorId,
-                content: {action: "join", chatActorId: actor.chatActorId, external: true},
-                sourceChatBridgeId: bridge.chatBridgeId
-            })
-            .disableAuthz()
-            .call()
-        if (ec.message.hasError()) return {}
-    }
+    const people = ec.resource.script("component://framework/service/org/moqui/chat/ChatExternal.js")
+    const {chatActorId} = people.execute("externalActor", {
+        chatBridgeId: bridge.chatBridgeId,
+        externalUserId: key,
+        newName: blank(p.displayName) ? fingerprintOf(key) : String(p.displayName).slice(0, 60)
+    })
+    const placed = people.execute("ensureMember", {
+        chatRoomId: room.chatRoomId,
+        chatActorId,
+        chatBridgeId: bridge.chatBridgeId
+    })
+    if (placed.removed) return refuse("notMember", "That radio was taken out of the room")
     return storeFollow({chatBridgeId: bridge.chatBridgeId, externalKey: key, chatRoomId: room.chatRoomId})
 }
 

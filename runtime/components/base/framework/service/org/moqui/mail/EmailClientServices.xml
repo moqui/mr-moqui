@@ -5771,6 +5771,7 @@ along with this software (see the LICENSE.md file). If not, see
             - once per sender in replyOncePerDays (4 by default; EmailOutOfOfficeSent), and only to mail received since the
               reply was turned on (its fromDate, else when it was stored) and in the last 7 days, so a first sync of old
               mail answers nothing;
+            - to the one address the mail is from: none to mail with no address, or with more than one, in its From;
             - only to mail sent to the account (its address or one of its identities in To or Cc), not to Bcc or a list;
             - never to a list or bulk mail (List-Id, List-Unsubscribe, List-Post, Precedence bulk, list or junk), to
               another automatic message (Auto-Submitted other than no, X-Auto-Response-Suppress, X-Autoreply,
@@ -5853,12 +5854,22 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 return out
             }
+            // the one address a message is from, as an address and nothing else, or null: mail from several people, or from
+            // what is no plain address, has no one to answer
+            const ONE_ADDRESS = /^[^\s@,;:<>()[\]"\\\u0000-\u001f\u007f]+@[\p{L}\p{N}](?:[\p{L}\p{N}.-]*[\p{L}\p{N}])?$/u
+            const senderOf = (message) => {
+                const sender = lower(message.fromAddress)
+                if (!ONE_ADDRESS.test(sender)) return null
+                // the names in quotes and comments of the field may hold an @ or a comma of their own
+                const from = String(headerValue(message.headersString, 'From') || '').replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\([^()]*\)/g, '')
+                return from.split(/[,;]/).filter((entry) => entry.includes('@')).length > 1 ? null : sender
+            }
             // why a message gets no automatic reply, or null when it gets one
             const SYSTEM_SENDER = /^(mailer-daemon|postmaster|no[-_.]?reply|do[-_.]?not[-_.]?reply|bounces?|listserv|majordomo)([+@-]|$)/i
             const refusal = (message) => {
                 const headers = message.headersString
-                const sender = lower(message.fromAddress)
-                if (!sender || !sender.includes('@')) return 'no sender'
+                const sender = senderOf(message)
+                if (sender == null) return 'not from one address'
                 if (own.has(sender)) return 'mail from the account itself'
                 if (SYSTEM_SENDER.test(sender)) return 'a no-reply or system sender'
                 for (const name of ['List-Id', 'List-Unsubscribe', 'List-Post', 'X-Autoreply', 'X-Autorespond']) {
@@ -5913,8 +5924,8 @@ along with this software (see the LICENSE.md file). If not, see
             const audience = reply.replyAudienceEnumId || 'EraEveryone'
             let contacts = null
             if (audience === 'EraContacts' && account.ownerUserId) {
-                const external = Array.from(new Set(messages.map((message) => lower(message.fromAddress))
-                        .filter((address) => address.includes('@') && !isInternal(address))))
+                const external = Array.from(new Set(messages.map(senderOf)
+                        .filter((address) => address != null && !isInternal(address))))
                 if (external.length) {
                     ec.message.pushErrors()
                     const found = ec.service.sync().name('org.moqui.mail.EmailClientServices.filter#ContactAddresses')
@@ -5939,7 +5950,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             for (const message of messages) {
                 if (message.statusId !== 'ES_RECEIVED' || ['EfkJunk', 'EfkTrash'].includes(folderKinds[message.emailFolderId])) { skippedCount++; continue }
-                const sender = lower(message.fromAddress)
+                const sender = senderOf(message)
                 const why = refusal(message) ?? outsideAudience(sender)
                 if (why != null || replied.has(sender)) {
                     if (why) ec.logger.info(`No automatic reply of email account ${emailAccountId} to message ${message.emailMessageId}: ${why}`)
@@ -5968,7 +5979,7 @@ along with this software (see the LICENSE.md file). If not, see
                     answer.setFields({statusId: 'ES_DRAFT', emailAccountId: emailAccountId, emailServerId: account.emailServerId,
                         emailIdentityId: identity ? identity.emailIdentityId : null,
                         fromAddress: identity?.emailAddress || account.emailAddress, fromName: identity ? (identity.displayName ?? null) : (account.accountName ?? null),
-                        toAddresses: message.fromAddress, subject: reply.subject || `Automatic reply: ${message.subject || ''}`.trim(),
+                        toAddresses: String(message.fromAddress).trim(), subject: reply.subject || `Automatic reply: ${message.subject || ''}`.trim(),
                         contentType: 'text/html', body: html, bodyText: textOf(html), snippet: textOf(html).substring(0, 137), isRead: 'Y',
                         messageDate: ec.user.nowTimestamp, inReplyTo: message.messageId ?? null,
                         referencesHeader: references.length ? references.slice(-20).join(' ') : null, hasAttachment: 'N',

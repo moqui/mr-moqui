@@ -114,7 +114,8 @@ the others go to other nodes.
   - **Redirects.** A call that carries the token follows no redirect. A picture or video fetched from GroupMe follows at
     most three, each only to GroupMe's file hosts.
 - **People.** A GroupMe person is an outside member of the room from their first message or like, with their GroupMe
-  name and picture. The owner's own messages and likes from the GroupMe app show as the owner's GroupMe person.
+  name and picture. Agents keep out of the room from the start, whether or not anyone there has written. The owner's own
+  messages and likes from the GroupMe app show as the owner's GroupMe person.
 - **Messages out.** The text (at most 1,000 characters, `textTooLong`) and its pictures. Each picture is uploaded to
   GroupMe's image service first.
   - Another file is refused (`fileNotCarried`): GroupMe takes only pictures from here.

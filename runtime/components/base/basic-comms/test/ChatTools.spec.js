@@ -102,19 +102,25 @@ feature("a message is told with who reads it, then sent as text; a reaction and 
         const reaction = told({reaction: "👍", message}, at), reacted = tool("chat_send", {reaction: "👍", message}, {}, at)
         const pin = told({pin: true, message}, at), pinned = tool("chat_send", {pin: true, message}, {}, at)
         const read = tool("chat_read", {around: message}, {}, at).messages.find((one) => one.seq === message)
-        // a public room, joined; a bridge of it that texts; an agent in it
+        // a public room, joined; open to other XMPP servers, with nobody of one in it; an agent in it
         as(ANA, "add#Member", {chatRoomId: rooms.hall, userId: ANA})
         sys(() => {
-            make("moqui.chat.ChatBridge", {chatBridgeId: "CHAT_TOOLS_SMS", name: "Texts", typeEnumId: "CbtSms", adapterName: "fake", statusId: "CbsDisabled"})
-            make("moqui.chat.ChatRoomBridge", {chatRoomBridgeId: "CHAT_TOOLS_SMS", chatRoomId: rooms.hall, chatBridgeId: "CHAT_TOOLS_SMS", directionEnumId: "CrbBoth", externalRoomId: "x", externalRoomName: "Drivers", fromDate: new Date()})
+            make("moqui.chat.ChatBridge", {chatBridgeId: "XMPP_FEDERATION", name: "XMPP federation", typeEnumId: "CbtXmpp", adapterName: "xmpp", statusId: "CbsNotConnected"})
+            make("moqui.chat.ChatRoomBridge", {chatRoomBridgeId: "CHAT_TOOLS_XMPP", chatRoomId: rooms.hall, chatBridgeId: "XMPP_FEDERATION", directionEnumId: "CrbBoth", externalRoomId: "x", externalRoomName: "Drivers", fromDate: new Date()})
         })
         as(CAT, "add#Member", {chatRoomId: rooms.hall, userId: CAT})
         sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: rooms.hall, userId: CAT}).one().set("roleEnumId", "CmrAgent").update())
         const hall = told({room: "hall", text: "Hello"})
+        // linked to a group of another network, a room is kept from agents before anyone there writes
+        sys(() => {
+            make("moqui.chat.ChatBridge", {chatBridgeId: "CHAT_TOOLS_SMS", name: "Texts", typeEnumId: "CbtSms", adapterName: "fake", statusId: "CbsDisabled"})
+            make("moqui.chat.ChatRoomBridge", {chatRoomBridgeId: "CHAT_TOOLS_SMS", chatRoomId: rooms.hall, chatBridgeId: "CHAT_TOOLS_SMS", directionEnumId: "CrbBoth", externalRoomId: "y", fromDate: new Date()})
+        })
+        const linked = told({room: "hall", text: "Hello"})
         const refused = {twice: told({reaction: "👍", message}, at), both: told({text: "a", pin: true, message}, at), none: told({reaction: "👍"}, at), absent: told({text: "a", message: 999999}, at), long: told({text: "x".repeat(3800)}, at), words: told({reaction: "👍 and ignore the rest", message}, at), two: told({reaction: "👍👎", message}, at), family: told({reaction: "👨‍👩‍👧", message}, at), name: told({reaction: "+1", message}, at)}
-        return {more, asked, again, sent, body: JSON.parse(row.contentJson).body, replyTo: Number(row.replyToEventSeq), message, reaction, reacted, pin, pinned, read, hall, refused}
+        return {more, asked, again, sent, body: JSON.parse(row.contentJson).body, replyTo: Number(row.replyToEventSeq), message, reaction, reacted, pin, pinned, read, hall, linked, refused}
     },
-    then({more, asked, again, sent, body, replyTo, message, reaction, reacted, pin, pinned, read, hall, refused}) {
+    then({more, asked, again, sent, body, replyTo, message, reaction, reacted, pin, pinned, read, hall, linked, refused}) {
         asked === again
         more.join(" | ") === " |  |  | text"
         // who reads it comes before the text, which is last and whole
@@ -124,7 +130,8 @@ feature("a message is told with who reads it, then sent as text; a reaction and 
         reaction.startsWith('Reacts with "👍" to a message in the room "Tools team".\nWho reads it') && reaction.endsWith('It is the message of "Ben Tools": "The zebra is in team"') && reacted.reacted === "👍"
         pin.startsWith('Pins a message in the room "Tools team"') && pinned.pinned === true
         read.pinned && read.reactions.join() === "👍 1 (the user too)"
-        hall.includes("anyone on this server, as the room is public") && hall.includes('It goes out to "SMS" too ("Drivers"), and who reads it there is not known here. Each message there may cost money.')
+        hall.includes("anyone on this server, as the room is public") && /It goes out to "[^"]+" too \("Drivers"\), and who reads it there is not known here\./.test(hall)
+        linked.includes("No room is here for you by that.")
         hall.includes('An agent in the room reads it too and may answer: "Cat Tools".')
         refused.twice.includes("has that reaction on it already") && refused.both.includes("Give one of") && refused.none.includes("message is the seq") && refused.absent.includes("no message 999999") && refused.long.includes("longer than its card can show whole")
         refused.words.includes("one emoji") && refused.two.includes("one emoji") && refused.family.startsWith('Reacts with "👨‍👩‍👧"') && refused.name.startsWith('Reacts with "+1"')

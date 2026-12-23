@@ -494,6 +494,7 @@ fn a_push_config_is_found_only_through_its_own_task_and_user() {
         user_id: "ann".to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: None,
+        credential: None,
     };
     let ctx = Ctx::new(context.factory(), &ann).unwrap();
     let ask = |task: &str, config: &str| json!({"taskId": task, "id": config});
@@ -590,6 +591,7 @@ fn an_agent_withdrawn_from_a2a_takes_no_message_through_an_old_context_or_task()
         user_id: "ann".to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: None,
+        credential: None,
     };
     let ctx = super::ops::Ctx::new(context.factory(), &ann).unwrap();
     let to_context = refused(
@@ -614,6 +616,7 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
         user_id: "ann".to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: Some(vec!["other".to_string()]),
+        credential: None,
     };
     let ctx = super::ops::Ctx::new(context.factory(), &limited).unwrap();
     for message in [
@@ -644,6 +647,7 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
     assert!(listed(&ctx).is_empty(), "{:?}", listed(&ctx));
     let open_only = Caller {
         agents: Some(vec!["open".to_string()]),
+        credential: None,
         ..limited.clone()
     };
     let open_ctx = super::ops::Ctx::new(context.factory(), &open_only).unwrap();
@@ -660,6 +664,7 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
     assert_eq!(skills(&limited), vec!["moqui".to_string()], "only the generic skill");
     let any = Caller {
         agents: None,
+        credential: None,
         ..limited.clone()
     };
     assert_eq!(skills(&any), vec!["open".to_string()]);
@@ -755,6 +760,67 @@ fn authenticate_takes_the_a2a_client_of_the_key() {
     assert_eq!(agents_of(), Ok(Some(vec!["assist".to_string()])));
     set("gateway,a2a", "Y");
     assert_eq!(agents_of(), Err(403), "a disabled client");
+
+    // what goes on after the request stands as long as the request would be let in
+    set("gateway,a2a", "N");
+    let access = super::authenticate(context.factory(), &request).unwrap().access();
+    moqui_core::user::logout().unwrap();
+    let kept = super::access::Access::of_json("ann", access.credential_json().as_ref());
+    let stands = || {
+        let now = access.stands(context.factory()).unwrap();
+        assert_eq!(
+            kept.stands(context.factory()).unwrap(),
+            now,
+            "as a push config keeps it"
+        );
+        now
+    };
+    assert!(stands());
+    set("gateway,a2a", "Y");
+    assert!(!stands(), "a disabled client");
+    set("gateway,a2a", "N");
+    assert!(stands());
+    // a push config goes with the key it was made with, and its waiting notification with it
+    let settings = json!({"access": access.credential_json()}).to_string();
+    row(
+        "moqui.agent.AgentPushConfig",
+        &[
+            ("pushConfigId", "PUSH_KEPT"),
+            ("agentRunId", "NO_RUN"),
+            ("userId", "ann"),
+            ("url", "https://hooks.example.com/a"),
+            ("authenticationJson", &settings),
+        ],
+    );
+    row(
+        "moqui.agent.AgentPushDelivery",
+        &[
+            ("agentPushDeliveryId", "PUSH_WAITING"),
+            ("pushConfigId", "PUSH_KEPT"),
+            ("payloadJson", "{}"),
+            ("nextAttemptDate", "1265184000000"),
+        ],
+    );
+    let key_row = facade
+        .find("moqui.security.UserLoginKey")
+        .unwrap()
+        .eq("loginKey", moqui_lib::object::Value::string(&hash))
+        .disable_authz();
+    let mut key_row = key_row.one().unwrap().unwrap();
+    key_row.set(
+        "thruDate",
+        moqui_core::user::stamp_value(crate::run::now_millis() - 1000),
+    );
+    key_row.update(&facade).unwrap();
+    assert!(!stands(), "a key that ended");
+    assert_eq!(super::push::tick(context.factory()).unwrap(), 0);
+    for entity in ["moqui.agent.AgentPushConfig", "moqui.agent.AgentPushDelivery"] {
+        assert_eq!(
+            facade.find(entity).unwrap().disable_authz().count().unwrap(),
+            0,
+            "{entity}"
+        );
+    }
 }
 
 #[test]
@@ -812,6 +878,7 @@ fn a_workers_run_is_no_task_and_what_it_waits_for_is_on_its_managers() {
         user_id: USER.to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: None,
+        credential: None,
     };
     let ctx = super::ops::Ctx::new(&bed.factory, &caller).unwrap();
     let message = |more: serde_json::Value| {

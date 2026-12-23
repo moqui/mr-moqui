@@ -8966,6 +8966,17 @@ const roomTemplate = `
                         </q-item-section>
                     </q-item>
                 </q-list>
+                <!-- people of other XMPP servers who were taken out, for the owner and moderators -->
+                <q-list v-if="canModerate && removedMembers.length" dense class="m-chat-removed">
+                    <q-item-label header>{{t('Taken out of the room')}}</q-item-label>
+                    <q-item v-for="person in removedMembers" :key="person.chatActorId">
+                        <q-item-section avatar><m-avatar :name="person.name" size="32px"></m-avatar></q-item-section>
+                        <q-item-section><q-item-label>{{person.name}}</q-item-label>
+                            <q-item-label v-if="person.name !== person.remoteJid" caption>{{person.remoteJid}}</q-item-label></q-item-section>
+                        <q-item-section side><q-btn flat dense no-caps size="sm" color="primary" class="m-chat-invite-back" :label="t('Invite back')"
+                                :loading="invitingBack === person.chatActorId" :disable="!!invitingBack" @click="inviteBack(person)"></q-btn></q-item-section>
+                    </q-item>
+                </q-list>
             </div>
 
             <div v-else-if="side === 'pinned'" class="col scroll" style="min-height:0" data-pane="pinned">
@@ -9433,7 +9444,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
+            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -10226,6 +10237,7 @@ const chatRoom = {
             this.member = member;
             this.access = json.access || {};
             this.members = json.memberList || [];
+            this.removedMembers = json.removedList || [];
             this.members.forEach((person) => { if (person.name) this.names[person.userId] = person.name; });
             if (moqui.chat) moqui.chat.watchUsers(this.members.map((person) => person.userId));
             this.loadTrust();
@@ -12129,6 +12141,15 @@ const chatRoom = {
             }, () => { this.addPeople.busy = false; });
         },
         setRole(person, roleEnumId) { this.post('setRole', { chatRoomId: this.roomId, userId: person.userId, roleEnumId }).then(() => this.reloadMeta(), () => {}); },
+        inviteBack(person) {
+            if (needsConnection()) return;
+            this.invitingBack = person.chatActorId;
+            this.post('inviteBack', { chatRoomId: this.roomId, remoteJid: person.remoteJid }).then(() => {
+                this.invitingBack = '';
+                moqui.notifyMessages([{ type: 'success', message: fill(t('{name} is invited and may join again'), { name: person.name }) }]);
+                this.reloadMeta();
+            }, () => { this.invitingBack = ''; });
+        },
         removeMember(person) {
             if (needsConnection()) return;
             this.confirm(t('Take out of the room?'), fill(t('{name} no longer sees the room or hears of it.'), { name: person.name }), t('Take out'), true).then(() => {
@@ -18565,7 +18586,81 @@ module.exports = {
                                                     }), 128))
                                                   ]),
                                                   _: 1
-                                                })
+                                                }),
+                                                (_ctx.canModerate && _ctx.removedMembers.length)
+                                                  ? (_openBlock(), _createBlock(_component_q_list, {
+                                                      key: 3,
+                                                      dense: "",
+                                                      class: "m-chat-removed"
+                                                    }, {
+                                                      default: _withCtx(() => [
+                                                        _createVNode(_component_q_item_label, { header: "" }, {
+                                                          default: _withCtx(() => [
+                                                            _createTextVNode(_toDisplayString(_ctx.t('Taken out of the room')), 1)
+                                                          ]),
+                                                          _: 1
+                                                        }),
+                                                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.removedMembers, (person) => {
+                                                          return (_openBlock(), _createBlock(_component_q_item, {
+                                                            key: person.chatActorId
+                                                          }, {
+                                                            default: _withCtx(() => [
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_m_avatar, {
+                                                                    name: person.name,
+                                                                    size: "32px"
+                                                                  }, null, 8, ["name"])
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_item_label, null, {
+                                                                    default: _withCtx(() => [
+                                                                      _createTextVNode(_toDisplayString(person.name), 1)
+                                                                    ]),
+                                                                    _: 2
+                                                                  }, 1024),
+                                                                  (person.name !== person.remoteJid)
+                                                                    ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                                        key: 0,
+                                                                        caption: ""
+                                                                      }, {
+                                                                        default: _withCtx(() => [
+                                                                          _createTextVNode(_toDisplayString(person.remoteJid), 1)
+                                                                        ]),
+                                                                        _: 2
+                                                                      }, 1024))
+                                                                    : _createCommentVNode("", true)
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024),
+                                                              _createVNode(_component_q_item_section, { side: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_btn, {
+                                                                    flat: "",
+                                                                    dense: "",
+                                                                    "no-caps": "",
+                                                                    size: "sm",
+                                                                    color: "primary",
+                                                                    class: "m-chat-invite-back",
+                                                                    label: _ctx.t('Invite back'),
+                                                                    loading: _ctx.invitingBack === person.chatActorId,
+                                                                    disable: !!_ctx.invitingBack,
+                                                                    onClick: $event => (_ctx.inviteBack(person))
+                                                                  }, null, 8, ["label", "loading", "disable", "onClick"])
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024)
+                                                            ]),
+                                                            _: 2
+                                                          }, 1024))
+                                                        }), 128))
+                                                      ]),
+                                                      _: 1
+                                                    }))
+                                                  : _createCommentVNode("", true)
                                               ]))
                                             : (_ctx.side === 'pinned')
                                               ? (_openBlock(), _createElementBlock("div", {

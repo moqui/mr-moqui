@@ -137,18 +137,9 @@ impl Credential {
     /// The user the credential is for now, from a request worker, awaited without a waiting thread.
     async fn user(&self, factory: &Arc<ExecutionContextFactory>) -> Result<Option<String>, CoreError> {
         match self {
-            // the session's user, while the account is not disabled for good or past its end date (impl-admin F42): a
-            // live socket of an account disabled since it opened closes at the next check, as a revoked login key does
             Self::Session(id) => {
                 let (looked, id) = (Arc::clone(factory), id.clone());
-                on_pool(factory, move || {
-                    let user = user_of(&looked, &id)?;
-                    match user {
-                        Some(user_id) if !moqui_core::user::user_account_closed(&user_id)? => Ok(Some(user_id)),
-                        _ => Ok(None),
-                    }
-                })
-                .await
+                on_pool(factory, move || user_of(&looked, &id)).await
             }
             Self::LoginKeyHash(hash) => {
                 let hash = hash.clone();
@@ -527,7 +518,19 @@ pub(crate) fn key_login(key: &str, client: &str) -> Result<(Option<String>, bool
     Ok((user, failed))
 }
 
+/// The user logged in to an HTTP session now, on a request worker: none when no one is, or when the account is disabled
+/// for good or past its end date (impl-admin F42), as a login key's user is ([`moqui_core::user::login_key_user_by_hash`]).
+/// Every upgrade and recheck of a socket or stream by a session cookie asks here, so an open one of an account closed
+/// since then ends at its next check.
 pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
+    match session_user_id(factory, session_id)? {
+        Some(user_id) if !moqui_core::user::user_account_closed(&user_id)? => Ok(Some(user_id)),
+        _ => Ok(None),
+    }
+}
+
+/// The userId of an HTTP session, whatever the state of its account.
+fn session_user_id(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
     // a presenter's content tab only reads (plans/archive/Assist-Presenter.md §2.3): its screen requests run in the
     // read fence, and the sockets and streams that check the cookie here (notifications, terminals, agents, run
     // events, uploads) are refused it, as no user; so is the browser that takes a picture of a page as its user

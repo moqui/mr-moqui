@@ -151,7 +151,8 @@ pause or the end. JSON-RPC frames are `data: {jsonrpc, id, result: StreamRespons
 `StreamResponse`; `: ping` comes every 15 seconds. When a model call starts again (a retry after streamed text), the
 text it streamed is void: an `artifactUpdate` replaces the `response` artifact with an empty text. A stream follows the run's events in the database and the node's live
 hub as the drawer's does, so it has no gap when the run moves between nodes. At most 256 streams and blocking waits are
-open on a node, and 16 of one user; one more is 503 (the node) or 429 (the user), with `Retry-After`.
+open on a node, and 16 of one user; one more is 503 (the node) or 429 (the user), with `Retry-After`. About once a minute a
+stream asks whether its credential, account, permissions and client still stand, and closes when they do not.
 
 ## Push notifications
 
@@ -170,7 +171,9 @@ events (each config's last projected event is kept; a round reads the configs ma
 head notification of each config that has one due, and sends with four threads, at most two at once to one host, a
 3 second connect timeout and a 20 second budget per round, so a slow or dead receiver holds up only its own configs. A
 failed post waits 1 min, 5 min, 30 min, then 2 h, up to `max-attempts` in all, and the notifications of a config go in
-order. A task takes at most 10 configs and a caller 50. A config lasts 7 days: once an hour the thread removes the
+order. A task takes at most 10 configs and a caller 50. A config goes on as long as the access that made it: when the
+server is off, the key or app password has ended, or the account, its permissions or its client no longer stand, the
+config is removed with its waiting notifications, so a client that changes its key sets the config again. It lasts 7 days: once an hour the thread removes the
 older configs with their notifications, and delivered or failed notifications of that age.
 
 ## Cards

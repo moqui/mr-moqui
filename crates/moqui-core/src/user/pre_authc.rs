@@ -1,0 +1,196 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What a web session proved of an account before the step it waits for: a sign-in waiting for its second factor's code,
+//! or a password change waiting for one. One marker holds the user, what was proved, when, and a digest of the stored
+//! password; each next step takes only the proofs meant for it, for [`WAIT_MILLIS`] and while the password is the same.
+
+use serde_json::{json, Value as Json};
+
+use super::login::{self, Address};
+use super::{password, session};
+use crate::context::Error;
+use crate::entity::EntityValue;
+
+/// The username of the marker, which screens show and prefill: never a proof by itself.
+pub(crate) const PRE_AUTHC_USERNAME: &str = "moquiPreAuthcUsername";
+/// Set while a sign-in waits for its second factor, for the screens: never a proof by itself.
+pub(crate) const AUTHC_FACTOR_REQUIRED: &str = "moquiAuthcFactorRequired";
+pub(super) const PASSWORD_CHANGE_REQUIRED: &str = "moquiPasswordChangeRequired";
+pub(super) const EXPIRED_CREDENTIALS: &str = "moquiExpiredCredentials";
+/// The marker itself: `{userId, proof, at, password}`.
+pub(super) const PRE_AUTHC: &str = "moquiPreAuthc";
+
+/// How long a proof waits for its next step: time for a mailed or texted code to arrive.
+const WAIT_MILLIS: i64 = 10 * 60 * 1000;
+
+/// What the session proved of the account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// The password, at a sign-in that asks for the second factor next.
+    SignIn,
+    /// The current password, for a password change: `update#Password`'s old one, or that of a sign-in whose password
+    /// must change first.
+    Password,
+    /// The reset password that was mailed (`reset#Password`): a new password follows, never a sign-in.
+    ResetPassword,
+    /// A key, an app password or an identity provider, whose account must change its password first. It names the user
+    /// for the form; the change asks for the old password.
+    Credential,
+}
+
+impl Proof {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SignIn => "signIn",
+            Self::Password => "password",
+            Self::ResetPassword => "resetPassword",
+            Self::Credential => "credential",
+        }
+    }
+
+    pub fn of(name: &str) -> Option<Self> {
+        [Self::SignIn, Self::Password, Self::ResetPassword, Self::Credential]
+            .into_iter()
+            .find(|proof| proof.as_str() == name)
+    }
+}
+
+/// The step that reads the marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The code that finishes a sign-in.
+    SignIn,
+    /// The code that stands in for the old password of a password change.
+    PasswordChange,
+}
+
+impl Step {
+    pub fn of(name: &str) -> Option<Self> {
+        match name {
+            "signIn" => Some(Self::SignIn),
+            "passwordChange" => Some(Self::PasswordChange),
+            _ => None,
+        }
+    }
+
+    fn takes(self, proof: Proof) -> bool {
+        match self {
+            Self::SignIn => proof == Proof::SignIn,
+            Self::PasswordChange => matches!(proof, Proof::SignIn | Proof::Password | Proof::ResetPassword),
+        }
+    }
+}
+
+/// The account a session's marker names, and what was proved of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreAuthenticated {
+    pub user_id: String,
+    pub username: String,
+    pub proof: Proof,
+}
+
+/// Keep that the session proved `proof` of `account`, whose stored password is `stored` now.
+pub(super) fn note(account: &EntityValue, stored: &str, proof: Proof) -> Result<(), Error> {
+    let marker = json!({
+        "userId": login::text_field(account, "userId"),
+        "proof": proof.as_str(),
+        "at": login::now_millis(),
+        "password": password::hash_login_key(stored)?,
+    });
+    session::set_session_attribute(PRE_AUTHC_USERNAME, Some(&login::text_field(account, "username")));
+    session::set_session_attribute_json(PRE_AUTHC, Some(marker));
+    Ok(())
+}
+
+/// Forget what an earlier attempt proved, so a finished login does not leave another attempt's state behind.
+pub(super) fn clear() {
+    for name in [PRE_AUTHC, PRE_AUTHC_USERNAME, AUTHC_FACTOR_REQUIRED] {
+        session::set_session_attribute(name, None);
+    }
+}
+
+/// The user this session may take `step` for, by what it proved: `None` when it proved nothing the step takes. A
+/// marker past [`WAIT_MILLIS`], or of an account whose password changed since, is forgotten, and the sign-in starts
+/// over. A password change also asks `ipAllowed`, as the check of an old password does.
+///
+/// # Errors
+///
+/// Returns a storage error when the account cannot be read.
+pub fn pre_authenticated(step: Step) -> Result<Option<PreAuthenticated>, Error> {
+    let Some(marker) = session::session_attribute_values().remove(PRE_AUTHC) else {
+        return Ok(None);
+    };
+    let _authz = login::without_authz();
+    let Some((account, proof)) = standing(&marker)? else {
+        clear();
+        session::set_session_attribute(PASSWORD_CHANGE_REQUIRED, None);
+        session::set_session_attribute(EXPIRED_CREDENTIALS, None);
+        return Ok(None);
+    };
+    if !step.takes(proof) {
+        return Ok(None);
+    }
+    if step == Step::PasswordChange {
+        match login::check_ip_allowed(&account, &login::client_ip(), Address::Required) {
+            Ok(()) => {}
+            Err(err) if err.message() == login::INVALID_LOGIN => return Ok(None),
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(Some(PreAuthenticated {
+        user_id: login::text_field(&account, "userId"),
+        username: login::text_field(&account, "username"),
+        proof,
+    }))
+}
+
+/// The account of `marker` and its proof while both still stand.
+fn standing(marker: &Json) -> Result<Option<(EntityValue, Proof)>, Error> {
+    let text = |name: &str| marker.get(name).and_then(Json::as_str).unwrap_or_default();
+    let (Some(proof), Some(at)) = (Proof::of(text("proof")), marker.get("at").and_then(Json::as_i64)) else {
+        return Ok(None);
+    };
+    if !(0..=WAIT_MILLIS).contains(&(login::now_millis() - at)) {
+        return Ok(None);
+    }
+    let Some(account) = login::find_user_id(&login::entity_facade()?, text("userId"))? else {
+        return Ok(None);
+    };
+    let stored = password::hash_login_key(&login::text_field(&account, "currentPassword"))?;
+    Ok((stored == text("password")).then_some((account, proof)))
+}
+
+/// Keep `proof` of the old password of `user_id` for the code `update#Password` asks for next, so the person does not
+/// give the password again (`ec.user.keepPasswordProof`).
+///
+/// # Errors
+///
+/// Returns a storage error, and an error when there is no such account.
+pub fn keep_password_proof(user_id: &str, proof: Proof) -> Result<(), Error> {
+    if !matches!(proof, Proof::Password | Proof::ResetPassword) {
+        return Err(Error::new(
+            "A password change waits only on a password or a reset password",
+        ));
+    }
+    let _authz = login::without_authz();
+    let account = login::find_user_id(&login::entity_facade()?, user_id)?
+        .ok_or_else(|| Error::new(format!("No account {user_id}")))?;
+    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, None);
+    note(&account, &login::text_field(&account, "currentPassword"), proof)
+}
+
+#[cfg(test)]
+#[path = "pre_authc_tests.rs"]
+mod tests;

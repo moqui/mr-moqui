@@ -119,7 +119,7 @@ of the request is signed in:
   user than the session's is refused;
 - the session cookie;
 - Basic auth;
-- `authUsername` and `authPassword`.
+- `authUsername` and `authPassword` in the request's body, a form's or a JSON one; in the query string they sign nobody in.
 
 `ec.user` is that user. A servlet whose answer should carry no session (no cookie, no token, no Visit) calls
 `ec.web.declineSession()` ([Pages without a session](../security/Attack-Surface-Web.md#pages-without-a-session)). A web script

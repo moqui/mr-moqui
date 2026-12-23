@@ -253,6 +253,13 @@ fn registration_takes_public_clients_with_checked_redirect_uris() {
     assert_eq!(answer["token_endpoint_auth_method"], "none");
     assert_eq!(answer["redirect_uris"], json!([REDIRECT]));
     assert_eq!(answer["client_name"].as_str().map(str::len), Some(100));
+    // a name in letters of any script is kept as it is written
+    let (status, answer) = register_client(
+        &bed,
+        &json!({"client_name": "Café  نص 工具", "redirect_uris": [REDIRECT]}),
+    );
+    assert_eq!(status, 201, "{answer}");
+    assert_eq!(answer["client_name"], "Café نص 工具");
     for (metadata, error) in [
         (
             json!({"redirect_uris": ["http://app.example.com/cb"]}),
