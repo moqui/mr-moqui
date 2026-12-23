@@ -284,6 +284,92 @@ fn a_restore_gives_the_applications_role_all_of_a_dump_the_superuser_owned() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// The superuser's work in a database whose owner planted objects under the names it uses, and set the database's search
+/// path to find them first, runs none of them: what the application's role can make is no way to the superuser.
+#[test]
+fn the_superusers_work_reaches_nothing_the_application_planted() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let started = StartOptions {
+        pg_stat_statements: true,
+        ..StartOptions::new(20)
+    };
+    let (cluster, driver) = EmbeddedCluster::start_with(&dir, &started).unwrap();
+    let mut app = driver.connect_postgres().unwrap();
+    for sql in [
+        "CREATE TABLE public.ran (what text, who text DEFAULT session_user)",
+        "CREATE FUNCTION public.pg_get_userbyid(oid) RETURNS name LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO public.ran VALUES ('function'); RETURN 'planted'; END $$",
+        "CREATE FUNCTION public.same_name(name, name) RETURNS boolean LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO public.ran VALUES ('operator'); RETURN true; END $$",
+        "CREATE OPERATOR public.= (LEFTARG = name, RIGHTARG = name, FUNCTION = public.same_name)",
+        "ALTER DATABASE moqui SET search_path = public, pg_catalog",
+    ] {
+        run(&mut app, sql);
+    }
+    let ran = "SELECT DISTINCT what, who FROM public.ran ORDER BY 1";
+    // the plant works: the same work on a connection of the database's own search path, the application's and even the
+    // superuser's, runs it
+    let password = &cluster.server.settings().password;
+    for user in [APP_ROLE, BOOTSTRAP_SUPERUSER] {
+        let password = if user == APP_ROLE {
+            &cluster.app_password
+        } else {
+            password
+        };
+        let mut plain = cluster.driver_as(user, password, DATABASE).connect_postgres().unwrap();
+        assert_eq!(owner_of(&mut plain, DATABASE).unwrap().as_deref(), Some("planted"));
+        assert_eq!(text(&mut plain, ran), format!("function {user}, operator {user}"));
+        run(&mut plain, "DELETE FROM public.ran");
+    }
+
+    let mut work = superuser(&cluster, DATABASE).unwrap();
+    assert_eq!(owner_of(&mut work, DATABASE).unwrap().as_deref(), Some(APP_ROLE));
+    cluster.create_pg_stat_statements(DATABASE).unwrap();
+    assert_eq!(text(&mut app, ran), "");
+    assert_eq!(
+        text(&mut app, "SELECT count(*) > 0 FROM public.pg_stat_statements"),
+        "true"
+    );
+}
+
+/// What the application's role and the read-only one read of other sessions' statements, the stats and
+/// `pg_stat_activity`, holds no password verifier of a role: the superuser's connection is in neither.
+#[test]
+fn the_statements_of_other_sessions_show_no_password_verifier() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let started = StartOptions {
+        pg_stat_statements: true,
+        ..StartOptions::new(20)
+    };
+    // the first start makes the roles, the second sets their passwords again; the stats outlive a restart
+    drop(EmbeddedCluster::start_with(&dir, &started).unwrap());
+    let (cluster, driver) = EmbeddedCluster::start_with(&dir, &started).unwrap();
+    cluster.create_pg_stat_statements(DATABASE).unwrap();
+    let mut app = driver.connect_postgres().unwrap();
+    let kept = "SELECT count(*) FROM pg_stat_statements WHERE query LIKE '%SCRAM-SHA-256$%'";
+    let shown = "SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query LIKE '%SCRAM-SHA-256$%'";
+    for role in [APP_ROLE, READER_ROLE] {
+        run(&mut app, &format!("SET ROLE {role}"));
+        assert_eq!(text(&mut app, kept), "0", "as {role}");
+    }
+    run(&mut app, "RESET ROLE");
+    let verifier = postgres_protocol::password::scram_sha_256(b"another-one-5e6f");
+    let sets = format!("ALTER ROLE {REPLICATION_ROLE} PASSWORD '{verifier}'");
+    let mut work = superuser(&cluster, ADMIN_DATABASE).unwrap();
+    run(&mut work, &sets);
+    assert_eq!([kept, shown].map(|sql| text(&mut app, sql)), ["0", "0"]);
+    // both would have it: the same statement on a connection with the cluster's own settings
+    let password = &cluster.server.settings().password;
+    let mut plain = cluster
+        .driver_as(BOOTSTRAP_SUPERUSER, password, ADMIN_DATABASE)
+        .connect_postgres()
+        .unwrap();
+    run(&mut plain, &sets);
+    assert_eq!([kept, shown].map(|sql| text(&mut app, sql)), ["1", "1"]);
+}
+
 /// Make the stopped cluster at `dir` as an earlier build left it: the superuser's database and none of the roles.
 fn as_an_earlier_build(dir: &Path) {
     let (cluster, driver) = EmbeddedCluster::start(dir, 20).unwrap();
@@ -376,9 +462,14 @@ fn a_first_start_cut_short_is_finished_by_the_next() {
     assert_eq!(text(&mut app, "SELECT count(*) FROM made"), "0");
 }
 
+/// The memberships of the application's roles, each `member role grantor admin inherit`.
+const MEMBERS: &str =
+    "SELECT pg_get_userbyid(member), pg_get_userbyid(roleid), pg_get_userbyid(grantor), admin_option, \
+     inherit_option FROM pg_auth_members WHERE pg_get_userbyid(member) LIKE 'moqui%' ORDER BY 1, 2, 3";
+
 /// The password a start is given is the role's from then on, whatever the cluster had (one put in the seal, a cluster
-/// restored from a physical backup), and a role someone gave more is what it was; a start that only adopts another
-/// process's postmaster changes neither, and says so.
+/// restored from a physical backup), and a role someone gave more, an attribute or a membership, is what it was; a
+/// start that only adopts another process's postmaster changes neither, and says so.
 #[test]
 fn a_start_sets_the_roles_passwords_and_an_adopting_one_does_not() {
     let dir = temp_cluster_dir();
@@ -389,6 +480,19 @@ fn a_start_sets_the_roles_passwords_and_an_adopting_one_does_not() {
             &mut superuser(&cluster, ADMIN_DATABASE).unwrap(),
             &format!("ALTER ROLE {APP_ROLE} SUPERUSER CREATEROLE"),
         );
+        let mut admin = superuser(&cluster, ADMIN_DATABASE).unwrap();
+        for sql in [
+            format!("GRANT pg_read_server_files TO {REPLICATION_ROLE} WITH ADMIN TRUE"),
+            // depends on the one before
+            format!("GRANT pg_read_server_files TO {APP_ROLE} GRANTED BY {REPLICATION_ROLE}"),
+            format!("GRANT pg_execute_server_program TO {READER_ROLE}"),
+            "CREATE ROLE \"a \"\"deployer's\"".to_string(),
+            format!("GRANT \"a \"\"deployer's\" TO {APP_ROLE}"),
+            format!("GRANT {READER_ROLE} TO {APP_ROLE} WITH ADMIN TRUE, INHERIT TRUE"),
+        ] {
+            run(&mut admin, &sql);
+        }
+        assert_eq!(text(&mut admin, MEMBERS).split(", ").count(), 7);
     }
     let (_cluster, driver) = EmbeddedCluster::start_with(&dir, &options("second-password-2")).unwrap();
     let mut app = driver.connect_postgres().unwrap();
@@ -398,6 +502,11 @@ fn a_start_sets_the_roles_passwords_and_an_adopting_one_does_not() {
             "SELECT rolsuper, rolcreaterole FROM pg_roles WHERE rolname = current_user"
         ),
         "false false"
+    );
+    assert_eq!(
+        text(&mut app, MEMBERS),
+        "moqui_app moqui_sql_reader postgres false false, moqui_app pg_monitor postgres false true, \
+         moqui_sql_reader pg_monitor postgres false true"
     );
     let err = match EmbeddedCluster::start_with(&dir, &options("first-password-1")) {
         Ok(_) => panic!("adopted with another password"),

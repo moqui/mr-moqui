@@ -41,10 +41,23 @@ pub const REPLICATION_ROLE: &str = "moqui_replication";
 
 /// The superuser's own database, in which no other role can put an object.
 const ADMIN_DATABASE: &str = "postgres";
+/// The options of the superuser's connection. Its search path is the system catalog alone, whatever the database's owner
+/// set for the database, so no function or operator of the application is reached by a name the work uses. Its statements
+/// are neither in the statement stats nor in `pg_stat_activity`, which the application's role and the reader's read:
+/// those that set the roles' passwords have the verifiers in them.
+const SUPERUSER_OPTIONS: &str = "-c search_path=pg_catalog -c pg_stat_statements.track=none -c track_activities=off";
 /// What each role is, set again by every start of a postmaster: nothing here reaches past the databases.
 const APP_ATTRIBUTES: &str = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS";
 const REPLICATION_ATTRIBUTES: &str = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE REPLICATION NOBYPASSRLS";
 const READER_ATTRIBUTES: &str = "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS";
+/// The roles each of them is in, as granted by the superuser: the monitor and the database screens read every session and
+/// setting, and a read-only run of written SQL becomes the reader for its transaction (moqui_entity's sql_read_only).
+/// None reaches a file or a program. Every other membership is taken away by a start of a postmaster.
+const MEMBERSHIPS: [(&str, &str); 3] = [
+    (APP_ROLE, "pg_monitor"),
+    (APP_ROLE, READER_ROLE),
+    (READER_ROLE, "pg_monitor"),
+];
 /// The advisory lock, in [`ADMIN_DATABASE`], that one start holds while it makes the roles.
 const PREPARE_LOCK: i64 = 0x6d6f_7175_695f_7067;
 
@@ -90,21 +103,20 @@ fn kept_password(path: &Path) -> Result<String, Error> {
     Ok(password.to_string())
 }
 
-/// A connection of the superuser to `database` for one piece of work, closed when it is dropped. Its search path is the
-/// system catalog alone, whatever the database's owner set for the database, so no object of the application is
-/// reached by a name the work uses.
+/// A connection of the superuser to `database` for one piece of work ([`SUPERUSER_OPTIONS`]), closed when it is dropped.
 fn superuser(cluster: &EmbeddedCluster, database: &str) -> Result<PostgresConn, Error> {
     let password = &cluster.server.settings().password;
     cluster
         .driver_as(BOOTSTRAP_SUPERUSER, password, database)
-        .options("-c search_path=pg_catalog")
+        .options(SUPERUSER_OPTIONS)
         .connect_postgres()
 }
 
 /// Make the roles and the `moqui` database of a cluster whose postmaster is up, as its superuser, and give the roles'
-/// passwords. A second start finds them: one that runs the postmaster sets the roles' attributes and passwords again
-/// (a password put in the seal, or a cluster restored from a physical backup, then needs nothing by hand), and one
-/// that adopts another process's postmaster changes nothing that is there.
+/// passwords. A second start finds them: one that runs the postmaster sets the roles' attributes, memberships and
+/// passwords again (a password put in the seal, or a cluster restored from a physical backup, then needs nothing by
+/// hand, and a role given more is put back), and one that adopts another process's postmaster changes nothing that is
+/// there.
 ///
 /// # Errors
 ///
@@ -161,12 +173,16 @@ pub(super) fn prepare(cluster: &EmbeddedCluster, dir: &Path, given: &ClusterPass
         statements.push(format!("{verb} ROLE {role} {attributes}{password}"));
     }
     if !statements.is_empty() {
-        // the monitor and the database screens read every session and setting; neither role reaches a file or a program
-        statements.push(format!("GRANT pg_monitor TO {APP_ROLE}, {READER_ROLE}"));
-        // a read-only run of written SQL becomes the reader for its transaction (moqui_entity's sql_read_only)
-        statements.push(format!(
-            "GRANT {READER_ROLE} TO {APP_ROLE} WITH INHERIT FALSE, SET TRUE"
-        ));
+        if !cluster.adopted {
+            statements.extend(revoked_memberships(&mut conn)?);
+        }
+        for (member, role) in MEMBERSHIPS {
+            // the reader's rights are for the transactions that take it, not the application's role's own
+            let inherit = role != READER_ROLE;
+            statements.push(format!(
+                "GRANT {role} TO {member} WITH ADMIN FALSE, INHERIT {inherit}, SET TRUE"
+            ));
+        }
         conn.begin()?;
         for sql in &statements {
             conn.execute(sql, &[])?;
@@ -177,6 +193,39 @@ pub(super) fn prepare(cluster: &EmbeddedCluster, dir: &Path, given: &ClusterPass
         create_database(&mut conn, DATABASE)?;
     }
     Ok(passwords)
+}
+
+/// The statements that take from the three roles every membership but [`MEMBERSHIPS`], such as a `pg_read_server_files`
+/// someone granted, each named in a warning.
+fn revoked_memberships(conn: &mut PostgresConn) -> Result<Vec<String>, Error> {
+    let rows = conn.query_once(
+        "SELECT pg_get_userbyid(roleid)::text AS role, pg_get_userbyid(member)::text AS member, \
+         pg_get_userbyid(grantor)::text AS grantor FROM pg_auth_members WHERE pg_get_userbyid(member) IN (?, ?, ?)",
+        &[
+            Value::string(APP_ROLE),
+            Value::string(REPLICATION_ROLE),
+            Value::string(READER_ROLE),
+        ],
+    )?;
+    let mut statements = Vec::new();
+    for row in &rows {
+        let text = |name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+        let (role, member, grantor) = (text("role"), text("member"), text("grantor"));
+        if grantor == BOOTSTRAP_SUPERUSER && MEMBERSHIPS.contains(&(member.as_str(), role.as_str())) {
+            continue;
+        }
+        tracing::warn!(
+            "The role {member} of the embedded cluster was made a member of {role}: taken away, as the server's roles \
+             own its databases and no more (ASVS 13.2.2)"
+        );
+        let quoted = |name: &str| name.replace('"', "\"\"");
+        statements.push(format!(
+            "REVOKE \"{}\" FROM {member} GRANTED BY \"{}\" CASCADE",
+            quoted(&role),
+            quoted(&grantor)
+        ));
+    }
+    Ok(statements)
 }
 
 /// The role that owns `database`; `None` when there is no such database.

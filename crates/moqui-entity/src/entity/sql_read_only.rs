@@ -27,8 +27,9 @@
 //! The refused calls are load-bearing with the role too: the session's authenticated user is still the connection's,
 //! so `set_config('role', …)` (or `session_authorization`), alone or inside SQL text a function runs, switches back to
 //! it within the statement (Postgres 18). On the embedded cluster the role reads the application's tables, every
-//! setting (`pg_read_all_settings`) and every session's statement (`pg_monitor`), not the roles' password verifiers
-//! (`pg_authid`). A holder of `SQL_RUNNER_WEB` reads all of that; what the role takes away is every write and the
+//! setting (`pg_read_all_settings`), and every session's statement and the statement stats (`pg_monitor`), not the
+//! roles' password verifiers: neither `pg_authid`, nor the statements that set them, which the superuser's connection
+//! keeps out of both (moqui_drivers' `roles.rs`). A holder of `SQL_RUNNER_WEB` reads all of that; what the role takes away is every write and the
 //! signals to the server's other sessions. The server's files and programs are no one's there but the superuser's,
 //! which no pool signs in as.
 

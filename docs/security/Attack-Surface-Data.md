@@ -17,11 +17,11 @@ A hole in a query is what its database role may do, so the server's role is an o
 | Role | What it is | Who signs in as it |
 |---|---|---|
 | `moqui_app` | Owns `moqui`, `moqui_content` and each other group's database, and what is in them. No superuser, `CREATEDB`, `CREATEROLE`, `REPLICATION` or `BYPASSRLS`; in `pg_monitor`, in none of the roles that read or write the server's files or run programs | Every pool, the cluster's `LISTEN`, `pg_dump` (backup job, `save-db`), `pg_restore` (`load-save`) |
-| `moqui_sql_reader` | No login. Reads what `moqui_app` makes, by its default privileges, and `pg_monitor`; not `pg_authid` | No one: `moqui_app` takes it for a read-only SQL run |
+| `moqui_sql_reader` | No login. Reads what `moqui_app` makes, by its default privileges, and `pg_monitor`, so every session's statement and the statement stats; not `pg_authid`, and no password verifier in the stats, which do not count the superuser's statements | No one: `moqui_app` takes it for a read-only SQL run |
 | `moqui_replication` | `REPLICATION` only; reads no table | `pg_basebackup` of a physical backup, a standby a deployer adds |
-| `postgres` | `initdb`'s superuser | The server, on a connection closed when the work is done: at each start (the roles, a missing database, `pg_stat_statements`), and when `load-save` restores into a database that is not there |
+| `postgres` | `initdb`'s superuser | The server, on a connection closed when the work is done, with the system catalog alone as its search path (what `moqui_app` makes in a database, or sets on it, is not reached by a name) and its statements neither in `pg_stat_activity` nor counted by `pg_stat_statements` (`roles.rs`, `SUPERUSER_OPTIONS`): at each start (the roles, a missing database, `pg_stat_statements`), and when `load-save` restores into a database that is not there |
 
-A start that runs the postmaster sets the roles' attributes and passwords again, so one that was given more is put back. A cluster whose `moqui` database is not `moqui_app`'s, as every earlier build made, is refused with what to do and left as it is.
+A start that runs the postmaster sets the roles' attributes and passwords again and takes away every membership but those of the table, with a warning that names it, so a role that was given more is put back (`a_start_sets_the_roles_passwords_and_an_adopting_one_does_not`). A right granted on a single object, as one on a function of the server's, is not looked for. A cluster whose `moqui` database is not `moqui_app`'s, as every earlier build made, is refused with what to do and left as it is.
 
 What needs more than the owner of a database, and who does it:
 
