@@ -42,9 +42,8 @@ const FACTORS = ec.entity.getEntityDefinition(FACTOR)
 const sql = (text) => sys(() => ec.entity.runSqlStatement("transactional", text, 5))
 const stored = (factorId) => sql(`SELECT factor_option FROM ${FACTORS.tableName} WHERE factor_id = '${factorId}'`).records[0][0]
 const storeJavaValue = () => sql(`UPDATE ${FACTORS.tableName} SET factor_option = '${JAVA_TEXT}' WHERE factor_id = 'SPEC_SNE_2'`)
-const SERVERS = ec.entity.getEntityDefinition(SERVER).tableName
-const storedPassword = () => sql(`SELECT smtp_password FROM ${SERVERS} WHERE email_server_id = 'SPEC_SNE'`).records[0][0]
-const storeJavaPassword = () => sql(`UPDATE ${SERVERS} SET smtp_password = '${JAVA_TEXT}' WHERE email_server_id = 'SPEC_SNE'`)
+const storedTax = () => sql("SELECT id_value FROM party_identification WHERE party_identification_id = 'SPEC_SNE'").records[0][0]
+const storeTax = (text) => sql(`UPDATE party_identification SET id_value = '${text}' WHERE party_identification_id = 'SPEC_SNE'`)
 
 const snapshotFile = (name) => ec.resource.getLocationReference("runtime://db/snapshot/" + name + ".zip")
 const removeFile = (name) => { if (snapshotFile(name).getExists()) snapshotFile(name).delete() }
@@ -146,25 +145,29 @@ feature("an export to the browser carries the stored text, and is sent also when
         }
         const exportOf = (parameters) => sent("Data/Export/EntityExport",
             { entityNames: FACTOR, filterMap: '{"userId": "SPEC_SNE"}', ...parameters })
-        // the export of one record, on its own page
-        const recordOf = () => sent("Data/Browse/AutoEdit/AutoEditMaster/export", { aen: SERVER, emailServerId: "SPEC_SNE", fileType: "XML" })
         const told = () => sys(() => ec.entity.find("moqui.security.user.NotificationMessage").condition("topic", "EntityExportIncomplete")
             .orderBy("-sentDate").list().map((row) => String(row.titleText || "")))
-        const one = stored("SPEC_SNE_1"), two = stored("SPEC_SNE_2"), password = storedPassword()
+        const one = stored("SPEC_SNE_1"), two = stored("SPEC_SNE_2")
         const whole = Object.fromEntries(["XML", "JSON", "CSV"].map((fileType) => [fileType, exportOf({ fileType })]))
-        const record = recordOf()
         const toldBefore = told()
         storeJavaValue()
         const without = exportOf({ fileType: "XML" }), toldAfter = told()
-        storeJavaPassword()
-        const recordWithout = recordOf()
-        return { one, two, password, whole, record, toldBefore, without, toldAfter, recordWithout, toldOfRecord: told().length }
+        // the export of one record, on its own page, which refuses the factor and the mail server
+        const recordOf = () => sent("Data/Browse/AutoEdit/AutoEditMaster/export",
+            { aen: TAX, partyIdentificationId: "SPEC_SNE", fileType: "XML" })
+        let record = null
+        if (withParty) {
+            record = { tax: storedTax(), whole: recordOf() }
+            storeTax(JAVA_TEXT)
+            record = { ...record, without: recordOf(), told: told() }
+            // an audit-logged row is not deleted while its value does not open
+            storeTax(record.tax)
+        }
+        return { one, two, whole, toldBefore, without, toldAfter, record }
     },
-    then({ one, two, password, whole, record, toldBefore, without, toldAfter, recordWithout, toldOfRecord }) {
+    then({ one, two, whole, toldBefore, without, toldAfter, record }) {
         one.startsWith("v2:") && two.startsWith("v2:")
         ["XML", "JSON", "CSV"].filter((type) => whole[type].errors != "" || !whole[type].output.includes(one) || !whole[type].output.includes(two)).join() == ""
-        record.errors == ""
-        password.startsWith("v2:") && record.output.includes(password)
         toldBefore.length == 0
         without.errors == ""
         without.output.includes(one)
@@ -172,8 +175,9 @@ feature("an export to the browser carries the stored text, and is sent also when
         !without.output.includes(JAVA_TEXT)
         toldAfter.length == 1
         toldAfter[0].includes("factorOption of moqui.security.UserAuthcFactor (1)")
-        recordWithout.errors == ""
-        recordWithout.output.includes("SPEC_SNE") && !recordWithout.output.includes(JAVA_TEXT)
-        toldOfRecord == 2
+        !withParty || record.tax.startsWith("v2:")
+        !withParty || (record.whole.errors == "" && record.whole.output.includes(record.tax))
+        !withParty || (record.without.errors == "" && record.without.output.includes("SPEC_SNE") && !record.without.output.includes(JAVA_TEXT))
+        !withParty || record.told.filter((text) => text.includes("idValue of mantle.party.PartyIdentification (1)")).length == 1
     },
 })
