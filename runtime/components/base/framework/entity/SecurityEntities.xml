@@ -489,7 +489,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="groupTypeEnumId" type="id"/>
         <!-- audit-logged (Admin P3, impl-admin F23): each limits who may sign in -->
         <field name="ipAllowed" type="text-medium" enable-audit-log="true"><description>See UserAccout.ipAllowed</description></field>
-        <field name="requireAuthcFactor" type="text-indicator" enable-audit-log="true"/>
+        <field name="requireAuthcFactor" type="text-indicator" enable-audit-log="true"><description>Y: a member's sign-in asks for a
+            second factor. On ALL_USERS it holds for everyone, a site's customers included, and an administrator alone recovers
+            a lost one (docs/security/Factor-Recovery.md)</description></field>
         <relationship type="one" title="UserGroupType" related="moqui.basic.Enumeration" short-alias="groupTypeEnum">
             <key-map field-name="groupTypeEnumId"/></relationship>
         <relationship type="many" related="moqui.security.UserGroupPermission" short-alias="permissions">

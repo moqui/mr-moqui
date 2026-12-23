@@ -166,6 +166,9 @@ One function answers it for every pathway, page and report: `sign_in_factors` (`
 | none, in a group with `requireAuthcFactor` | a code sent to the account's email address |
 | none | the password alone |
 
+Required of the group `ALL_USERS`, it holds for everyone, a site's customers included, and then no customer replaces a lost
+factor themselves: an administrator verifies each ([Factor-Recovery](Factor-Recovery.md#settings)).
+
 A factor has no end unless one is given where it is set up; from that day it counts as removed. A printed code ends when
 it is used, when a newer batch is printed, or after a year.
 
