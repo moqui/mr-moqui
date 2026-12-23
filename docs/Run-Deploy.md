@@ -961,7 +961,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
    could replace it would have root through the sudoers line, and `term-exec` refuses to run otherwise. The usual
    `/opt/moqui` is the `moqui` user's, so `--print-setup` then prints the lines that install a copy at
    `/usr/local/libexec/moqui/moqui` and name it in `run-as-exec`. Install the copy again at each upgrade, with the
-   server's binary.
+   server's binary: with a copy of another version host sessions end as they start (`term-exec: --run-as needs …`).
 3. Install the sudoers line with `visudo -f /etc/sudoers.d/moqui-term`: the server's user may run only
    `<moqui> term-exec *` as root, with no password and `!use_pty`.
 4. Write `/etc/moqui/run-as.conf`, owned by root and writable by no one else: the `group` whose members may be used,
@@ -969,7 +969,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
 5. Set `<terminal run-as="person"/>` (with `run-as-exec` when step 2 made a copy), and on System › Terminal Sessions
    map each user to their OS account.
 
-The server then starts `sudo -n -- <moqui> term-exec --run-as <account>`; `term-exec` checks the account against the
+The server then starts `sudo -n -- <moqui> term-exec --run-as <account> --spec-file <path>`; `term-exec` checks the account against the
 file as root, gives it the pty, drops to it for the program and ends it when the session ends. A user with no account
 is refused host sessions.
 
@@ -2064,7 +2064,10 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    `db/`, `.env`, `cert/` and `log/` are not in the archive, so they stay. `MoquiConf.xml` is replaced, which is why
    per-host settings belong in `.env`.
-4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
+4. Where host sessions run as people's own accounts (`terminal@run-as="person"`) by a root-owned copy of the binary
+   (`terminal@run-as-exec`), install that copy again from the new one
+   ([Host sessions as people's own accounts](#host-sessions-as-peoples-own-accounts)).
+5. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
    which needs the database user's right to alter tables; without it, add each new column by hand before the upgrade:
    since the Runtime-Config release, `cluster_member.listener_summary`, `VARCHAR(255)`, `ClusterMember.listenerSummary`,
    without which a member logs once that its listener summary is not written and goes on; since December 2026,
