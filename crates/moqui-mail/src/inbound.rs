@@ -31,6 +31,7 @@ use super::implementation::{
     extra_ca_certificates, fail, find_one, force_new, note_error, note_fault, parse_port, private_network_denied,
     require_host, TestStep, SERVER,
 };
+use super::scan::NotYet;
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, has_error, param_text};
@@ -171,9 +172,13 @@ pub(super) fn poll_server(
         let message = match scanned(message) {
             Ok(message) => message,
             // the scanner does not answer: the next poll reads this one and the others again
-            Err(text) => {
+            Err(NotYet::NoScanner(text)) => {
                 errors.push(text);
                 break;
+            }
+            Err(NotYet::Outlasted(text)) => {
+                errors.push(text);
+                continue;
             }
         };
         if let Err(text) = receive(facade, &message, &server_id) {
@@ -201,9 +206,9 @@ pub(super) fn poll_server(
     Ok(BTreeMap::new())
 }
 
-/// The message without the files the malware scan refuses ([`super::scan::without_refused`]).
-fn scanned(message: Inbound) -> Result<Inbound, String> {
-    let clean = match super::scan::without_refused(&message.raw, "")? {
+/// The message without the files the malware scan refuses ([`super::scan::in_counted_session`]).
+fn scanned(message: Inbound) -> Result<Inbound, NotYet> {
+    let clean = match super::scan::in_counted_session(&message.raw, "")? {
         std::borrow::Cow::Borrowed(_) => return Ok(message),
         std::borrow::Cow::Owned(raw) => parse_rfc822(&raw),
     };

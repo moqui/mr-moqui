@@ -2447,10 +2447,11 @@ date, and sends it each file by clamd's `INSTREAM` command; nothing of ClamAV co
 - A file in which something is found is refused; its sender is told that and no more. What was found, with the file's name, the
   way it came, who gave it and their address, is a line of the log and a row of `moqui.security.MalwareFinding`, which holders
   of `ADMIN_ACCESS_VIEW` read ([Logs](security/Logs.md)).
-- While the scanner does not answer, every file is refused ("Try again later", HTTP 503), and mail waits on its server. The System
-  home lists it under Needs attention.
+- While the scanner does not answer, every file is refused ("Try again later", HTTP 503; for a text saved as a file it is the
+  form's error, HTTP 400), and mail waits on its server. The System home lists it under Needs attention.
 - `max-scans` (8) files are scanned at a time, and one user or address has at most half of them; the others wait. The files of one
-  request have `timeout-seconds` (60) together, the wait included, and are refused as above when it is over.
+  request have `timeout-seconds` (60) together, the wait included, and are refused as above when it is over. A mail with a file
+  that outlasts the scanner is taken in the third sync, with a text in the file's place.
 - Mail with a bad attachment is delivered with a short text in the attachment's place
   ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)).
 
@@ -2475,14 +2476,18 @@ group that `LocalSocketGroup` names.
 
 - clamd asks for no password and its TCP is not encrypted: use the Unix socket, loopback or a private network of the containers,
   never an address others reach.
-- In `clamd.conf`, set `AlertExceedsMax yes`. Without it a file in an archive past clamd's own limits (`MaxFileSize`, `MaxScanSize`)
-  is called clean unread. `AlertEncrypted yes` refuses archives with a password, which no scanner reads.
+- In `clamd.conf`, set `MaxScanTime` (milliseconds) under `timeout-seconds`, and `AlertExceedsMax yes`, whatever `max-bytes` is.
+  clamd stops a scan itself after `MaxScanTime`, which as shipped may be longer than the 60 seconds the server waits: a file
+  that takes it longer, which can be made on purpose, is then refused as one that could not be checked, and a mail with it is
+  read again ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)). Without `AlertExceedsMax` a file past that time or
+  clamd's other limits (`MaxFileSize`, `MaxScanSize`) is called clean, unread or read in part. `AlertEncrypted yes` refuses
+  archives with a password, which no scanner reads.
 - `max-bytes` stays at or under clamd's `StreamMaxLength` (both are 100 MB as shipped): clamd hangs up on a larger file, which
   may then be refused as one that could not be checked, even with `over-size="allow"`. For larger files raise clamd's
   `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` together with it. `over-size="allow"` lets larger files through unscanned: anyone
   can make a bad file larger.
 - `max-scans` stays under clamd's `MaxThreads` (10 as shipped), which all servers that use the clamd share: raise both together,
-  for each server its part. A larger `max-bytes` may need a larger `timeout-seconds`, and `MaxScanTime` in `clamd.conf` under it.
+  for each server its part. A larger `max-bytes` may need a larger `timeout-seconds` and `MaxScanTime`.
 - To try it, upload the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/): it is refused.
 
 ## Several sites by host name

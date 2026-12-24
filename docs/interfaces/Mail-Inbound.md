@@ -174,6 +174,13 @@ nested deeper, the attached message is taken out whole. The sender is told nothi
 While the scanner does not answer, no message is taken: the listener answers `451` and the gateway tries again, and a sync
 or a poll stops at the message, leaves it on its server and starts with it the next time.
 
+A file can also take the scanner longer than `timeout-seconds`, whoever sends it. When the scanner answers a ping just after,
+the sync or the poll leaves that message for the next time and goes on with the others. In the third session that ends so,
+the message is taken with the text in the file's place, as for a refused one; the file is never let in. An IMAP sync counts the
+sessions on the folder (`EmailFolder.storeFailCount`, where the lowest such message is counted); a POP3 sync and
+`poll#EmailServer` count in memory, so a restart, or another member of a cluster, begins again. The listener answers `451`
+for such a file each time, and the gateway gives up as for any mail it cannot deliver.
+
 ### Mailbox quota
 
 An account keeps at most its `EmailAccount.quotaBytes` of mail, else the conf's `email-client` `mailbox-quota` (10 GiB):
