@@ -299,8 +299,9 @@ struct Slot {
     dialog_started: AtomicBool,
     /// The dialog logged in ([`DialogLogin::done`](crate::term::DialogLogin::done)).
     dialog_done: AtomicBool,
-    /// The user logged in by key or password and what they logged in with, which the connection is rechecked by.
-    signed_in: std::sync::OnceLock<(String, Credential)>,
+    /// The user logged in by key, password or the sign-in dialog, and what they logged in with, which the connection is
+    /// rechecked by; none at the dialog.
+    signed_in: std::sync::Mutex<Option<(String, Credential)>>,
 }
 
 impl Slot {
@@ -317,7 +318,7 @@ impl Slot {
             dialog: AtomicBool::new(false),
             dialog_started: AtomicBool::new(false),
             dialog_done: AtomicBool::new(false),
-            signed_in: std::sync::OnceLock::new(),
+            signed_in: std::sync::Mutex::default(),
         })
     }
 
@@ -395,6 +396,15 @@ impl Slot {
         self.session.load(Ordering::Acquire)
     }
 
+    /// The user signed in, and with what.
+    fn signed_in(&self) -> Option<(String, Credential)> {
+        moqui_lib::sync::lock(&self.signed_in).clone()
+    }
+
+    fn set_signed_in(&self, username: &str, credential: Credential) {
+        *moqui_lib::sync::lock(&self.signed_in) = Some((username.to_string(), credential));
+    }
+
     /// Let in with no user and its dialog not logged in yet: at the sign-in dialog.
     fn at_dialog(&self) -> bool {
         self.dialog.load(Ordering::SeqCst) && !self.dialog_done.load(Ordering::Acquire)
@@ -436,9 +446,9 @@ impl crate::term::DialogLogin for SlotLogin {
         }
     }
 
-    fn done(&self) {
+    fn done(&self, username: &str) {
         if let Some(slot) = self.slot.upgrade() {
-            slot.dialog_logged_in();
+            slot.dialog_logged_in(username);
         }
     }
 
@@ -470,8 +480,10 @@ impl Slot {
         self.release_user(user.as_deref());
     }
 
-    /// A dialog logged in: its place among the dialogs goes back.
-    fn dialog_logged_in(&self) {
+    /// A dialog logged `username` in, by their password: its place among the dialogs goes back, and the connection is
+    /// rechecked as one that logged in by password is.
+    fn dialog_logged_in(&self, username: &str) {
+        self.set_signed_in(username, Credential::Password);
         self.dialog_done.store(true, Ordering::Release);
         moqui_lib::sync::lock(&self.shares).dialog = None;
     }
@@ -541,7 +553,7 @@ async fn dialog_closed(slot: &Slot, mut dialog_off: watch::Receiver<bool>) {
 async fn credential_ended(slot: &Slot, factory: &std::sync::Weak<ExecutionContextFactory>) {
     loop {
         tokio::time::sleep(CREDENTIAL_CHECK).await;
-        let Some((username, credential)) = slot.signed_in.get().cloned() else {
+        let Some((username, credential)) = slot.signed_in() else {
             continue;
         };
         let live = on_pool(factory, move |factory| {
@@ -974,10 +986,11 @@ impl Connection {
 
     /// Read the user's SSH permissions again ([`permissions_of`]) before a channel is opened or a request on it
     /// answered: false, with none kept, when the account may no longer sign in, the key or app password it logged in
-    /// with has ended, or the read fails; a login by app password keeps no permission either way. A connection with no
-    /// user, or the cluster's, has none to read.
+    /// with has ended, or the read fails; a login by app password keeps no permission either way, nor does one through
+    /// the sign-in dialog, whose connection has `apps` only. A connection with no user, or the cluster's, has none to
+    /// read.
     async fn refresh_permissions(&mut self) -> bool {
-        let Some((username, credential)) = self.slot.signed_in.get().cloned() else {
+        let Some((username, credential)) = self.slot.signed_in() else {
             return true;
         };
         let read = on_pool(&self.shared.factory, move |factory| {
@@ -998,7 +1011,8 @@ impl Connection {
             shell: false,
             git: false,
         };
-        let Permissions { sftp, shell, git } = read.filter(|_| !self.by_app_password).unwrap_or(none);
+        let whole = self.username.is_some() && !self.by_app_password;
+        let Permissions { sftp, shell, git } = read.filter(|_| whole).unwrap_or(none);
         self.can_sftp = sftp;
         self.can_shell = shell;
         self.can_git = git;
@@ -1037,7 +1051,7 @@ impl Connection {
         self.username = Some(username.to_string());
         self.logged_in_at = Some(std::time::Instant::now());
         self.by_password = !matches!(credential, Credential::Key(_));
-        let _ = self.slot.signed_in.set((username.to_string(), credential));
+        self.slot.set_signed_in(username, credential);
         self.by_app_password = by_app_password;
         self.can_sftp = sftp;
         self.can_shell = shell;

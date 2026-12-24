@@ -267,8 +267,8 @@ pub(crate) trait DialogLogin: Send + Sync + std::fmt::Debug {
     fn take(&self, username: &str) -> Result<(), String>;
     /// The login failed: give back what [`Self::take`] took.
     fn give_back(&self);
-    /// The login succeeded.
-    fn done(&self);
+    /// The login of `username` succeeded.
+    fn done(&self, username: &str);
     /// A sign-in or a code request with a password is about to be checked: the reason it may not be now (web
     /// protection's rate limit or ban of the client's address).
     ///
