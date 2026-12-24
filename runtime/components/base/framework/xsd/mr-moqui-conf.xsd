@@ -2418,6 +2418,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="helper-command" type="xs:string" default="moqui-gpl-helper"><xs:annotation><xs:documentation>The
                 helper's program: by default moqui-gpl-helper beside the server's own executable, else on the PATH; any other
                 value is used as it is (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="require-sandbox" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Convert
+                nothing unless the kernel holds the helper to its directory (Landlock) and from new sockets (seccomp), which is
+                Linux on a 64-bit machine; off, a system without them is a warning in the helper's log.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="workers" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>The
                 helpers, each a long-running process running one job at a time.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threads" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The

@@ -1515,6 +1515,9 @@
         helper-command: the helper's program, by default moqui-gpl-helper beside the server's own executable (where
         ./moq build puts it), else on the PATH; any other value is used as it is, a name on the PATH or a path (a program
         alone: no arguments are read from it).
+        require-sandbox: convert nothing unless the kernel holds the helper to its own directory (Landlock) and refuses it new
+        sockets (seccomp), which 64-bit Linux kernels from 5.13 on can. Off, what a system does not have is a warning in the
+        helper's log and the helper goes on; on, media processing is unavailable there, as it is on macOS and Windows.
         workers: the helpers, each a long-running process that runs one job at a time.
         threads: the threads a job may use (0: FFmpeg's own count).
         queue: the jobs that may wait for a helper; past it a job is refused busy.
@@ -1542,8 +1545,8 @@
         was built with. For example:
         <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
                 options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
-    <media enabled="true" helper-command="moqui-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
-            memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
+    <media enabled="true" helper-command="moqui-gpl-helper" require-sandbox="false" workers="2" threads="0" queue="32"
+            job-timeout-seconds="1800" memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
             stream-sessions="4"/>
 
