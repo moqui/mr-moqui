@@ -413,7 +413,9 @@ feature("a form saved as it was opened changes nothing, however its values are s
             // the second time it is 02:30 that night, and a moment with its seconds; more digits than a form shows
             raw("FORM1", {weight: "2.50", everywhere: "007", due: "12/31/2026", seen: "2026-10-25T01:30:00.000Z", kind: "a,b", tags: "red", note: " as is ", typed: "too long"})
             raw("FORM2", {weight: "12.1234567890123456789", seen: "1767261637123", due: "2025-01-01", kind: "purple", everywhere: 1234567, note: "n"})
-            raw("FORM3", {weight: "3", note: "from the source", typed: "abc", kind: "b", pieces: 4})
+            // a moment as a database writes one, in UTC with no offset
+            raw("FORM3", {weight: "3", note: "from the source", typed: "abc", kind: "b", pieces: 4, seen: "2026-12-31 10:00:05"})
+            const read = shown("FORM3").find(field => field.key === "seen").text
             forms = openForms()
             const unchanged = ["FORM1", "FORM2", "FORM3"].map(id => {
                 const before = JSON.stringify(record(id).customFields)
@@ -435,15 +437,15 @@ feature("a form saved as it was opened changes nothing, however its values are s
             const own = save("FORM1", Object.assign({}, forms.FORM1, {"customFields.note": "mine"})).fields["customFields.note"]
             // a service that gives a moment means that one, and a number that one
             const exact = save("FORM2", {"customFields.seen": "2026-01-01T10:00:00.000Z", "customFields.weight": toDecimal("20.123456789012")})
-            return {unchanged, kept, left, now: [weight, seen, pieces].join(), own, exact, last: record("FORM2").customFields}
+            return {unchanged, read, kept, left, now: [weight, seen, pieces].join(), own, exact, last: record("FORM2").customFields}
         } finally {
             ec.user.setLocale(locale)
             ec.user.setTimeZone(timeZone)
             define({customFieldId: ids.weight, minValue: "0.5"})
         }
     },
-    then({unchanged, kept, left, now, own, exact, last}) {
-        unchanged.join() == "true,true,true" && kept.join() == "0.5,0.5,0,5"
+    then({unchanged, read, kept, left, now, own, exact, last}) {
+        unchanged.join() == "true,true,true" && read == "2026-12-31 11:00" && kept.join() == "0.5,0.5,0,5"
         left.join() == "," && now == "3,2026-11-05T07:30:00.000Z,5"
         own.startsWith("Not saved, as this changed meanwhile: ") && own.includes("someone else's")
         exact.errors == "" && last.seen == "2026-01-01T10:00:00.000Z" && last.weight == "20.123456789012"

@@ -639,7 +639,7 @@ function valueText(field, value) {
         case "CftInteger":
         case "CftDecimal": return ec.l10n.format(toDecimal(value), null)
 
-        case "CftDateTime": return ec.l10n.format(String(toMillis(value)), null)
+        case "CftDateTime": return ec.l10n.format(String(storedMillis(value) ?? value), null)
         case "CftUser":
         case "CftParty": {
             const {record} = field
@@ -694,8 +694,13 @@ function readValues(values) {
     throw new Error("customFieldsRead is not the JSON text of a map of values by key")
 }
 
-// The type in which a form and a comparison read a stored value; the others are texts, or lists of them.
-const READ_AS = {CftInteger: "BigDecimal", CftDecimal: "BigDecimal", CftDate: "Date", CftDateTime: "Timestamp"}
+// The type in which a form and a comparison read a stored value; a moment is read by storedMillis, and the others are
+// texts, or lists of them.
+const READ_AS = {CftInteger: "BigDecimal", CftDecimal: "BigDecimal", CftDate: "Date"}
+
+// A stored moment in milliseconds, null for a text that is none. As in a form, one that names no offset is in UTC, not in
+// the user's zone.
+const storedMillis = value => toMillis(ec.l10n.parseTimestamp(String(value), null, null, "UTC"))
 
 const isNone = value => value == null || (typeof value === "object" && !(value instanceof Date) && value.length === 0) || String(value).trim() === ""
 
@@ -705,7 +710,8 @@ function isSame(type, a, b) {
     if (isNone(a) || isNone(b)) return isNone(a) && isNone(b)
     const plain = value => {
         if (type === "CftChoices") return JSON.stringify((valueOfType(type, value).value ?? [String(value)]).sort())
-        const read = READ_AS[type] ? basicConvert(value, READ_AS[type]) : type === "CftYesNo" ? valueOfType(type, value).value ?? value : value
+        const read = type === "CftDateTime" ? storedMillis(value) ?? value : READ_AS[type] ? basicConvert(value, READ_AS[type])
+            : type === "CftYesNo" ? valueOfType(type, value).value ?? value : value
         const text = String(read).replace(/\r\n?/g, "\n").trim()
         return NUMBERS.includes(type) && text.includes(".") ? text.replace(/\.?0+$/, "") : text
     }
@@ -725,7 +731,7 @@ function isUntouched(type, posted, start) {
         return isSame(type, value, valueOfType(type, shown).value)
     }
     if (type !== "CftDateTime") return false
-    const [given, shown] = [value, start].map(toMillis).map(at => (at == null ? null : ec.l10n.format(String(at), "yyyy-MM-dd HH:mm:ss.SSS")))
+    const [given, shown] = [toMillis(value), storedMillis(start)].map(at => (at == null ? null : ec.l10n.format(String(at), "yyyy-MM-dd HH:mm:ss.SSS")))
     return given != null && shown != null && shown.startsWith(given.replace(/(:00)?\.000$/, ""))
 }
 

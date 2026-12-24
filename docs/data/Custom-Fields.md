@@ -400,11 +400,12 @@ The transition passes on all that the form posted, as a service gets only the pa
   key. When one is refused, each has its error, on its field, and nothing is stored. A field the user may not change has the
   error of one that is not there. No `values` at all is an error of the caller. Of a date, eight digits alone are a day
   (`20261231`) and fewer are refused.
-- **What was left alone.** A form posts what each field started from (`customFieldsRead`). A field that the form gives back as
-  it was given is untouched: both are read as the field's type, so `"2.50"` is 2.5, a moment is one without the seconds a form
-  does not show, and one in the hour a clock change repeats is itself. Nothing of it is written, checked or refused, so it
-  keeps a value that is none of its type, and neither a rule made stricter since nor a limit to other groups blocks the form.
-  A value from a caller with no form is what it says, to the millisecond.
+- **What was left alone.** A form posts what each field started from (`customFieldsRead`). A field that the form gives back
+  as it was given is untouched: both are read as the field's type, so `"2.50"` is 2.5, a moment is one without the seconds a
+  form does not show, one in the hour a clock change repeats is itself, and one stored with no offset, as an import may do,
+  is in UTC. Nothing of it is written, checked or refused, so it keeps a value that is none of its type, and neither a rule
+  made stricter since nor a limit to other groups blocks the form. A value from a caller with no form is what it says, to the
+  millisecond.
 - **Two people at once.** So a field its user left alone keeps what someone else gave it meanwhile, and one that both changed
   is refused with who changed it to what. This holds for any entity, with `optimistic-lock` or not. A caller without a form
   passes the `lastUpdatedStamp` it read instead, which refuses the whole save when the record has another now. **Compare the
