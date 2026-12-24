@@ -1519,8 +1519,9 @@ fn the_host_is_asked_for_the_path_a_request_reached_and_its_refusal_is_answered(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SEC-WEB-89: a screen renders for GET, HEAD, POST and OPTIONS only, a transition of method `any` runs for those and
-/// PUT, PATCH and DELETE, and the sign-in transitions take POST only, whatever web protection says.
+/// SEC-WEB-89 and v5.0.0-4.1.4: a screen renders for GET, HEAD and POST only, a transition with no method runs for those,
+/// one of method `any` for PUT, PATCH and DELETE too, one of method `get` for a HEAD as well, and the sign-in transitions
+/// take POST only, whatever web protection says. An OPTIONS names each one's methods and runs nothing.
 #[test]
 fn a_screen_and_an_any_transition_refuse_other_methods_and_sign_in_takes_post_only() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-methods-{}", std::process::id()));
@@ -1534,17 +1535,54 @@ fn a_screen_and_an_any_transition_refuse_other_methods_and_sign_in_takes_post_on
     std::fs::write(
         dir.join("Root/Form.xml"),
         r#"<screen require-authentication="false">
-            <transition name="go" read-only="true">
+            <transition name="go" method="any" read-only="true">
+                <actions><script>ec.web.sendTextResponse('ran')</script></actions>
+                <default-response type="none"/>
+            </transition>
+            <transition name="plain" read-only="true">
+                <actions><script>ec.web.sendTextResponse('ran')</script></actions>
+                <default-response type="none"/>
+            </transition>
+            <transition name="read" method="get">
+                <actions><script>ec.web.sendTextResponse('ran')</script></actions>
+                <default-response type="none"/>
+            </transition>
+            <transition name="save" method="post">
                 <actions><script>ec.web.sendTextResponse('ran')</script></actions>
                 <default-response type="none"/>
             </transition>
             <widgets><label text="Form body"/></widgets></screen>"#,
     )
     .unwrap();
+    std::fs::write(dir.join("Root/Form.css"), "a{}").unwrap();
     let root = dir.join("Root.xml").to_string_lossy().into_owned();
     let world = World::open("");
     let serve = |method: &str, path: &str| serve_at(&world.factory, request(method, path), &root);
     assert!(serve("GET", "/Form").body_text().contains("Form body"));
+    for method in ["GET", "HEAD", "POST"] {
+        assert_eq!(serve(method, "/Form/plain").body_text(), "ran", "{method}");
+    }
+    for method in ["PUT", "PATCH", "DELETE", "TRACE"] {
+        let response = serve(method, "/Form/plain");
+        assert_eq!(response.status, 405, "{method}: {}", response.body_text());
+        assert_eq!(response.header("allow"), Some("GET, HEAD, POST"));
+    }
+    assert_eq!(serve("HEAD", "/Form/read").status, 200);
+    assert_eq!(serve("POST", "/Form/read").status, 405);
+    assert_eq!(serve("HEAD", "/Form/save").status, 405);
+    for (path, allowed) in [
+        ("/Form", Some("GET, HEAD, POST, OPTIONS")),
+        ("/Form/go", Some("GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")),
+        ("/Form/plain", Some("GET, HEAD, POST, OPTIONS")),
+        ("/Form/read", Some("GET, HEAD, OPTIONS")),
+        ("/Form/save", Some("POST, OPTIONS")),
+        ("/Form.css", Some("GET, HEAD, OPTIONS")),
+        ("/Nothing", None),
+    ] {
+        let response = serve("OPTIONS", path);
+        assert_eq!((response.status, response.header("allow")), (204, allowed), "{path}");
+        assert!(response.body.is_empty(), "{path}");
+    }
     for method in ["TRACE", "PUT", "PROPFIND"] {
         let response = serve(method, "/Form");
         assert_eq!(response.status, 405, "{method}: {}", response.body_text());

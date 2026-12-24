@@ -251,7 +251,11 @@ pub fn serve_at_to(
         return web::early_error(factory, &request, 401, "Origin not allowed");
     }
     if request.method.eq_ignore_ascii_case("options") {
-        return web::finish_response(factory, &request, WebResponse::new(204, Vec::new()), true);
+        let mut answer = WebResponse::new(204, Vec::new());
+        if let Some(allowed) = options_allowed(factory, &request, root) {
+            answer.headers.push(("Allow".to_string(), allowed.join(", ")));
+        }
+        return web::finish_response(factory, &request, answer, true);
     }
     let parsed = match web::parse_body(&request) {
         Ok(parsed) => parsed,
@@ -301,6 +305,29 @@ pub fn serve_at_to(
         Err(err) => web::json_error_of(&err),
     };
     web::finish_response(factory, &request, response, false)
+}
+
+/// The methods of the screen, transition or file an OPTIONS asks about, found as a request for it would find it and with
+/// nothing of it run. None where the screens do not answer the path (a script's servlet, a token route, whose token only
+/// a request checks) and for one a request would be told is not there.
+fn options_allowed(factory: &Arc<ExecutionContextFactory>, request: &WebRequest, root: &str) -> Option<Vec<String>> {
+    let context = (!crate::context::ExecutionContext::is_entered()).then(|| factory.new_context());
+    let _entered = context.as_ref().map(|context| context.enter());
+    let screens = factory
+        .webapp_scripts()
+        .match_servlet(&request.path)
+        .is_some_and(|found| matches!(found.servlet.handler, crate::web::servlet::Handler::Screen));
+    if !screens
+        || token_route::find(factory, &request.path).is_some()
+        || public_site::refuses_framework_route(factory, request, false)
+    {
+        return None;
+    }
+    let site = public_site::resolve(factory, request).ok()?;
+    let (root, path) = site
+        .as_ref()
+        .map_or((root, request.path.as_str()), |site| (&site.root, &site.path));
+    render::allowed_methods(factory, root, path)
 }
 
 #[allow(clippy::too_many_arguments)]

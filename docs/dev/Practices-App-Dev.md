@@ -509,8 +509,9 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
 - **A transition names the HTTP method it takes**; any other is a 405 before its actions run (OWASP ASVS 3.5.3 and 4.1.4;
-  mr-boss's `InProcessProofs` and mr-pass's `SourceRules` refuse one that names none). Choose it by who calls it, not by its
-  name:
+  mr-boss's `InProcessProofs` and mr-pass's `SourceRules` refuse one that names none). A `get` one takes a HEAD too. One that
+  names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and DELETE, which the REST transitions dispatch by. Choose
+  it by who calls it, not by its name:
 
   | The transition | Declare | Because |
   |---|---|---|
