@@ -45,7 +45,9 @@ sessions when the sandbox will not start), DevTools on its pipe, a private profi
 proxy on a loopback port that reaches only the server's origins; its socket is `ws://` with a bearer token, compared in
 constant time. A node with no `calls/presenter@worker-urls` starts one as a child, as the node's user and with the
 node's files in reach, which is for development, and holds its standard input open: the child ends its browsers and
-itself when that closes (`--with-parent`), so it does not outlive a node that was killed. Production runs it under a user of its own or in a container. The
+itself when that closes (`--with-parent`), so it does not outlive a node that was killed. Production runs it under a user of its own or in a container:
+`systemd/moqui-browser-worker.service` gives it an empty `/opt/moqui` with the binary alone in it, the sandbox settings of
+`moqui.service`, and no link-local address; the addresses it may reach are the administrator's to name there. The
 content tab has no WebRTC (taken away in its pages); the call tab's media goes to the media server, so the browser has
 no `--force-webrtc-ip-handling-policy`.
 

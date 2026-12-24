@@ -2741,6 +2741,10 @@ ln -s "$E/elsewhere" "$E/data/log" && ln -s "$E/elsewhere/env" "$E/data/env"
 : >"$E/elsewhere/env"
 lacks "what a link in the volume names keeps its owner" 'data/(log|env)' -- entrypoint
 check "and the server still starts" 0 '^started operator bind ' -- entrypoint
+# the browser worker has the program and nothing else of the server's
+worker=$SRC/systemd/moqui-browser-worker.service
+check "the browser worker's unit has an empty runtime directory" 0 '' -- grep -qx 'TemporaryFileSystem=/opt/moqui:ro' "$worker"
+check "with the program alone in it" 0 '^BindReadOnlyPaths=/opt/moqui/moqui$' -- grep '^Bind' "$worker"
 
 # The Windows tool scripts (cmake.sh, ninja.sh, nasm.sh) are kept without the executable bit, and moq runs them on every
 # OS (they print nothing off Windows): run through bash, never as a command (a macOS desktop build stopped on it).
