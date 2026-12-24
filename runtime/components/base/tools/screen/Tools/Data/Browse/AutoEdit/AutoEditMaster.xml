@@ -99,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <set field="entityName" from="aen"/><if condition="WebUtilities.isRestrictedGenericEntity(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
@@ -107,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="masterNames" from="Object.keys(entityDefinition.getMasterDefinitionMap()).sort()"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <link url="list" text="Entity List" link-type="hidden-form"/>
         <link url="find" text="${ec.l10n.localize('Find')} ${ec.entity.getEntityDefinition(aen).getPrettyName(null, null)}" link-type="hidden-form"/>
         <container-dialog id="ExportMasterEntityDialog" button-text="Export">

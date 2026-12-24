@@ -4,7 +4,8 @@
 // asks nobody is here too: work with authorization off, a grant a rule gives, and the end of one. It does not show the
 // browser's question before a form is sent (webroot's moqui-html client spec) nor a schedule's run
 // (crates/moqui-core service/recent_auth_tests.rs, with the command line's opening in crates/moqui-host term/access_tests.rs
-// and a conf edit in crates/moqui-devkit deploy/conf_edit_tests.rs).
+// and a conf edit in crates/moqui-devkit deploy/conf_edit_tests.rs). The last feature reads the screens of every component
+// that is loaded: a terminal can answer the question on each of them.
 // Run: ./moq test framework --spec RecentAuthOperations
 const REFUSAL = "Confirm it is you"
 const ADMIN = "org.moqui.admin."
@@ -225,5 +226,75 @@ feature("who gives access is asked, whatever writes it, and who ends it is not",
         assert(ended.told === "" && removed.told === "", ended.told + removed.told)
         assert(reopened.asked, "an ended membership was given again: " + reopened.told)
         assert(byRule && given === 2)
+    }
+})
+
+// ==== the terminal's answer
+// A browser asks before it sends a form or follows a link with recent-auth. A terminal has the form of
+// tools/template/ConfirmSignIn.xml for it, whose section posts to a transition the screen itself takes in: one inside
+// another transition is no transition of the screen, and the form posts to nothing.
+const CONFIRM = "confirmSignIn", SECTION = "ConfirmSignIn", OWN = "component://tools/template/ConfirmSignIn.xml"
+const below = node => node.depthFirst(() => true)
+// whether the element, or what a section-include below it takes in from another screen, asks (a form that has the password in
+// it answers for itself)
+function asks(node, seen = []) {
+    return [node].concat(below(node)).some(item => {
+        if (item.name === "section-include") {
+            const place = item.attribute("location") + "#" + item.attribute("name")
+            if (item.attribute("location") === OWN) return true
+            if (seen.includes(place) || !item.attribute("location")) return false
+            const section = MNode.parse(item.attribute("location"))?.descendants("section").find(found => found.attribute("name") === item.attribute("name"))
+            return !!section && asks(section, seen.concat(place))
+        }
+        const value = item.attribute("recent-auth")
+        return !!value && value !== "false" && !(item.children("field").some(field => field.attribute("name") === "password"))
+    })
+}
+// whether the section is there: in the screen, or in one of the sections it takes in from others
+const shows = (node, seen = []) =>
+    node.descendants("section-include").some(item => {
+        const place = item.attribute("location") + "#" + item.attribute("name")
+        if (item.attribute("location") === OWN && item.attribute("name") === SECTION) return true
+        const section = seen.includes(place) ? null
+            : MNode.parse(item.attribute("location"))?.descendants("section").find(found => found.attribute("name") === item.attribute("name"))
+        return !!section && shows(section, seen.concat(place))
+    })
+function unanswered(root) {
+    if (!asks(root)) return null
+    const taken = root.children("transition-include").concat(root.children("transition")).some(item => item.attribute("name") === CONFIRM)
+    return taken && shows(root) ? "" : taken ? "no section" : "no transition"
+}
+feature("each screen that asks has the terminal's Confirm it is you, with its transition where a post finds it", {
+    when() {
+        const problems = []
+        let read = 0
+        const walk = (directory, path) => {
+            for (const child of Array.from(directory.getDirectoryEntries())) {
+                const name = path + "/" + child.getFileName()
+                if (child.isDirectory()) {
+                    if (!/\/(?:css|js|libs)$/.test(name)) walk(child, name)
+                } else if (name.endsWith(".xml") && /recent-auth=|section-include/.test(child.getText())) {
+                    const root = MNode.parseText(name, child.getText())
+                    const problem = root?.name === "screen" ? unanswered(root) : null
+                    if (problem != null) read++
+                    if (problem) problems.push(name + ": " + problem)
+                }
+            }
+        }
+        for (const component of Object.keys(ec.factory.getComponentBaseLocations())) {
+            const top = ec.resource.getLocationReference("component://" + component + "/screen")
+            if (top.getExists()) walk(top, component)
+        }
+        const include = `<transition-include name="confirmSignIn" location="${OWN}"/>`
+        const section = `<section-include name="ConfirmSignIn" location="${OWN}"/>`
+        const made = (inside, screen, widgets, field = "a") => unanswered(MNode.parseText(null, `<screen><transition name="save">${inside}</transition>${screen}
+            <widgets>${widgets}<form-single name="F" transition="save" recent-auth="true"><field name="${field}"/></form-single></widgets></screen>`))
+        return {problems: problems.join("\n"), read, made: [made("", include, section), made(include, "", section), made("", include, ""), made("", "", "", "password")]}
+    },
+    then({problems, read, made}) {
+        problems == ""
+        read > 15
+        // the controls: whole, taken in inside a transition, no section, and the password in the form itself
+        made == ["", "no transition", "no section", null]
     }
 })

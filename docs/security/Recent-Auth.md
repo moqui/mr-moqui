@@ -194,7 +194,8 @@ of Tools › Data › Snapshots has the same two fields when the sign-in is not 
 them, posted (`confirmDownload`), as an address must hold no password. So has the form of the conf editor, always, as an
 edit may take longer than five minutes. The other pages with an operation that asks have "Confirm it is you" at their
 top while the sign-in is not recent (F5 shows it on a page opened before): a screen takes in the transition and the
-section of `component://tools/template/ConfirmSignIn.xml`. The SQL page has a refused statement again after it. An
+section of `component://tools/template/ConfirmSignIn.xml`, whose transition is the screen's own (RecentAuthOperations checks
+each screen that asks). The SQL page has a refused statement again after it. An
 account that signs in through a provider confirms in a browser.
 
 ## SSO sign-in hook
