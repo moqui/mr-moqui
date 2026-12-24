@@ -5,7 +5,7 @@ For the agent that takes over. The plan, with its decisions (O, T and F numbers)
 
 ## In short
 
-**Taken over on 2026-12-24.** Upstream (the first pass of the security proofs) is merged into local master; more sets follow, when the user says so. In work: release on cancel (its
+**Taken over on 2026-12-24.** Upstream (the first pass of the security proofs) is merged into local master; more sets follow, when the user says so. **Before the full run, stop and wait for the user's word: a set of upstream changes is merged first** (the user, 2026-12-24). In work: release on cancel (its
 review's fixes), returns and locks (the last points) and custom fields (its review's fixes). Answers by mail are past 0.1.0.
 Agents' briefs start at `briefs/OTC-session2.md`. The heads and states below are those of the handover.
 
