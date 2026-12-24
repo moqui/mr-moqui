@@ -14,7 +14,7 @@
 // account's row is locked while that is decided, so it holds across the servers of a cluster.
 //
 // Whoever may change an account chooses its address, its username and the names of its keys, so a mail is no way to send
-// words to others: addressesOf says who gets it and how often, named what is left of a name.
+// words to others: addressesOf says who gets it, hasRoom how often, named what is left of a name.
 //
 // A row, a mail and a log line never hold a password, a code or a key.
 const {find, one, rows, text, unique, toMillis, nowMillis, dayText} = ec.resource.script(
@@ -41,11 +41,13 @@ const CODE_MILLIS = 10 * MINUTE
 const WAITING_MOST = 20
 // so many changes of a kind wait one by one; the last stands for those after them
 const CHANGES_HELD = 5
-// the most mails of a kind of change in a day, and to addresses not shown to be the owner's
+// the most mails of a kind of change in a day, and of an account to addresses it was given lately
 const CHANGE_MAILS = 4
 const NEW_ADDRESS_MAILS = 5
 // so long an address the account was given is not taken for its owner's
 const NEW_ADDRESS_DAYS = 30
+// so long the change of an account waits, once it is made, for a lock on the notices
+const WRITE_SECONDS = 3
 const MAIL_TRIES = 3
 const RETRY_MILLIS = 10 * MINUTE
 // Told rows are kept for the periods and the reminders sent, no longer: they name a former address.
@@ -271,15 +273,19 @@ const untoldHere = () => !enabled() || isLoading() || isUnder(["org.moqui.impl.F
 // A password that is not the first one and is older than a day.
 const hasOldPassword = (account, at) =>
     !!account.currentPassword && account.requirePasswordChange !== "Y" && (toMillis(account.passwordSetDate) ?? 0) < at - DAY
+// Whether a sign-in or a visit of the account, but that one, is from before a time.
+function wasSignedIn(userId, millis, visitId) {
+    const before = found => found.condition("fromDate", "<", time(millis)).limit(1).list().length > 0
+    if (before(find(HISTORY, {userId, successfulLogin: "Y"}).condition("madeForEnumId", "is-null", null))) return true
+    const visits = find(VISIT, {userId})
+    return before(visitId ? visits.condition("visitId", "not-equals", visitId) : visits)
+}
 // Whether anybody had used the account before the change: until then it is its setting up (its creation, a hiring, a
 // registration, the first sign-in through a provider). A row of its sign-ins says so; where none are kept, or no more, what
 // it signs in with does. The visit and the sign-in the change is part of do not count.
 function wasInUse({userId, eventDate, visitId, isSetUp}) {
     if (isSetUp || text(ec.factory.getConfValue("user-facade/login@history-store")) === "false") return true
-    const before = found => found.condition("fromDate", "<", time(eventDate)).limit(1).list().length > 0
-    if (before(find(HISTORY, {userId, successfulLogin: "Y"}).condition("madeForEnumId", "is-null", null))) return true
-    const visits = find(VISIT, {userId})
-    if (before(visitId ? visits.condition("visitId", "not-equals", visitId) : visits)) return true
+    if (wasSignedIn(userId, eventDate, visitId)) return true
     // of a changed account the rule says it, by what the account was before
     if (isSetUp != null) return false
     const account = accountOf(userId)
@@ -309,10 +315,22 @@ function noteChange(change) {
     ec.artifactExecution.runAsSystem(() => ec.service.special().name(SERVICES + "write#Change").parameters({change}).runOnCommit())
     return {}
 }
-// write#Change
+// write#Change. The caller waits for it, so a lock on the notices holds it up for WRITE_SECONDS at most; the log then has
+// what the owner was not told.
 function writeChange(changed) {
+    try {
+        ec.transaction.runRequireNew(WRITE_SECONDS, "The notice of a change was not written", () => writeNotices(changed))
+    } catch (error) {
+        const untoldOf = Array.from(changed.notices).map(({kind, detail}) => KINDS[kind].title + (detail ? " (" + detail + ")" : ""))
+        const by = changed.byUserId ? " by user " + changed.byUserId : ""
+        ec.logger.error("User " + changed.userId + " is not told of a change" + by + ", as its notice was not written: " + untoldOf.join("; ") + ": " + firstLine(error))
+        ec.message.clearErrors()
+    }
+    return {}
+}
+function writeNotices(changed) {
     const {userId, eventDate, visitId, byUserId} = changed
-    if (!wasInUse(changed)) return {}
+    if (!wasInUse(changed)) return
     for (const {kind, clientId, once, ...said} of Array.from(changed.notices)) {
         const name = clientId ? one("moqui.agent.AgentMcpOAuthClient", {mcpOAuthClientId: clientId})?.clientName : said.label
         const label = kind === "AnkUsername" ? accountName(name) : named(name)
@@ -329,7 +347,6 @@ function writeChange(changed) {
         // what was before the first of them stays
         else set(last, {byUserId, visitId, eventCount: Number(last.eventCount || 1) + 1, ...(kind === "AnkKeyAdded" ? {detail: said.detail, label} : {})})
     }
-    return {}
 }
 const given = (value, ...names) => names.some(name => value.isFieldGiven(name))
 // After an update of a UserAccount, whichever service or screen made it.
@@ -385,15 +402,18 @@ function keyMade(value) {
 }
 // A name as somebody wrote it, in a mail of this server's: one line, short, and with nothing a reader could follow. What
 // looks like an address goes, a dot is no dot any more, so that no mail program makes a link of a host's name, and of the
-// other signs only a few stay.
+// other signs only a few stay. Cut between characters, not in one.
 const named = value =>
-    text(value)
-        .normalize("NFKC")
-        .replace(/\S*(:\/|\/\/|www\.|@)\S*/gi, "\u2026")
-        .replace(/(?<=\S)\.(?=\S)/g, "\u00b7")
-        .replace(/[^\p{L}\p{M}\p{N}\-_'()\u2026\u00b7]+/gu, " ")
-        .trim()
-        .slice(0, 40) || null
+    Array.from(
+        text(value)
+            .normalize("NFKC")
+            .replace(/\S*(:\/|\/\/|www\.|@)\S*/gi, "\u2026")
+            .replace(/(?<=\S)\.(?=\S)/g, "\u00b7")
+            .replace(/[^\p{L}\p{M}\p{N}\-_'()\u2026\u00b7]+/gu, " ")
+            .trim()
+    )
+        .slice(0, 40)
+        .join("") || null
 // Enough of an address for its owner to know it: the first letters, and what the domain ends with.
 function masked(address) {
     const [, local, domain] = /^(.).*@(.).*$/u.exec(address) || []
@@ -404,53 +424,93 @@ function masked(address) {
 const accountName = username => (isAddress(text(username)) ? masked(text(username)) : named(username)) || ""
 
 // ===== telling =====
-// Who gets a mail, {known, others}.
+// What an address is to the account (AccountNoticeMail.addressKind):
 //
-// known: addresses taken to be the owner's: one they verified or proved as a second factor, and the account's own when it
-// was not changed in NEW_ADDRESS_DAYS; when it was, the one it had before all of those changes, if it had one.
-// others: an address anybody who may change the account can have chosen: the present one, the one before the first change
-// of this mail, which was told last, and for some time the last two the account had for a day. They get no name the user gave
-// (shown), and together NEW_ADDRESS_MAILS mails a day.
+// proven: the owner verified it, or proved it as a second factor. Nothing limits what is told to it.
+// own: the account's, not changed in NEW_ADDRESS_DAYS.
+// former: the one it had before all the changes of those days.
+// new: one that anybody who may change the account can have chosen since.
 //
-// What an attempt or a reminder is about goes to the present address alone, a change to all.
+// Only proven and own get the names the user gave (shown).
+const PROVEN = "proven"
+const hasNames = kind => kind === PROVEN || kind === "own"
+// Who gets a mail: [{address, kind, isAlways}]. What an attempt or a reminder is about goes to the present address alone, a
+// change to all: the proven ones, the present one, the one before the first change of this mail, which was told last, and
+// for priorDays the first the account had and the last two it had for a day. isAlways: the address moved away from, which it
+// had for a day, hears of that move whatever else it got.
 function addressesOf(account, group, notices) {
     const {userId} = account
     const now = nowMillis()
     const since = days => now - days * DAY
     const present = text(account.emailAddress)
-    const told = notices.filter(row => row.noticeKindEnumId === "AnkEmail")
     const moves = rows(NOTICE, {userId, noticeKindEnumId: "AnkEmail"})
         .map(row => ({id: row.accountNoticeId, at: toMillis(row.eventDate), address: text(row.priorAddress)}))
         .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
     const recent = moves.filter(move => move.at > since(NEW_ADDRESS_DAYS))
-    const {proven} = contacts(userId, toMillis(notices[0].eventDate) - 1, Math.min(since(priorDays()), toMillis(notices[0].eventDate) - 1))
-    const settled = [...proven, recent.length ? recent[0].address : present]
-    const owned = new Set(settled.filter(Boolean).map(address => address.toLowerCase()))
-    const isOwned = address => owned.has(address.toLowerCase())
-    if (!group.everyAddress) return {known: distinct([present].filter(isOwned)), others: distinct([present].filter(address => !isOwned(address)))}
+    const before = toMillis(notices[0].eventDate) - 1
+    const {proven} = contacts(userId, before, Math.min(since(priorDays()), before))
+    const is = (one, other) => one.toLowerCase() === other.toLowerCase()
+    const kindOf = address => {
+        if (proven.some(one => is(one, address))) return PROVEN
+        if (is(address, recent.length ? recent[0].address : present)) return recent.length ? "former" : "own"
+        return "new"
+    }
+    const of = (addresses, always = []) =>
+        distinct(addresses).map(address => ({address, kind: kindOf(address), isAlways: always.some(one => is(one, address))}))
+    if (!group.everyAddress) return of([present])
+    const stoodADay = move => {
+        const at = moves.indexOf(move)
+        return at > 0 ? move.at - moves[at - 1].at >= DAY : wasSignedIn(userId, move.at - DAY)
+    }
+    const told = moves.filter(move => notices.some(row => row.accountNoticeId === move.id))
+    const left = told.filter(stoodADay).map(move => move.address)
     const kept = moves.filter(move => move.at > since(priorDays()))
-    const stood = kept.filter((move, at) => at > 0 && move.at - kept[at - 1].at >= DAY).slice(-2)
-    const lastTold = told.map(row => text(row.priorAddress)).slice(0, 1)
-    const wanted = distinct([...lastTold, ...kept.slice(0, 1).map(move => move.address), ...stood.map(move => move.address), ...proven, present])
-    return {known: wanted.filter(isOwned), others: wanted.filter(address => !isOwned(address))}
+    const stood = kept.slice(1).filter(stoodADay).slice(-2)
+    return of([...left, ...[...told.slice(0, 1), ...kept.slice(0, 1), ...stood].map(move => move.address), ...proven, present], left)
 }
+// One mailbox by one hash, whatever its case and the tag after a plus, to count by.
+const addressHash = address => ec.user.singleUseCodeHash("notice:" + address.toLowerCase().replace(/\+[^@]*(?=@)/, ""))
+// Whether one more mail may go to an address: any to a proven one. The others have a most in a day over all accounts, so that
+// many accounts do not write to one stranger, and those the account was given lately one for the account. isSignIn: the mail
+// of a new device's sign-in, which takes what the notices leave and leaves them all of theirs.
+function hasRoom(userId, address, kind, isSignIn = false) {
+    if (kind === PROVEN) return true
+    // held until this transaction ends, so that what another account's worker sends at the same time is counted
+    find("moqui.basic.email.EmailTemplate", {emailTemplateId: TEMPLATE}).useCache(false).forUpdate(true).one()
+    const sent = (conditions, all) => {
+        const found = find(MAIL, conditions).condition("mailDate", ">", time(nowMillis() - DAY)).condition("addressKind", "not-equals", PROVEN)
+        return Number((all ? found : found.condition("toldWithId", "is-not-null", null)).count())
+    }
+    if (kind === "new" && !isSignIn && sent({userId, addressKind: "new"}) >= NEW_ADDRESS_MAILS) return false
+    return sent({addressHash: addressHash(address)}, isSignIn) < atLeast("address-mails-per-day", 8, 1)
+}
+const addMail = (userId, address, addressKind, fields) =>
+    add(MAIL, {userId, emailAddress: address, addressHash: addressHash(address), addressKind, mailDate: nowMillis(), mailTries: 1, ...fields})
 // The rows of a mail told now, one for each address. With nothing to send it with there is none, and no later try finds more.
 function mailsOf(account, group, notices) {
     if (!canMail([TEMPLATE])) return []
+    const {userId} = account
     const now = nowMillis()
-    const {known, others} = addressesOf(account, group, notices)
-    const lately = find(MAIL, {userId: account.userId, isNewAddress: "Y"}).condition("mailDate", ">", time(now - DAY)).count()
-    const left = Math.max(NEW_ADDRESS_MAILS - Number(lately), 0)
-    if (others.length > left) ec.logger.warn("User " + account.userId + " is told no more by mail today at an address that is not shown to be theirs")
-    const row = (emailAddress, isNewAddress) =>
-        add(MAIL, {toldWithId: notices[0].toldWithId, userId: account.userId, emailAddress, isNewAddress, mailDate: now, mailTries: 1, retryDate: now + RETRY_MILLIS})
-    const mails = [...known.map(address => row(address, "N")), ...others.slice(0, left).map(address => row(address, "Y"))]
+    const mails = []
+    for (const {address, kind, isAlways} of addressesOf(account, group, notices))
+        if (isAlways || hasRoom(userId, address, kind)) mails.push(addMail(userId, address, kind, {toldWithId: notices[0].toldWithId, retryDate: now + RETRY_MILLIS}))
+        else ec.logger.warn("User " + userId + " is told no more by mail today at an address that is not shown to be theirs (" + kind + ")")
     if (mails.length) for (const notice of notices) set(notice, {mailDate: now})
     return mails
 }
+// Whether the notice of a new device's sign-in may go out by mail, which its topic sends (IdentityNewDevice.js), and counts it.
+function takesSignInMail(userId) {
+    const account = accountOf(userId)
+    if (!canMail(["ACCOUNT_SIGN_IN"])) return true
+    const [to] = addressesOf(account, attempt, [{eventDate: nowMillis()}])
+    if (!to || to.kind === PROVEN) return true
+    if (!hasRoom(userId, to.address, to.kind, true)) return false
+    addMail(userId, to.address, to.kind, {})
+    return true
+}
 // What is due of the account, in a transaction that holds the account's row and those of its notices, so that two workers do
-// not both decide it: {group, notices, first, mails} for each mail. A kind that was told within its period waits for the end of it. Each try is counted here, before it is made, so one that
-// goes wrong in any way ends after MAIL_TRIES.
+// not both decide it: {group, notices, first, mails} for each mail. A kind that was told within its period waits for the end
+// of it. Each try is counted here, before it is made, so one that goes wrong in any way ends after MAIL_TRIES.
 function claim(userId) {
     const now = nowMillis()
     const account = find("moqui.security.UserAccount", {userId}).useCache(false).forUpdate(true).one()
@@ -564,8 +624,8 @@ function placeOf(notice) {
         network: unique([network(address), visit?.clientIpCity, visit?.clientIpCountryGeoId]).join(", ")
     }
 }
-// One notice as the mail shows it: {title, says, lines: [{label, value}], advice}; without the names the user gave for an
-// address that is not shown to be theirs.
+// One notice as the mail shows it: {title, says, lines: [{label, value}], advice}; the names the user gave only for some
+// addresses (hasNames).
 function shown(notice, account, withNames) {
     const kind = KINDS[notice.noticeKindEnumId]
     const [credential, scope] = text(notice.detail).split(":")
@@ -633,7 +693,7 @@ function tell(userId, {group, notices, first, mails}) {
     if (first)
         try {
             // a reminder's mail is its topic's, which the person may turn off; the others' are the ones below
-            const withNames = group !== reminder || !addressesOf(account, group, notices).others.length
+            const withNames = group !== reminder || addressesOf(account, group, notices).every(({kind}) => hasNames(kind))
             const {title, ...content} = contentOf(account, group, notices, site, withNames)
             const message = ec.makeNotificationMessage().topic(group === reminder ? REMINDER_TOPIC : SECURITY_TOPIC).userIds([userId]).directOnly(true)
             if (site.siteName) message.link(site.accountUrl)
@@ -643,7 +703,7 @@ function tell(userId, {group, notices, first, mails}) {
         }
     for (const mail of mails)
         try {
-            sendMail(TEMPLATE, mail.emailAddress, contentOf(account, group, notices, site, mail.isNewAddress !== "Y"))
+            sendMail(TEMPLATE, mail.emailAddress, contentOf(account, group, notices, site, hasNames(mail.addressKind)))
             ec.transaction.runRequireNew(null, "The mail of an account notice was not marked", () => set(one(MAIL, {accountNoticeMailId: mail.accountNoticeMailId}), {retryDate: null, mailedDate: nowMillis()}))
         } catch (error) {
             failed(userId, "by mail", error)
@@ -790,6 +850,8 @@ const operations = {noteSignIn, noteChange, writeChange, send, run, remind}
     // tellsByMail(): whether changes are told here by mail (UserServices send#AuthcCodeEmail tells of an added address otherwise)
     tellsByMail: () => enabled() && canMail([TEMPLATE]),
     enabled,
+    // takesSignInMail(userId): whether a new device's sign-in may be told by mail, and counts it (IdentityNewDevice.js)
+    takesSignInMail,
     // isLoading(): whether a load, an import or another server's sync writes here (the rule UserAccountTimeZone)
     isLoading,
     // siteOf(userId): the name and pages of the site the account's user is on (IdentityNewDevice.js)

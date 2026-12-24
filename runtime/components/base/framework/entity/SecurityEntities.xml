@@ -917,14 +917,18 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:data-statement/UserAccount#dntc4 -->
     <entity entity-name="AccountNoticeMail" package="moqui.security" use="transactional" cache="never" generic-access="none">
         <description>The mail of notices told together (AccountNotice.toldWithId) to one address. Each address has its own tries, so
-            one that fails holds up no other and none gets it twice. Only org.moqui.impl.AccountNoticeServices reads and
-            writes it.</description>
+            one that fails holds up no other and none gets it twice, and a most of them in a day. Only
+            org.moqui.impl.AccountNoticeServices reads and writes it.</description>
         <field name="accountNoticeMailId" type="id" is-pk="true"/>
-        <field name="toldWithId" type="id" not-null="true"/>
+        <field name="toldWithId" type="id"><description>Empty for the mail of a new device's sign-in, which its topic sends: it is
+            counted here</description></field>
         <field name="userId" type="id" not-null="true"/>
         <field name="emailAddress" type="text-medium" not-null="true"/>
-        <field name="isNewAddress" type="text-indicator"><description>Y for an address not shown to be the owner's: so many mails a
-            day go to such ones, and without the names the user gave</description></field>
+        <field name="addressHash" type="text-medium"><description>By which the mails to one mailbox are counted over all
+            accounts</description></field>
+        <field name="addressKind" type="text-short" not-null="true"><description>What the address is to the account: proven (no limit),
+            own (unchanged for some time), former (the one before the changes since) or new; only the first two get the names
+            the user gave</description></field>
         <field name="mailDate" type="date-time" not-null="true"><description>When it was made out</description></field>
         <field name="mailTries" type="number-integer"/>
         <field name="retryDate" type="date-time"><description>When it is tried again; empty once the relay took it or it was given
@@ -933,6 +937,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="many" related="moqui.security.AccountNotice" short-alias="notices"><key-map field-name="toldWithId"/></relationship>
         <index name="ACCT_NOTICE_MAIL_USER"><index-field name="userId"/><index-field name="mailDate"/></index>
+        <index name="ACCT_NOTICE_MAIL_HASH"><index-field name="addressHash"/><index-field name="mailDate"/></index>
         <index name="ACCT_NOTICE_MAIL_RETRY"><index-field name="retryDate"/></index>
     </entity>
     <view-entity entity-name="UserLastSignIn" package="moqui.security">

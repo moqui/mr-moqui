@@ -14,7 +14,9 @@ const ACCOUNT = "moqui.security.UserAccount"
 const P = "ANOTSPEC_"
 // ann: an account in use. new: one nobody signed in to yet. bare: in use, with no address.
 const ANN = P + "ANN", NEW = P + "NEW", BARE = P + "BARE"
-const PEOPLE = [ANN, NEW, BARE]
+// ten: accounts of somebody who writes to one stranger with them
+const TEN = Array.from({length: 10}, (_, n) => P + "TEN" + n)
+const PEOPLE = [ANN, NEW, BARE, ...TEN]
 const RELAY = P + "RELAY", HOST = "anotspec.example.com"
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 const AGENT = "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0"
@@ -94,6 +96,12 @@ function pass(millis) {
     })
     call(N + "run#AccountNotices")
 }
+// what the application told, away
+const clearTold = () => {
+    settled()
+    capture.clear()
+    sys(() => ec.entity.find("moqui.security.user.NotificationMessageUser").condition("userId", "in", PEOPLE).deleteAll())
+}
 const setMail = fields => sys(() => {
     make("moqui.basic.email.EmailServer", {emailServerId: RELAY, smtpHost: "relay.example.com", disabled: "N", ...fields.server})
     const row = ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "ACCOUNT_NOTICE").one()
@@ -114,7 +122,7 @@ function clean() {
         if (messages.length) ec.entity.find("moqui.security.user.NotificationMessage").condition("notificationMessageId", "in", messages).deleteAll()
         ec.entity.find("moqui.server.Visit").condition("visitId", "like", P + "%").deleteAll()
         try {
-            for (const userId of PEOPLE)
+            for (const userId of [ANN, NEW, BARE])
                 make(ACCOUNT, {userId, username: address(userId).split("@")[0], userFullName: "Notice " + userId.slice(P.length), emailAddress: userId === BARE ? null : address(userId),
                     currentPassword: "not-a-hash", passwordSetDate: Date.now() - (userId === NEW ? 0 : 20 * DAY), requirePasswordChange: "N", externalUserId: null, currencyUomId: null,
                     externalAuthFlowId: null, disabled: "N", disabledDateTime: null, terminateDate: null, locale: null, timeZone: "UTC"})
@@ -130,6 +138,17 @@ function clean() {
     settled()
     capture.clear()
 }
+// what is stored past the rules, as by a server that had none
+function pastRules(fields) {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try {
+        update(ACCOUNT, {userId: ANN}, fields)
+    } finally {
+        if (!wasOff) ec.artifactExecution.enableEntityEca()
+    }
+}
+// a key of ann's, with a rule's notice
+const keyAdded = (id, description, userId = ANN) => make("moqui.security.UserSshKey", {sshKeyId: P + id, userId, publicKey: "ssh-ed25519 " + id, description})
 // ann, who gave the password a moment ago, as making codes and keys asks
 const PASSWORD = "Harbor-violet-8!"
 function signedInNow() {
@@ -645,6 +664,11 @@ feature("no time zone, language or address of the account keeps a notice back, a
         out.kept = zone()
         out.known = call(USERS + "update#UserAccount", {userId: ANN, timeZone: "Asia/Tokyo"}).errors
         out.changed = zone()
+        // the name alone is stored, since not every call takes one with a space beside it
+        out.spaced = call(USERS + "update#UserAccount", {userId: ANN, timeZone: " Europe/Berlin\t"}).errors
+        out.name = zone()
+        call("update#" + ACCOUNT, {userId: ANN, timeZone: "UTC "})
+        out.nameByEntity = zone()
         // one that is stored already, from a server that knew it, hinders no other change and no notice
         const entityData = '<entity-facade-xml type="seed"><moqui.security.UserAccount userId="' + ANN + '" timeZone="Nowhere/Land" locale="../../etc ${1/0} &lt;x&gt;"/></entity-facade-xml>'
         out.put = call("org.moqui.impl.EntitySyncServices.put#EntitySyncData", {entityData}).errors
@@ -677,6 +701,9 @@ feature("no time zone, language or address of the account keeps a notice back, a
         out.kept == "UTC"
         out.known == ""
         out.changed == "Asia/Tokyo"
+        out.spaced == ""
+        out.name == "Europe/Berlin"
+        out.nameByEntity == "UTC"
         out.put == ""
         out.stored == "Nowhere/Land"
         out.other == ""
@@ -732,10 +759,9 @@ feature("an account sends no words of its own to others: two addresses hear of a
         !out.listed.some(to => /one@|two@/.test(to))
         // five mails a day to addresses that are not shown to be theirs, three of them above and one of the list's change
         out.day.filter(mail => mail.to !== address(ANN)).length <= 1
-        // four mails of a kind a day
-        out.day.filter(mail => mail.to === address(ANN)).length == 5
+        // four mails of a kind a day, and no more than eight in all to an address nobody has proved
+        out.day.filter(mail => mail.to === address(ANN)).length == 4
         !out.day.filter(mail => mail.to !== address(ANN)).some(mail => /won|555/.test(mail.text + mail.html))
-        out.day[0].text.includes("Name: You won call 555 0100")
     }
 })
 
@@ -761,6 +787,22 @@ feature("after the address changed the one before it hears of the other changes 
         to()
         update(ACCOUNT, {userId: ANN}, {username: "anotspec.month"})
         out.month = to()
+        // no name goes to it, but where it is proven
+        const keyMail = () => {
+            clean()
+            update(ACCOUNT, {userId: ANN}, {emailAddress: "mallory@example.org"})
+            to()
+            keyAdded("NAMED", "Payroll laptop of Ann")
+            return mailed().map(mail => [mail.to, /Payroll laptop|anotspec.ann\b/.test(mail.text + mail.html)].join(" "))
+        }
+        out.former = keyMail()
+        const prove = () => make("moqui.security.public.VerifiedAddress", {userId: ANN, emailAddress: address(ANN), verifiedDate: Date.now()})
+        clean()
+        update(ACCOUNT, {userId: ANN}, {emailAddress: "mallory@example.org"})
+        to()
+        prove()
+        keyAdded("NAMED", "Payroll laptop of Ann")
+        out.proven = mailed().map(mail => [mail.to, /Payroll laptop|anotspec.ann\b/.test(mail.text + mail.html)].join(" "))
         // only of the address itself
         clean()
         out.off = withConf("user-facade/account-notices@prior-address-days", "0", () => {
@@ -792,6 +834,8 @@ feature("after the address changed the one before it hears of the other changes 
         out.password == [address(ANN), "mallory@example.org"]
         out.codes == [address(ANN), "mallory2@example.org", "mallory@example.org"]
         !out.month.includes(address(ANN))
+        out.former == [address(ANN) + " false", "mallory@example.org false"]
+        out.proven == [address(ANN) + " true", "mallory@example.org false"]
         out.off == {email: [address(ANN), "mallory@example.org"], other: ["mallory@example.org"]}
         out.ended == ["ann.box@example.com", address(ANN)]
         out.boxed == ["ann.box@example.com", address(ANN)]
@@ -857,6 +901,14 @@ feature("a notice that cannot be written undoes no change, and none waits for a 
         out.third = stands()
         settled()
         out.waiting = list(NOTICE, {userId: ANN}).filter(row => !row.toldDate).length
+        // somebody holds the whole table: the change waits some seconds, stands, and the log has what was not told
+        const start = Date.now()
+        sys(() => ec.transaction.runRequireNew(60, "spec", () => {
+            ec.entity.runSqlStatement("transactional", "LOCK TABLE account_notice IN ACCESS EXCLUSIVE MODE", 1)
+            ec.transaction.runRequireNew(60, "spec", () => update(ACCOUNT, {userId: ANN}, {username: "anotspec.fourth"}))
+        }))
+        out.held = Date.now() - start
+        out.fourth = stands()
         return out
     },
     then(out) {
@@ -868,6 +920,8 @@ feature("a notice that cannot be written undoes no change, and none waits for a 
         out.third == "anotspec.third"
         out.took < 5000
         out.waiting == 2
+        out.fourth == "anotspec.fourth"
+        out.held < 10000
     }
 })
 
@@ -885,7 +939,8 @@ feature("a program's sign-in with no visit ends nobody's wait, and an attempt wh
         clean()
         // the same client, known by the row alone
         const client = {clientIpAddress: "203.0.113.77", clientUserAgent: "Mozilla/5.0 (X11; Linux) Firefox/140.0"}
-        at({resultEnumId: "UlrCodeAsked", visitId: P + "GONE1", ...client})
+        at({resultEnumId: "UlrCodeAsked", ...client})
+        const waited = list(NOTICE, {userId: ANN}).length
         visit(60, ANN, client.clientUserAgent, client.clientIpAddress)
         at({successfulLogin: "Y", visitId: visitId(60)})
         pass(11 * MINUTE)
@@ -897,10 +952,11 @@ feature("a program's sign-in with no visit ends nobody's wait, and an attempt wh
         // right passwords and wrong codes with nothing to know them by: told at once all the same
         at({resultEnumId: "UlrCodeAsked"})
         at({resultEnumId: "UlrLocked"})
-        return {withKey, sameClient, lock, unknown: mailed()}
+        return {withKey, waited, sameClient, lock, unknown: mailed()}
     },
-    then({withKey, sameClient, lock, unknown}) {
+    then({withKey, waited, sameClient, lock, unknown}) {
         subjects(withKey) == ["Your password was used, but the sign-in was not finished"]
+        waited == 1
         sameClient == []
         lock[0].text.includes("Device: Firefox on Linux")
         lock[0].text.includes("Network: 203.0.113.x")
@@ -995,6 +1051,203 @@ feature("a user who renames themself is told at once, and the keys of programs a
         reminder[0].text.includes("Name: Ledger bot")
         reminder[0].text.includes("Connect the program again before then")
         !reminder[0].text.includes("(account)")
+    }
+})
+
+feature("whatever stands in the account or in the name of a key, each notice, reminder and digest goes out", {
+    when() {
+        const told = (prepare, run) => {
+            clean()
+            prepare()
+            run()
+            const mails = mailed()
+            return {mails: mails.length, text: mails.map(mail => mail.text).join("\n"), app: inApp(ANN).length + inApp(ANN, "AccountReminder").length}
+        }
+        const out = {account: {}, key: {}, ending: {}, digest: {}}
+        const half = "a".repeat(39) + "\u{20000}\u{20000}"
+        const fields = {
+            space: {timeZone: "UTC "}, lines: {timeZone: "\tAsia/Tokyo\n"}, noBreak: {timeZone: "UTC\u00a0"}, unknown: {timeZone: "Nowhere/Land"}, path: {timeZone: "../UTC"},
+            longZone: {timeZone: "Z".repeat(60)}, language: {locale: "xx-\u202e'\"${1/0}"}, longLanguage: {locale: "a".repeat(60)}, languageSpace: {locale: " de_DE "},
+            halves: {username: half, userFullName: half}, control: {username: "\u0001\u202e", userFullName: "\u0001"}, long: {username: "\ufdfa".repeat(200), userFullName: "x".repeat(250)}
+        }
+        for (const [name, bad] of Object.entries(fields)) {
+            out.account[name] = told(() => pastRules(bad), () => update(ACCOUNT, {userId: ANN}, {passwordSetDate: Date.now()}))
+            out.ending[name] = told(
+                () => {
+                    pastRules(bad)
+                    make("moqui.security.UserLoginKey", {loginKey: P + "bad", userId: ANN, scope: "gateway", deviceName: bad.username || "bot", fromDate: Date.now() - 85 * DAY, thruDate: Date.now() + 5 * DAY})
+                    settled()
+                    remove(NOTICE, {userId: ANN})
+                    clearTold()
+                },
+                () => call(N + "send#ExpiryReminders")
+            )
+            ec.user.logoutUser()
+            out.digest[name] = call("org.moqui.ui.NotificationServices.send#UserNotificationDigest", {userId: ANN, notificationMessageIdList: [P + "NONE"], ignoreHour: true}).errors
+        }
+        for (const [name, bad] of Object.entries({half, empty: "", control: "\u0001", turned: "\u202e.gpj", long: "\ufdfa".repeat(250), brackets: "((((((["}))
+            out.key[name] = told(() => {}, () => keyAdded("ODD", bad))
+        const {zoneOf} = ec.resource.script("component://framework/service/org/moqui/impl/AccountFields.js")
+        out.zones = ["UTC ", "Nowhere/Land", "", null].map(timeZone => zoneOf({userId: ANN, timeZone}))
+        return out
+    },
+    then({account, ending, digest, key, zones}) {
+        Object.entries(account).filter(([, told]) => told.mails !== 1 || told.app !== 1).map(([name]) => name) == []
+        Object.entries(ending).filter(([, told]) => told.mails !== 1 || told.app !== 1).map(([name]) => name) == []
+        Object.values(digest).filter(Boolean) == []
+        Object.entries(key).filter(([, told]) => told.mails !== 1 || told.app !== 1).map(([name]) => name) == []
+        zones == ["UTC", null, null, null]
+        // in the zone that stands there where its name can be read, and with no half of a character
+        account.lines.text.includes(" JST")
+        account.unknown.text.includes(" UTC")
+        !(account.halves.text + key.half.text).includes("\ufffd")
+    }
+})
+
+feature("an address that was the account's for a day hears that it is moved away from, whatever went to it that day", {
+    when() {
+        clean()
+        const to = () => mailed().map(mail => mail.to)
+        update(ACCOUNT, {userId: ANN}, {emailAddress: "ann.new@example.com"})
+        to()
+        pass(9 * DAY)
+        to()
+        // the intruder uses up the day
+        const day = []
+        for (let n = 0; n < 4; n++) {
+            keyAdded("USED" + n, "used")
+            update(ACCOUNT, {userId: ANN}, {username: "anotspec.used" + n})
+            settled()
+            pass(16 * MINUTE)
+            day.push(...to())
+        }
+        update(ACCOUNT, {userId: ANN}, {emailAddress: "mallory@example.org"})
+        const moved = to()
+        // one it had for a moment has no such right
+        pass(16 * MINUTE)
+        to()
+        update(ACCOUNT, {userId: ANN}, {emailAddress: "mallory2@example.org"})
+        return {used: day.filter(one => one === "ann.new@example.com").length, moved, onTheWay: to()}
+    },
+    then({used, moved, onTheWay}) {
+        used == 5
+        moved.includes("ann.new@example.com") == true
+        !moved.includes("mallory@example.org")
+        !onTheWay.includes("mallory@example.org")
+    }
+})
+
+feature("ten accounts together send one stranger no more mails than the day's most, and take nothing from an owner who proved the address", {
+    when() {
+        clean()
+        const wasOff = ec.artifactExecution.disableEntityEca()
+        for (const userId of TEN) {
+            make(ACCOUNT, {userId, username: userId.toLowerCase(), emailAddress: userId.toLowerCase() + "@example.org", currentPassword: "not-a-hash", passwordSetDate: Date.now() - 20 * DAY, timeZone: "UTC"})
+            make(HISTORY, {userId, fromDate: Date.now() - 2 * DAY, successfulLogin: "Y"})
+        }
+        if (!wasOff) ec.artifactExecution.enableEntityEca()
+        TEN.forEach((userId, n) => {
+            // one mailbox, however it is written
+            update(ACCOUNT, {userId}, {emailAddress: ["one.stranger", "One.Stranger", "one.stranger+" + n][n % 3] + "@example.net"})
+            keyAdded("TEN" + n, "from " + n, userId)
+            update(ACCOUNT, {userId}, {username: userId.toLowerCase() + ".two"})
+            settled()
+            // so that the next may have it
+            update(ACCOUNT, {userId}, {emailAddress: "done" + n + "@example.org"})
+        })
+        const isStranger = mail => mail.to.toLowerCase().startsWith("one.stranger")
+        const crowd = mailed().filter(isStranger)
+        pass(16 * MINUTE)
+        const later = mailed().filter(isStranger).length
+        // the owner of that mailbox has an account here too
+        make("moqui.security.public.VerifiedAddress", {userId: BARE, emailAddress: "one.stranger@example.net", verifiedDate: Date.now()})
+        const own = []
+        for (const n of [1, 2]) {
+            update(ACCOUNT, {userId: BARE}, n === 1 ? {username: "anotspec.owner"} : {passwordSetDate: Date.now()})
+            own.push(...mailed().filter(isStranger))
+        }
+        // and what is told to the owner counts for nobody else
+        pass(DAY)
+        update(ACCOUNT, {userId: BARE}, {username: "anotspec.owner2"})
+        keyAdded("OWNER", "own", BARE)
+        mailed()
+        const least = withConf("user-facade/account-notices@address-mails-per-day", "1", () => {
+            update(ACCOUNT, {userId: TEN[0]}, {emailAddress: "one.stranger@example.net"})
+            const first = mailed().filter(isStranger).length
+            keyAdded("TENLAST", "last", TEN[0])
+            return [first, mailed().filter(isStranger).length]
+        })
+        return {crowd: crowd.length, later, own: own.length, least}
+    },
+    then({crowd, later, own, least}) {
+        crowd == 8
+        later == 0
+        own == 2
+        least == [1, 0]
+    }
+})
+
+feature("sign-ins from new devices mail an address nobody has proved so often in a day, all in the application, and leave the notices theirs", {
+    when() {
+        clean()
+        update("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_SIGN_IN"}, {fromAddress: "accounts@example.com", emailServerId: RELAY})
+        try {
+            for (let n = 0; n < 11; n++) {
+                visit(100 + n, ANN, AGENT, "192.0." + n + ".7")
+                attempt(ANN, 100 + n, {successfulLogin: "Y"})
+            }
+            const mails = subjects(mailed())
+            const app = [inApp(ANN, "AccountSignIn"), inApp(ANN)].map(rows => rows.map(row => row.title))
+            keyAdded("AFTER", "after")
+            return {mails, app, after: subjects(mailed())}
+        } finally {
+            update("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_SIGN_IN"}, {fromAddress: "", emailServerId: "SYSTEM"})
+        }
+    },
+    then({mails, app, after}) {
+        mails.length == 8
+        app.map(titles => titles.length) == [8, 3]
+        app.flat().every(title => title === "New sign-in to your account from Chrome on Windows")
+        after == ["A new key to your account was made"]
+    }
+})
+
+feature("no request says that a factor's address is proven: a code that was sent to it does", {
+    when() {
+        clean()
+        signedInNow()
+        mailed()
+        const said = {userId: ANN, needsValidation: "N", factorTypeEnumId: "UafSingleUse"}
+        const made = [
+            call(USERS + "create#UserAuthcFactorEmail", {...said, factorOption: "stranger@example.net"}),
+            call(USERS + "create#UserAuthcFactorSms", {...said, factorOption: "+15555550144"}),
+            call(USERS + "create#UserAuthcFactorTotp", said)
+        ]
+        const factors = list(FACTOR, {userId: ANN}).map(row => row.factorTypeEnumId + " " + row.needsValidation).sort()
+        mailed()
+        pass(16 * MINUTE)
+        mailed()
+        keyAdded("SAID", "call me")
+        const to = mailed().map(mail => mail.to)
+        // the page of System hands its request to the service as it is
+        login("john.doe")
+        const johnId = ec.user.userId
+        const page = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").render("Security/UserAccount/UserAccountDetail/createUserAuthcFactorEmail", {userId: johnId, needsValidation: "N", factorOption: "stranger2@example.net"}, "post")
+        const errors = [...made.map(one => one.errors), ...Array.from(page.errorMessages)]
+        ec.message.clearAll()
+        const byPage = list(FACTOR, {userId: johnId}).filter(row => row.factorOption === "stranger2@example.net")
+        mailed()
+        const wasOff = ec.artifactExecution.disableEntityEca()
+        for (const {factorId} of byPage) remove(FACTOR, {factorId})
+        if (!wasOff) ec.artifactExecution.enableEntityEca()
+        for (const entity of [NOTICE, MAIL]) remove(entity, {userId: johnId})
+        return {errors, factors, to, byPage: byPage.map(row => row.needsValidation)}
+    },
+    then({errors, factors, to, byPage}) {
+        errors.filter(Boolean) == []
+        factors == ["UafEmail Y", "UafSms Y", "UafTotp Y"]
+        byPage == ["Y"]
+        to == [address(ANN)]
     }
 })
 

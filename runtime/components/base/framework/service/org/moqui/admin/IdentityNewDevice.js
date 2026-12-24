@@ -111,7 +111,8 @@ function notifyNewDeviceSignIn(p) {
     }
     const clientSummary = identity.clientSummary(visit.initialUserAgent)
     // the site a customer uses, whose page the link opens in place of the topic's
-    const site = ec.resource.script("component://framework/service/org/moqui/impl/AccountNotice.js").siteOf(userId)
+    const {siteOf, takesSignInMail} = ec.resource.script("component://framework/service/org/moqui/impl/AccountNotice.js")
+    const site = siteOf(userId)
     const message = {
         userId,
         sessionKey: visitId,
@@ -123,7 +124,11 @@ function notifyNewDeviceSignIn(p) {
         signInText: ec.l10n.format(new Date(at), "yyyy-MM-dd HH:mm z"),
         siteName: site.siteName
     }
-    const notification = ec.makeNotificationMessage().topic(TOPIC).userIds([userId]).message(message).record("moqui.server.Visit", visitId)
+    // past the most mails in a day to an address that is not shown to be the owner's, in the application alone: on the topic
+    // that mails nothing (docs/security/Account-Notices.md)
+    const isMailed = takesSignInMail(userId)
+    if (!isMailed) message.noticeText = ec.resource.expand("New sign-in to your account from ${clientSummary}", null, message)
+    const notification = ec.makeNotificationMessage().topic(isMailed ? TOPIC : "AccountSecurity").userIds([userId]).message(message).record("moqui.server.Visit", visitId)
     if (site.siteName) notification.link(site.accountUrl)
     notification.send()
     return {notified: true, reasonCode: null, clientSummary, network: message.network}

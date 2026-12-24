@@ -27,33 +27,49 @@ server's.
 
 ## Who gets a mail
 
-A change is told to the account's address, each address the owner verified, a second factor's mailbox (one ended within the
-days below too), and, after the account's address was changed, to the one before it: of the new address itself and, for 30
-days (`prior-address-days`), of every other change. So whoever moves an account to their own mailbox first does not go on
-unseen. Each address has its mail and its tries for itself: one that fails holds up no other, and none gets it twice.
+An attempt and a reminder are told to the account's present address alone. A change is told to more of them, and what each gets
+depends on what the address is to the account:
 
-An address that was changed in the last 30 days is not known to be the owner's until they verify it or prove it as a second
-factor. The one the account had before those changes counts as theirs.
+| The address | Is told of | Names | Most in a day |
+| --- | --- | --- | --- |
+| Proven: verified, or a second factor's mailbox once a code sent to it was given back (one ended within the days below too) | Every change | Yes | None |
+| The account's, not changed for 30 days | Every change | Yes | 8 for the address |
+| The one before the changes of the last 30 days | Every change for 30 days (`prior-address-days`), so whoever moves an account to their own mailbox does not go on unseen | No | 8 for the address |
+| One the account was given in the last 30 days: the present one, the last two it had for a day, and of a move the one it left | The same | No | 5 for the account, 8 for the address |
+
+- **The move itself.** The address an account moves away from is always told of that move, whatever else it got that day, when it
+  was the account's for a day.
+- **Names** are the username and the names of keys, devices and assistants. The browser and network of a change are no names:
+  every mail has them.
+- **8 for the address** (`address-mails-per-day`) counts all accounts together, by a hash of the address without its case and
+  without a tag after a plus. What is told to a proven address is neither limited nor counted. A mail that these
+  two limits keep back is not sent later: the notice is in the application, and the log says so.
+- Each address has its mail and its tries for itself: one that fails holds up no other, and none gets it twice.
+
+No request says that an address is proven: the services that add a second factor always store it as one to prove.
 
 ## What somebody with the account can send to others
 
 They can set the account's address to a stranger's. What the stranger gets:
 
-- **How often.** Five mails a day at most, all kinds of notice together. Of several addresses tried in a row only the one
-  before the first change of a mail and the present one get it, not those in between. The log says when the five are used.
+- **How often.** Eight notices a day at most, however many accounts are used, and one more from each account that had the address
+  for a day and moves away from it. Of several addresses tried in a row only the one before the first change of a mail and the
+  present one get it, not those in between.
 - **What it says.** This server's own sentences, the time, a masked address (the first letter of its name and domain, and what
-  the domain ends with), and the browser and network of the change. No name that somebody gave: no username, no name of a key.
+  the domain ends with), and the browser and network of the change. No name that somebody gave.
 - **Which address.** One plain address; a list of them is refused, and mailed to nobody.
 
-After 30 days with no change the address counts as the owner's, as does the one an account was made with. Its mail has the
-username and the names of keys, on one line, at most 40 characters, without links, addresses, or the dots of a host's name; a
-username that is an address is masked. There are at most four mails a day for each of the seven kinds of change and one for
-each of the four of attempts. So a stranger whose address an account keeps can get a short name in a mail whose other words
-are fixed, some times a day, until an administrator ends the account.
+After 30 days with no change the address counts as the account's own, as does the one an account was made with. Its mail has
+the names, on one line, at most 40 characters, without links, addresses, or the dots of a host's name; a username that is an
+address is masked. So a stranger whose address an account keeps can get such a name in up to eight mails a day whose other
+words are fixed, until an administrator ends the account.
 
-Two mails go the way of any notification, to the account's address alone and with no words of the person's when that address
-is not known to be theirs: a sign-in from a new device, one for each browser and network not seen in 90 days (its mail never
-has such words), and a reminder, one at each of its days.
+Two mails go the way of any notification, to the account's address alone:
+
+- A sign-in from a new device, one for each browser and network not seen in 90 days, without names. An address that is not
+  proven gets no more of them once it had eight that day, notices and these together; the application tells the others. They take nothing
+  from the eight of the notices, so together it is 16 at most.
+- A reminder, one a day at most, without names when the address was changed in the last 30 days. It is not counted.
 
 ## What is not told
 
@@ -70,7 +86,7 @@ more; one that is locked for a while is. An account with no address is told in t
 ## How often
 
 One mail of a kind goes to an account in a day for attempts (`attempt-hours`) and in a quarter of an hour for changes
-(`change-minutes`), at most four in a day of one kind of change. The first goes at once. What follows waits, is counted, and goes in
+(`change-minutes`), at most four in a day of one kind of change, and within the limits of an address [above](#who-gets-a-mail). The first goes at once. What follows waits, is counted, and goes in
 one mail at the end of that time. Each kind has its own count, so many changes of one hide no other. Of changes that wait five
 are kept one by one, and the last stands for all after them. The account's row is locked while this is decided, so it holds
 for a cluster too.
@@ -85,13 +101,15 @@ A request sends and waits for nothing. An attempt's notice starts from its row i
 after the answer, so the answer and its time are the same for a name with no account.
 
 A change's row is written right after the commit of the change, in a transaction of its own. So one that is rolled back is not
-told, and a notice that cannot be written, or waits for a lock, undoes no change: the log says it. A server that stops in that
-moment tells nothing of the change. A worker sends the notice.
+told, and a notice that cannot be written undoes no change. Whoever made the change waits for that row, three seconds at most
+when something holds a lock on the notices; then it is given up, and the log has an error that names the user and the changes
+they were not told of. A server that stops in that moment tells nothing of the change. A worker sends the notice.
 
 A mail that fails is tried three times in all, the last about half an hour after the first; then the log says it was given
-up. Each try is counted before it is made, so an error of any kind ends them. A time zone or language of the account that this
-server does not know is left out, one part of a notice that cannot be shown leaves the rest, and the application's notice and
-each mail go for themselves. An account is refused a time zone that this server does not know (the rule `UserAccountTimeZone`).
+up. Each try is counted before it is made, so an error of any kind ends them. A time zone or language of the account that the
+server refuses when it is used is left out, whatever the reason, one part of a notice that cannot be shown leaves the rest, and
+the application's notice and each mail go for themselves. An account is refused a time zone that this server does not know, and
+stores the name alone (the rule `UserAccountTimeZone`).
 
 With no mail set up the notice is in the application, and nothing waits; Admin's Readiness shows it (Account notice mail). A
 reminder's mail is that of any notification: it is tried once, and the reminder is in the application.
@@ -108,5 +126,8 @@ attempt or a change (topic `AccountSecurity`): whoever got into the account woul
 - An intruder who changes the address and waits 30 days to go on is told of to the new address alone. The change of the
   address itself was told to the one before it.
 - The address before a change hears of the owner's own changes for those 30 days, whoever has it now.
+- An address that was never verified has its limits. An intruder can use up the day's mails with changes that are told, and go on
+  with others that are in the application alone; of an address the account moved away from they can do so with other accounts
+  too. The move itself is told all the same, and a verified address has no limit.
 - With `user-facade/login@history-store` off, attempts and new devices are not told; changes and reminders are.
 - A row written by SQL or an import is told to nobody.

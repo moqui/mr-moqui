@@ -45,9 +45,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('noteChange', change))</script></actions>
     </service>
     <!-- hemp: framework:process/SignInUser -->
-    <service verb="write" noun="Change" authenticate="anonymous-all" allow-remote="false">
+    <service verb="write" noun="Change" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
         <description>Write the notices of a committed change ({userId, eventDate, visitId, byUserId, notices}), in a transaction of
-            their own, so that one that cannot be written undoes nothing; of an account nobody used yet none.</description>
+            their own of a few seconds at most, so that one that cannot be written undoes nothing and a lock holds up nobody for
+            long: what was not told is logged as an error. Of an account nobody used yet none.</description>
         <in-parameters><parameter name="change" type="Map" required="true"/></in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('writeChange', change))</script></actions>
     </service>
