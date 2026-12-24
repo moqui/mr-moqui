@@ -12,7 +12,7 @@ JavaScript test APIs are in [JS-Testkit](dev/JS-Testkit.md) (the server specs of
   [instance archive](#instance-archive), [build cost](#build-cost), the [compile cache](#compile-cache), the
   [desktop app](#desktop-app), the [Android app](#android-app)
 - [The moq script](#the-moq-script)
-- [Validation](#validation): [before a commit](#before-a-commit), [reading the results](#reading-the-results),
+- [Validation](#validation): [before a commit](#before-a-commit), [the full run](#the-full-run), [reading the results](#reading-the-results),
   [before a release](#before-a-release)
 - [Rust tests and lints](#rust-tests-and-lints)
 - [Component specs](#component-specs): [running](#running), [files and order](#files-and-order),
@@ -1098,37 +1098,61 @@ The everyday tasks with their Gradle counterparts, and the runtime, conf and dep
 
 ## Validation
 
-What to run depends on what changed. The checks of a commit are the regression suite's and the lints, the same as CI's
-`check` pipeline (`ci.xml`: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh` and `./moq test-framework` on
-every push and merge request), so a commit that passes them here passes there. Acceptance and load tests are not part of
-a commit; they are a release's ([The two suites](#the-two-suites)).
+What to run depends on when, then on what changed. A commit, a merge and a follow-up fix get
+[focused checks](#before-a-commit). The whole regression suites and lints are [the full run](#the-full-run), once at the
+end of a batch or work session. Acceptance and load tests are part of neither; they are a release's
+([The two suites](#the-two-suites)).
 
 ### Before a commit
 
 Look at what changed in every repository the work touched (mr-moqui and each component repository under
-`runtime/components/<set>/`: `./moq git-status`), and run each row that applies. A change of several kinds runs each of
-its rows; a check named twice runs once.
+`runtime/components/<set>/`: `./moq git-status`), and run the second column of each row that applies. The third column
+is for the full run, not for the commit. A change of several kinds takes each of its rows; a check named twice runs once.
 
-| What changed | Run |
-|---|---|
-| Rust in a workspace crate (`crates/*`, a component's `src/`) | `cargo lint` (clippy on the workspace, warnings denied); `cargo lint-min` (the host and every crate it links built with no default features, so feature-gated code and its off stubs are checked); `cargo test -p <crate>` for each crate touched while working; then `./moq test-framework` |
-| Feature-gated code (`#[cfg(feature = ...)]`), a crate's `[features]` or dependencies, `Cargo.toml` or `Cargo.lock` | also `scripts/check-packages.sh` (clippy on each package's feature set); for the repository's `Cargo.lock`, `./moq update-app-locks`, which brings its versions into the mobile app's and the Tauri glue's committed locks (`crates/moqui-client/tests/app_workspaces.rs` fails until they match), and for a dependency of the apps `./moq deny-apps` (their advisories, by `cargo deny`) |
-| A crate outside the workspace (`moqui-desktop`, `moqui-mobile`, `moqui-client-tauri`) or the Android targets | `./moq test-clients` (or its crate alone, `./moq test-clients desktop`; it writes `target/moqui-app` for the desktop), which also runs `moqui-client`'s tests and the clients' security proofs; `scripts/check-android.sh` for the Android targets |
-| Something a golden or generated file holds: a host member (`moqui-host.d.ts`), a proto, the bundled screens, a typegen fixture | the file rewritten by its variable and its diff read: `UPDATE_GOLDEN=1 cargo test -p moqui-devkit --lib typegen`, `MOQUI_REGENERATE_PROTO=1 cargo test -p moqui-host --lib the_checked_in_code_is_what_the_proto_generates`, `UPDATE_GOLDEN=1 cargo test -p moqui-core --lib bundled_screens_are_precompiled` |
-| The framework's components (`runtime/components/base`, `runtime/components/dev`), the conf (`MoquiDefaultConf.xml`, the XSDs, `runtime/conf/**`), `moq` or `scripts/` | `./moq test-framework` (its cargo run holds the conf tests: every runtime conf parsed, merged and checked against the XSD) |
-| An application (`runtime/components/addon/*`, `runtime/components/test`) | `./moq test-apps`; for a changed screen `moqui lint --screens` with a report file (`./moq run lint --screens <file>`), its idiom count not grown; for changed JavaScript (a script, a service's or a screen's actions) `moqui lint --scripts` (`./moq run lint --scripts`), no error and no new warning |
-| A component's HEMP set (`hemp/`), or a file a HEMP link or tag names | `moqui check --hemp <component dir>` (`./moq run check --hemp ...`): its links, tags, ids and detail loops; an error (a duplicate id, a loop) fails it ([Dev AIDE, The command line](tools/Dev-AIDE.md#the-command-line)) |
-| An acceptance test you added or changed | that test alone (`./moq accept <component> --spec Name`); its component's whole acceptance suite only with the user's permission |
-| Docs only (`docs/`, `plans/`, READMEs) | no build or test; the relative links still resolve |
+| What changed | With each commit, merge or follow-up fix | In the full run |
+|---|---|---|
+| Rust in a workspace crate (`crates/*`, a component's `src/`) | `cargo test -p <crate>` for each crate touched, filtered to the modules you changed when the crate is large | `cargo lint` (clippy on the workspace, warnings denied); `cargo lint-min` (the host and every crate it links built with no default features, so feature-gated code and its off stubs are checked); `./moq test-framework`, and `./moq test-apps` when applications use what changed |
+| Feature-gated code (`#[cfg(feature = ...)]`), a crate's `[features]` or dependencies, `Cargo.toml` or `Cargo.lock` | `cargo test -p <crate>`; for the repository's `Cargo.lock`, `./moq update-app-locks`, which brings its versions into the mobile app's and the Tauri glue's committed locks (`crates/moqui-client/tests/app_workspaces.rs` fails until they match), and for a dependency of the mobile or desktop app `./moq deny-apps` (their advisories, by `cargo deny`) | also `scripts/check-packages.sh` (clippy on each package's feature set) |
+| A crate outside the workspace (`moqui-desktop`, `moqui-mobile`, `moqui-client-tauri`), what they use of `moqui-client`, or the Android targets | the tests of what you changed in its crate (`./moq test-clients desktop -- <filter>`; it writes `target/moqui-app` for the desktop) | `./moq test-clients`, which also runs `moqui-client`'s tests and the clients' security proofs; `scripts/check-android.sh` for the Android targets |
+| Something a golden or generated file holds: a host member (`moqui-host.d.ts`), a proto, the bundled screens, a typegen fixture | the file rewritten by its variable and its diff read: `UPDATE_GOLDEN=1 cargo test -p moqui-devkit --lib typegen`, `MOQUI_REGENERATE_PROTO=1 cargo test -p moqui-host --lib the_checked_in_code_is_what_the_proto_generates`, `UPDATE_GOLDEN=1 cargo test -p moqui-core --lib bundled_screens_are_precompiled` | nothing more |
+| The framework's components (`runtime/components/base`, `runtime/components/dev`), the conf (`MoquiDefaultConf.xml`, the XSDs, `runtime/conf/**`), `moq` or `scripts/` | the specs of what you touched (`./moq test <component> --spec ...`, `./moq test-client <component> --serve --spec ...`); for the conf or an XSD, `cargo test -p moqui-devkit --lib runtime_conf`; for `moq` or `scripts/moq/`, `scripts/moq-test.sh` | `./moq test-framework` (its cargo run holds the conf tests: every runtime conf parsed, merged and checked against the XSD), and `./moq test-apps` when applications use what changed |
+| An application (`runtime/components/addon/*`, `runtime/components/test`) | the specs of what you touched; for a changed screen `moqui lint --screens` with a report file (`./moq run lint --screens <file>`), its idiom count not grown; for changed JavaScript (a script, a service's or a screen's actions) `moqui lint --scripts` (`./moq run lint --scripts`), no error and no new warning | `./moq test-apps` |
+| A component's HEMP set (`hemp/`), or a file a HEMP link or tag names | `moqui check --hemp <component dir>` (`./moq run check --hemp ...`): its links, tags, ids and detail loops; an error (a duplicate id, a loop) fails it ([Dev AIDE, The command line](tools/Dev-AIDE.md#the-command-line)) | nothing more |
+| An acceptance test you added or changed | that test alone (`./moq accept <component> --spec Name`); its component's whole acceptance suite only with the user's permission | nothing more |
+| Docs only (`docs/`, `plans/`, READMEs) | no build or test; the relative links still resolve | nothing more |
 
-While working, run less: the specs of what you touch (`./moq test <component> --spec ...`) and `cargo test -p <crate>`
-for the crate you are in. The rows above are for the commit. Not part of a commit, unless the user asks: `./moq
-test-all` (a release's, or CI's on main), `./moq accept-all`, `cargo test-slow`, an acceptance suite you did not
-change, and load tests.
+Ten to twelve specs are plenty for one commit; when a change seems to need more, it is the full run's to cover. For a
+large merge take those of the files that conflicted and of the places both sides changed. Never
+part of a commit or of the full run, unless the user asks: `./moq test-all` (a release's, or CI's on main),
+`./moq accept-all`, `cargo test-slow`, an acceptance suite you did not change, and load tests.
 
 Format only the files you changed (`rustfmt --edition 2021 --config-path rustfmt.toml <file>`; JavaScript and XML with
 the repository's Prettier config), then read `git diff -U0` for hunks that are not yours. Never `cargo fmt` a whole
 crate: the tree is not rustfmt-clean, and the change gets lost among unrelated rewraps.
+
+### The full run
+
+The full run is there so that regressions do not build up, and so that a work session ends with some confidence that the
+tests pass. It goes by time, not by topic: it covers every commit since the last one, in every repository, however
+unrelated they are. No commit has a full run of its own.
+
+- **When.** Once, at the end of a batch or work session: after a plan's last phase, the last of a list of fixes, or the
+  last merge of several agents' work, with whatever else was committed meanwhile. After a small task on its own
+  (a commit or two), do not start one: say in the report that its commits have not been in a full run yet.
+- **What.** The third column above for all that changed since the last full run, each check once. For Rust and the
+  framework these are the checks of CI's `check` pipeline (`ci.xml`: `cargo lint`, `cargo lint-min`,
+  `scripts/check-packages.sh` and `./moq test-framework`, on every push and merge request), so a push before the full run
+  may fail there.
+- **Who.** One agent, for all the sessions, agents and worktrees whose work it covers, once that work is committed and
+  merged. The others run focused checks only. A brief for another agent says so: "focused tests only, no full suites".
+  Look for a run already going (`ps`) before starting one: two at once slow each other until tests time out and time
+  budgets fail.
+- **What it finds** is fixed in follow-up commits, each rechecked with the failed test or lint and the specs of the fix,
+  and for Rust with clippy on its crate (`cargo clippy -p <crate> --all-targets`), not with another full run.
+- **A second full run** needs a reason, such as a very large merge after the first with no more work to follow; tell the
+  user the reason before starting it.
+- **The report** names the commit of each repository it ran on, so the next one knows where to begin, and what failed.
+  Where that is not known, begin with the commits not pushed yet (`git log @{u}..`).
 
 ### Reading the results
 
@@ -1450,10 +1474,10 @@ The engine is [moqui/quickjs-oxide](https://github.com/moqui/quickjs-oxide), pin
 | | Regression suite | Acceptance suite |
 |---|---|---|
 | Purpose | Catch a regression while developing: does what I changed break a rule? | Validate the system: complete scenarios, access and isolation walks, one screen sweep per app and mode, browser walks, load and media |
-| When | While working (the specs of what you touch) and before every commit | On a schedule, before a release, and when asked |
+| When | The specs of what you touch while working and before a commit; all of it in [the full run](#the-full-run) at the end of a batch or work session | On a schedule, before a release, and when asked |
 | Where | `test/**/*.spec.js`, `test/client/**/*.spec.js` (outside `test/acceptance`), and the security proofs, `test/proofs/**/*.spec.js` | `test/acceptance/**/*.spec.js`, `test/acceptance/client/**/*.spec.js` |
 | Command | `moqui test`, `moqui test-client`, `moqui test-client --proofs`, `./moq test-apps`, `./moq test-framework`, `./moq test-all` | `./moq accept [component...]` (`moqui test --acceptance`, `moqui test-client --acceptance`), `./moq accept-all` |
-| Failure | Blocks the commit | Reported; a test that fails on two runs in a row is fixed or deleted |
+| Failure | Of a focused spec, blocks the commit; in the full run, fixed in a follow-up commit | Reported; a test that fails on two runs in a row is fixed or deleted |
 
 A spec is in one suite or the other by the directory it is in. Everything that is a test sits under a component's
 `test/`: the regression specs at its top and the special subdirectories `client` (client specs), `proofs` (the

@@ -29,6 +29,7 @@ pub mod query_stats;
 pub mod sensitive;
 pub mod vector;
 pub mod vector_field;
+pub mod watch;
 
 mod data_writer;
 mod dbresource;

@@ -121,7 +121,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "htmlText", "write", "stamp", "renderSection", "renderSectionValue", "renderSectionInclude", "checkCondition", "renderSubscreen", "renderIncludeScreen",
         "renderDynamicForm", "renderFormForUser", "renderText", "renderTextValue", "renderInlineText",
         "writeInlineText", "takeTemplateWrite",
-        "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
+        "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "watchRecord", "coEditForm", "coEditFields", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
         "popContext", "setInContext", "pushSingleFormMapContext", "getSingleFormMap", "holdNodeLits",
         "getFieldValueString", "getFieldValue", "getFieldValuePlainString", "getFieldValueClass", "getFieldValueTexts",
         "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "hasCustomFields", "getFieldOptions", "openFormList", "startFormListRow",
@@ -195,6 +195,9 @@ static SRI: &[Method] = &[
     method!("sri", "getRenderMode", [], Keep, leaf, get_render_mode),
     method!("sri", "isAgentRender", [], Keep, leaf, is_agent_render),
     method!("sri", "isOverlaid", [], Keep, leaf, is_overlaid),
+    method!("sri", "watchRecord", [Text, Text, Bool], None, watch_record),
+    method!("sri", "coEditForm", [Text, Text], None, co_edit_form),
+    method!("sri", "coEditFields", [Text, Bool, Value], None, co_edit_fields),
     method!("sri", "getListRows", [], Keep, leaf, get_list_rows),
     method!("sri", "startListRows", [], None, leaf, start_list_rows),
     method!("sri", "endListRows", [], None, leaf, end_list_rows),
@@ -223,7 +226,7 @@ static SRI: &[Method] = &[
     method!(
         "sri",
         "getFieldValuePlainString",
-        [Node, OptText],
+        [Node, OptText, OptBool],
         Keep,
         get_field_value_plain_string
     ),
@@ -351,7 +354,7 @@ static SRI: &[Method] = &[
     method!(
         "sri",
         "getFieldValidationJsRules",
-        [Node],
+        [Node, OptBool],
         Keep,
         get_field_validation_js_rules
     ),
@@ -617,6 +620,44 @@ fn is_overlaid(_: &mut Call<'_>) -> Result<Ret, HostError> {
     read_render(logic::active_overlaid).map(Ret::from)
 }
 
+/// `sri.watchRecord(entityName, id, viewers)`: the screen is about this record ([`crate::watch::focus`]).
+fn watch_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let viewers = call.bool(2) != Some(false);
+    crate::watch::focus(&call.text_or_empty(0), &call.text_or_empty(1), viewers);
+    Ok(Ret::Undefined)
+}
+
+/// `sri.coEditForm(name, declared)`: what the form-single being opened is known by to those who may fill it in together
+/// ([`crate::watch::form`]), or null. `declared` is its `co-edit`.
+fn co_edit_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if !crate::watch::read::on() {
+        return Ok(Ret::Value(Value::Null));
+    }
+    let (location, entity) = read_render(|state| {
+        (
+            logic::active_def(state).location.clone(),
+            state.form_map_entity.borrow_mut().take(),
+        )
+    })?;
+    let form = crate::watch::form(&location, &call.text_or_empty(0), &call.text_or_empty(1), entity);
+    Ok(Ret::Value(form.map_or(Value::Null, Value::string)))
+}
+
+/// `sri.coEditFields(form, own, [[name, kind], ..])`: the fields of the form [`co_edit_form`] answered with that the user
+/// may edit ([`crate::watch::form_fields`]).
+fn co_edit_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = |value: &Value| Arc::from(moqui_lib::object::to_plain_string(value).as_str());
+    let Value::List(fields) = call.value_or_null(2) else {
+        return Ok(Ret::Undefined);
+    };
+    let fields = fields.iter().filter_map(|field| match field {
+        Value::List(pair) => Some((text(pair.first()?), text(pair.get(1)?))),
+        _ => None,
+    });
+    crate::watch::form_fields(&call.text_or_empty(0), call.bool(1) != Some(false), fields.collect());
+    Ok(Ret::Undefined)
+}
+
 /// `sri.getListRows()`: the form and the view a request asks the rows of ([`crate::screen::list_rows`]), null in any other
 /// render.
 fn get_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -758,6 +799,10 @@ fn form_map(call: &Call<'_>) -> Result<Value, HostError> {
 
 fn push_single_form_map_context(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let host = form_map(call)?;
+    if crate::watch::read::on() {
+        let entity = crate::script::value_entity_name(&host);
+        read_render(|state| *state.form_map_entity.borrow_mut() = entity)?;
+    }
     logic::push_single_form_map_context(&host);
     Ok(done())
 }
@@ -790,7 +835,8 @@ fn get_field_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn get_field_value_plain_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let field = node(call, 0)?;
-    in_render(|_| logic::get_field_value_plain_string(&field, opt_text(call, 1))).map(Ret::from)
+    let sent = call.bool(2).unwrap_or(false);
+    in_render(|_| logic::get_field_value_plain_string(&field, opt_text(call, 1), sent)).map(Ret::from)
 }
 
 /// `sri.getFieldValueTexts(widget, withString)`: `[value string, plain string, value class]` of a display widget's field,
@@ -1077,13 +1123,20 @@ fn get_field_validation(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(object)))
 }
 
-/// `getFieldValidationJsRules(sub)`: `[{expr, message}]`, the browser checks of a field's validation.
+/// `getFieldValidationJsRules(sub, numberInput)`: `[{expr, message}]`, the browser checks of a field's validation, of the
+/// value of an `<input type="number">` when `numberInput`.
 fn get_field_validation_js_rules(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let sub = node(call, 0)?;
+    let number_input = call.bool(1).unwrap_or(false);
     let rules = in_render(|_| logic::field_validation_rules(&sub))?;
     let out = rules
         .into_iter()
-        .map(|(rule, message)| map([("expr", text(rule.js())), ("message", Value::String(message))]))
+        .map(|(rule, message)| {
+            map([
+                ("expr", text(rule.js(number_input))),
+                ("message", Value::String(message)),
+            ])
+        })
         .collect();
     Ok(Ret::Value(Value::List(out)))
 }

@@ -26,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::NotificationMessage;
+use moqui_core::watch::{Credential, Focus, Live, Part, TabKey};
 use moqui_host::{start_server, LoadFlags};
 use moqui_lib::object::{basic_convert, Value};
 use tungstenite::stream::MaybeTlsStream;
@@ -313,6 +314,121 @@ fn notws_and_cors_compare_the_scheme_host_and_port_of_the_origin() {
         assert_eq!(upgrade(&proxied(other)), 403, "{other}");
         assert_eq!(cors(&proxied(other)), (401, None), "{other}");
     }
+}
+
+/// Entity Watch over a real socket: the answer of a read says that it is watched, the tab is told that nothing it shows is
+/// missing, and a write elsewhere is told to it, once and with no value. A check answers without being the page, and a tab
+/// that says it shows what it never loaded is told to read it.
+#[test]
+fn a_tab_is_told_of_a_change_of_what_it_shows() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::common::start_with_conf("notws-watch", "", &[]);
+    let address = gate.server.address();
+    let factory = Arc::clone(gate.server.factory());
+    let write = |name: &str| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("WATCHED"));
+        row.set("username", Value::string("watched"));
+        row.set("userFullName", Value::string(name));
+        row.create_or_update(&facade).unwrap();
+    };
+    write("first");
+    let cookie = login(address);
+    let read = |extra: &[(&str, &str)]| {
+        let session = format!("moqui.session={cookie}");
+        let mut headers = vec![("Cookie", session.as_str())];
+        headers.extend(extra);
+        let path = "/rest/s1/moqui/users/WATCHED";
+        let (status, headers, body) = exchange(address, &http_request("GET", path, &headers, ""));
+        assert_eq!(status, 200, "{body}");
+        let watched = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("x-moqui-watch"));
+        (watched.map(|(_, value)| value.clone()), body)
+    };
+    assert_eq!(read(&[]).0, None, "no tab, nothing watched");
+    let (watched, body) = read(&[("X-Moqui-Tab", "tab1;;row;1")]);
+    assert!(
+        watched.as_deref() == Some("1") && body.contains("first"),
+        "{watched:?} {body}"
+    );
+
+    let mut socket = open_socket(address, &cookie);
+    let live = |socket: &mut Ws, scopes: serde_json::Value| {
+        let message =
+            serde_json::json!({ "watch": "live", "tab": "tab1", "visible": true, "scopes": scopes, "upTo": 1 });
+        socket.send(Message::Text(message.to_string().into())).unwrap();
+        let hold = read_until(socket, "\"hold\"", Duration::from_secs(5));
+        serde_json::from_str::<serde_json::Value>(&hold).unwrap()["missing"].clone()
+    };
+    assert_eq!(
+        live(&mut socket, serde_json::json!([["row", 1]])),
+        serde_json::json!([])
+    );
+    write("second");
+    let news = read_until(&mut socket, "\"news\"", Duration::from_secs(5));
+    let told: serde_json::Value = serde_json::from_str(&news).unwrap();
+    assert_eq!(told["scopes"][0]["scope"], "row");
+    assert_eq!(told["scopes"][0]["changed"], true);
+    assert!(!news.contains("second"), "{news}");
+    let (watched, body) = read(&[("X-Moqui-Tab", "tab1;;row;2"), ("X-Moqui-Watch-Check", "1")]);
+    assert!(
+        watched.as_deref() == Some("1") && body.contains("second"),
+        "{watched:?} {body}"
+    );
+    assert_absent(&mut socket, "\"news\"", Duration::from_millis(900));
+    let missing = live(&mut socket, serde_json::json!([["row", 2], ["other", 1]]));
+    assert_eq!(missing, serde_json::json!(["other"]));
+
+    // another user opens the record the tab's screen is about: the tab is told that, not who
+    let facade = factory.entity().unwrap();
+    let watches = facade.watches();
+    let about = |user: &str, tab: &str| {
+        let key = TabKey {
+            user: Arc::from(user),
+            tab: Arc::from(tab),
+        };
+        let focus = Focus {
+            entity: Arc::from("moqui.security.UserAccount"),
+            id: Arc::from("WATCHED"),
+            key: 5,
+            viewers: true,
+        };
+        let part = Part {
+            key: key.clone(),
+            credential: Credential::Session(Arc::from(tab)),
+            scope: Arc::from("about"),
+            load: 3,
+        };
+        assert!(watches.register(part, watches.seen_now(vec![(5, 1)], vec![focus])));
+        key
+    };
+    about(&user_id_of(&factory), "tab1");
+    live(&mut socket, serde_json::json!([["about", 3]]));
+    let other = about("SOMEONE", "tab2");
+    let shown = Live {
+        visible: true,
+        scopes: vec![(Arc::from("about"), 3)],
+        up_to: 3,
+        ..Live::default()
+    };
+    watches.show(other.clone(), Credential::Session(Arc::from("tab2")), u64::MAX, shown);
+    let people = read_until(&mut socket, "\"people\"", Duration::from_secs(5));
+    let told: serde_json::Value = serde_json::from_str(&people).unwrap();
+    let records = serde_json::json!([["moqui.security.UserAccount", "WATCHED"]]);
+    assert_eq!(
+        told,
+        serde_json::json!({ "watch": "people", "tab": "tab1", "records": records })
+    );
+    watches.clear_tab(&other);
+    let people = read_until(&mut socket, "\"people\"", Duration::from_secs(5));
+    assert!(people.contains("\"records\":[]"), "{people}");
 }
 
 /// The presence the userStatus pushes to `user_id` carry, kept while the subscription lives.

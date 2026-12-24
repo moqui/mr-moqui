@@ -1,0 +1,192 @@
+# Entity Watch
+
+Entity Watch keeps a registry of the records each open browser tab shows. When a record is changed elsewhere (another
+user, another tab, a job), the tabs that show it can be told, and people with the same record open can see each other.
+The design, its limits and what was measured are in [plans/Entity-Watch.md](../../plans/Entity-Watch.md), what is left in
+[Remaining-Work](../../plans/Remaining-Work.md#entity-watch).
+
+## How it works
+
+1. A request that loads a part of a tab's page names the tab and the part in the `X-Moqui-Tab` header. While it renders,
+   each record its finds give is noted, and when the answer is whole they are registered as what that part shows.
+2. Each write notes the key of its record in its transaction. After the commit the registry looks the keys up and leaves
+   news for the tabs that show them. A rolled back write is never told.
+3. News say that something changed and never what to. The tab reads its screen again as its own user, so what a user may
+   not see is not shown by it.
+
+The registry holds a 64-bit hash of the entity's name and the key values, not the values: about 48 bytes for each record
+of each tab. With no tab open a write costs one atomic load.
+
+### What the user sees
+
+In the `/qapps` client a change that alters what a page shows opens a small window that can be moved and never takes the
+keys: who changed it (someone else, the user in another tab, or neither), with **Apply** and **Later**. A change that only
+alters rows of a list, and one left for later, is a chip at the bottom. A change that alters nothing the user can see says
+nothing; the stamps the forms send are renewed without a word.
+
+Apply shows the page as it is now and keeps what was typed:
+
+- A field only the user changed keeps the typed value, one only the others changed gets theirs.
+- A field both changed is asked about: mine, theirs or another text. Closing the question keeps what was typed.
+- What was typed in a row of a list goes with the row's record, wherever the row is now. When the record is gone the text
+  is shown, to be copied.
+- Text that Apply cannot keep (outside the forms, or in a row that cannot be told from another) is named first, and is
+  given up only with **Apply anyway**.
+- An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
+
+A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
+what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
+default may set too): their tabs are then not watched. How a screen of its own data takes changes is in
+[Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere).
+
+### Who else is here
+
+When someone else opens the record a page is about, starts to type there or leaves, a second small window, at the bottom right,
+clear of the page's own buttons, says who is there and who has typed something not saved yet, with a button to chat with one of
+them, or with all. Closed, it stays a chip at the bottom for that record until the page is loaded
+again. Only tabs that are in view count, on every server of a cluster.
+
+Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServices.get#People`):
+
+- **Only between people at the record.** A user is told of others only while a page of their own is about it, and the others
+  are those whose own pages showed it to them, by their own authorization, in the time a watch lasts. Where an app says who
+  may see a record (`check#RecordVisible`, the theme value `STRT_RECORD_VISIBLE_SERVICE`) it is asked for the user too, and
+  for a record of a type it does not know nobody is shown.
+- **Names.** People of the same organization see each other's full name and username, and the `ADMIN` group sees those of all.
+  Others see the username, and when that is an email address only "Someone in another organization". An app says who is of
+  the same organization with the [provider hook](../tools/Comms.md) `same-organization`; Mantle answers it from who works
+  for the same top-level internal organization. With no provider everyone is; when one fails nobody is.
+- **Not shown:** users from outside (`EXTERNAL_USER`), who see nobody either, anyone who turned Entity Watch off, and the name
+  of one who is invisible in chat (when they type, that someone is editing is still said).
+- **Chat** is offered with those chat may reach: not between two people of whom one blocked the other. With one person it
+  is their direct room, with several the record's own room, for its members only, or a private room where the record has
+  none. Who is in it comes from the server's list of who is there.
+
+### Editing a form together
+
+While someone else is at the record, the window offers **Edit together** when the page has a form of it. The others are told
+who edits together, and may **Join**. From then on each sees what the others type as they type it, with their name on the
+field they are in, until they choose **Stop editing together** or leave the page.
+
+- **One draft.** Each field has one value, the last one set, whoever set it. In a text area with plain text, Markdown or code
+  what each types is kept: only what was changed is sent, it is put where it belongs in the text as it is by then, and the
+  cursor stays after the same word. In a formatted text (`editor-type` `rich`, `rich-light` or `html`) the last text set
+  stands, as in any other field. A name on a field is a word to the others and no lock. What the user had typed before joining goes along; a field the others gave another value is asked about.
+- **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
+  changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
+  way (20 seconds at the most) the others' wait.
+- **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
+  is not saved is kept nowhere else.
+- A date and time shows in each user's own time zone, a number with their own separators.
+
+Which forms:
+
+- A `form-single` whose `map` is an entity value, with a full key, is known by that record, and shares the fields that are
+  the record's own.
+- One whose map a script makes names its entity, `co-edit="mantle.request.Request"`: its key fields are taken from the map or
+  the context, and all its fields are shared. While a key field has no value (a form that adds a record) it is its user's
+  alone.
+- `co-edit="false"` on a form turns it off, and on a field leaves the field out: what is about this user alone, such as a
+  private note or their hours.
+- Not in a server-static screen, for a user from outside, nor where the record hides who has it open.
+
+**What the server lets through.** It keeps for each tab which fields the user's own page let them edit, as it was drawn with
+their authorization, takes a value from a tab for no other field, and passes it on only to those whose page lets them edit
+that field too. A field that is only shown, hidden or disabled is no part of it, nor a password, a file, an `ai-opt-out`
+field or one with the name of an encrypted field. A page that shares a form reads itself again every two minutes; one that
+was not read for a little over three, or is not allowed any more, is out. The draft is in memory, never in the database.
+The save itself is the form's own request, with all of its checks.
+
+### Documents edited together
+
+Knowledge pages, notes, whiteboards and CalcGrid sheets are edited together by themselves. Each is the record its page is
+about, so the window "Also here" shows who has it open, who writes in it and the chat, as for any record.
+
+- **Knowledge.** A reader stays a reader until someone else writes in the page. Then the page shows the text as it is written,
+  with a line that says so; who may change the page can write in it at once, and one who may only read sees it. Nothing takes
+  the page away from a user who is typing elsewhere on it: they, and one who closed the live text with **Done** or **Close**,
+  get the button **See it live**. When nobody writes any more the page is shown as saved.
+- **What is saved.** The version is made when the last who edits leaves, though others still look on
+  ([Co-editing](../data/Revision-Management.md#co-editing)). Those who have the document open are told nothing of it, and
+  the page of one who just closed it shows it without asking.
+- **Names** in a document (carets, cells, presence) are for each user what the window tells them of the others (Names, above).
+
+### Between the tab and the server
+
+The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
+nothing for, which it reads again: so nothing is missed over a restart, a dropped socket or a part put out by the limits.
+News are joined and sent at most twice a second. A message names the part, whether something in it changed, and for the
+records the screen is about their id and whether it was the user, another user or the system; no value, no name and no
+field. Of the people at a record a message says only that they changed; the tab asks `/watchPeople` who they are.
+
+An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it shows something the session gives only once
+(a saved message, the values of a failed form), which reading it again would lose.
+
+A request with the header `X-Moqui-Watch-Check: 1` is a **check**: the tab looks whether what it shows is still so. It may
+only read, does not keep the session from going idle, takes nothing the session gives once, is no page in the user's
+history, and is not counted by the tarpit when the server told the tab to look. It reads the primary
+database. A preference that the page sets as it is made, such as what the user opened last, is not set by a check. A page
+that writes anything else as it is made answers a check with `X-Moqui-Watch: refused`, and its user can only reload it.
+
+The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
+after its socket is gone.
+
+### In a cluster
+
+Each server holds the watches of the tabs whose sockets it has. While it has any it says so to the others on the topic
+`entity-watch`, and they send it the keys of what is committed on them, joined into one message twice a second. With no
+tab open on any other server nothing is sent. A request that another server answers sends what it read to the one with the
+tab's socket. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
+users at each record, and forget those of a server they have not heard for a minute and a half.
+
+The servers name a record to each other by a hash, which is the same on all of them as each makes it with the key it derives
+from the cluster's stored secret when it joins. A server that cannot read the secret then says so in its log: its tabs are told of
+the changes made on it only.
+
+A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
+own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all.
+A page or a sheet is edited together from any server, and the version of a page is made once those who edit it have left on
+all of them. Where the servers talk through the
+database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited
+together by those on one server.
+
+## What is watched
+
+Every entity but those that are cached (`cache="true"`), configuration (`use="configuration"`) or logs
+(`use="logging"`). The `watch` attribute of an entity says otherwise:
+
+| `watch` | |
+|---|---|
+| `true` | Changes are told, and those who have a record of it open may see each other |
+| `changes` | Changes are told, and nobody is shown |
+| `false` | Not watched: what is written often and is no part of a page, such as read marks and presence |
+
+A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
+the one whose key begins its own (an order for an order item). A new row that a list's find would now match is not told.
+
+A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
+
+## What a screen is about
+
+The record of a screen's `<context record-entity="..." record-id="..."/>` is what the screen is about: those who have it
+open may see each other. `viewers="false"` on it leaves them out (an HR case, a confidential issue). A script says the
+same with `ec.entity.watchRecord(entityName, pk, {focus: true, viewers: false})`, after the screen's own check that the
+user may see the record. The functions are in [JS-Core-API](../dev/JS-Core-API.md#ecentity).
+
+## Settings
+
+The `entity-watch` element of `entity-facade` in the conf. All take effect on a conf reload.
+
+| Attribute | Default | |
+|---|---|---|
+| `enabled` | `true` | Off drops the registry and watches nothing |
+| `expire-minutes` | `15` | How long a watch lasts at most |
+| `max-records` | | The most watches of this server. Empty: 1% of the memory it may use, from 50,000 to 2,000,000 |
+| `max-user-percent` | `10` | The part of them one user may hold |
+| `max-tab-records` | `2000` | The most of one tab |
+| `max-user-tabs` | `50` | The most tabs of one user |
+| `max-find-rows` | `250` | The rows of one find that are watched |
+| `co-edit` | `true` | Whether forms may be edited together |
+
+At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
+and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)).

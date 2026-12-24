@@ -564,11 +564,13 @@ fn like(name: &str, pattern: Value, not: bool) -> Condition {
 }
 
 /// Text from a form becomes the field's type. A time stamp without an offset is in the session time zone, as Java's
-/// `ec.l10n.parseTimestamp` reads it and as the form showed it. Text that does not convert is the message naming the
-/// field and the text: the database would refuse it and fail the whole find (and the screen that renders it), so the
-/// condition is left out and the user is told ([`reported`]).
+/// `ec.l10n.parseTimestamp` reads it and as the form showed it, and a number is read as the user's locale writes it.
+/// Text that does not convert is the message naming the field and the text: the database would refuse it and fail the
+/// whole find (and the screen that renders it), so the condition is left out and the user is told ([`reported`]).
 fn convert(text: &str, field: &SearchField) -> Result<Value, String> {
-    crate::hooks::convert_checked(&Value::string(text), &field.java_type).ok_or_else(|| not_valid(text, field))
+    crate::hooks::typed_number(text, &field.java_type)
+        .or_else(|| crate::hooks::convert_checked(&Value::string(text), &field.java_type))
+        .ok_or_else(|| not_valid(text, field))
 }
 
 /// "Sent Date: 'zz' is not a valid date and time".

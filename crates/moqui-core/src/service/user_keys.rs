@@ -897,6 +897,7 @@ fn revoke_device_key(
         // the device gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and its location shares stop
         // (plans/archive/Location-Sharing.md §3.4)
         super::web_push::forget_device_key(facade, &key);
+        facade.watches().clear_login_key(&key);
         crate::user::stop_key_location_shares(&key, &user_id);
         // the command key it made for a mesh radio ends
         super::mesh_admin::forget_device_key(facade, &key);

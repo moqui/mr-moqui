@@ -50,6 +50,7 @@ inline script and no inline event handler, and the settings are a data block:
 | `appearance` | what `org.moqui.ui.ShellServices.get#Appearance` builds (see Appearance): the theme's color schemes (`{id, description, light, dark, custom, version, fonts}`), the fonts (`{id, description, kind, family, stylesheet}`), the themes the user may choose (`themes`, `{id, description}`; see Themes), `screenThemeId` (the theme shown), `defaultSchemeId`, `schemeId` (the scheme shown), `policy`, the user's `THEME_*` values the policy allows, `keys`, `tokens` and the style sheets the page links (`links`) |
 | `density`, `startApp` | `SHELL_DENSITY` (`comfortable` or `compact`) and `SHELL_START_APP`, the app the user may open that `/qapps` with no path opens (empty for the app list) |
 | `notificationEndpoint` | the path of the notification WebSocket, from `webapp_notification_endpoint`. Empty means no socket is opened. |
+| `entityWatchOffered`, `entityWatch` | whether the server watches records (`entity-watch@enabled`), and whether the user has it on (the preference `ENTITY_WATCH` is not `false`); see [Changes made elsewhere](#changes-made-elsewhere) |
 | `navPlugins`, `accountPlugins` | theme values `STRT_HEADER_NAVBAR_COMP` and `STRT_HEADER_ACCOUNT_COMP`: URLs of components for the header |
 | `assist` | whether Assist is on for the user (the `llm` feature built and enabled, and `AgentUse`); without it the drawer makes no request |
 | `qvt` | `{build, handles}`: the Vue build this page loaded (`compiler`, or `runtime` with `moqui_conf__webapp_list__webapp__WEBROOT__qvt_static_only=true`) and the `X-Moqui-Qvt` responses it handles (`merged-fragment`, `static-template`, and `bundled-qvue`: a `.qvue` loaded compiled, below) |
@@ -708,7 +709,8 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   the store lists and holds no content. At its bottom left a strip has the Arrange button (Tile, Cascade, Column at the
   right, Minimize all, and a kind's Gather) and a chip for each minimized window. The Arrange items are `moqui.keymap` actions
   `floatsTile`, `floatsCascade`, `floatsColumn` and `floatsMinimizeAll` with no keys; `KEYMAP` gives them some.
-- **A window** (`m-float`, `role="dialog"`, `aria-modal="false"`, labelled by its title): a title bar with the kind's icon or
+- **A window** (`m-float`, `role="dialog"`, `aria-modal="false"`, or `role="region"` for a kind with `opensItself`, which the user did not
+  open; labelled by its title): a title bar with the kind's icon or
   status dot, the title, a count badge, then Minimize, Maximize, Dock and Close. The bar drags it (pointer capture, by
   `moqui.pointer`); at an edge it snaps to that half, near a corner to that quarter, with an outline before the drop; dragged
   to its kind's home it docks at the drop, with a dashed outline of the home labelled Dock before it (Assist and a tray tab:
@@ -874,6 +876,7 @@ user's tokens change, so a switch between two schemes of one mode recolors it.
 | `TUI_KEYS` | `modern`, `classic` | not in the browser: the terminal client's key scheme ([TUI](TUI.md#keys)). **Terminal keys** shows it from the shell data's `tui.keyScheme` (the user's, else the theme's `STRT_TUI_KEY_SCHEME`, else Modern); a theme's `lockedKeys` may name it. Reset to defaults leaves it |
 | `THEME_RADIUS` | `square`, `round` | the body class `m-radius-square` or `m-radius-round` |
 | `SHELL_DENSITY` | `comfortable`, `compact` | see Preferences |
+| `ENTITY_WATCH` | `true`, `false` | whether the user is told of [changes made elsewhere](#changes-made-elsewhere); off takes effect at once, on when the page is loaded again |
 
 **Tokens.** `../css/WebrootVue.qvt.css` starts with them. The fonts, sizes and line height are on `:root`. The colors are on the
 body for light (`body:not(.body--dark)`) and dark (`body.body--dark`):
@@ -999,6 +1002,30 @@ picked it can leave. A station locks the rest with a child theme of its own, ass
 the shell renders for the current user) with its parent, default scheme and locked keys; its own resources, and each type it takes
 from a parent with Override, which copies the parent's rows of that type into the theme; its schemes with their fonts and extra
 CSS; and one scheme's colors, a `#hex` value as a color picker, with the scheme's contrast. A change shows on the next page load.
+
+## Number fields
+
+A `text-line` shows a number with the user's separators, and the service that takes it reads it by the user's locale. A
+`text-line` with `input-type="number"` is the browser's own number input, whose value is a plain number (`65000.5`) in every
+locale: given `65,000` it shows an empty field. So for that:
+
+- `ScreenQvt.js` and `ScreenHtml.js` write the plain number (`inputText`), with no separators and no zeros after its fraction.
+  Its `format` is not used: the browser shows the number its own way, and a rounded value would be saved. A server-static
+  template has the plain value from its data. `ScreenTui.js` writes the plain number too.
+- Its browser checks read the plain number (`sri.getFieldValidationJsRules(sub, true)`).
+- The server reads `65000.5` as that number in every locale (`moqui_lib::format::parse_decimal`), for a service parameter
+  and `ec.l10n.parseNumber`. Where a dot groups digits, `1.234` is as well 1,234, as a user writes it in another field. There
+  the page sends a number input's `1.234` as `1.2340` (`moqui.sendNumbers` of `MoquiLib.js`, for `m-form` and `m-form-link`;
+  `sentNumber` of `moqui-html.js`; the terminal client's `sent_number`).
+- A hidden value and a link parameter that is a decimal is written the same way on the server, `1.2340` where a dot groups
+  digits (`l10n::sent_text`; a macro passes `sent` to `sri.getFieldValuePlainString`). So is a decimal in the data of a
+  server-static screen (`package_json` in `statics.rs`), whose links and forms the browser makes: there it is text, which
+  the page cannot tell from a code. A number the page has as a number is written so as it is sent (`moqui.sentNumber`).
+
+A form's number text is read by the user's locale wherever it goes: a service parameter, an entity-auto service with no
+parameters of its own (`form_number` in `service/call.rs`), and a find form. In a JSON body an entity-auto service reads a
+number written as text as a program writes it (`1.234` is 1.234 in every locale). The separators of a locale are one table in
+`format.rs` and `MoquiL10n.js` (`separators`), which `moqui.setNumberSeparators` takes them from.
 
 ## Record panels, rich text, avatars and record cards
 
@@ -1248,6 +1275,8 @@ else the first): the `card_{index}` slots of a board or a calendar, or the `tree
 another view for the first time, `m-list-views` asks the screen's address again with the parameters it has now and
 `moquiListRows={form id}.{view}` (posted when they are longer than an address may be), and the answer (`merged-fragment`, `private,
 no-store`) is that view's `m-list-view-rows` alone. The page's print, html, terminal and server-static renders have no such request.
+[Entity Watch](../logic/Entity-Watch.md) watches such rows apart from the page. Told of a change to them, the client offers it as for
+a list, and rows that do not show now are read again when their view is picked.
 
 - **The switch.** The view before stays in use until the rows are here (`aria-busy`, and the page's loading bar). Picking another
   view meanwhile, or pressing the one shown, drops the request. When it fails, the view stays and the reason is shown. A view shown
@@ -1590,12 +1619,56 @@ unmounted() { if (this.stopListening) this.stopListening(); },
 | `unregisterListener(topic, callback)` | Removes that listener (the same function; none is the alert display): true when it was there. With the topic's last listener gone the socket sends `unsubscribe:<topic>`, and a reconnect no longer asks for it |
 | `disableDisplay()`, `enableDisplay()` | Alerts off and on (do not disturb); the listeners still get every message |
 | `onState(fn)` | `fn(state, client)` as the socket opens (`"open"`) and closes (`"closed"`); returns a function that removes it. The chat store sends what waited and reads what it missed on `"open"`. `isOpen()` says whether it is open now |
+| `wake()` | Opens a socket that is closed or gave up, at once and with its six tries again |
 | `send(message)` | The object as a JSON text frame: true when it went now, false when it waits for the next open (the last 200 wait, and go after that open's subscribe). Without a socket it opens one. `m-coedit` sends its frames this way |
 
 A closed socket tries again after 30 seconds, six times; the browser coming back online (the window's `online` event) reopens it at once,
 with its six tries again.
 
 A listener may unregister itself, or another, while it is called: the other listeners of that message still get it.
+
+## Changes made elsewhere
+
+`moqui.watch` (`WebrootWatch.js`) tells the user when a record the page shows was changed elsewhere, and puts the change in
+without losing what they typed. What the user sees and how the server knows is in [Entity-Watch](../logic/Entity-Watch.md).
+Screens drawn by the macros need nothing: each level of the screen, `m-dynamic-container`, `m-dynamic-dialog` and list of a
+server-static screen is a part of the page the server knows the records of.
+
+A `.qvue` that loads its own data asks to be told, in `created()`:
+
+```js
+created() {
+    // what the screen loads by GET (moqui.request) from below its own path is watched
+    if (moqui.watch) moqui.watch.follow(this, this.mScreen.path, ({ paths }) => {
+        if (paths.some((path) => path.endsWith("/orders"))) this.loadOrders();
+    });
+},
+```
+
+The callback runs when the user applies the changes, with the paths whose answers are others now. It loads them again and
+keeps what the user is writing. A screen that asks nothing is left alone, as one with live updates of its own (Chat) should be.
+
+A form several people fill in together is `moqui.together` (`WebrootTogether.js`): `m-form` hands it its fields when it has
+`co-edit`, the form's key, entity and record as the server's macros write them. A control that sets its own value when
+another field changes asks `moqui.together.others(fields, name)` first: true when another person set that field, whose value
+of this one comes too.
+
+Who else has the record of the page's `<context>` open is shown by `moqui.watch` too, asked of `/watchPeople` as the user.
+A component with a document of its own says that its user writes in it with `moqui.watch.wrote(key)`, which holds for two
+minutes (`wrote(key, false)` ends it), and `moqui.watch.leftDocument(key)` when they close it; `m-coedit` does both. A page
+finds who writes at a record in `moqui.watch.state.people` (`{entity, id, people: [{name, editing, ...}]}`).
+Its chat opens in the tray: `moqui.chat.showRoom(chatRoomId)` shows a room there from any code of the page, for a user who has
+the chat tab (`moqui.chat.canShowRoom()`).
+
+- The class `m-volatile` (`style="m-volatile"` in screen XML), or the attribute `data-volatile`, on an element leaves it out
+  when two answers are compared: a text that is another each time and says nothing changed, such as a count of what the
+  server does now. "As of 7:04" and "5 min ago", the range of a report that ends now, and the values of fields no control
+  shows need no mark.
+- A page with an `m-page-refresh` reads itself again, so it is not told.
+- `moqui.tabHeaders()` gives the header that names the tab, for a `fetch` that does not go through `moqui.request`. Without
+  it a save made there is told to its own tab as one made elsewhere. Send it to the page's own server alone.
+- `m-watch-layer` in the shell's root draws the chips, the question about fields both changed and, where nothing floats (a
+  phone), the notice as a bar; `m-watch-notice` is the notice in its floating window.
 
 ## Declared actions and panels
 
@@ -1878,7 +1951,8 @@ the Yjs `Y.XmlFragment` `default` (y-prosemirror's encoding, Tiptap's node names
 selections are `Tiptap.CollaborationCaret`'s (`.collaboration-carets__caret`, `__label`, `.ProseMirror-yjs-selection`). The server
 seeds the document (a wiki page's markdown) and renders it back, so the editor never sets content. Above the editor a presence line
 shows the others' avatars (once per user, not the user here) and the sync state. The editor is disabled until the first join is
-answered, and read-only when `canEdit` is false or after a 403; it stays editable offline.
+answered, and read-only when `canEdit` is false or after a 403; it stays editable offline. With `follows` its user looks on until
+their first change, which `wrote` tells of: a room with only such users has its version saved and stays open.
 
 `moqui.coedit.Provider` speaks the protocol on the shell's notification socket, `{client, docKey, doc, awareness, lib}` (`lib` is
 the `Yjs` global of `libs/yjs`, or `Tiptap`, which re-exports it; the others' awareness states are cleaned as they arrive,
@@ -1891,7 +1965,7 @@ reads `Y` and the awareness protocol from it, so a page has one copy of Yjs). Th
 
 | Frame | When |
 |---|---|
-| `{collab: "join", doc: D, client: C, awareness: <ydoc.clientID>, sv: B64}` | each open of the socket (after the listener on `collab:D`), with `Y.encodeStateVector` |
+| `{collab: "join", doc: D, client: C, awareness: <ydoc.clientID>, sv: B64, follows}` | each open of the socket (after the listener on `collab:D`), with `Y.encodeStateVector`; `follows` is true for one who looks on, until their first update |
 | `{collab: "update", doc, client, id: N, update}` | local updates of 50 ms merged (`Y.mergeUpdates`), and the diff after a join (`Y.encodeStateAsUpdate(doc, sv)` when over 2 bytes); `N` counts up. Nothing while not joined: the next join carries it |
 | `{collab: "awareness", doc, client, update}` | `encodeAwarenessUpdate` of the local state, on a change (once per 50 ms) and as the Awareness renews it every 15 s |
 | `{collab: "leave", doc, client}` | the component unmounts (after its last batch) or falls back |
@@ -1904,11 +1978,12 @@ Server to client, `topic: "collab:" + D`; `ack`, `error` and `joined` for anothe
 | `update` `{client, update}` | applied with the provider as the origin (not sent back), unless it is our own |
 | `ack` `{client, id}` | `pending` (sent and not acknowledged) goes down; `synced` at 0 |
 | `awareness` `{client, update}` | `applyAwarenessUpdate`, unless our own; only the entry of the sender's own awareness id (its peer frame's) is applied, so a peer changes or removes no one else's state, and nothing before its peer frame |
-| `peer` `{client, userId, name, awareness, joined}` | the peers list; `joined: false` removes that caret (`removeAwarenessStates`) |
+| `access` `{canEdit}` | the user's right to change the document is another now: read-only, or joined again to edit |
+| `peer` `{client, userId, name, awareness, canEdit, follows, joined}` | the peers list, `name` what this user may be told; one who may edit and does not only follow has `edits` in `status`; `joined: false` removes that caret (`removeAwarenessStates`) |
 | `saved` `{versionName, userId, name}` | the `saved` event (the host says a version was saved) |
 | `error` `{client, code, message}` | before the join is answered: fallback; after it, 403 is read-only, another code joins again (three times without an ack between, then fallback); with `rejoin: false` the join again is answered with the room's seed, which says whether the doc may merge |
 
-`status` is `{state, peers: [{client, userId, name}], pending}`, `state` one of `loading`, `connecting`, `synced`, `saving`, `offline`,
+`status` is `{state, peers: [{client, userId, name, edits}], pending}`, `state` one of `loading`, `connecting`, `synced`, `saving`, `offline`,
 `readonly`, `failed`. `fallback` is `{reason, code, message}`: `library` (Tiptap did not load or start), `socket` (no notification
 client), `server` (an error answering the join, or a fourth in a row after it), `timeout` (no answer to a join on an open socket in
 20 s). The host then shows its plain markdown field. A socket that closes drops the others' carets and is `offline`; its next open

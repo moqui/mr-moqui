@@ -2293,6 +2293,7 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         // a device signing out gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and the location shares
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
+        facade.watches().clear_login_key(&hashed);
         stop_key_location_shares(&hashed, &user_id);
         // and the command key it made for a mesh radio ends (docs/interfaces/Chat-Mesh.md)
         crate::service::mesh_admin::forget_device_key(&facade, &hashed);

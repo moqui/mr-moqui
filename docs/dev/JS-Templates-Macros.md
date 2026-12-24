@@ -222,6 +222,7 @@ Writing and the render:
 | `encodeHtml(value)` | The value HTML-encoded as `WebUtilities.encodeHtml` encodes it, `{` as `&#123;` too; `null` and `undefined` are empty text |
 | `getRenderMode()` | The mode's name, `html-print` for `xsl-fo` |
 | `isAgentRender()` | Whether the render is an agent's (an Assist screen session, the data tool, the canvas read proxy, `agent-apps`) or runs inside one; the `tui` macros then write a placeholder for an `ai-opt-out` field, section or screen ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)) |
+| `watchRecord(entityName, id, viewers)` | The screen is about this record, for Entity Watch ([Entity-Watch](../logic/Entity-Watch.md)): those who have it open see each other, unless `viewers` is false. The `context` element's macro calls it |
 | `isOverlaid()` | Whether the screen rendering now stands at a preview's proposed text (an overlay: a dev-aide change set or a `screen-xml` canvas, its file or a screen-extend of it); the macros then write a placeholder for its render-mode text, qvt and templates, so model-written client code does not run in the application's origin (plans/archive/Security-Review-Medium.md SEC-AI-82) |
 | `doBoundaryComments()` | Whether the screen facade's `boundary-comments` is on |
 | `getListRows()` | `{formId, view}` in a request for the rows of one view of a form-list alone ([Qvt-Client.md](../ui/Qvt-Client.md#the-rows-of-a-view)); null in any other render |
@@ -273,7 +274,7 @@ Fields:
 |---|---|
 | `getFieldValue(field, defaultValue)` | The field's value |
 | `getFieldValueString(widgetOrField, defaultValue, format, type)` | The value as text, formatted |
-| `getFieldValuePlainString(field, defaultValue)` | The value as plain text, not formatted for display |
+| `getFieldValuePlainString(field, defaultValue, sent)` | The value as plain text, not formatted for display. For a hidden input pass `sent` as true: a number is then text the request reads as the same number in the user's locale (`1.2340` for 1.234 in German, where `1.234` is 1,234) |
 | `getFieldValueClass(field)` | The Java class name of the field's value: `String`, `BigDecimal`, `Timestamp`, ... |
 | `getFieldValueTexts(widget, withString)` | `[value string, plain string, value class]` of a display widget's field in one call |
 | `getNamedValuePlain(fieldName, form)` | A value by name as plain text: from a form-single's map, else from the context |
@@ -283,7 +284,7 @@ Fields:
 | `getFieldOptions(widget)` | A `Map` of key to text, in order: the options of a drop-down, check or radio |
 | `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value |
 | `getFieldValidation(sub)` | `{classes, regexp?, message?}` for a field sub-node |
-| `getFieldValidationJsRules(sub)` | `[{expr, message}]`: the checks a browser runs |
+| `getFieldValidationJsRules(sub, numberInput)` | `[{expr, message}]`: the checks a browser runs. With `numberInput` they read the plain number of an `<input type="number">`, else one as the user's locale writes it |
 | `getFieldValidationRules(sub)` | The same checks as data, `[{kind, ..., message}]`, for a client that runs no JavaScript |
 
 Forms and lists:
@@ -503,5 +504,5 @@ feature("a dialog button shows its label", { expect() {
 ```
 
 Such a spec reads the module from the component's files, so it runs a changed module without a build; a screen
-render uses the copy in the binary. Run the spec with `./moq test framework --spec ScreenHtml`, and
-`./moq test-framework` before a commit ([Build-Test](../Build-Test.md#the-two-suites)).
+render uses the copy in the binary. Run the spec with `./moq test framework --spec ScreenHtml`; `./moq test-framework` is
+for [the full run](../Build-Test.md#the-full-run).

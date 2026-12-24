@@ -299,10 +299,17 @@
 
         // ---- inputs ----
 
+        // The text of a text-line, for a number input the plain number, as ScreenQvt.js has it.
+        const inputText = (n) => {
+            if (n.name !== "text-line" || at(n, "input-type") !== "number") return sri.getFieldValueString(n);
+            const plain = sri.getFieldValuePlainString(fieldOf(n), at(n, "default-value"));
+            return /^-?\d+\.\d+$/.test(plain) ? plain.replace(/\.?0+$/, "") : plain;
+        };
+
         const textLine = (n) => {
             const id = fid(n);
             const name = fnm(n);
-            const value = sri.getFieldValueString(n);
+            const value = inputText(n);
             const check = validate(n.parent);
             const pattern = check.v.regexp ? { pattern: check.v.regexp, "data-msg-pattern": check.v.message || L("Invalid format") } : {};
             const type = at(n, "input-type") || (check.email ? "email" : check.url ? "url" : "text");
@@ -401,7 +408,7 @@
         const hidden = (n) => {
             const field = fieldOf(n);
             w("<input" + A({
-                type: "hidden", name: fnm(n), id: fid(n), value: sri.getFieldValuePlainString(field, at(n, "default-value")), form: owner()
+                type: "hidden", name: fnm(n), id: fid(n), value: sri.getFieldValuePlainString(field, at(n, "default-value"), true), form: owner()
             }) + ">\n");
         };
 
@@ -709,7 +716,7 @@
             const body = value ? (rawText(n) ? value : e(value).replace(/\n/g, "<br>")) : "";
             // a status word (m-status), which a list cell keeps on its line
             w("<span" + A({ class: cls("display", /(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, xn(at(n, "style"))) }) + ">" + body + "</span>" +
-                (alsoHidden ? "<input" + A({ type: "hidden", id: fid(n), name: fnm(n), value: sri.getFieldValuePlainString(fieldOf(n), ""), form: owner() }) + ">" : ""));
+                (alsoHidden ? "<input" + A({ type: "hidden", id: fid(n), name: fnm(n), value: sri.getFieldValuePlainString(fieldOf(n), "", true), form: owner() }) + ">" : ""));
         };
 
         // ---- links, images, labels ----

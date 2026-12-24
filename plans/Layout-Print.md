@@ -584,9 +584,10 @@ and in the framework suite.
 ## Verification and handoff
 
 **Phase completion.** The focused checks above belong in regression because they exercise a rule or a
-specific failure. Run the affected components' regressions within their budgets and check screen lint.
-Use the [checks for the files changed](../docs/Build-Test.md#before-a-commit) in each repository. In
-particular, use `./moq test-framework` for framework changes, `./moq test-apps` for add-ons and
+specific failure. Run the specs of what the phase touched and check screen lint, with the
+[checks for the files changed](../docs/Build-Test.md#before-a-commit) in each repository. The suites and
+budgets are [the full run](../docs/Build-Test.md#the-full-run)'s, at the end: `./moq test-framework` for
+framework changes, `./moq test-apps` for add-ons and
 `./moq test-clients` for desktop and shared client changes. Review regenerated templates and declarations.
 Run `./moq verify-js` after changing JavaScript build inputs.
 

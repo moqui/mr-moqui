@@ -16,6 +16,13 @@ test("a datetime-local value becomes a timestamp with a space", () => {
     assert.equal(u.normalizeDateTime(undefined), undefined);
 });
 
+test("a number input's decimal of three places is sent with a zero after it where numbers have a decimal comma", () => {
+    assert.deepEqual(["1.234", "-12.345", "65000.5", "1234.567", "65000", ""].map((value) => u.sentNumber(value, "de-DE")),
+        ["1.2340", "-12.3450", "65000.5", "1234.567", "65000", ""]);
+    assert.equal(u.sentNumber("1.234", "en-US"), "1.234");
+    assert.equal(u.sentNumber("1.234", ""), "1.234");
+});
+
 test("parseJson falls back on empty or broken text", () => {
     assert.deepEqual(u.parseJson('{"a":1}', null), { a: 1 });
     assert.equal(u.parseJson("", 5), 5);

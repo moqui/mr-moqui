@@ -297,6 +297,7 @@ const SRI_READS: &[&str] = &[
     "getRenderMode",
     "isAgentRender",
     "isOverlaid",
+    "watchRecord",
     "getActiveScreenDef",
     "getScreenUrlInfo",
     "pushContext",

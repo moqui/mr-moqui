@@ -475,7 +475,7 @@ last saved as, and the users whose changes are in no version yet.
   from the desktop app does this (`WikiServices.capture#WikiPage`, [Autofill-Tools §3.10](../../plans/archive/Autofill-Tools.md#310-capture-and-the-commons-tools)).
 - **Versions.** The page's text is written only as a version (`update#WikiPage`, as an editor): on Save with a note
   (`org.moqui.resource.CollabServices.save#CollabDocument`), after two minutes without an edit on database files, and when the
-  last editor leaves (a note names the editors). The state is written a second and a half after an edit, merged with what
+  last who edits leaves, though others still look on (a note names the editors). The state is written a second and a half after an edit, merged with what
   another server wrote. A save tells the editors (`saved`).
 - **Lost updates.** An update relayed to another server once can be lost on the way. Every second each server reads the
   stamps of its open documents' rows in one query, merges the state another server stored since it last read or wrote

@@ -232,6 +232,8 @@ rust_decimal = { version = "1", features = ["serde"] }
 indexmap = "2"
 # A fast hash for the internal maps keyed by SQL or script text and frame tokens. Already in the tree under hashbrown.
 foldhash = "0.2"
+# The keyed hash records are watched by (moqui-entity src/entity/watch/key.rs). Already in the tree under html5ever.
+siphasher = "1"
 # The thread's CPU clock for the operation profile (moqui-core telemetry/profile.rs); already in the tree.
 rustix = { version = "1", default-features = false, features = ["std", "time"] }
 # The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,

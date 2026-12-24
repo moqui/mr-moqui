@@ -47,6 +47,7 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
                     ec.artifactExecution.disableAuthz()
                     ec.entity.makeValue("moqui.basic.EnumerationType").setFields({enumTypeId: "RowsSpec" + ec.web.parameters.write, description: "x"}, true, null, null).create()
                 }</script>
+                <entity-find-one entity-name="moqui.security.UserAccount" value-field="shownUser"><field-map field-name="username" value="ann"/></entity-find-one>
                 <set field="part" value="Two"/>
                 <set field="itemList" from="[{itemId: 'I1', parentId: null, stage: 'todo'}, {itemId: 'I2', parentId: 'I1', stage: 'done'}]"/>
             </actions>
@@ -135,6 +136,22 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
     assert!(!written("RowsSpecA"));
     let posted = post("moquiListRows=Items.tree");
     assert_eq!((posted.status, posted.body_text()), (200, rows.body_text()));
+    // what the rows were made of is watched for the tab that asked, and they can be looked at again (docs/logic/Entity-Watch.md)
+    for check in [None, Some("1")] {
+        let mut asked = request("GET", "/Items.qvt");
+        asked.session_cookie = Some(ann.clone());
+        asked
+            .query
+            .push(("moquiListRows".to_string(), "Items.tree".to_string()));
+        asked.set_header(crate::watch::TAB_HEADER, "tab;;p1;1");
+        if let Some(check) = check {
+            asked.set_header("X-Moqui-Watch-Check", check);
+        }
+        let watched = serve_at(&world.factory, asked, &root);
+        assert_eq!(watched.header(crate::watch::WATCHED_HEADER), Some("1"));
+        assert_eq!(watched.body_text(), rows.body_text());
+        assert_eq!(world.facade.watches().stats().records, 1);
+    }
     // a list is known by the name it has in the page
     let named = get(&ann, &[("moquiListRows", "ItemsTwo.board")]).body_text();
     assert!(named.contains("I1") && named.contains("v-slot:card_1"), "{named}");
@@ -166,6 +183,13 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
     assert_eq!(opened(&[("view", "board")]), ("board", 2, 0, true));
     prefer("tree");
     assert_eq!(opened(&[]), ("tree", 0, 2, false));
+    // looked at for changes, the page is at the view it was written at, though the user prefers another by now
+    let mut check = request("GET", "/Items.qvt");
+    check.session_cookie = Some(ann.clone());
+    check.set_header("X-Moqui-Watch-Check", "Other=list&Items=board");
+    let page = serve_at(&world.factory, check, &root).body_text();
+    let page = &page[..page.find("ItemsTwo_views").unwrap()];
+    assert!(page.contains("shown=\"board\"") && !page.contains("chosen="), "{page}");
     // a view parameter of the screen's own, and a choice of a view the list has no more
     assert_eq!(opened(&[("view", "all")]), ("tree", 0, 2, false));
     // the list's own parameter before the one the lists of a page share

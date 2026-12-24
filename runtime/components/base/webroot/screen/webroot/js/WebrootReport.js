@@ -1558,7 +1558,7 @@
                     const parameters = new root.URLSearchParams(Object.assign({ definitionId: this.dashboardId, panelId: this.panelId,
                         from: this.range && this.range.from || "now-7d", thru: this.range && this.range.thru || "now", variables: JSON.stringify(this.variables || {}),filtersJson:JSON.stringify(this.filters || []) }, extra || {}));
                     // The transitions of the screen that renders the dashboard (the Monitor screens include them), at its server path.
-                    const response = await root.fetch((this.screenUrl || "/apps/dashboards/Dashboard") + "/" + action + "?" + parameters.toString(), { credentials: "same-origin", headers: { Accept: "application/json" } });
+                    const response = await root.fetch((this.screenUrl || "/apps/dashboards/Dashboard") + "/" + action + "?" + parameters.toString(), { credentials: "same-origin", headers: Object.assign({ Accept: "application/json" }, moqui.tabHeaders && moqui.tabHeaders()) });
                     if (!response.ok) throw new Error("Request failed (" + response.status + ")");
                     const result = await response.json();
                     if (result.errors || result.error) throw new Error(result.errors || result.error);

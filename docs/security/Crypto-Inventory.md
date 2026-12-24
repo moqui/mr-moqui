@@ -55,6 +55,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-drivers/src/embedded.rs` | encrypt | Seals a backup of the embedded database to its age recipients |
 | `crates/moqui-drivers/src/pg_tls.rs` | certificate | TLS to PostgreSQL, with the certificate of this side when set |
 | `crates/moqui-entity/src/entity/crypto.rs` | encrypt, mac, derive, hash, random | Encrypted fields (AES-256-GCM) and their blind index (HMAC-SHA256); the formats of Moqui Java, read in a migration alone |
+| `crates/moqui-entity/src/entity/watch/key.rs` | hash, random | The key that Entity Watch hashes the records on open pages with (SipHash-1-3): random, or on a cluster made from the session cookie key (SHA-256 with a label), so that the members name a record alike |
 | `crates/moqui-git/src/ci/attest.rs` | mac, hash | The attestation of a deployment (HMAC-SHA256) |
 | `crates/moqui-git/src/server/lfs.rs` | mac, hash, random | The tokens of Git LFS actions (HMAC-SHA256) |
 | `crates/moqui-git/src/service/hosting.rs` | mac, hash | The signature of the webhooks a repository sends (HMAC-SHA256) |
@@ -167,6 +168,7 @@ tokens, nonces), by directory.
 - `crates/moqui-client/src/vault`: `host.rs` random; `mod.rs` random
 - `crates/moqui-code/src`: `environment.rs` random; `run_dataset.rs` hash
 - `crates/moqui-collab/src`: `board.rs` hash; `lib.rs` hash
+- `crates/moqui-collab/src/form`: `long.rs` hash
 - `crates/moqui-core/src/cluster`: `lock.rs` random
 - `crates/moqui-core/src/resource`: `locks.rs` hash
 - `crates/moqui-core/src/resource/malware`: `mod.rs` hash; `services.rs` hash
@@ -268,7 +270,7 @@ tokens, nonces), by directory.
 - `runtime/components/base/tools/screen/Tools/Data`: `Load.xml` random
 - `runtime/components/base/webroot/build`: `add-library.mjs` hash, random; `component-libs.mjs` hash; `js-kit.mjs` hash; `library-changes.mjs` hash, random
 - `runtime/components/base/webroot/build/whiteboard`: `build.mjs` hash
-- `runtime/components/base/webroot/screen/webroot/js`: `WebrootAssistCanvas.js` random; `WebrootCall.js` random; `WebrootCallKeys.js` random; `WebrootInk.js` random; `WebrootLayouts.js` random; `WebrootRum.js` random; `WebrootVue.qvt.js` random; `WebrootWhiteboard.js` random; `moqui-html.js` random
+- `runtime/components/base/webroot/screen/webroot/js`: `WebrootAssistCanvas.js` random; `WebrootCall.js` random; `WebrootCallKeys.js` random; `WebrootInk.js` random; `WebrootLayouts.js` random; `WebrootRum.js` random; `WebrootWatch.js` random; `WebrootVue.qvt.js` random; `WebrootWhiteboard.js` random; `moqui-html.js` random
 - `runtime/components/base/webroot/screen/webroot/js/vault`: `VaultWorker.js` random
 - `runtime/components/dev/dev-aide/service/org/moqui/devaide`: `Boards.js` hash
 - `runtime/components/dev/dev-aide/src`: `buffers.rs` hash; `changeset.rs` hash; `coedit.rs` hash; `data_load.rs` hash; `dbform.rs` hash; `eca_specs.rs` hash; `local_run.rs` hash; `replace.rs` hash; `repo.rs` hash; `screens.rs` hash; `services.rs` hash; `types.rs` hash; `workspace.rs` hash

@@ -584,6 +584,8 @@
         <cache name="moqui.home.pin.counts" expire-time-idle="300" max-elements="20000" value-type="Map"/>
         <cache name="moqui.home.pin.paths" expire-time-idle="1800" max-elements="200" value-type="Map"/>
         <cache name="moqui.home.recent.visible" expire-time-idle="300" max-elements="20000" value-type="Map"/>
+        <!-- whether a user may see a record they have open, for those who have it open too (org.moqui.ui.WatchServices.get#People) -->
+        <cache name="moqui.watch.record.visible" expire-time-live="60" max-elements="20000" value-type="Map"/>
         <!-- Its live time bounds a chat bridge webhook's replay window and how long its key is held; the replay keys of
             signed requests are kept in moqui.security.SignatureReplay, which every cluster member sees (SEC-DAT-90). -->
         <cache name="moqui.security.hmac.replay" type="distributed" expire-time-live="300" max-elements="10000" value-type="Boolean"/>
@@ -2377,6 +2379,16 @@
         <load-data location="component://framework/data/MapsOvertureData.xml"/>
         <load-data location="component://framework/data/MapsProjectionData.xml"/>
         <load-data location="component://framework/data/MapsLocationData.xml"/>
+        <!-- Entity Watch (docs/logic/Entity-Watch.md): the records each open browser tab shows are kept in memory, so the
+            tab is told when one is changed elsewhere, and who else has it open. enabled false turns it off for everyone
+            (each user can for themselves). expire-minutes: how long a record is watched from its read, whatever the tab
+            does; a tab in use reads again before. max-records: the most records watched, all tabs together; empty is 1% of
+            the memory limit, 50,000 to 2,000,000, with max-user-percent the most of them one user holds. max-tab-records,
+            max-user-tabs: the most of one tab, and tabs of one user. max-find-rows: the rows of one find that are watched.
+            co-edit false turns off editing one form or document together -->
+        <entity-watch enabled="true" expire-minutes="15" max-records="" max-user-percent="10" max-tab-records="2000"
+                max-user-tabs="50" max-find-rows="250" co-edit="true"/>
+
         <!-- How the vectors of the entities' type="vector" fields are made and stored (docs/data/Vector-Search.md). A
             field names a profile with embed-profile. With no profile named default, the default is 1024 dimensions as
             halfvec with the search-facade's embedder, local embedders only. Examples, for a runtime or component

@@ -1,0 +1,109 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The changes committed last, numbered. A render reads a record at one moment and its watches are registered later, when
+//! it is done: what was committed between is found here. A writer adds its changes here first and looks in the index
+//! after; a registration goes into the index first and looks here after, so one of the two sees the other.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use super::news::Change;
+
+/// The changes kept. A render that began before the oldest is told to check.
+const KEPT: usize = 16_384;
+
+pub(super) struct Entry {
+    pub(super) number: u64,
+    /// Milliseconds of [`super::now`].
+    pub(super) at: u64,
+    pub(super) record: Record,
+    pub(super) change: Arc<Change>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Record {
+    Key(u64),
+    /// Records of this entity, which ones is not known.
+    AnyOf(u32),
+}
+
+/// Where a reader stands: the changes after it are news to what it read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub(super) number: u64,
+    pub(super) at: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Ring {
+    entries: VecDeque<Entry>,
+    /// The number of the last change.
+    last: u64,
+    /// When the last entry that was dropped to make room was made; none while nothing was.
+    dropped_at: Option<u64>,
+}
+
+impl Ring {
+    pub(super) fn mark(&self, now: u64) -> Mark {
+        Mark {
+            number: self.last,
+            at: now,
+        }
+    }
+
+    pub(super) fn push(&mut self, now: u64, record: Record, change: &Arc<Change>) {
+        if self.entries.len() >= KEPT {
+            self.dropped_at = self.entries.pop_front().map(|entry| entry.at);
+        }
+        self.last += 1;
+        self.entries.push_back(Entry {
+            number: self.last,
+            at: now,
+            record,
+            change: Arc::clone(change),
+        });
+    }
+
+    /// The changes after `mark`, and with `lag` those made in that many milliseconds before it too (a read of a replica
+    /// may be that far behind). `Err` when some of them are no longer here.
+    pub(super) fn since(&self, mark: Mark, lag: Option<u64>) -> Result<impl Iterator<Item = &Entry>, ()> {
+        let from = lag.map(|lag| mark.at.saturating_sub(lag));
+        let oldest = self.entries.front().map_or(self.last + 1, |entry| entry.number);
+        let lost =
+            mark.number + 1 < oldest || from.is_some_and(|from| self.dropped_at.is_some_and(|dropped| dropped >= from));
+        if lost {
+            return Err(());
+        }
+        Ok(self
+            .entries
+            .iter()
+            .rev()
+            .take_while(move |entry| entry.number > mark.number || from.is_some_and(|from| entry.at >= from)))
+    }
+
+    /// Forget changes older than `age` milliseconds: no render takes that long.
+    pub(super) fn trim(&mut self, now: u64, age: u64) {
+        while self.entries.front().is_some_and(|entry| entry.at + age < now) {
+            self.dropped_at = self.entries.pop_front().map(|entry| entry.at);
+        }
+        if self.entries.is_empty() {
+            self.entries = VecDeque::new();
+        }
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.entries.capacity() * std::mem::size_of::<Entry>()
+    }
+}

@@ -113,6 +113,15 @@ pub const GIT_REACH: &str = "git-reach";
 /// member closes a link of the instance that came with another key, this one too (moqui-host `manage_link`). A member
 /// that missed it reads the pinned key at the link's next heartbeat and before each command.
 pub const INSTANCE_LINK: &str = "instance-link";
+/// Entity Watch between the members of a cluster (`crate::watch::cluster`): `{"from", "tabs"}` when a member has or no
+/// longer has browser tabs open, `{"from", "changes": [..], "all"}` with the keys of the records committed on one, for
+/// those that have, and to the one member with a tab's socket (`target`) the records another member's render read for
+/// the tab. Keys are hashes, and no values are sent.
+pub const ENTITY_WATCH: &str = "entity-watch";
+/// What people type into one form together, between the members of a cluster that have them (moqui-host
+/// `notws/form.rs`): values nobody saved yet, so this topic is not sent over the notify transport, which may keep a message
+/// in the database.
+pub const FORM_DRAFT: &str = "form-draft";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -135,6 +144,8 @@ pub const TOPICS: &[&str] = &[
     GIT_REACH,
     CALL_ASSIST,
     INSTANCE_LINK,
+    ENTITY_WATCH,
+    FORM_DRAFT,
 ];
 
 const RECENT_IDS: usize = 1024;

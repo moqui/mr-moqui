@@ -370,8 +370,8 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
   automatic run, so finds, merges and indexes are checked by hand against containers and noted in `plans/Testing-Needed.md`.
 - **On screen:** a built server with the demo data. Pictures at 1920, 1440, 1280, 1024 with the Assist drawer open, and 390, for both
   screens in each app that mounts them, plus the terminal render, following `docs/dev/UI-Review.md`.
-- **Before each commit:** the pre-commit skill: `cargo lint`, `cargo lint-min` and `./moq test-framework` for batches 1 and 2, and
-  `./moq test-apps` for application work, with `moqui lint --screens` clean.
+- **Before each commit:** the pre-commit skill's focused checks, with `moqui lint --screens` clean. **At the end:** one
+  [full run](../docs/Build-Test.md#the-full-run): the lints, `./moq test-framework` and `./moq test-apps`.
 - **Permission asked first:** running any whole acceptance suite, and raising a test budget. mr-boss's budgets were set close to what was
   measured, so some raise is likely.
 - **Acceptance walks to write**, each run alone: a phone order taken, changed, approved and returned; an item from new to closed with

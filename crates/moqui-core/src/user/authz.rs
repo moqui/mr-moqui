@@ -983,7 +983,9 @@ fn check_tarpit(artifact_type: &str, name: &str) -> Result<(), Error> {
     let times = ExecutionContext::with_current(|ec| ec.factory().tarpit_times(&key)).unwrap_or_default();
     let mut lock_for = 0_i64;
     let mut longest = 0_i64;
-    for check in matching {
+    // a page the server told to look for changes: held to a lock there is, and no hit of the user's
+    let counted = !crate::watch::check::uncounted();
+    for check in matching.iter().filter(|_| counted) {
         let window_ms = check.max_hits_duration.saturating_mul(1000);
         longest = longest.max(window_ms);
         let recent = times
@@ -1001,9 +1003,11 @@ fn check_tarpit(artifact_type: &str, name: &str) -> Result<(), Error> {
             );
         }
     }
-    ExecutionContext::with_current(|ec| {
-        ec.factory().record_tarpit_hit(&key, now, longest.max(60_000));
-    });
+    if counted {
+        ExecutionContext::with_current(|ec| {
+            ec.factory().record_tarpit_hit(&key, now, longest.max(60_000));
+        });
+    }
     let releases = tarpit_releases(&facade, &user_id, name, artifact_type)?;
     let now_value = super::login::now_value();
     for release in releases.iter() {

@@ -481,6 +481,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
     let base_url = cluster_base_url(factory)?;
     reject_peer_mismatch(&facade, factory, &instance_id, &fingerprints)?;
     warn_ssh_key_mismatch(&facade, factory, &instance_id);
+    crate::watch::share_hash_key(&facade);
     let member = Member {
         instance_id: instance_id.clone(),
         base_url,
@@ -631,6 +632,8 @@ pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &Entity
     // a keyring notice lost in the gap: the keys held here are read again (plans/archive/Sealed-Secrets.md §3.4)
     crate::seal::keyring::reload_notice();
     let cleared = crate::entity::cache::clear_all_list_caches(facade).map_err(Error::from);
+    // and so may a change of a record a tab here shows
+    facade.watches().all_changed();
     if let Some(factory) = factory {
         // an edge cluster member's host table and what it built from the replicated copies (plans/archive/Edge-Node2.md §4.6)
         crate::edge::cluster_state::recovered(factory, facade);

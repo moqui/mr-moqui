@@ -147,10 +147,11 @@ from the desktop's credential helpers and prompts, and a disposable runtime goes
 
 - **Behaviour.** A cleanup does not change behaviour. If a change does change what a caller sees, say so in the commit
   message. An error returned instead of a panic is such a change, and a wanted one.
-- **Checks.** While working, `cargo test -p <crate>` for each crate touched. Before a commit `cargo lint` (clippy on the
+- **Checks.** While working and before a commit, `cargo test -p <crate>` for each crate touched. Once, in the full run at
+  the end of a batch or work session: `cargo lint` (clippy on the
   workspace, warnings denied) and `cargo lint-min` (the host and every crate it links with no default features, which
   is where an item only a feature uses shows as dead), `scripts/check-packages.sh` when feature gates, features or
-  dependencies changed, and `./moq test-framework` ([Build-Test, Before a commit](../Build-Test.md#before-a-commit)).
+  dependencies changed, and `./moq test-framework` ([Build-Test, The full run](../Build-Test.md#the-full-run)).
   CI runs the same on every push. The workspace already denies Clippy's default set; pedantic, nursery and restriction
   lints stay off. Do not add lints to `[workspace.lints]` that the code does not already pass.
 - **Toolchain.** Use one toolchain and incremental development builds so the cache stays warm
@@ -407,6 +408,6 @@ Do not "fix" these:
   `tests/it`; goldens rewritten by their variable, and the diff read.
 - No panic reachable from input; each `expect` says why its value is there.
 - No `&Arc<T>` that only reads, no clone a borrow would do, no local lock helper, no new `unsafe`.
-- `cargo lint` and `cargo lint-min`, `scripts/check-packages.sh` for a feature or dependency change, `cargo test -p
-  <crate>`, then `./moq test-framework`; goldens rewritten by their variable; only your files formatted.
+- `cargo test -p <crate>` for each crate touched; goldens rewritten by their variable; only your files formatted. The
+  workspace lints and `./moq test-framework` in [the full run](../Build-Test.md#the-full-run), not for each commit.
 - Behaviour changes named in the commit message.

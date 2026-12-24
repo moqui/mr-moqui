@@ -36,7 +36,8 @@ Stay in the main tree when the user wants to see a change live as you make it, o
 `container` builds in a container with the user's crates and keeps what it built for the next call:
 1. `cargo check` after an edit: seconds once it has built (minutes the first time, so say that). It checks the whole workspace;
    `-p <crate>` is quicker.
-2. `cargo test -p <crate> --lib <name>` for the tests of what you changed, not a whole crate's, and `cargo lint` before a commit.
+2. `cargo test -p <crate> --lib <name>` for the tests of what you changed, not a whole crate's. `cargo lint` once, when the work is
+   finished, not for each commit.
 3. `cargo build -p moqui` when specs depend on the Rust you changed: `run_specs` then runs on that moqui until a file it is
    built from changes. A file you changed and put back within the same command counts as changed: build in the next one. What
    passes on that moqui is your word to the user, not evidence, and the landing's card says so: tell them to build and test it.

@@ -588,6 +588,8 @@ What the shell and shared widgets call. `NotificationServices` is inline actions
 | `NotificationServices.send#WebPush` | `userIdList*`, `title`, `link`, `topic`, `tag` → `sentCount`, `failedCount`. Internal; a persisted notification sends it |
 | `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`; `userIdList*`: the badge counts of the shell |
 | `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId` → `providerList`; `results`, `failedParts`: the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`, `sms-consent` only) |
+| `WatchServices.get#People`, `open#PeopleChat` | `recordList*` (`[[entityName, id]]`), `lastChange` → `recordList` (`people`, `more`, `changedBy`); `recordEntityName*`, `recordId*`, `userId` → `chatRoomId`: who else has a record open that a page of the user is about, and a chat with them ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)) |
+| `WatchServices.get#UserNames` | `userIdList*` → `nameMap`: what the current user is told these people are called, where they edit a document with them. Internal; the sockets run it |
 | `ShellServices.get#Appearance`, `set#UserScreenTheme` | `screenThemeId` → `appearance` ([Themes](../ui/Themes.md)) |
 | `ShellServices.get#ScreenHelp` | `screenPath*` → `found`, `helpList` (`title`, `text`), `truncated`: a screen's help pages for an agent (the `screen_help` tool), for a screen the user may open |
 | `StatusServices.get#StatusBar` | `statusId`, `statusTypeId`, `statusFlowId` → `current`, `stages`, `transitions`, `next` |

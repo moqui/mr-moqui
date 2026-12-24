@@ -57,7 +57,7 @@ pub use vector::{
     vector_dialect, vector_drop_sql, vector_index_sql, vector_type_query, Nearest, PendingVectors, VectorColumns,
     VectorIndexNames, VectorWrite, NEAREST_SCORE, VECTOR_STAMP_FIELD,
 };
-pub use view::{count_view, select_view, select_view_with};
+pub use view::{count_view, select_view, select_view_with, view_members_read};
 
 /// SQL text and the values for its placeholders, in order.
 #[derive(Debug, Clone, PartialEq, Default)]

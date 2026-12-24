@@ -1188,8 +1188,9 @@ EOF
 help_test_framework() {
     cat <<EOF
 Runs the framework's regression tests, lists which passed with elapsed times and exits 1 when any
-failed. For work on the framework: crates/, runtime/components/base,
-runtime/components/dev, moq or the scripts.
+failed. For work on the framework (crates/, runtime/components/base, runtime/components/dev, moq or
+the scripts), once at the end of a batch or work session (docs/Build-Test.md#the-full-run), not before
+each commit: that takes the crate tests and specs you touched. It runs:
   workspace build                   tests, server and CPU ML helper together by default
   speed baseline                    this machine's speed for the test budgets, alone, first (./moq help
                                     test-baseline); skipped with MOQUI_TEST_SPEED set
@@ -1230,7 +1231,9 @@ EOF
 help_test_apps() {
     cat <<EOF
 Runs the application tests, the regression suite of the components under runtime/components/addon, then lists
-which passed and exits 1 when any failed. The command for application work, before a commit:
+which passed and exits 1 when any failed. For application work, once at the end of a batch or work session
+(docs/Build-Test.md#the-full-run), not before each commit: that takes the specs you touched (./moq test
+COMPONENT --spec ...). It runs:
   moqui test <components> --workers 4
                                     the specs (test/*.spec.js) of each component under
                                     runtime/components/addon that has them, on 4 workers
@@ -1257,8 +1260,9 @@ help_test_all() {
     cat <<EOF
 Runs the whole regression suite: the suites of test-framework, then those of test-apps (./moq help
 test-framework, ./moq help test-apps), each whatever the ones before it did, then lists which passed
-and exits 1 when any failed. Before a release, after a framework change that apps depend on, or when
-asked; not for application work. The acceptance suite is not part of it (./moq accept-all).
+and exits 1 when any failed. Before a release or when asked; the full run at the end of a batch or work
+session takes test-framework and test-apps by what changed (docs/Build-Test.md#the-full-run). The
+acceptance suite is not part of it (./moq accept-all).
 
 Options:
       --lite, --debug, --release, --enterprise
@@ -1329,7 +1333,8 @@ they are (./moq update-app-locks brings the repository's versions in); the deskt
 repository's when it has none or an older one. Each builds into target/. A run of its own, not part of test-framework or test-all: it
 builds Tauri, and for the desktop app CEF and the framework again; the first run downloads CEF (about
 1 GB) and needs the desktop app's prerequisites (docs/Build-Test.md#desktop-app). For a change to these
-crates, or to what they link from the workspace, before a commit.
+crates, or to what they use of moqui-client: once at the end of a batch or work session
+(docs/Build-Test.md#the-full-run), and before a commit one crate with a filter.
   ./moq test-clients
   ./moq test-clients mobile tauri
   ./moq test-clients desktop -- updates       a cargo test filter, for each crate run

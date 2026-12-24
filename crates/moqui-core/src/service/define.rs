@@ -453,11 +453,20 @@ pub enum ClientRule {
 
 impl ClientRule {
     /// The rule as qvt checks it. The helpers are called as `$mq`, the name the server-static qvt scope has and the
-    /// name the merged qvt mode's browser global has, so one rule text works in both modes.
-    pub(crate) fn js(&self) -> String {
+    /// name the merged qvt mode's browser global has, so one rule text works in both modes. They read a number as the
+    /// user's locale writes it; the value of a `number_input` (`<input type="number">`) is `65000.5` in every locale, so
+    /// its rules read that.
+    pub(crate) fn js(&self, number_input: bool) -> String {
+        let parse = if number_input {
+            "Number(value)"
+        } else {
+            "$mq.parseNumber(value)"
+        };
         match self {
             Self::Required => "!!value".to_string(),
+            Self::Number if number_input => r"!value || /^-?(\d+\.?\d*|\.\d+)$/.test(value)".to_string(),
             Self::Number => "!value || $mq.isStringNumber(value)".to_string(),
+            Self::Integer if number_input => r"!value || /^-?\d+$/.test(value)".to_string(),
             Self::Integer => "!value || $mq.isStringInteger(value)".to_string(),
             Self::Pattern(pattern) => format!("!value || /{pattern}/.test(value)"),
             Self::Range {
@@ -468,18 +477,12 @@ impl ClientRule {
             } => {
                 let mut compare = String::new();
                 if let Some(min) = min {
-                    compare.push_str(&format!(
-                        " && $mq.parseNumber(value) {} {min}",
-                        if *min_eq { ">=" } else { ">" }
-                    ));
+                    compare.push_str(&format!(" && {parse} {} {min}", if *min_eq { ">=" } else { ">" }));
                 }
                 if let Some(max) = max {
-                    compare.push_str(&format!(
-                        " && $mq.parseNumber(value) {} {max}",
-                        if *max_eq { "<=" } else { "<" }
-                    ));
+                    compare.push_str(&format!(" && {parse} {} {max}", if *max_eq { "<=" } else { "<" }));
                 }
-                format!("!value || (!Number.isNaN($mq.parseNumber(value)){compare})")
+                format!("!value || (!Number.isNaN({parse}){compare})")
             }
         }
     }

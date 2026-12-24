@@ -521,7 +521,7 @@
         : calc.peerLabel(peer, userId) + (place ? " is at " + place : " has the document open"));
     /** What the sheet says of a `changed` frame (another's edit, save or refresh), the view's own user's as theirs. */
     calc.changedText = (frame, userId) => {
-        const own = calc.isOwn(frame, userId), who = own ? "You" : frame.name;
+        const own = calc.isOwn(frame, userId), who = own ? "You" : calc.peerLabel(frame);
         const what = frame.kind === "save" ? " saved the document" : frame.kind === "refresh" ? " read the data again" : " edited";
         return who + what + (own ? " in another tab" : "");
     };
@@ -540,6 +540,8 @@
         return true;
     };
     calc.MAX_FORGET_ROWS = 5000;
+    /** The seconds until a read of others' changes that did not come is made again, the last for each after. */
+    calc.READ_AGAIN = [5, 15, 30, 60];
     /** The height a row was given (by a drag of its edge, or calc.setRowHeight), as the engine keeps it: the cells', not
      * the row's outer height with its border. */
     calc.rowHeight = (row) => Math.round((row && row._row && row._row.height) || (row && row.getElement().offsetHeight) || 0);
@@ -803,7 +805,7 @@
         watch: {
             // another room (a document opened, or opened again after a refresh): every sheet is drawn anew
             room() {
-                this.cache = new Map(); this.seq = Number(this.room.seq || 0);
+                this.forget(); this.seq = Number(this.room.seq || 0);
                 if (!this.sheets.some((sheet) => sheet.index === this.sheetIndex && !sheet.hidden)) this.sheetIndex = this.firstSheet();
                 this.build(); this.connect();
             },
@@ -813,7 +815,7 @@
             pointingOn(on) { if (this.$refs.grid) this.$refs.grid.classList.toggle("m-calc-pointing", !!on); }
         },
         created() {
-            this.cache = new Map(); this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
+            this.cache = new Map(); this.forgets = 0; this.behind = 0; this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
             this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.editingRow = null; this.drawWaiting = false; this.rereadWaiting = false; this.editsOut = 0;
             // a reference being pointed at into the formula bar: the cell typed into (sheet, row, column), and where in the
             // bar's text the reference goes (from, to); armed once the grid of the sheet shown is pressed
@@ -826,7 +828,7 @@
             moqui.loadScript("/libs/tabulator/tabulator.min.js", null, () => !!root.Tabulator).then(() => this.build());
             this.connect();
         },
-        beforeUnmount() { clearTimeout(this.contentTimer); clearTimeout(this.selectTimer); clearTimeout(this.noticeTimer); this.disconnect(); this.destroy(); },
+        beforeUnmount() { clearTimeout(this.contentTimer); clearTimeout(this.selectTimer); clearTimeout(this.noticeTimer); clearTimeout(this.behindTimer); this.disconnect(); this.destroy(); },
         methods: {
             chartConfig(chart) { return calc.chartConfig(chart); },
             peerColor(index) { return calc.peerColor(index); },
@@ -856,6 +858,7 @@
                 const socket = this.socket;
                 if (!socket) return;
                 this.socket = null; this.peers = []; this.peerMap = new Map();
+                if (moqui.watch && moqui.watch.wrote) moqui.watch.wrote("calc:" + socket.roomId, false);
                 socket.client.send({ calc: "leave", room: socket.roomId, client: this.clientId });
                 socket.off(); socket.offState();
             },
@@ -865,24 +868,39 @@
                 if (taken.userId) this.userId = taken.userId;
                 if (taken.peers !== this.peers) { this.peers = taken.peers; this.markPeers(); }
                 if (taken.reopen) { this.$emit("gone"); return; }
+                // edited since the room was read, before this view was among those told
+                if (frame.type === "joined" && frame.client === this.clientId && this.stateUrl) { this.reread(null, null, true); return; }
                 if (taken.reread) {
                     // the user's own edit told before this view's edit answered is this view's, not another tab's
                     const ownHere = calc.isOwn(frame, this.userId) && this.editsOut > 0;
-                    if (frame.name && frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
+                    if (frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
                     // the cells it changed, when this view held the room's state just before it
-                    this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null);
+                    this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null, Number(frame.seq));
                 }
             },
             tell(text) { clearTimeout(this.noticeTimer); this.notice = text; this.noticeTimer = setTimeout(() => { this.notice = ""; }, 4000); },
-            // the room's state and cells again, after another's edit; waits for a cell being typed in
-            reread(changed) {
+            // the room's state and cells again, after another's edit (`seq`, of which `changed` are the cells); waits for a cell
+            // being typed in. With `newer` only when the state is a later one than the view's.
+            reread(changed, seq, newer) {
                 if (this.editingCell) { this.rereadWaiting = true; return Promise.resolve(); }
-                if (!this.stateUrl) { if (!calc.forgetRows(this.cache, changed)) this.cache = new Map(); return this.load(); }
+                if (!this.stateUrl) { this.forget(changed); return this.load(); }
                 return moqui.request(this.stateUrl, { params: Object.assign({}, this.params, { roomId: this.room.roomId }) }).then((result) => {
                     const json = result.json || {};
                     if (json.errors) { if (String(json.errors).includes("ROOM_GONE")) this.$emit("gone"); return; }
-                    if (json.roomId) this.applied(json, changed);
-                }, () => null);
+                    this.behind = 0;
+                    if (newer && !(Number(json.seq) > this.seq)) return;
+                    // a state read after a later edit has that one's cells changed too, and its frame is then not followed
+                    if (json.roomId) this.applied(json, Number(json.seq) === seq ? changed : null);
+                }, () => this.readLater());
+            },
+            // a read that did not come (no network, a busy server, too many in a minute): the sheet shown may be behind, so
+            // that is said, and it is read again
+            readLater() {
+                if (!this.stateUrl || !this.room) return;
+                this.behind = Math.min(this.behind + 1, calc.READ_AGAIN.length);
+                this.tell(L("The latest changes could not be read; they are asked for again in a moment"));
+                clearTimeout(this.behindTimer);
+                this.behindTimer = setTimeout(() => this.reread(), calc.READ_AGAIN[this.behind - 1] * 1000);
             },
             markPeers() {
                 this.peerMap = calc.peerCells(this.peers, this.sheetIndex);
@@ -1048,6 +1066,8 @@
                 try { rows = this.table ? this.table.getRows("visible") : []; } catch (_) { rows = []; }
                 return rows.length ? [rows[0].getData().id, rows[rows.length - 1].getData().id] : null;
             },
+            // the rows `changed` names are to be asked for again, or every row without it
+            forget(changed) { this.forgets++; if (!calc.forgetRows(this.cache, changed)) this.cache = new Map(); },
             // one request at a time; a scroll while it runs asks again when it answers
             load() {
                 if (this.busy) { this.again = true; return Promise.resolve(); }
@@ -1061,6 +1081,7 @@
                 const rows = this.rows();
                 const need = calc.neededRange(rows, view[0], view[1], this.rowCount, calc.MARGIN);
                 if (!need) return Promise.resolve();
+                const forgets = this.forgets;
                 return moqui.request(this.cellsUrl, { params: Object.assign({}, this.params, { roomId: this.room.roomId, sheet: sheetIndex, row: need.row, column: 1, width: this.columnCount, height: need.height }) }).then((result) => {
                     const block = result.json || {};
                     if (block.errors) {
@@ -1070,20 +1091,25 @@
                     // the cache may have been emptied by an edit while the request ran: its rows go into the cache of now
                     const target = this.cache.get(sheetIndex) || rows;
                     if (!this.cache.has(sheetIndex)) this.cache.set(sheetIndex, target);
-                    for (const [row, cells] of calc.blockRows(block)) target.set(row, cells);
+                    const read = calc.blockRows(block);
+                    for (const [row, cells] of read) target.set(row, cells);
+                    // an edit was told of while the request ran, which may have read the cells before it: what it read is
+                    // drawn, and asked for again
+                    const outdated = () => { if (forgets === this.forgets) return; for (const [row] of read) target.delete(row); this.again = true; };
                     if (this.table === table) for (const box of block.merges || []) {
                         const key = box.row + ":" + box.column;
                         if (!this.boxKeys.has(key)) { this.boxKeys.add(key); this.boxes.push(box); }
                     }
                     // the sheet may have changed while the request ran: its rows are kept, and nothing of this table is drawn
-                    if (this.table !== table || this.sheetIndex !== sheetIndex) return;
+                    if (this.table !== table || this.sheetIndex !== sheetIndex) { outdated(); return; }
                     for (const row of table.getRows("visible")) this.drawRow(row);
                     // the frozen rows are in the table's header, not among the rows in view
                     const sheetNow = this.sheet();
                     for (let r = 1; r <= Number((sheetNow && sheetNow.frozenRows) || 0); r++) { const frozen = table.getRow(r); if (frozen) this.drawRow(frozen); }
                     const sheet = this.sheet();
                     this.status = sheet ? Number(sheet.rows).toLocaleString() + " rows × " + Number(sheet.columns).toLocaleString() + " columns" : "";
-                }, (err) => { moqui.handleAjaxError(err); });
+                    outdated();
+                }, (err) => { moqui.handleAjaxError(err); this.readLater(); });
             },
 
             // ---- the selection and the formula bar ----
@@ -1391,6 +1417,7 @@
             edit(ops) {
                 if (!this.editUrl) return Promise.resolve(null);
                 const before = this.seq;
+                if (moqui.watch && moqui.watch.wrote) moqui.watch.wrote("calc:" + this.room.roomId);
                 this.editsOut = (this.editsOut || 0) + 1;
                 const answered = () => { this.editsOut = Math.max(0, this.editsOut - 1); };
                 return moqui.request(this.editUrl, { method: "POST", params: Object.assign({}, this.params, { roomId: this.room.roomId, opsJson: JSON.stringify(ops) }) }).then((result) => {
@@ -1414,7 +1441,7 @@
                 const top = (this.visible() || [1])[0];
                 if (state.seq != null) this.seq = Math.max(this.seq, Number(state.seq));
                 this.$emit("changed", state);
-                if (!calc.forgetRows(this.cache, changed)) this.cache = new Map();
+                this.forget(changed);
                 this.$nextTick(() => {
                     const sheet = this.sheet();
                     if (!sheet) { this.sheetIndex = this.firstSheet(); this.build(); return; }

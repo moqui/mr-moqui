@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Who else has a record open, and a chat with them (Entity Watch, docs/logic/Entity-Watch.md; WatchPeople.js). The page is told
+    over its socket that this changed (watch: people), and asks here as its user. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="People" allow-remote="false" transaction="ignore">
+        <description>The other people who have a record in view that a screen of the current user's own is about now (their open
+            tabs, on every member of the cluster), as this user may see them. Nobody for a record none of the user's tabs is about.
+
+            The others are there because their own page showed them the record, by their own authorization, within the time a watch
+            lasts. Where the app says who may see a record (org.moqui.chat.ChatServices.check#RecordVisible, kept a minute), it is
+            asked for the user, and a record it does not know shows nobody. An external user (EXTERNAL_USER) sees
+            nobody and is not shown. One who is invisible in chat is not named: only that someone is editing is said.
+
+            A person of the same organization has their full name and username, as everyone has for the ADMIN group; any other
+            has the username, and no name when that is an email address. The same-organization providers say who is of the
+            same organization (org.moqui.comms.ProviderInterfaces same#Organization): with none everyone is, and when one
+            fails nobody is. Adds no error.</description>
+        <in-parameters>
+            <parameter name="recordList" type="List" required="true"><description>Each [entityName, id], 20 at most</description></parameter>
+            <parameter name="lastChange" type="Boolean" default="false"><description>Also who made the last change the user's page was
+                told of (changedBy)</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="recordList" type="List"><description>Each {entity, id, people, more, changedBy}. people: at most 10 of {key,
+                name, username, editing, chat, userId}, in the order of their names, userId only with chat (the user may start a
+                chat with them); more: how many others there are. A name is null for someone who is not to be named, with
+                outside true when that is for their organization.</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('people', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="UserNames" allow-remote="false" transaction="ignore">
+        <description>What the current user is told others are called where they edit a document together: the names of get#People, for
+            users the server found in the document. The full name for one of the same organization, else the username, and none when
+            that is an email address, or for one who is invisible in chat. An external user is told usernames only. Adds no
+            error.</description>
+        <in-parameters><parameter name="userIdList" type="List" required="true"><description>200 at most</description></parameter></in-parameters>
+        <out-parameters><parameter name="nameMap" type="Map"><description>Each user's name, or null, by userId</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('names', context))</script></actions>
+    </service>
+
+    <service verb="open" noun="PeopleChat" allow-remote="false">
+        <description>A chat with people who have the record open that a screen of the current user's own is about now: with the one of
+            userId in a direct room, or with all of them. The people are those get#People gives this user with chat, never the
+            caller's word. For all: the record's own room when the app lets the user see the record and it has or may have one
+            (made for its members only), else a private room; the people not in it yet are added. An error when they are not
+            there any more.</description>
+        <in-parameters>
+            <parameter name="recordEntityName" required="true"/>
+            <parameter name="recordId" required="true"/>
+            <parameter name="userId"/>
+        </in-parameters>
+        <out-parameters><parameter name="chatRoomId"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/WatchPeople.js').execute('chat', context))</script></actions>
+    </service>
+</services>

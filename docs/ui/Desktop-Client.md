@@ -952,8 +952,8 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 
 ## Tests
 
-All of these are framework tests in the regression suite, run while working on the client and before a commit
-([the two suites](../Build-Test.md#the-two-suites)).
+All of these are framework tests in the regression suite ([the two suites](../Build-Test.md#the-two-suites)): run those of
+what you touched while working on the client and before a commit.
 
 - `cargo test -p moqui-client --lib mesh`: the mesh radio on fake radios (moqui-mesh's fake mesh, the server's radio
   played by the test): a send with no IP by mesh and one event once IP returns, what is not carried and the limit, a

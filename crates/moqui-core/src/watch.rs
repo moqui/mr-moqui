@@ -1,0 +1,350 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Entity Watch at a web request (plans/Entity-Watch.md): which browser tab a request is of, and the records its render
+//! reads, registered as the watches of the part of the page it is for. The registry is the entity facade's
+//! ([`moqui_entity::entity::watch`]).
+
+pub(crate) mod check;
+pub mod cluster;
+pub mod names;
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use moqui_db::model::EntityDefinition;
+use moqui_lib::object::{to_plain_string, Value};
+
+pub use moqui_entity::entity::watch::*;
+
+use crate::context::{ExecutionContext, ExecutionContextFactory};
+use crate::entity::{EntityFacade, FieldMap};
+use crate::screen::{self, RenderOrigin};
+use crate::{user, web};
+
+/// The request header that names the tab a request is of: `<tab>;<member>;<scope>;<load>`. The tab is the id its page
+/// made up; the member is the cluster member its socket is with, empty when not known; the scope is the part of the
+/// page the request loads and the load its number, both left out for a request that loads none.
+pub const TAB_HEADER: &str = "X-Moqui-Tab";
+
+/// The response header of a request whose reads are watched: `1`; `once` when the page shows something the session gave
+/// it once (a saved message, the values of a failed form), which reading it again would not show; or `refused` for a
+/// check of a page that writes as it is made, whose answer is not the page.
+pub const WATCHED_HEADER: &str = "X-Moqui-Watch";
+
+/// The label of the key the records are hashed with, derived from the session cookie's, which a cluster shares.
+const HASH_LABEL: &str = "moqui entity watch v1";
+
+/// A request's tab, as its header says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab<'a> {
+    pub tab: &'a str,
+    pub member: &'a str,
+    /// The part of the page the request loads, and which load of it.
+    pub part: Option<(&'a str, u64)>,
+}
+
+impl<'a> Tab<'a> {
+    /// The tab `text` names; none for anything not in the form the client writes.
+    #[must_use]
+    pub fn parse(text: &'a str) -> Option<Self> {
+        let mut parts = text.split(';');
+        let tab = parts.next().filter(|tab| valid_tab(tab))?;
+        let member = parts.next().unwrap_or("");
+        let scope = parts.next().unwrap_or("");
+        let load = parts.next();
+        if parts.next().is_some() || !(member.is_empty() || valid_tab(member)) {
+            return None;
+        }
+        let part = match (scope, load) {
+            ("", _) => None,
+            (scope, Some(load)) if valid_scope(scope) => Some((scope, load.parse().ok()?)),
+            _ => return None,
+        };
+        Some(Self { tab, member, part })
+    }
+}
+
+/// The form of a tab's id, which its page makes at random, and of a cluster member's.
+#[must_use]
+pub fn valid_tab(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+/// The form of a scope: printable ASCII with none of the header's own marks.
+#[must_use]
+pub fn valid_scope(text: &str) -> bool {
+    (1..=200).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic() && byte != b';')
+}
+
+/// Set up the registry of the facade the factory is given: the memory its limit is a share of.
+pub(crate) fn attached(factory: &ExecutionContextFactory, facade: &EntityFacade) {
+    let limit = crate::context::resources::readings(factory).memory_limit();
+    facade.watches().set_memory_limit(limit.map(|(bytes, _)| bytes));
+}
+
+/// Hash the records with the key every member of the cluster works out, as this one starts in it and before a page can
+/// open. Not as the facade is attached: the session cookie key it is made of may be a row of the database
+/// (`moqui.security.SecretValue`), which cannot be read before. A server that never starts in a cluster (`moqui test`)
+/// keeps the random key of its process.
+pub(crate) fn share_hash_key(facade: &EntityFacade) {
+    match user::session::derived_cookie_key(HASH_LABEL) {
+        Ok(key) if facade.watches().set_hash_key(HashKey::of_secret(&key)) => {}
+        Ok(_) => tracing::error!("Entity Watch works on this server alone: records were hashed before it started"),
+        Err(err) => tracing::warn!("Entity Watch works on this server alone: {err}"),
+    }
+}
+
+/// What signed the request on this thread in, which its tab's watches end with. None for one with neither a session
+/// that is kept nor a login key.
+fn credential() -> Option<Credential> {
+    if let Some(key) = user::login_key_id() {
+        return Some(Credential::LoginKey(Arc::from(key)));
+    }
+    user::session::bound_session_id().map(|id| Credential::Session(Arc::from(id)))
+}
+
+/// Who writes on this thread, for the change a commit leaves for the tabs that show the record.
+pub(crate) fn origin() -> Origin {
+    let user = user::current_user_id().ok().flatten().map(Arc::from);
+    let tab = web::current_request()
+        .and_then(|request| {
+            let header = request.header(TAB_HEADER)?;
+            Tab::parse(header).map(|tab| Arc::from(tab.tab))
+        })
+        // an agent's or a job's own work inside a request is not the tab's
+        .filter(|_| screen::current_origin().is_none_or(|origin| origin == RenderOrigin::Browser));
+    Origin {
+        user,
+        tab,
+        document: SAVED.with(|saved| saved.borrow().clone()),
+    }
+}
+
+thread_local! {
+    /// The document edited together that this thread saves.
+    static SAVED: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+/// What this thread writes until it is dropped is the save of a document edited together: who has that open sees it already.
+#[must_use = "the writes are the document's only while this lives"]
+pub struct DocumentSave(Option<Arc<str>>);
+
+/// Begin the save of the document `key`, as its editors name it (`WikiPage:100023`).
+pub fn saves_document(key: &str) -> DocumentSave {
+    DocumentSave(SAVED.with(|saved| saved.replace(Some(Arc::from(key)))))
+}
+
+impl Drop for DocumentSave {
+    fn drop(&mut self) {
+        SAVED.with(|saved| *saved.borrow_mut() = self.0.take());
+    }
+}
+
+/// The records of one request's render, noted from [`reading`] on.
+#[must_use = "what is read is noted only while this lives"]
+pub(crate) struct Reading {
+    facade: EntityFacade,
+    /// The cluster member with the tab's socket.
+    member: String,
+    part: Part,
+    reader: read::Reader,
+}
+
+/// Note what the request on this thread reads from now on, when it loads a part of a tab's page for a signed-in user at
+/// a browser: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
+pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -> Option<Reading> {
+    let tab = Tab::parse(request.header(TAB_HEADER)?)?;
+    let (scope, load) = tab.part?;
+    let facade = facade.filter(|facade| facade.watches().enabled())?;
+    if screen::current_origin() != Some(RenderOrigin::Browser)
+        || crate::entity::cache::sim_entered()
+        || user::session::presenter_mark().is_some()
+    {
+        return None;
+    }
+    let user = user::current_user_id().ok().flatten().filter(|user| !user.is_empty())?;
+    let part = Part {
+        key: TabKey {
+            user: Arc::from(user),
+            tab: Arc::from(tab.tab),
+        },
+        credential: credential()?,
+        scope: Arc::from(scope),
+        load,
+    };
+    if check::checking() && facade.watches().may_check(&part.key, scope) {
+        check::set_uncounted();
+    }
+    let reader = read::start(&facade)?;
+    Some(Reading {
+        facade,
+        member: tab.member.to_string(),
+        part,
+        reader,
+    })
+}
+
+/// The answer being made shows something the session gives once ([`WATCHED_HEADER`]).
+pub(crate) fn note_once() {
+    if read::on() && !check::checking() {
+        web::set_header(WATCHED_HEADER, Some("once"));
+    }
+}
+
+/// The web session `id` ended, or goes on as `to` for the same user: its tabs' watches end, or go with it.
+pub(crate) fn session_ended(factory: &ExecutionContextFactory, id: &str, to: Option<&str>) {
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    match to {
+        Some(to) => facade.watches().move_session(id, to),
+        None => {
+            facade.watches().clear_session(id);
+        }
+    }
+}
+
+impl Reading {
+    /// Say in the answer that it is watched, before any of it goes out.
+    pub(crate) fn announce(&self, once: bool) {
+        web::set_header(WATCHED_HEADER, Some(if once { "once" } else { "1" }));
+    }
+
+    /// Register what was read, once the answer is whole. A refused or failed one, and a redirect, watches nothing.
+    pub(crate) fn done(self) {
+        let seen = self.reader.finish();
+        if web::output_status() != 200 || check::refused() {
+            return;
+        }
+        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen) {
+            self.facade.watches().register(self.part, seen);
+        }
+    }
+}
+
+/// Note that the screen rendered on this thread is about the record of `entity_name` with the key `id`, whose viewers may
+/// be shown to each other with `viewers`. Nothing when nothing is noted here, or for a record that is not there to name.
+pub(crate) fn focus(entity_name: &str, id: &str, viewers: bool) {
+    if !read::on() || entity_name.is_empty() || id.is_empty() {
+        return;
+    }
+    let Some(facade) = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
+        return;
+    };
+    let viewers = viewers && shows_people();
+    // an id of one value: a record with several key fields is named with ec.entity.watchRecord
+    let key = facade.with_entity(entity_name, |entity, _, _| match entity.pk_field_names()[..] {
+        [field] => Ok(Some(Arc::from(field))),
+        _ => Ok(None),
+    });
+    if let Ok(Some(field)) = key {
+        let values = FieldMap::from([(field, Value::string(id))]);
+        read::record(&facade, entity_name, &values, Some(viewers));
+    }
+}
+
+/// The form `name` of the screen at `location`, which the screen on this thread draws now, for others who have it open to
+/// fill it in with this user: its key, its entity and its record's id with a space between; none for one that is its
+/// user's alone. Its record is of the entity `declared` (the form's `co-edit`), or of `map_entity` when the form's map is
+/// an entity value; its key values are those in the context, where the map's are first. [`form_fields`] says which fields
+/// the user may edit.
+pub(crate) fn form(location: &str, name: &str, declared: &str, map_entity: Option<String>) -> Option<String> {
+    if !read::on() || declared == "false" || name.is_empty() {
+        return None;
+    }
+    let entity = match declared {
+        "" | "true" => map_entity?,
+        declared => declared.to_string(),
+    };
+    let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten()?;
+    let watches = facade.watches();
+    if !watches.settings().co_edit || !shows_people() {
+        return None;
+    }
+    let names = |entity: &EntityDefinition| entity.pk_field_names().iter().map(|name| Arc::from(&**name)).collect();
+    let fields: Vec<Arc<str>> = facade.with_entity(&entity, |entity, _, _| Ok(names(entity))).ok()?;
+    let mut values = FieldMap::new();
+    for field in fields {
+        let value = crate::script::context_value(&field).filter(|value| !to_plain_string(value).is_empty())?;
+        values.insert(field, value);
+    }
+    // of an entity whose records are watched and whose viewers may be shown
+    let record = shown_record(&facade, &entity, &values)?;
+    let key = watches.form_key(location, name, record.key)?;
+    let text = format!("{} {} {}", form_text(key), record.entity, record.id);
+    let form = Form {
+        key,
+        record: record.key,
+        entity: record.entity,
+        id: record.id,
+        fields: Vec::new(),
+    };
+    read::form(form).then_some(text)
+}
+
+/// The fields of the form [`form`] answered with `text` that were drawn for the user to edit, each with how its value is
+/// written. An encrypted field, one with the name of an encrypted field, and one no AI may read are not shared; of a form that does not say it is edited together
+/// (`own`), only the record's own fields are.
+pub(crate) fn form_fields(text: &str, own: bool, fields: Vec<(Arc<str>, Arc<str>)>) {
+    let Some(key) = text.split(' ').next().and_then(form_number) else {
+        return;
+    };
+    let Some(facade) = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
+        return;
+    };
+    read::form_fields(key, |entity| {
+        let shared = facade.with_entity(entity, |entity, _, model| {
+            let shared = fields.into_iter().filter_map(|(name, kind)| match entity.field(&name) {
+                Some(field) if field.encrypt || field.ai_opt_out => None,
+                // a number that nothing says is one but its field
+                Some(field) if &*kind == "text" && is_number(&field.field_type) => Some((name, Arc::from("number"))),
+                Some(_) => Some((name, kind)),
+                None if own || model.is_encrypted_name(&name) => None,
+                None => Some((name, kind)),
+            });
+            Ok(shared.collect())
+        });
+        // of an entity that cannot be looked up nothing is shared
+        shared.unwrap_or_default()
+    });
+}
+
+fn is_number(field_type: &str) -> bool {
+    field_type.starts_with("number-") || field_type.starts_with("currency-")
+}
+
+/// A form's key as a page has it.
+#[must_use]
+pub fn form_text(key: u64) -> String {
+    format!("{key:016x}")
+}
+
+#[must_use]
+pub fn form_number(text: &str) -> Option<u64> {
+    (text.len() == 16).then(|| u64::from_str_radix(text, 16).ok()).flatten()
+}
+
+/// Whether the signed-in user is shown to others at a record, and they to them: nobody from outside is (`EXTERNAL_USER`).
+pub(crate) fn shows_people() -> bool {
+    let _paused = read::pause();
+    !user::current_user_external()
+}
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

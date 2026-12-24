@@ -179,9 +179,9 @@ A reviewer takes the slot of the lane whose batch it reviews.
 ## Verification
 
 - **Each commit:** focused specs and crate tests, as above.
-- **Each merge that changes Rust:** `cargo lint` and `cargo lint-min`; `scripts/check-packages.sh` when features or
-  dependencies change; the typegen golden when a host member is added.
-- **At the end:** `./moq test-framework`, `./moq test-apps`, `./moq test-clients`, `./moq test-limits`, `moqui lint --screens`
+- **Each merge:** the same on the merge; the typegen golden when a host member is added.
+- **At the end**, one [full run](../docs/Build-Test.md#the-full-run): `cargo lint` and `cargo lint-min`,
+  `scripts/check-packages.sh` when features or dependencies changed, `./moq test-framework`, `./moq test-apps`, `./moq test-clients`, `./moq test-limits`, `moqui lint --screens`
   and `--scripts`. JavaScript tests need Zed's Node 24 on the PATH.
 - **By hand, in the browser:** sign in, change a password, sign out with a draft, and open one page of each app under the
   new policy.

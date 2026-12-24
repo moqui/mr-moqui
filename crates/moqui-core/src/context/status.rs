@@ -106,6 +106,21 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
             ("QueueCap", size(requests.queue_cap)),
         ]),
     );
+    if let Some(facade) = factory.entity() {
+        let watch = facade.watches().stats();
+        out.insert(
+            "EntityWatch".to_string(),
+            map(vec![
+                ("Enabled", Value::Bool(facade.watches().enabled())),
+                ("Tabs", size(watch.tabs)),
+                ("Watches", size(watch.watches)),
+                ("Limit", size(watch.limit)),
+                ("Records", size(watch.records)),
+                ("Memory", mib(u64::try_from(watch.bytes).ok())),
+                ("Evicted", count(watch.counters.evicted)),
+            ]),
+        );
+    }
     if include_sensitive {
         out.insert("MoquiFramework".to_string(), Value::string(env!("CARGO_PKG_VERSION")));
         out.insert("DataSources".to_string(), Value::List(data_sources(factory)));
