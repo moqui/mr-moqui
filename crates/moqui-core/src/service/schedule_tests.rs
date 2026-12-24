@@ -1210,6 +1210,42 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
     wait_for("the outbox row to be deleted", || outbox_rows(&world.facade).is_empty());
 }
 
+/// The rules of a call with a value under a secret's name are not kept in the outbox, and the call goes on; an empty one
+/// is no secret.
+#[test]
+fn a_call_with_a_secret_keeps_no_outbox_row() {
+    let world = map_rule_world(2, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let tx = world.facade.default_transactions().unwrap();
+    let written = |parameters: &[(&str, &str)], results: &[(&str, &str)]| {
+        let map = |entries: &[(&str, &str)]| {
+            entries
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let rules = super::super::pool::TxRules {
+            caller: Default::default(),
+            service: "commit#Map".to_string(),
+            when: "tx-commit".to_string(),
+            parameters: map(parameters),
+            results: Some(map(results)),
+            authz: world.ctx.registered_authz(),
+            only: None,
+        };
+        tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+            super::super::outbox::write(&world.facade, &tx, &rules).map_err(Into::into)
+        })
+        .unwrap()
+        .is_some()
+    };
+    assert!(!written(&[("newPassword", "a value")], &[]));
+    assert!(!written(&[], &[("apiKey", "a value")]));
+    assert!(outbox_rows(&world.facade).is_empty());
+    assert!(written(&[("newPassword", ""), ("note", "x")], &[]));
+}
+
 /// HL-025: tx-commit rules that find the service queue full stay in their outbox row (no job is stored), and the
 /// scheduler runs them on a job worker while the service queue is still full.
 #[test]
