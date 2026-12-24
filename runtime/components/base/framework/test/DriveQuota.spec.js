@@ -19,6 +19,12 @@ function save(driveId, path, text) {
     }
 }
 
+/** Delete a folder with all in it. */
+function removeTree(ref) {
+    if (ref.isDirectory()) for (const entry of ref.getDirectoryEntries()) removeTree(entry)
+    ref.delete()
+}
+
 spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
@@ -31,8 +37,10 @@ spec({
     cleanupSpec() {
         for (const driveId of Object.values(drives)) {
             const drive = ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).one()
-            ec.resource.getLocationReference(drive.rootLocation).delete()
-            ec.entity.find("moqui.resource.ResourceDriveMember").condition("driveId", driveId).deleteAll()
+            const root = ec.resource.getLocationReference(drive.rootLocation)
+            if (root.getExists()) removeTree(root)
+            for (const name of ["ResourceRecent", "ResourceDriveMember"])
+                ec.entity.find("moqui.resource." + name).condition("driveId", driveId).deleteAll()
             drive.delete()
         }
         ec.user.internalLoginUser("john.doe")
@@ -59,15 +67,18 @@ feature("a user's own drive holds no more bytes and files than the deployer give
                 given: ec.service.sync().name(F + "get#DriveAccess").parameters({driveId: drives.own}).call().drive.quotaBytes
             }
         })
-        return {free, few, small, after: save(drives.own, "four.txt", "1")}
+        const mistaken = withConf(UPLOADS + "personal-drive-max-bytes", "10g", () => save(drives.own, "four.txt", "1"))
+        return {free, few, small, mistaken, after: save(drives.own, "four.txt", "1")}
     },
-    then({free, few, small, after}) {
+    then({free, few, small, mistaken, after}) {
         free == ""
         few.second == "" && few.again == "" && few.shared == ""
         few.third.includes("would pass the quota of drive") && few.third.includes("(2 files; 2 used, 1 more)")
         small.fits == ""
         small.over.includes("(20 bytes; 20 used, 1 more)")
         small.given == 20
+        // no number is no limit by mistake: nothing more is taken
+        mistaken.includes("(0 bytes;")
         after == ""
     }
 })
