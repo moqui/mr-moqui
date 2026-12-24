@@ -24,10 +24,8 @@ done
 # shellcheck source=scripts/android-env.sh
 . scripts/android-env.sh
 mobile=crates/moqui-mobile
-# Seeded from the repository's lock file, as ./moq android does.
-if [ ! -f "$mobile/Cargo.lock" ] || [ Cargo.lock -nt "$mobile/Cargo.lock" ]; then
-    cp Cargo.lock "$mobile/Cargo.lock"
-fi
+# The app's committed lock file as it is, seeded from the repository's only when it is missing, as ./moq android does.
+[ -f "$mobile/Cargo.lock" ] || cp Cargo.lock "$mobile/Cargo.lock"
 for target in $targets; do
     echo "== cargo clippy -p moqui-client --target $target (NDK $(basename "$android_ndk"), API ${ANDROID_API:-26})" >&2
     # the client's own lints (its dependencies, moqui-lib among them, are linted on the desktops by cargo lint; they
