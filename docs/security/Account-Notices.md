@@ -64,13 +64,15 @@ They can set the account's address to a stranger's. What the stranger gets:
 After 30 days with no change the address counts as the account's own, as does the one an account was made with. Its mail has
 the names, on one line, at most 40 characters, without links, addresses, or the dots of a host's name; a username that is an
 address is masked. So a stranger whose address an account keeps, or was made with, can get such a name in up to eight mails a
-day from each such account, whose other words are fixed, until an administrator ends the account.
+day from each such account, whose other words are fixed, until an administrator ends the account. After such an account moves
+on, the address gets up to eight a day from it for 30 more days, without names. This takes 30 days with the address, or
+somebody who may create accounts: an account that was only moved there and on again stays within the eight of all accounts.
 
 Two mails go the way of any notification, to the account's address alone:
 
 - A sign-in from a new device, one for each browser and network not seen in 90 days, without names. An address that is not
   proven gets no more of them once it had eight that day, notices and these together; the application tells the others. They take nothing
-  from the eight of the notices, so together it is 16 at most.
+  from the eight of the notices, so together it is 16 at most: over all accounts for an address given to one lately, else from each account.
 - A reminder, one a day at most, without names when the address was changed in the last 30 days. It is not counted.
 
 ## What is not told
