@@ -2389,6 +2389,9 @@
             instant: Boolean },
         emits: ["update:modelValue", "onShow", "onHide"],
         data() { return { counted: false }; },
+        // opener: what had the focus as it opened, where a save in it goes back to (focusBack)
+        provide() { return { mDialog: this }; },
+        created() { this.opener = null; },
         computed: {
             assistBeside() { return this.id !== "m-keys-help" && moqui.assist && moqui.assist.beside ? moqui.assist.beside() : null; },
             // on the q-dialog's root (QDialog spreads its attrs after its own aria-modal)
@@ -2404,7 +2407,7 @@
         },
         beforeUnmount() { this.count(false); },
         template:
-            '<q-dialog :model-value="modelValue" @update:model-value="$emit(\'update:modelValue\', $event)" :id="id" @show="onShow" @hide="onHide" :maximized="$q.screen.lt.sm"' +
+            '<q-dialog :model-value="modelValue" @update:model-value="$emit(\'update:modelValue\', $event)" :id="id" @before-show="onOpen" @show="onShow" @hide="onHide" :maximized="$q.screen.lt.sm"' +
                 ' :transition-duration="instant ? 0 : undefined"' +
                 ' :allow-focus-outside="!!assistBeside" v-bind="besideAttrs">' +
                 '<q-card ref="dialogCard" flat bordered :style="{width:((width||760)+\'px\'),\'max-width\':($q.screen.lt.sm?\'100vw\':\'90vw\')}">' +
@@ -2423,6 +2426,7 @@
                 this.counted = open;
                 if (moqui.assist && moqui.assist.pageModal) moqui.assist.pageModal(open);
             },
+            onOpen() { this.opener = root.document.activeElement; },
             onShow() {
                 this.count(true);
                 const header = this.dragHeader();
@@ -3169,9 +3173,22 @@
         if (candidate && candidate.matches && candidate.matches('button[type="submit"], input[type="submit"], input[type="image"]') && el.contains(candidate)) return candidate;
         return null;
     };
+    // A button off for the time of its save loses the focus, and Tab would go on from the top of the page, or out of the dialog the
+    // button is in: the dialog has the focus meanwhile, and the button again once it is on, unless the user has gone elsewhere.
     const disableButton = (button) => {
+        const doc = root.document;
+        const dialog = button.contains(doc.activeElement) ? button.closest(".q-dialog__inner") : null;
+        const rest = button.contains(doc.activeElement) ? [null, doc.body, button, dialog] : null;
         button.disabled = true;
-        setTimeout(() => { button.disabled = false; }, 3000);
+        if (dialog) dialog.focus({ preventScroll: true });
+        button.mRest = rest;
+        setTimeout(() => enableButton(button), 3000);
+    };
+    const enableButton = (button) => {
+        const rest = button.mRest;
+        button.disabled = false;
+        button.mRest = null;
+        if (rest && button.isConnected && rest.includes(root.document.activeElement)) button.focus({ preventScroll: true });
     };
 
     const appendFormValue = (formData, key, value, set) => {
@@ -3224,7 +3241,7 @@
         },
         // again: the answer is the form's screen again (screenAgain: a transition's url="."), whatever its parameters
         submit(vm, again, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now, again: !!again }; },
-        reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
+        reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; focusBack.reload(); },
         // another screen: forms focus their field as they are drawn. The first navigation after a submit the server answered with
         // the form's screen again (screenAgain; its parameters need not be the address's, so setUrl cannot tell it by the URL) is
         // that screen again, where only the submitted form takes the cursor; any later one, or one after another answer (a copy
@@ -3232,7 +3249,8 @@
         navigate(now) {
             const at = now === undefined ? Date.now() : now;
             const done = formFocus.submitted;
-            if (done && done.again && !done.navigated && at - done.at <= formFocus.MS) { done.navigated = true; formFocus.reloaded = at; return; }
+            if (done && done.again && !done.navigated && at - done.at <= formFocus.MS) { done.navigated = true; formFocus.reloaded = at; focusBack.reload(); return; }
+            focusBack.now = null;
             formFocus.submitted = null;
             formFocus.reloaded = 0;
         },
@@ -3326,6 +3344,72 @@
     };
     moqui.formFocus = formFocus;
 
+    // Where the keyboard is after the page, or a container of it, was drawn again in place (docs/ui/Qvt-Client.md, Keys): on the
+    // control it was on, found again by its label in the nearest box around it that has an id; or, when the save took it away, on
+    // the control now in its place. A field that takes the cursor (formFocus) and a user who has gone elsewhere keep theirs.
+    const focusBack = {
+        CONTROLS: 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
+        // how long a box may be drawn without the control before another takes its place
+        LATE: 1000,
+        now: null,
+        label(el) { return el.tagName + " " + (el.getAttribute("aria-label") || el.textContent || "").trim(); },
+        controls(box, also) {
+            return Array.from(box.querySelectorAll(focusBack.CONTROLS)).filter((el) => el === also || (!el.disabled && el.getClientRects().length));
+        },
+        // Where a control is: {label, boxes: [{id, nth among those of its label, at among all}]}, the nearest box first.
+        place(control) {
+            const label = focusBack.label(control);
+            const boxes = [];
+            for (let box = control.parentElement; box; box = box.parentElement) {
+                if (!box.id && box !== root.document.body) continue;
+                const all = focusBack.controls(box, control);
+                boxes.push({ id: box.id, at: all.indexOf(control), nth: all.filter((el) => focusBack.label(el) === label).indexOf(control) });
+            }
+            return { label, boxes };
+        },
+        find({ label, boxes }, late) {
+            const doc = root.document;
+            const there = boxes.find(({ id }) => !id || doc.getElementById(id));
+            const all = there ? focusBack.controls(there.id ? doc.getElementById(there.id) : doc.body) : [];
+            const same = all.filter((el) => focusBack.label(el) === label);
+            if (same.length) return same[Math.min(there.nth, same.length - 1)];
+            return late && there && there.id && all.length ? all[Math.min(there.at, all.length - 1)] : null;
+        },
+        // Before the page is drawn again: from is the element the user was on. An item of a menu, which closes, stands for its button.
+        keep(from) {
+            const doc = root.document;
+            const menu = from && from.closest && from.closest(".q-menu[id]");
+            const opens = menu ? doc.querySelector('[aria-controls="' + menu.id + '"]') : from;
+            // a pressed QBtn has the focus on its inner helper
+            let control = opens && opens.closest ? opens.closest(focusBack.CONTROLS) : null;
+            if (!control || !control.isConnected) return;
+            const place = focusBack.place(control);
+            const mine = focusBack.now = {};
+            const until = Date.now() + formFocus.MS;
+            let gone = 0;
+            const look = () => {
+                if (focusBack.now !== mine) return;
+                const at = doc.activeElement;
+                const free = !at || at === doc.body;
+                const elsewhere = !free && !control.contains(at) && !at.closest(".q-dialog, .q-menu");
+                if (elsewhere || Date.now() > until) { focusBack.now = null; return; }
+                if (free && !control.isConnected) {
+                    gone = gone || Date.now();
+                    const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
+                    if (found) { found.focus({ preventScroll: true }); control = found; gone = 0; }
+                }
+                setTimeout(look, 100);
+            };
+            setTimeout(look, 100);
+        },
+        // The page loads again in place, after no save of a form: the control that has the focus, but not one in a dialog.
+        reload() {
+            const at = root.document && root.document.activeElement;
+            if (!focusBack.now && at && at !== root.document.body && at.closest && !at.closest(".q-dialog, .q-menu")) focusBack.keep(at);
+        }
+    };
+    moqui.focusBack = focusBack;
+
     // The fields and the buttons of a form. The value a field starts with is the fields-initial, and a changed field is
     // tinted by the widget through fieldChanged.
     component("m-form", {
@@ -3334,8 +3418,9 @@
         // a dialog that closes when a form in it submits without errors and has no submit-hide-id (the shell's quick create), and
         // the wizard whose step this form may be (m-subscreens-wizard: its answer moves the wizard on)
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
+        // and the dialog around it, whose opener has the focus after a save (focusBack)
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
-            mAnswer: { default: null } },
+            mAnswer: { default: null }, mDialog: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
@@ -3427,8 +3512,9 @@
                 let btnValue = null;
                 if (button) {
                     if (button.hasAttribute("name")) { btnName = button.getAttribute("name"); btnValue = button.value; }
-                    disableButton(button);
                 }
+                this.pressed = button || root.document.activeElement;
+                if (button) disableButton(button);
                 const formData = Object.keys(this.fields).length ? new root.FormData() : new root.FormData(formEl);
                 Object.keys(this.fields).forEach((key) => appendFormValue(formData, key, this.fields[key], true));
                 const remove = [];
@@ -3442,7 +3528,7 @@
                 if (btnName) formData.set(btnName, btnValue);
                 // A row action posts the selected rows. With none selected it does not post (Java's posted without them).
                 if (this.parentCheckboxSet && this.parentCheckboxSet.addCheckboxParameters && !this.parentCheckboxSet.addCheckboxParameters(formData) && !this.checkboxOptional) {
-                    if (button) button.disabled = false;
+                    if (button) enableButton(button);
                     notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.l10n ? moqui.l10n.localize("Select one or more rows first") : "Select one or more rows first" }));
                     return;
                 }
@@ -3493,7 +3579,7 @@
                 }).catch((err) => {
                     if (!arrived) root_.loading--;
                     // a refused save: the user fixes it and saves again at once (a good one keeps its button off for 3 s)
-                    if (button) button.disabled = false;
+                    if (button) enableButton(button);
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
                     // who they are and the form is sent once more; a cancel shows the refusal
                     if (err && err.reauth && !reauthed && moqui.reauth) {
@@ -3517,6 +3603,9 @@
                 const keep = !wizard && this.mKeepOpen && !moqui.responseHasErrors(resp) && keepOpen.applies(this) ? this.mKeepOpen : null;
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
+                    // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
+                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && (resp.screenAgain === true || this.submitReloadId))
+                        focusBack.keep(this.mDialog ? this.mDialog.opener : this.pressed);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) { if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl); }
@@ -3557,6 +3646,7 @@
                     // placed field (below) wherever it is; in a dialog, or after its own submit, it is scrolled to as usual
                     const inPage = !after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog"));
                     target.focus(inPage ? { preventScroll: true } : undefined);
+                    focusBack.now = null;
                     formFocus.quiet(this, target);
                     // put there as the page was drawn: the screen's keys act in it while it is empty and untouched
                     // a form-single's field only: not a list's row or add row (an entry list's add row types its first letter)
@@ -3564,7 +3654,7 @@
                 }
             } else if (this.refocusField && formFocus.again(this, undefined, true)) {
                 const again = formFocus.target(el, this.refocusField) || formFocus.firstControl(el);
-                if (again && again.focus) { again.focus(); formFocus.quiet(this, again); }
+                if (again && again.focus) { again.focus(); focusBack.now = null; formFocus.quiet(this, again); }
             }
             el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');

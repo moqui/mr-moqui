@@ -300,3 +300,79 @@ feature("an add row comes back to its field after its save, and the screen's key
     },
 })
 
+
+// Where the keyboard is after a save (focusBack): the page drawn again has the focus on the control that opened the dialog, or on the
+// button pressed; one that went with the save leaves it to the control in its place; a refused save has it on its button again, and
+// in the dialog until then; a user who has gone elsewhere stays there.
+feature("a save that draws its page again gives the keyboard back to where the user was, and a dialog keeps it while it saves", {
+    expect() {
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
+        // the refused save's
+        page.allowProblems(/warning No/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body>
+            <div id="app"><a href="#top">Top</a><button id="Elsewhere">Elsewhere</button><div id="Lines" :key="round">
+              <div v-for="row in rows" :key="row"><m-container-dialog :id="'Edit_' + row" button-text="Edit">
+                  <m-form :id="'EditForm_' + row" action="/save" :fields-initial="{name:row}" v-slot="form"><m-text-line name="name" label="Name" v-model="form.fields.name"></m-text-line>
+                    <q-btn type="submit" label="Save"></q-btn></m-form></m-container-dialog>
+                <m-form :id="'Remove_' + row" :action="'/remove/' + row"><q-btn type="submit" label="Remove"></q-btn></m-form></div>
+              <q-btn-dropdown label="More"><m-container-dialog id="MoveDialog" button-text="Move"><m-form id="Move" action="/save">
+                <q-btn type="submit" label="Move it"></q-btn></m-form></m-container-dialog></q-btn-dropdown>
+              <m-form v-if="open" id="Complete" action="/complete"><q-btn type="submit" label="Complete"></q-btn></m-form><q-btn label="Last"></q-btn></div></div>
+            <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QDialog.props.transitionDuration.default=0;
+            window.fetch=async(url)=>{ url=String(url); await new Promise(done=>setTimeout(done,300));
+                if(vm.refuse)return new Response('{"errors":["No"]}',{status:400,headers:{'Content-Type':'application/json'}});
+                window.saved=url;
+                return new Response('{"screenUrl":"/qapps/app/Order","screenAgain":true}',{status:200,headers:{'Content-Type':'application/json'}}); };
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],open:true,refuse:false,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},setUrl(){moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;this.round++;},100);}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            window.named=(text,nth=0)=>Array.from(document.querySelectorAll('button')).filter(el=>(el.querySelector('.block')||el).textContent.trim()===text)[nth];
+            window.at=(text,nth=0)=>document.activeElement===named(text,nth);
+            </script></body></html>`)
+        const press = (text, nth) => { page.evaluate(([text, nth]) => { named(text, nth).focus(); return true }, [text, nth || 0]); page.keyboard.press("Enter") }
+        const drawnAgain = (round) => page.waitFor((round) => vm.round === round, {arg: round})
+        // a dialog's save: the dialog has the focus while it saves, then the button of its row that opened it
+        press("Edit", 1)
+        page.waitFor(() => document.activeElement.name === 'name')
+        press("Save")
+        page.waitFor(() => named("Save").disabled && document.activeElement !== named("Save"))
+        page.keyboard.press("Tab")
+        assert.equal(page.evaluate(() => !!document.activeElement.closest('.q-dialog')), true, "Tab stays in the dialog that saves")
+        drawnAgain(1)
+        page.waitFor(() => at("Edit", 1))
+        // a refused one: on its button again, in the dialog that stays
+        page.evaluate(() => { vm.refuse = true; return true })
+        press("Edit", 1)
+        page.waitFor(() => document.activeElement.name === 'name')
+        press("Save")
+        page.waitFor(() => at("Save") && !named("Save").disabled)
+        page.keyboard.press("Escape")
+        page.waitFor(() => !document.querySelector('.q-dialog') && at("Edit", 1))
+        page.evaluate(() => { vm.refuse = false; return true })
+        // an item of a menu: the menu's button
+        press("More")
+        page.waitFor(() => !!named("Move"))
+        press("Move")
+        page.waitFor(() => !!named("Move it"))
+        press("Move it")
+        drawnAgain(2)
+        page.waitFor(() => at("More"))
+        // a row taken away: the same button of the row now there; a button that is there no more: the one in its place
+        press("Remove", 1)
+        drawnAgain(3)
+        page.waitFor(() => at("Remove", 1) && document.activeElement.form.id === 'Remove_c')
+        press("Complete")
+        drawnAgain(4)
+        page.waitFor(() => at("Last"))
+        // the user went on while it saved
+        press("Remove", 0)
+        page.evaluate(() => { document.getElementById("Elsewhere").focus(); return true })
+        drawnAgain(5)
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 400)))
+        assert.equal(page.evaluate(() => at("Elsewhere")), true)
+    },
+})

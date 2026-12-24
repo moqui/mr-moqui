@@ -9235,7 +9235,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "onShow", "onHide", "maximized"]))
             }
         } },
-        "m-dialog": { hash: "83b47cd", make: function (Vue) {
+        "m-dialog": { hash: "6fe566ae", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeStyle: _normalizeStyle, withCtx: _withCtx, renderSlot: _renderSlot, mergeProps: _mergeProps, openBlock: _openBlock, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -9251,6 +9251,7 @@
                 "model-value": _ctx.modelValue,
                 "onUpdate:modelValue": $event => (_ctx.$emit('update:modelValue', $event)),
                 id: _ctx.id,
+                onBeforeShow: _ctx.onOpen,
                 onShow: _ctx.onShow,
                 onHide: _ctx.onHide,
                 maximized: _ctx.$q.screen.lt.sm,
@@ -9302,7 +9303,7 @@
                   }, 8, ["style"])
                 ]),
                 _: 3
-              }, 16, ["model-value", "onUpdate:modelValue", "id", "onShow", "onHide", "maximized", "transition-duration", "allow-focus-outside"]))
+              }, 16, ["model-value", "onUpdate:modelValue", "id", "onBeforeShow", "onShow", "onHide", "maximized", "transition-duration", "allow-focus-outside"]))
             }
         } },
         "m-display": { hash: "91b71304", make: function (Vue) {
