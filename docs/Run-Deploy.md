@@ -3735,7 +3735,7 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   it pinned: the first is pinned at the instance's first start (its first unseal within the pairing window, which the
   instance makes right after init, on that link), or, later, with a member's approval; after it, an unseal whose root
   key gives another proof key is refused, recorded (`IasRefused`) and told to the administrators (topic
-  `InstanceUnsealRefused`), and the pinned key stays. A rotate-root's new key reaches the manager signed by the old one
+  `InstanceUnsealRefused`; asked again and again, at most once an hour), and the pinned key stays. A rotate-root's new key reaches the manager signed by the old one
   (`RotateProof`, with the new transit wrap, which must open to it); when the instance restarted between and lost the
   old key, an operator forgets the pinned one (`forget#InstanceUnsealProofKey`) and the next unseal pins the new one with
   a member's approval. Re-pairing clears the pinned key, the link's signing key and the share set.
@@ -3871,8 +3871,8 @@ their change signs in with the admin login the lease holds.
   `manage@rotate-retry-days` the job asks and tells again. Approve that lease, or, when
   it has ended by its time limit, press Rotate for one of them on System › Instances › Rotation and approve that one;
   the login's new place is kept then and the rest go on at the next run. An item whose last rotation failed within
-  `manage@rotate-retry-days` (7) is held back and told to the administrators (topic `InstanceRotationFailed`) instead
-  of being tried each night. The `ADMIN` group is told of both unless a member turns the topic off. Run by a person (authorization on), it rotates only the environments whose approver group
+  `manage@rotate-retry-days` (7) is held back and told to the administrators (topic `InstanceRotationFailed`), once for
+  each failure, with a warning in the log each night, instead of being tried each night. The `ADMIN` group is told of both unless a member turns the topic off. Run by a person (authorization on), it rotates only the environments whose approver group
   they are in. The fleet
   screen's *Items past rotation* column and the gauge `moqui.instance.items_past_rotation` (the shipped alert rule
   `instance-item-past-rotation`) count the due items.

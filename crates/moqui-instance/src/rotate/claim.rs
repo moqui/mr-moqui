@@ -137,6 +137,22 @@ pub fn waits_for(
     }))
 }
 
+/// Notes that the administrators were told of the failed rotation `action_id` of `binding`, which nothing rotates now.
+pub fn note_failure_told(facade: &EntityFacade, vault_id: &str, binding: &str, action_id: &str) {
+    update(facade, vault_id, binding, "", |row| {
+        row.set("waitsFor", Value::string(action_id));
+    });
+}
+
+/// Whether the administrators were told of the failed rotation `action_id` of `binding`.
+pub fn failure_told(facade: &EntityFacade, vault_id: &str, binding: &str, action_id: &str) -> Result<bool, LibError> {
+    let row = find(facade, ROTATION)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("bindingKey", Value::string(binding))
+        .one()?;
+    Ok(row.is_some_and(|row| !action_id.is_empty() && field(&row, "waitsFor") == action_id))
+}
+
 /// Lets a claim go, when `token` holds it, with how the rotation ended when it ran (its action's status and id).
 pub fn release(facade: &EntityFacade, vault_id: &str, binding: &str, token: &str, ended: Option<(&str, &str)>) {
     update(facade, vault_id, binding, token, |row| {
