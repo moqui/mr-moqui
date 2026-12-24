@@ -94,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
                 } else if (context.output == "browser") {
                     // The data writer has no writer(Writer): it answers the text, which is sent as a download
                     const stamp = ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd_HHmm')
+                    edw.formulaGuard(ec.factory.getConfValue('entity-facade@csv-formula-guard') == 'true')
                     if (fileType == 'CSV' && Array.isArray(entityNames) && entityNames.length > 1) {
                         // more than one entity as CSV is a zip with a file for each, written to the user's own
                         // temporary place and sent from there; the user's earlier ones are removed first (the

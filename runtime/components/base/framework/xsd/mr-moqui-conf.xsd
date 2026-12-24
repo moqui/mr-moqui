@@ -2409,6 +2409,12 @@ along with this software (see the LICENSE.md file). If not, see
                 The most bytes of rows one Postgres reply may bring to this server: past it the rest of the reply is read
                 and dropped and the query fails, so a server (or a query) cannot hold this process's memory with one
                 result (SEC-DAT-94). Read when a connection opens. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="csv-formula-guard" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                True: a text that a spreadsheet would run as a formula gets a leading apostrophe in an entity CSV sent to a
+                person or a client (the Tools export downloaded in the browser, the entity REST API's CSV). Off by default,
+                as such a file is a data format: one loaded back holds the apostrophe as text. Snapshots, and exports written
+                to a file on the server, are never changed. The CSV of screens, reports and data grids always has
+                it. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

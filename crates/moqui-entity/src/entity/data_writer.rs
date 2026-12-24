@@ -109,6 +109,7 @@ pub struct EntityDataWriter {
     thru_date: Option<Value>,
     iso_date_time: bool,
     table_column_names: bool,
+    formula_guard: bool,
     /// Every entity and field, for a full backup; else the restricted entities and the secret fields are left out.
     full: bool,
     /// The values the file being written is without ([`Self::note_left_out`]).
@@ -133,6 +134,7 @@ impl EntityDataWriter {
             thru_date: None,
             iso_date_time: false,
             table_column_names: false,
+            formula_guard: false,
             full: false,
             left_out: std::cell::RefCell::default(),
             said: None,
@@ -209,6 +211,13 @@ impl EntityDataWriter {
 
     pub fn table_column_names(&mut self, table_columns: bool) -> &mut Self {
         self.table_column_names = table_columns;
+        self
+    }
+
+    /// A CSV for a person to open in a spreadsheet: no cell can start a formula ([`moqui_lib::string::csv_formula_guarded`]).
+    /// A CSV to load back is written without, as the apostrophe would be loaded as text.
+    pub fn formula_guard(&mut self, guard: bool) -> &mut Self {
+        self.formula_guard = guard;
         self
     }
 
@@ -666,7 +675,12 @@ impl EntityDataWriter {
                         (Some(hidden), Some(value @ Value::Map(_))) => Some(hidden.limit(field, value.clone())),
                         _ => None,
                     };
-                    csv_cell(&mut out, limited.as_ref().or_else(|| row.get(*field)), iso);
+                    csv_cell(
+                        &mut out,
+                        limited.as_ref().or_else(|| row.get(*field)),
+                        iso,
+                        self.formula_guard,
+                    );
                 }
                 out.push('\n');
             }

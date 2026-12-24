@@ -318,7 +318,7 @@ macro_rules! tools_js {
         const w = {};
         const op = (name) => (value) => { ops.push([name, value]); return w; };
         for (const name of ["fileType", "entityName", "skipEntityName", "dependentLevels", "master", "prefix",
-                "filterMap", "fromDate", "thruDate", "isoDateTime", "tableColumnNames"]) w[name] = op(name);
+                "filterMap", "fromDate", "thruDate", "isoDateTime", "tableColumnNames", "formulaGuard"]) w[name] = op(name);
         w.entityNames = (names) => { for (const name of Array.from(names || [])) ops.push(["entityName", name]); return w; };
         w.skipEntityNames = (names) => { for (const name of Array.from(names || [])) ops.push(["skipEntityName", name]); return w; };
         w.allEntities = () => { ops.push(["allEntities", true]); return w; };
@@ -1994,6 +1994,9 @@ fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             "tableColumnNames" => {
                 writer.table_column_names(flag);
+            }
+            "formulaGuard" => {
+                writer.formula_guard(flag);
             }
             _ => {}
         }

@@ -906,6 +906,7 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `fromDate(date)`, `thruDate(date)` | Only the records last updated in the range |
 | `isoDateTime(flag)` | Timestamps as ISO-8601 text |
 | `tableColumnNames(flag)` | Table and column names in place of entity and field names |
+| `formulaGuard(flag)` | A CSV for a person to open in a spreadsheet: a text like a formula gets a leading apostrophe. Off, as a file to load back must be |
 | `file(filename)` | Writes one file; the number of records |
 | `directory(path)` | Writes a file for each entity into a directory; the number of records |
 | `zipFile(filenameWithinZip, zipFilename)`, `zipDirectory(pathWithinZip, zipFilename)` | The same into a zip file |
