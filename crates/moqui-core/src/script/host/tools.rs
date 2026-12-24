@@ -3628,11 +3628,9 @@ fn period_range(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::List(vec![from, thru])))
 }
 
-/// `TimeZone.getAvailableIDs()`: the zone names of the time zone database, sorted.
+/// `TimeZone.getAvailableIDs()`: the zone names the server knows, sorted ([`crate::l10n::zone_names`]).
 fn get_available_time_zones(_call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let mut names: Vec<String> = jiff::tz::db().available().map(|name| name.to_string()).collect();
-    names.sort();
-    Ok(texts(names))
+    Ok(texts(crate::l10n::zone_names()))
 }
 
 fn is_restricted_generic_entity(call: &mut Call<'_>) -> Result<Ret, HostError> {

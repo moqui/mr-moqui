@@ -709,8 +709,7 @@ It is also the release of everything the packages carry beside `moqui`, for audi
 `MOQUI_BUILD_REVISION` from it, so the server, the ML helper's hello and the GPL helper's build record name the
 released commit.
 Install the pinned Rust toolchain with the wasm32-unknown-unknown target, Node 22.13 or later with npm, and the platform build
-prerequisites before disconnecting. On Debian the embedded Postgres standby also needs `libpq5` for WAL replay, and the
-specs' legacy time zone names (`US/Central`) need `tzdata-legacy`.
+prerequisites before disconnecting. On Debian the embedded Postgres standby also needs `libpq5` for WAL replay.
 Unpack the archive and run `./moq build --offline --release` in its root.
 An ordinary checkout can also use `--offline` once the package and Postgres caches are populated.
 

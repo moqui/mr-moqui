@@ -149,9 +149,8 @@ pub fn time_zone() -> TimeZone {
         .unwrap_or_else(server_time_zone)
 }
 
-/// The zone a user's stored name names. One this machine's zoneinfo does not have is logged, once for each name, since
-/// the user's times are then read and shown in the server's zone: Debian and Ubuntu keep the old names (`US/Central`) in a
-/// package of their own, `tzdata-legacy`.
+/// The zone a user's stored name names ([`zone_by_name`]). One this machine does not know is logged, once for each name,
+/// since the user's times are then read and shown in the server's zone.
 fn user_zone(name: &str) -> Option<TimeZone> {
     static UNKNOWN: std::sync::Mutex<std::collections::BTreeSet<String>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -162,10 +161,7 @@ fn user_zone(name: &str) -> Option<TimeZone> {
         let err = TimeZone::get(name)
             .err()
             .map_or_else(|| "not a time zone name".to_string(), |err| err.to_string());
-        tracing::error!(
-            "The time zone {name} of a user is not known on this machine ({err}); the server's is used. An old name \
-             may need the system's tzdata-legacy package"
-        );
+        tracing::error!("The time zone {name} of a user is not known on this machine ({err}); the server's is used");
     }
     None
 }
@@ -180,6 +176,12 @@ pub fn zone_by_name(name: &str) -> Option<TimeZone> {
         }
     }
     TimeZone::get(name).ok()
+}
+
+/// The names [`zone_by_name`] knows, sorted: the time zone database's, and the legacy names of its zones where the
+/// machine has no `tzdata-legacy`, so that a list to choose from and a check against it have a stored `US/Central`.
+pub fn zone_names() -> Vec<String> {
+    legacy_zones::with_legacy(jiff::tz::db().available().map(|name| name.to_string()).collect())
 }
 
 /// The server's zone once [`init_server_time_zone`] has read it.

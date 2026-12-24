@@ -216,7 +216,7 @@ fn decode(text: &str, snapshot: &str) -> Result<Source, Error> {
         zones.push(if UTC.contains(&zone) {
             TimeZone::UTC
         } else {
-            TimeZone::get(zone).map_err(|_| {
+            moqui_core::l10n::zone_by_name(zone).ok_or_else(|| {
                 Error::new(format!(
                     "The source's {name} is {zone}, which the time zone database does not have. Give the zone's \
                      IANA name, as Java logs it"

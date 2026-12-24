@@ -39,8 +39,8 @@ function isZone(zone) {
         return false
     }
 }
-// A time zone as an account stores it: the name alone, since one call takes a name with a space beside it and another does
-// not (ec.l10n.format and ec.user.setTimeZone); null for none.
+// A time zone as an account stores it: the name alone, without the space beside it that a call takes and a comparison with
+// the server's list does not; null for none.
 const zoneName = given => String(given ?? "").trim() || null
 // Why an account cannot have the time zone it is given (a zoneName), "" when it can: none, or one this server knows. What is
 // stored already stays, since a name may have come from a server that knows more of them.

@@ -273,7 +273,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | `parseDateTime(text, format)` | `parseTimestamp` |
 | `parseDate(text, format)`, `parseTime(text, format)` | A date or a time, or null |
 | `parseNumber(text, format)` | A `Decimal`, or null |
-| `getAvailableTimeZones()` | The time zone names |
+| `getAvailableTimeZones()` | The time zone names the server knows, sorted: those of the machine's zone files, and the old names of its zones (`US/Central`) where the machine has them in a package of their own |
 | `getAvailableLocales()` | A fixed list of common locales, each `{locale, name}` with an English name |
 
 ## `ec.resource`
