@@ -285,7 +285,7 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     );
     let counted = json!({"ok": true, "dryRun": true, "ended": {"revokedCounts": {"sessions": 0}, "failedKinds": []}});
     let (lines, failed) = end_links_lines(&counted);
-    assert_eq!(lines[..2], ["Would end (nothing was changed):", "  Sessions: 0"]);
+    assert_eq!(lines[..2], ["Would end (no record was changed):", "  Sessions: 0"]);
     assert_eq!(lines[7], "  not asked for, add --jobs: Service jobs");
     assert!(failed.is_empty());
 }

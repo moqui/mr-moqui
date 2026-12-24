@@ -557,7 +557,7 @@ fn end_links_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
     let texts = |list: &Value| -> Vec<String> { list.as_array().into_iter().flatten().map(text_of).collect() };
     let failed = texts(&ended["failedKinds"]);
     let mut lines = vec![if dry_run {
-        "Would end (nothing was changed):".to_string()
+        "Would end (no record was changed):".to_string()
     } else {
         "Ended:".to_string()
     }];

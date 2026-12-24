@@ -700,20 +700,32 @@ function endLoginKeys(userId, credentialId, keptKey = null) {
 }
 
 // The kinds that are rows an account holds and one write ends, for one account and for them all: each entity with the field
-// that names the account, which rows are current and what ends them. A shared device is its display account's, whoever
-// registered it.
+// that names the account, the fields read (the key, and what is asked of a row: a secret is read by none of it), which rows
+// are current and what ends them. A shared device is its display account's, whoever registered it.
 const unset = field => row => !row[field]
 const before = field => row => (ms(row[field]) ?? Infinity) > nowMs()
 const revokedNow = () => ({revokedDate: ec.user.nowTimestamp})
 const revokedByMe = () => ({revokedDate: ec.user.nowTimestamp, revokedByUserId: ec.user.userId})
 const heldRows = {
-    fastTokens: [["moqui.xmpp.XmppFastToken", "userId", before("expireDate"), () => ({expireDate: ec.user.nowTimestamp})]],
-    deviceCredentials: [["moqui.security.DeviceCredential", "displayUserId", unset("revokedDate"), revokedByMe]],
-    passDelegations: [["moqui.security.public.DelegatedSession", "userId", unset("revokedDate"), revokedNow]],
-    ingestKeys: [["moqui.monitor.IngestKey", "userId", row => row.revoked !== "Y", () => ({revoked: "Y"})]],
+    fastTokens: [
+        ["moqui.xmpp.XmppFastToken", "userId", "fastTokenId,userId,expireDate", before("expireDate"),
+            () => ({expireDate: ec.user.nowTimestamp})]
+    ],
+    deviceCredentials: [
+        ["moqui.security.DeviceCredential", "displayUserId", "deviceCredentialId,displayUserId,revokedDate", unset("revokedDate"),
+            revokedByMe]
+    ],
+    passDelegations: [
+        ["moqui.security.public.DelegatedSession", "userId", "delegatedSessionId,userId,revokedDate", unset("revokedDate"), revokedNow]
+    ],
+    ingestKeys: [
+        ["moqui.monitor.IngestKey", "userId", "ingestKeyId,userId,revoked", row => row.revoked !== "Y", () => ({revoked: "Y"})]
+    ],
     shareLinks: [
-        ["moqui.resource.ResourceShare", "createdByUserId", row => !!row.linkTokenHash && !row.revokedDate, revokedNow],
-        ["moqui.chat.ChatInviteLink", "createdByUserId", unset("revokedDate"), revokedByMe]
+        ["moqui.resource.ResourceShare", "createdByUserId", "resourceShareId,createdByUserId,linkTokenHash,revokedDate",
+            row => !!row.linkTokenHash && !row.revokedDate, revokedNow],
+        ["moqui.chat.ChatInviteLink", "createdByUserId", "chatInviteLinkId,createdByUserId,revokedDate", unset("revokedDate"),
+            revokedByMe]
     ]
 }
 
@@ -721,16 +733,18 @@ const heldRows = {
 // thrown. The number ended, or with countOnly how many it would end, writing nothing.
 function endHeldRows(kind, userId, onError, countOnly = false) {
     let ended = 0
-    for (const [entity, ownerField, live, set] of heldRows[kind])
-        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError, countOnly)
+    for (const [entity, ownerField, fields, live, set] of heldRows[kind])
+        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError, countOnly, fields)
     return ended
 }
 
 // Each row of entity under conditions that live() holds current gets the fields of set; one that cannot be written is given
-// to onError and the rest go on, or with none thrown. The number ended; with countOnly nothing is written.
-function endRows(entity, conditions, live, set, onError, countOnly = false) {
+// to onError and the rest go on, or with none thrown. The number ended; with countOnly nothing is written. fields are the ones
+// read, the key among them, or null for the whole row.
+function endRows(entity, conditions, live, set, onError, countOnly = false, fields = null) {
     let ended = 0
-    for (const row of rows(entity, conditions)) {
+    const read = fields ? Array.from(find(entity, conditions).selectFields(fields).list()) : rows(entity, conditions)
+    for (const row of read) {
         if (!live(row)) continue
         if (countOnly) {
             ended++
@@ -1178,11 +1192,13 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         return ended
     }
     if (kind === "meshRadios") {
-        if (countOnly) return rows(MESH_ADDRESS, {thruDate: null}).filter(row => row.userId).length
+        // not the whole rows, which have the apps' command keys
+        const radios = Array.from(find(MESH_ADDRESS, {thruDate: null}).selectFields("chatAddressId,userId").list())
+        if (countOnly) return radios.filter(row => row.userId).length
         let ended = 0
         const mesh = ec.resource.script("component://framework/service/org/moqui/chat/Mesh.js")
         const users = new Set(
-            rows(MESH_ADDRESS, {thruDate: null})
+            radios
                 .concat(rows("moqui.chat.ChatAddressLinkCode", {usedDate: null}).filter(before("expireDate")))
                 .map(row => row.userId)
                 .filter(Boolean)
@@ -1213,7 +1229,7 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         )
     if (kind === "factorRecoveries") {
         const open = ["FrecRequested", "FrecReady"]
-        if (countOnly) return rows("moqui.security.FactorRecovery", {}).filter(row => open.includes(row.statusId)).length
+        if (countOnly) return find("moqui.security.FactorRecovery", {}).condition("statusId", "in", open).count()
         return cancelFactorRecoveries(null, logged)
     }
     if (kind === "callLinks")

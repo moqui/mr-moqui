@@ -1,10 +1,10 @@
 // The links, codes and tokens that were given out, ended all at once (docs/security/Credentials.md, "Ending access"):
-// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds factorRecoveries, issuedAccess, otherLinks and mcpTokens and with countOnly, and the
+// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds factorRecoveries, issuedAccess, otherLinks and mcpTokens (and shareLinks and fastTokens) and with countOnly, and the
 // same for `moqui operator end-links`, which has no signed-in user and must say why. The runs are in transactions the spec
 // rolls back, so the other specs' codes and links are as they were.
 // Run: ./moq test framework --spec EndLinks
 const USER = "SPEC_ENL_USER"
-const LINK_KINDS = ["factorRecoveries", "issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
+const LINK_KINDS = ["factorRecoveries", "issuedAccess", "portalLinks", "otherLinks", "mcpTokens", "shareLinks", "fastTokens"]
 const later = Date.now() + 86400000
 
 const make = (entityName, fields) => ec.entity.makeValue(entityName).setFields(fields, true, null, null).create()
@@ -28,9 +28,15 @@ const state = () => ({
     fileAddress: one("moqui.xmpp.XmppUpload", {xmppUploadId: "SPEC_ENL_UPLOAD"}).tokenHash === "spec-enl",
     turn: one("moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN"}).closedDate != null,
     callback: one("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}) != null,
+    invite: one("moqui.chat.ChatInviteLink", {chatInviteLinkId: "SPEC_ENL_INVITE"}).revokedDate != null,
+    fastToken: millis(one("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_ENL_FAST"}).expireDate),
     recovery: one("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY"}).statusId
 })
 const auditRows = () => ec.entity.find("moqui.entity.EntityAuditLog").condition({pkPrimaryValue: "_NA_", changedFieldName: "allAccess"}).disableAuthz().list()
+const secretReads = () => {
+    ec.factory.flushSecretLog()
+    return ec.entity.find("moqui.security.SecretAccessLog").condition("pkText", "in", ["SPEC_ENL_INVITE", "SPEC_ENL_FAST"]).disableAuthz().count()
+}
 
 function rolledBack(action) {
     const began = ec.transaction.begin(null)
@@ -77,11 +83,17 @@ spec({
             createdDate: now, completedDate: now})
         make("moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN", tokenHash: "spec-enl", createdDate: now, expireDate: later})
         make("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH", userId: USER, url: "https://example.org/spec", createdDate: now})
+        make("moqui.chat.ChatInviteLink", {chatInviteLinkId: "SPEC_ENL_INVITE", tokenHash: "spec-enl", tokenText: "spec-enl",
+            createdByUserId: USER, createdDate: now})
+        make("moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_ENL_FAST", userId: USER, appPasswordId: "SPEC_ENL", token: "spec-enl",
+            createdDate: now, expireDate: later})
     },
     cleanupSpec() {
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         for (const [entityName, conditions] of [
+            ["moqui.xmpp.XmppFastToken", {fastTokenId: "SPEC_ENL_FAST"}],
+            ["moqui.chat.ChatInviteLink", {chatInviteLinkId: "SPEC_ENL_INVITE"}],
             ["moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}],
             ["moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN"}],
             ["moqui.xmpp.XmppUpload", {xmppUploadId: "SPEC_ENL_UPLOAD"}],
@@ -104,7 +116,9 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
         const before = state()
         ec.user.logoutUser()
         ec.artifactExecution.disableAuthz()
+        const readsBefore = secretReads()
         const counted = byOperator({kindList: LINK_KINDS, countOnly: true})
+        const readsAfter = secretReads()
         const afterCount = state()
         const auditedByCount = auditRows().length
         const ended = rolledBack(() => {
@@ -112,12 +126,15 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
             return {answer, state: state(), again: byOperator({kindList: LINK_KINDS, countOnly: true}),
                 audit: auditRows().map(row => ({by: row.changedByUserId, reason: row.changeReason, summary: row.newValueText}))}
         })
-        return {before, counted, afterCount, auditedByCount, ended, now: Date.now() + 1000}
+        return {before, counted, readsBefore, readsAfter, afterCount, auditedByCount, ended, now: Date.now() + 1000}
     },
-    then({before, counted, afterCount, auditedByCount, ended, now}) {
+    then({before, counted, readsBefore, readsAfter, afterCount, auditedByCount, ended, now}) {
         counted.failedKinds.length == 0 && LINK_KINDS.every(kind => counted.revokedCounts[kind] >= 0)
         counted.revokedCounts.issuedAccess >= 6 && counted.revokedCounts.otherLinks >= 2 && counted.revokedCounts.mcpTokens >= 2
+        counted.revokedCounts.shareLinks >= 1 && counted.revokedCounts.fastTokens >= 1
         counted.revokedCounts.factorRecoveries >= 1 && before.recovery == "FrecRequested"
+        // the links' and tokens' own texts are read by none of it
+        readsAfter == readsBefore
         JSON.stringify(afterCount) == JSON.stringify(before) && auditedByCount == 0
         ended.answer.failedKinds.length == 0
         LINK_KINDS.every(kind => ended.answer.revokedCounts[kind] == counted.revokedCounts[kind])
@@ -126,6 +143,7 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
         ended.state.sentCode <= now && ended.state.printedCode == later
         !ended.state.appCode && ended.state.edgeCode <= now && ended.state.registration <= now
         ended.state.locationLink && !ended.state.locationUser && !ended.state.fileAddress
+        ended.state.invite && ended.state.fastToken <= now
         ended.state.turn && !ended.state.callback && ended.state.recovery == "FrecCancelled"
         ended.audit.length == 1 && ended.audit[0].by == null
         ended.audit[0].reason == "moqui operator (uid 0): Spec restore" && ended.audit[0].summary.includes("issuedAccess: ")
