@@ -1569,6 +1569,55 @@ fn an_upload_past_the_quota_is_refused_whole() {
     );
 }
 
+/// v5.0.0-5.2.4 (docs/security/proofs/V5-File-Handling.md): a drive with a limit of files takes no more, on database and git
+/// storage, by an upload, a saved text or a copy; a file replaced is no more.
+#[test]
+fn a_file_past_the_count_of_a_drive_is_refused() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    install();
+    users(&facade);
+    login("alice");
+    for storage in ["folder", "gitDb"] {
+        let few = drive(storage, "Few", &[("quotaFiles", Value::I64(2))]);
+        let two = files(&[("a.txt", "1"), ("sub/b.txt", "2")]);
+        let paths = Value::List(vec![text("a.txt"), text("sub/b.txt")]);
+        ok(
+            "upload#Resource",
+            &[("driveId", text(&few)), ("fileList", two), ("relativePathList", paths)],
+        );
+        let past = "would pass the quota of drive Few (2 files; 2 used, 1 more)";
+        refused(
+            "upload#Resource",
+            &[("driveId", text(&few)), ("file", upload("c.txt", b"3"))],
+            past,
+        );
+        refused(
+            "save#Text",
+            &[("driveId", text(&few)), ("path", text("c.txt")), ("text", text("3"))],
+            past,
+        );
+        refused(
+            "copy#Resource",
+            &[
+                ("driveId", text(&few)),
+                ("path", text("a.txt")),
+                ("conflictPolicy", text("keepBoth")),
+            ],
+            past,
+        );
+        ok(
+            "upload#Resource",
+            &[("driveId", text(&few)), ("file", upload("a.txt", b"4"))],
+        );
+        assert_eq!(
+            names(&ok("list#Folder", &[("driveId", text(&few))])),
+            ["sub", "a.txt"],
+            "{storage}"
+        );
+    }
+}
+
 #[test]
 fn a_text_save_past_the_quota_is_refused() {
     let (context, facade) = setup();

@@ -362,7 +362,7 @@ Change sets, version notes and change logs are described in
 | `getLastChange(location)` | `{isFile, size, versionName, date, userId, note}` of a file or directory; null when nothing is there |
 | `getChildChanges(location)` | The same for each entry of a directory, with `name` |
 | `getChangeLog(location, limit)` | The versions under a location, newest first (100): `{versionName, previousVersionName, versionDate, userId, note, paths}` |
-| `getTreeSize(location)` | The bytes under a location |
+| `getTreeSize(location)`, `getTreeFileCount(location)` | The bytes under a location, and how many files |
 | `getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: `{kind, id, size, tag}` with `kind` `git-lfs` (an LFS object's oid; a map archive in git must be one), `git-object`, `content-blob` or `digest` (a small `dbresource://` file's SHA-256), and `tag` the strong tag the content is sent with (`sha256-...`, `git-...`); null for a file on disk or nothing there |
 | `restoreVersion(location, versionName, note)` | Writes a version back as the newest; the new version's name |
 | `getVersionBytes(location, versionName)` | The bytes of a version, or null |

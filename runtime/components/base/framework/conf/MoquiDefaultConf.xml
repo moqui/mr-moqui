@@ -1139,8 +1139,11 @@
             refuse-archive-links: a zip, tar or tar.gz that holds a symbolic or hard link, or cannot be read, is
             refused. remove-image-metadata: a jpeg, png or webp is kept without where and when it was taken, with what and
             by whom (EXIF, XMP, IPTC, comments); its picture, colors and the way up it is shown stay. One it cannot be taken
-            off is refused; other kinds of files are kept as they came. -->
-        <uploads refuse-archive-links="false" remove-image-metadata="false"/>
+            off is refused; other kinds of files are kept as they came.
+            personal-drive-max-bytes and personal-drive-max-files: the most each user's own drive (My files) may hold, also
+            when the drive's own limits are higher; empty is no limit but the drive's. -->
+        <uploads refuse-archive-links="false" remove-image-metadata="false" personal-drive-max-bytes=""
+                personal-drive-max-files=""/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
