@@ -11,8 +11,10 @@
 #                                           below) against the archive for this machine's platform and keep it beside the
 #                                           archive as pgvector-<version>-pg<version>-<target>.tar.gz; nothing to do when
 #                                           that file is there. Needs git, make and a C compiler (nmake and MSVC on
-#                                           Windows). MOQUI_PGVECTOR_SRC names a source directory or tar.gz to build
-#                                           from instead of fetching (an offline build)
+#                                           Windows; the script finds nmake in the Visual Studio install when it is
+#                                           not on PATH, and loads vcvars64.bat when INCLUDE is unset).
+#                                           MOQUI_PGVECTOR_SRC names a source directory or tar.gz to build from
+#                                           instead of fetching (an offline build)
 #   scripts/pg-payload.sh pgvector-path [target]   print where that file is kept
 #   scripts/pg-payload.sh pgvector-source <dir>    write the pinned pgvector source there as a tar.gz (a source release)
 # crates/moqui-drivers/build.rs embeds ~/.theseus/postgresql/postgresql-<version>-<target>.tar.gz (or MOQUI_PG_ARCHIVE) and
@@ -204,6 +206,119 @@ pgvector_source_version() {
     sed -n "s/^default_version *= *'\(.*\)'.*/\1/p" "$1/vector.control"
 }
 
+# Unix path of the directory named by Windows environment variable $1 (ProgramFiles(x86), PROGRAMFILES).
+windows_program_dir() {
+    local value
+    value=$(printenv "$1" 2>/dev/null | tr -d '\r\n')
+    [ -n "$value" ] || return 1
+    cygpath -u "$value"
+}
+
+# vswhere.exe: on PATH when a shell has put it there, otherwise in the Visual Studio Installer directory under
+# Program Files, whose location ProgramFiles(x86) and PROGRAMFILES name.
+windows_vswhere() {
+    local candidate name root
+    for candidate in vswhere.exe vswhere; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
+    for name in 'ProgramFiles(x86)' PROGRAMFILES ProgramW6432 ProgramFiles; do
+        root=$(windows_program_dir "$name") || continue
+        candidate="$root/Microsoft Visual Studio/Installer/vswhere.exe"
+        if [ -f "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Windows path of vcvars64.bat, which sets INCLUDE, LIB and PATH for nmake. cl.exe on PATH is not enough:
+# a plain PowerShell often has the compiler without those variables, and cl then cannot open crtdefs.h.
+windows_vcvars64() {
+    local vswhere install unix name root
+    vswhere=$(windows_vswhere) || vswhere=
+    if [ -n "$vswhere" ]; then
+        install=$("$vswhere" -latest -products '*' \
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+            -property installationPath 2>/dev/null | tr -d '\r\n')
+        if [ -n "$install" ]; then
+            unix="$(cygpath -u "$install")/VC/Auxiliary/Build/vcvars64.bat"
+            if [ -f "$unix" ]; then
+                cygpath -w "$unix"
+                return 0
+            fi
+        fi
+    fi
+    for name in 'ProgramFiles(x86)' PROGRAMFILES ProgramW6432 ProgramFiles; do
+        root=$(windows_program_dir "$name") || continue
+        unix=$(find "$root/Microsoft Visual Studio" -path '*/VC/Auxiliary/Build/vcvars64.bat' 2>/dev/null | head -n 1)
+        [ -n "$unix" ] && [ -f "$unix" ] || continue
+        cygpath -w "$unix"
+        return 0
+    done
+    return 1
+}
+
+# True when $1 is Microsoft nmake 14 or later. nmake /? is localized and, on a Chinese Windows console, often GBK
+# even when the shell locale is UTF-8, so the version is the ASCII dotted number, not a sed match on the banner.
+# Git Bash would otherwise rewrite /? into a path.
+windows_nmake_suitable() {
+    local exe=$1 out major
+    [ -f "$exe" ] || return 1
+    out=$(MSYS2_ARG_CONV_EXCL='*' "$exe" /? 2>&1 | tr -d '\r')
+    printf '%s\n' "$out" | grep -aq 'Microsoft' || return 1
+    major=$(printf '%s\n' "$out" | grep -aoE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 | cut -d. -f1)
+    case $major in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$major" -ge 14 ]
+}
+
+# Collect Unix paths of Hostx64/x64 and Hostarm64/x64 nmake.exe under the Visual Studio trees named by the environment.
+windows_nmake_candidates() {
+    local vswhere host found line name root unix
+    if command -v nmake >/dev/null 2>&1; then
+        unix=$(command -v nmake)
+        printf '%s\n' "$unix"
+    fi
+    vswhere=$(windows_vswhere) || vswhere=
+    if [ -n "$vswhere" ]; then
+        for host in 'Hostx64/x64' 'Hostarm64/x64'; do
+            found=$("$vswhere" -latest -products '*' \
+                -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+                -find "VC/Tools/MSVC/*/bin/${host}/nmake.exe" 2>/dev/null | tr -d '\r')
+            printf '%s\n' "$found" | while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                cygpath -u "$line"
+            done
+        done
+    fi
+    for name in 'ProgramFiles(x86)' PROGRAMFILES ProgramW6432 ProgramFiles; do
+        root=$(windows_program_dir "$name") || continue
+        find "$root/Microsoft Visual Studio" \
+            \( -path '*/VC/Tools/MSVC/*/bin/Hostx64/x64/nmake.exe' \
+            -o -path '*/VC/Tools/MSVC/*/bin/Hostarm64/x64/nmake.exe' \) 2>/dev/null
+    done
+}
+
+# Unix path of a suitable MSVC nmake. PATH is tried first; otherwise the Visual Studio install is searched, so a
+# plain PowerShell that never put nmake on PATH still builds pgvector.
+windows_nmake() {
+    local path_nmake unix
+    if path_nmake=$(command -v nmake 2>/dev/null) && windows_nmake_suitable "$path_nmake"; then
+        printf '%s\n' "$path_nmake"
+        return 0
+    fi
+    unix=$(windows_nmake_candidates | awk 'NF && !seen[$0]++' | while IFS= read -r path_nmake; do
+        windows_nmake_suitable "$path_nmake" && printf '%s\n' "$path_nmake"
+    done | sort -V | tail -n 1)
+    [ -n "$unix" ] || return 1
+    printf '%s\n' "$unix"
+}
+
 build_pgvector() {
     local archive=${1:-} out src top pg_config libdir sharedir stage built
     [ -n "$pgvector_version" ] || { echo "PGVECTOR_VERSION is not a version in .cargo/config.toml" >&2; return 1; }
@@ -228,12 +343,38 @@ build_pgvector() {
     echo "building pgvector $pgvector_version for Postgres $version ($host_target)"
     case $(uname -s) in
         MINGW*|MSYS*|CYGWIN*)
-            # Makefile.win, with MSVC's nmake (run from a shell that has the MSVC environment). PGROOT is the Postgres
-            # install; MSYS must not rewrite nmake's slash options into paths.
-            command -v nmake >/dev/null 2>&1 || { echo "nmake (MSVC) is needed to build pgvector on Windows" >&2; return 1; }
-            (cd "$src" && export PGROOT && PGROOT=$(cygpath -w "$top") && export MSYS2_ARG_CONV_EXCL='*' \
-                && nmake /NOLOGO /F Makefile.win && nmake /NOLOGO /F Makefile.win install) >"$work/pgvector-build.log" 2>&1 \
-                || { tail -n 40 "$work/pgvector-build.log" >&2; echo "pgvector did not build" >&2; return 1; }
+            # Makefile.win, with MSVC's nmake. PGROOT is the Postgres install; MSYS must not rewrite nmake's slash
+            # options into paths. nmake is found in the Visual Studio install when it is not on PATH. INCLUDE unset
+            # means this shell is not a Native Tools prompt: load vcvars64.bat so cl finds the CRT and SDK headers.
+            local pgroot src_win vcvars nmake_unix nmake_win
+            pgroot=$(cygpath -w "$top")
+            src_win=$(cygpath -w "$src")
+            nmake_unix=$(windows_nmake) || {
+                echo "MSVC nmake 14 or later is needed to build pgvector on Windows; install Visual Studio Build Tools with the C++ workload" >&2
+                return 1
+            }
+            nmake_win=$(cygpath -w "$nmake_unix")
+            if [ -n "${INCLUDE:-}" ]; then
+                (cd "$src" && export PGROOT && PGROOT=$pgroot && export MSYS2_ARG_CONV_EXCL='*' \
+                    && "$nmake_unix" /NOLOGO /F Makefile.win && "$nmake_unix" /NOLOGO /F Makefile.win install) >"$work/pgvector-build.log" 2>&1 \
+                    || { tail -n 40 "$work/pgvector-build.log" >&2; echo "pgvector did not build" >&2; return 1; }
+            else
+                vcvars=$(windows_vcvars64) || {
+                    echo "Visual Studio Build Tools with the C++ workload is needed to build pgvector on Windows (vcvars64.bat sets INCLUDE and LIB; cl.exe on PATH is not enough)" >&2
+                    return 1
+                }
+                cat >"$work/pgvector-nmake.bat" <<EOF
+@echo off
+call "$vcvars" || exit /b 1
+set "PGROOT=$pgroot"
+cd /d "$src_win" || exit /b 1
+"$nmake_win" /NOLOGO /F Makefile.win || exit /b 1
+"$nmake_win" /NOLOGO /F Makefile.win install
+EOF
+                # cmd.exe quoting from Git Bash is unreliable; the bat name has no spaces, so run it from $work.
+                (cd "$work" && MSYS2_ARG_CONV_EXCL='*' cmd.exe /c pgvector-nmake.bat) >"$work/pgvector-build.log" 2>&1 \
+                    || { tail -n 40 "$work/pgvector-build.log" >&2; echo "pgvector did not build" >&2; return 1; }
+            fi
             libdir=$top/lib
             sharedir=$top/share
             ;;
