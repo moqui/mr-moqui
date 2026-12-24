@@ -911,7 +911,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="ACCOUNT_NOTICE_USER"><index-field name="userId"/><index-field name="noticeKindEnumId"/></index>
         <index name="ACCOUNT_NOTICE_DUE"><index-field name="toldDate"/><index-field name="dueDate"/></index>
         <index name="ACCOUNT_NOTICE_MAIL_DUE"><index-field name="mailDueDate"/></index>
-        <index name="ACCOUNT_NOTICE_MAIL"><index-field name="noticeKindEnumId"/><index-field name="mailDate"/></index>
+        <index name="ACCOUNT_NOTICE_KIND"><index-field name="noticeKindEnumId"/><index-field name="mailDate"/></index>
         <seed-data>
             <moqui.basic.EnumerationType enumTypeId="AccountNoticeKind" description="Notice to an Account's Owner"/>
             <moqui.basic.Enumeration enumId="AnkLocked" enumTypeId="AccountNoticeKind" sequenceNum="1" description="Locked for a while after wrong attempts"/>
