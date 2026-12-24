@@ -186,6 +186,8 @@ spec({
         ec.artifactExecution.disableAuthz()
         for (const [entityName, conditions] of [
             ["moqui.agent.AgentTrigger", {triggerId: "SPEC_SES_TRIGGER"}],
+            ["moqui.security.FactorRecovery", {userId: targetId}],
+            ["moqui.security.FactorRecovery", {userId: viewerId}],
             ["moqui.chat.ChatAddress", {userId: targetId}],
             ["moqui.chat.ChatAddress", {userId: selfId}],
             ["moqui.chat.ChatAddress", {userId: sealedId}],
@@ -289,6 +291,11 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         const stale = as(operator, () => invoke(S + "revoke#AccountAccess", {userId: targetId, reason: "Device lost"}))
         const staleKept = one("moqui.security.UserLoginKey", {loginKey: "SPEC_SES_KEY_HASH"}).thruDate == null &&
             one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_1"}) != null
+        // a recovery of its second factor under way, one asked for and not begun, and another account's
+        for (const [factorRecoveryId, userId, statusId] of [["SPEC_SES_FREC_1", targetId, "FrecReady"], ["SPEC_SES_FREC_2", targetId, "FrecRequested"],
+            ["SPEC_SES_FREC_3", viewerId, "FrecReady"]])
+            make("moqui.security.FactorRecovery", {factorRecoveryId, userId, statusId, verifyMethodEnumId: "FvmMailbox",
+                requestedDate: ec.user.nowTimestamp, codeHash: "spec-code", linkHash: "spec-link-" + factorRecoveryId, cancelHash: "spec-cancel-" + factorRecoveryId})
         const revoked = as(operator, () => {
             confirm()
             return invoke(S + "revoke#AccountAccess", {userId: targetId, reason: "Device lost"})
@@ -324,6 +331,11 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_OTHER"}).thruDate == null
         revoked.revokedCounts.ingestKeys == 1 && one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}).revoked == "Y"
         revoked.revokedCounts.callLinks == 1 && one("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}).revokedDate != null
+        // whoever began a recovery of its second factor cannot finish it: no code or link of one is left
+        revoked.revokedCounts.factorRecoveries == 2
+        ["SPEC_SES_FREC_1", "SPEC_SES_FREC_2"].map(factorRecoveryId => one("moqui.security.FactorRecovery", {factorRecoveryId}))
+            .every(row => row.statusId == "FrecCancelled" && row.codeHash == null && row.linkHash == null && row.cancelHash == null)
+        one("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_SES_FREC_3"}).statusId == "FrecReady"
         // its chat bridge and its webhook go on, and the answer names them, the webhook by its host
         revoked.leftList.map(row => row.kind + " " + row.name).sort().join() == "chatBridge Spec own bridge,gitWebhook hooks.example.com"
         one("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}).statusId == "CbsNotConnected"

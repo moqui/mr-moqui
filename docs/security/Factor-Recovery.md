@@ -25,8 +25,9 @@ The code is taken on web pages only: the server's sign-in page and a PASS site's
   after a closed browser for example: with another secret, and the page before is worth nothing.
 - The account is told, with a link that cancels and needs no sign-in: at its address, at every address the owner verified, at
   its email factors, at its verified phones (where codes by text message are on), and in the apps it is signed in to.
-- A new password or address, the end of the account, and a closed account each cancel it. What the account may do is asked
-  at every step, the use of the code included, not only when the recovery starts.
+- A new password or address, the end of the account's access (`revoke#AccountAccess`, `revoke#AllAccess`), and a closed account
+  each cancel it. What the account may do is asked at every step, the use of the code included, not only when the recovery
+  starts.
 - One recovery is open at a time, and three of a kind start in a week. One whose time is over is in nobody's way.
 
 ## An administrator verifies the person

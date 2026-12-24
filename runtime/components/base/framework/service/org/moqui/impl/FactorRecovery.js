@@ -13,8 +13,8 @@
 // first code: they end in that transaction, and the recovery with them, so one left half done never leaves an account that
 // signs in with the password alone, and a code makes one new factor. Until then the same password and code open the setting up
 // again, for as long as the code is good, with another secret, and end the one before. A right code of an old factor cancels
-// an open recovery (user/login.rs cancel_recovery), and so does the Cancel link of any notice (cancelByLink) and a change of
-// the account's address or password.
+// an open recovery (user/login.rs cancel_recovery), and so does the Cancel link of any notice (cancelByLink), a change of
+// the account's address or password, and the end of its access (cancelWithAccess).
 //
 // What the account holds is asked at each step, not only at the request (stopped, unapproved): access can be ended for the
 // recovery and given back after it.
@@ -665,6 +665,24 @@ function cancelOnFactorUse(p) {
     return {}
 }
 
+// With the end of an account's access, or of everyone's (admin/Identity.js revoke#AccountAccess, revoke#AllAccess): each open
+// one, a mailed link nobody followed too. One that fails is told to onError and the others still end.
+function cancelWithAccess(p) {
+    let cancelledCount = 0
+    const open = find(RECOVERY, p.userId ? {userId: p.userId} : {}).condition("statusId", "in", OPEN)
+    for (const {factorRecoveryId} of Array.from(open.selectField("factorRecoveryId").useCache(false).list())) {
+        try {
+            const row = lockRow(factorRecoveryId)
+            if (!OPEN.includes(row?.statusId)) continue
+            close(row, "FrecCancelled", "the account's access was ended")
+            cancelledCount++
+        } catch (error) {
+            p.onError(RECOVERY, error)
+        }
+    }
+    return {cancelledCount}
+}
+
 // ===== the wait: run#FactorRecoveries, every ten minutes =====
 // advance#Recovery: the next step of one recovery, when it is due, in a transaction of its own that holds the row, so of
 // two servers one does it. A mail that a step needs goes out in it: one that fails undoes the step, and the next run
@@ -829,7 +847,7 @@ function confirmEnrolment(p) {
 
 const operations = {
     requestStaff, approveStaff, approveByOperator, startByOperator, waitingApprovals, revealStaffCode, cancelByAdministrator, findRecoveries,
-    requestCustomer, sendLink, startCustomer, cancelByLink, cancelOnFactorUse, advance, run, sendNotice,
+    requestCustomer, sendLink, startCustomer, cancelByLink, cancelOnFactorUse, cancelWithAccess, advance, run, sendNotice,
     compareCode, useCode, getEnrolment, confirmEnrolment
 }
 ;({

@@ -121,7 +121,8 @@ along with this software (see the LICENSE.md file). If not, see
             sign-in too), sshKeys, sipDevices (each live SIP engine drops the phone), meshRadios (the radios linked to the
             account, with their command keys and a link code not used yet), fastTokens (XMPP FAST), deviceCredentials (the
             shared devices that open as the account), passDelegations (PASS), ingestKeys (Monitor), shareLinks (the file share
-            links and chat invite links it made), callLinks (its call links, with their guests) and agents (the triggers that
+            links and chat invite links it made), callLinks (its call links, with their guests),
+            factorRecoveries (an open recovery of its lost second factor cancelled, whoever began it) and agents (the triggers that
             run as the user paused with their cron jobs, the user's open agent runs asked to cancel); kindList narrows them,
             or one credential by credentialKind (accessToken, deviceKey, loginKey, appPassword, sshKey, sipDevice, meshRadio)
             and credentialId. What the account set that others may use goes on and is named in leftList, for the
@@ -179,7 +180,8 @@ along with this software (see the LICENSE.md file). If not, see
             other visits too, the one asking kept; SSH connections signed in by a password, the caller's too), loginKeys (MCP clients' OAuth grants too), appPasswords, sshKeys, sipDevices, meshRadios (the radios
             linked to accounts, their command keys and the link codes not used yet), fastTokens (XMPP FAST), deviceCredentials (shared
             devices), passDelegations (PASS), ciTokens (CI runners, runner pool registrations, job tokens), ingestKeys
-            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), agents (every
+            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), factorRecoveries (open
+            recoveries of a lost second factor cancelled), agents (every
             trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
             resume after). Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
             fails (named in failedKinds) is rolled back alone and the counts are what was committed; called inside a
