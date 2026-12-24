@@ -246,6 +246,23 @@ fn an_end_links_command_names_its_kinds_and_its_reason() {
 }
 
 #[test]
+fn an_emergency_rotation_says_which_sessions_it_did_not_end() {
+    use super::sessions_not_ended;
+    assert_eq!(sessions_not_ended(&json!({"ok": true})), None);
+    assert_eq!(
+        sessions_not_ended(&json!({"sessionsEnded": 4, "accountsNotEnded": 0})),
+        None
+    );
+    let some = sessions_not_ended(&json!({"sessionsEnded": 4, "accountsNotEnded": 2})).unwrap();
+    assert!(
+        some.starts_with("The sessions of 2 account(s) were not all ended"),
+        "{some}"
+    );
+    let none = sessions_not_ended(&json!({"sessionsNotEnded": true})).unwrap();
+    assert!(none.contains("end-links"), "{none}");
+}
+
+#[test]
 fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     let answer = json!({"ok": true, "dryRun": false, "ended": {
         "revokedCounts": {"issuedAccess": 2, "sessions": 5, "jobs": 1},

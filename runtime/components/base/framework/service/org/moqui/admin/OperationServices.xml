@@ -790,6 +790,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalList" type="List"/>
             <parameter name="sessionsEnded" type="Long"/>
             <parameter name="accountsEnded" type="Long"/>
+            <parameter name="accountsNotEnded" type="Long"><description>The accounts of which a session, or an SSH connection
+                signed in by a password, was not ended: each is in the log</description></parameter>
+            <parameter name="sessionsNotEnded" type="Boolean"><description>True when the sessions, or the accounts that have
+                them, could not be read, so any may go on</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>

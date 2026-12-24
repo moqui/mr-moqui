@@ -683,7 +683,8 @@ fn every_session_ends_with_every_sign_in_by_a_password() {
     let standing = |user: &str| PasswordStanding::of(user).unwrap().unwrap();
     let before = ["ada", "bob"].map(|user| (user, standing(user)));
 
-    assert_eq!(end_every_session(&factory, &facade).unwrap(), (1, 1));
+    let ended = end_every_session(&factory, &facade).unwrap();
+    assert_eq!((ended.accounts, ended.sessions, ended.accounts_not_ended), (1, 1, 0));
     assert!(load_session_optional(&facade, &session_id).is_none());
     for (user, standing) in &before {
         assert!(!standing.holds(user).unwrap(), "{user}, who has no session row, too");
