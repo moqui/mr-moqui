@@ -1,10 +1,10 @@
 // The links, codes and tokens that were given out, ended all at once (docs/security/Credentials.md, "Ending access"):
-// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds codes, otherLinks and mcpTokens and with countOnly, and the
+// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds issuedAccess, otherLinks and mcpTokens and with countOnly, and the
 // same for `moqui operator end-links`, which has no signed-in user and must say why. The runs are in transactions the spec
 // rolls back, so the other specs' codes and links are as they were.
 // Run: ./moq test framework --spec EndLinks
 const USER = "SPEC_ENL_USER"
-const LINK_KINDS = ["codes", "invitations", "portalLinks", "otherLinks", "mcpTokens"]
+const LINK_KINDS = ["issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
 const later = Date.now() + 86400000
 
 const make = (entityName, fields) => ec.entity.makeValue(entityName).setFields(fields, true, null, null).create()
@@ -20,7 +20,7 @@ const state = () => ({
     earlierReset: one("moqui.security.UserResetPassword", {userResetPasswordId: "SPEC_ENL_RESET"}) != null,
     sentCode: millis(one("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_SENT"}).thruDate),
     printedCode: millis(one("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_PRINTED"}).thruDate),
-    appCode: millis(one("moqui.security.UserAppCode", {codeHash: "spec-enl"}).expireDate),
+    appCode: one("moqui.security.UserAppCode", {codeHash: "spec-enl"}) != null,
     edgeCode: millis(one("moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE"}).expireDate),
     registration: millis(one("moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG"}).expireDate),
     locationLink: one("moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE", audienceSeqId: "01"}).revokedDate != null,
@@ -112,18 +112,18 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
     },
     then({before, counted, afterCount, auditedByCount, ended, now}) {
         counted.failedKinds.length == 0 && LINK_KINDS.every(kind => counted.revokedCounts[kind] >= 0)
-        counted.revokedCounts.codes >= 6 && counted.revokedCounts.otherLinks >= 2 && counted.revokedCounts.mcpTokens >= 2
+        counted.revokedCounts.issuedAccess >= 6 && counted.revokedCounts.otherLinks >= 2 && counted.revokedCounts.mcpTokens >= 2
         JSON.stringify(afterCount) == JSON.stringify(before) && auditedByCount == 0
         ended.answer.failedKinds.length == 0
         LINK_KINDS.every(kind => ended.answer.revokedCounts[kind] == counted.revokedCounts[kind])
         LINK_KINDS.every(kind => ended.again.revokedCounts[kind] == 0)
         ended.state.resetPassword == null && !ended.state.earlierReset
         ended.state.sentCode <= now && ended.state.printedCode == later
-        ended.state.appCode <= now && ended.state.edgeCode <= now && ended.state.registration <= now
+        !ended.state.appCode && ended.state.edgeCode <= now && ended.state.registration <= now
         ended.state.locationLink && !ended.state.locationUser && !ended.state.fileAddress
         ended.state.turn && !ended.state.callback
         ended.audit.length == 1 && ended.audit[0].by == null
-        ended.audit[0].reason == "moqui operator (uid 0): Spec restore" && ended.audit[0].summary.includes("codes: ")
+        ended.audit[0].reason == "moqui operator (uid 0): Spec restore" && ended.audit[0].summary.includes("issuedAccess: ")
     }
 })
 
@@ -132,7 +132,7 @@ feature("The operator's run needs a reason and known kinds, and is not for a sig
         ec.user.logoutUser()
         ec.artifactExecution.disableAuthz()
         const noReason = refusal(() => byOperator({kindList: LINK_KINDS, reason: " "}))
-        const unknown = refusal(() => byOperator({kindList: ["codes", "spec"]}))
+        const unknown = refusal(() => byOperator({kindList: ["issuedAccess", "spec"]}))
         ec.user.internalLoginUser("john.doe")
         const signedIn = refusal(() => byOperator({kindList: LINK_KINDS}))
         return {noReason, unknown, signedIn, state: state()}

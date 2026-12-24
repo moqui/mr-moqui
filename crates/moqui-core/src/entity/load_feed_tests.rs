@@ -818,6 +818,54 @@ fn a_check_answers_no_password_or_encrypted_value_and_refuses_the_restricted_ent
     assert_eq!(fields, ["passwordSalt"], "{:?}", open.diff_info);
 }
 
+// A restricted load takes a new account with who it is, and of one that is there what repeats the stored values and its
+// other fields, also where the record gets its key from the one it is in. A replica's load takes a changed address too.
+#[test]
+fn a_restricted_load_takes_new_accounts_and_a_replicas_load_follows_its_source() {
+    let facade = crate::testing::open();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let restricted = LoadOptions {
+        restrict_sensitive_entities: true,
+        ..LoadOptions::default()
+    };
+    let load = |body: &str, options: &LoadOptions| {
+        let text = format!("<entity-facade-xml>{body}</entity-facade-xml>");
+        load_entity_xml_text(&facade, "xmlText", &text, options).map(|loaded| loaded.records)
+    };
+    let stored = |field: &str| {
+        facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string("SEC_REPLICA"))
+            .one()
+            .unwrap()
+            .and_then(|row| row.get(field).map(moqui_lib::object::to_plain_string))
+            .unwrap_or_default()
+    };
+    let account = r#"<moqui.security.UserAccount userId="SEC_REPLICA" username="sec.replica"
+        emailAddress="replica@spec.invalid" userFullName="Replica"/>"#;
+    assert_eq!(load(account, &restricted).unwrap(), 1);
+    assert_eq!(stored("emailAddress"), "replica@spec.invalid");
+    let named = account.replace("\"Replica\"", "\"Replica Again\"");
+    assert_eq!(load(&named, &restricted).unwrap(), 1);
+    assert_eq!(stored("userFullName"), "Replica Again");
+    // the account's key is its preference's, which the preference gets from the record itself
+    let nested = r#"<moqui.security.UserPreference userId="SEC_REPLICA" preferenceKey="spec" preferenceValue="1">
+        <moqui.security.UserAccount username="sec.replica" userFullName="Replica Nested"/></moqui.security.UserPreference>"#;
+    assert_eq!(load(nested, &restricted).unwrap(), 2);
+    assert_eq!(stored("userFullName"), "Replica Nested");
+    let follows = LoadOptions {
+        take_account_identity: true,
+        ..restricted.clone()
+    };
+    let moved = account.replace("replica@spec", "moved@spec");
+    assert_eq!(load(&moved, &follows).unwrap(), 1);
+    assert_eq!(stored("emailAddress"), "moved@spec.invalid");
+}
+
 // A load's own switch is this thread's and ends with its scope, nested or not; it leaves the security checks
 // (plans/archive/Security-Review-Medium.md SEC-DAT-83).
 #[test]

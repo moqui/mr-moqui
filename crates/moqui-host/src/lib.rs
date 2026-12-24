@@ -1466,14 +1466,17 @@ fn dispatch_lint(path: Option<&str>) -> Result<(), moqui_lib::error::Error> {
         Ok(factory) => {
             let context = factory.new_context();
             let _entered = context.enter();
-            moqui_core::service::check(&paths)
+            moqui_core::service::check_with_notes(&paths)
         }
         Err(err) => {
             tracing::warn!("Linting without a factory, so only built-in rust service locations resolve: {err}");
-            moqui_core::service::check(&paths)
+            moqui_core::service::check_with_notes(&paths)
         }
     };
-    let failures = checked.map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let (failures, notes) = checked.map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    for note in &notes {
+        println!("{note}");
+    }
     for failure in &failures {
         println!("{failure}");
     }
@@ -1560,6 +1563,8 @@ pub struct LoadFlags {
     pub disable_audit_log: bool,
     pub disable_fk_create: bool,
     pub disable_data_feed: bool,
+    /// Load demo data into an instance whose purpose is production.
+    pub confirm_demo_data: bool,
     /// Extra service files registered before the load. Not a CLI flag. The path must not contain `/service/`.
     pub service_files: Vec<std::path::PathBuf>,
     /// After the data, build a dev instance's artifact index into the database (moqui-devkit `index`). Not a CLI flag:
@@ -1620,6 +1625,7 @@ pub fn parse_load_args(args: &[impl AsRef<str>]) -> Result<LoadFlags, moqui_lib:
             "disableAuditLog" => flags.disable_audit_log = parse_bool(name, value)?,
             "disableFkCreate" => flags.disable_fk_create = parse_bool(name, value)?,
             "disableDataFeed" => flags.disable_data_feed = parse_bool(name, value)?,
+            "confirmDemoData" => flags.confirm_demo_data = parse_bool(name, value)?,
             _ => return Err(moqui_lib::error::Error::new(format!("unknown load flag {name}"))),
         }
     }
@@ -1668,8 +1674,44 @@ fn load_options(flags: &LoadFlags) -> moqui_core::entity::load_feed::LoadOptions
         disable_fk_create: flags.raw || flags.disable_fk_create,
         timeout: flags.timeout_seconds.map(std::time::Duration::from_secs),
         restrict_sensitive_entities: false,
+        demo_data: if flags.confirm_demo_data {
+            moqui_core::entity::load_feed::DemoData::Confirmed
+        } else {
+            moqui_core::entity::load_feed::DemoData::Ask
+        },
         ..Default::default()
     }
+}
+
+/// Demo data in the load of `locations` into a production instance that nobody confirmed: `moqui load` ends with a warning
+/// that names its accounts before anything loads, and the first start of a server, with nobody to ask, leaves it out
+/// and says so in the log.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+fn ask_for_demo_data(
+    facade: &moqui_core::entity::EntityFacade,
+    locations: &[&String],
+    options: &mut moqui_core::entity::load_feed::LoadOptions,
+    startup: bool,
+) -> Result<(), moqui_lib::error::Error> {
+    let found = moqui_core::entity::load_feed::demo_data_to_confirm(options, || {
+        for location in locations {
+            // a file that does not read is reported by the load itself
+            let _ = moqui_core::entity::load_feed::load_entity_data(facade, location, options);
+        }
+        Ok(())
+    })?;
+    let Some(found) = found else {
+        return Ok(());
+    };
+    let warning = found.warning();
+    if startup {
+        tracing::warn!("{warning} It is not loaded at the first start: tools@demo-data-confirmed=true in the conf of a demo server loads it");
+        options.demo_data = moqui_core::entity::load_feed::DemoData::LeftOut;
+        return Ok(());
+    }
+    Err(moqui_lib::error::Error::new(format!(
+        "{warning} Nothing was loaded. Add confirmDemoData=true to load it, or name the data types to load without demo (types=seed,seed-initial,install)"
+    )))
 }
 
 /// Where a datasource's database is, for the log: the embedded cluster's directory, or the server the conf names.
@@ -2894,7 +2936,7 @@ fn load_in_context(
         tracing::info!("Not checking tables at startup, startup-add-missing is not set for group transactional");
         false
     };
-    let options = load_options(flags);
+    let mut options = load_options(flags);
     let mut records = 0_u64;
     let mut failed_files = Vec::new();
     let load_started = std::time::Instant::now();
@@ -2904,6 +2946,7 @@ fn load_in_context(
         .map_or_else(|| "seed,seed-initial,install".to_string(), |types| types.join(","));
     let existing = entity_count(facade, "moqui.basic.Enumeration")?;
     if let Some(location) = &flags.location {
+        ask_for_demo_data(facade, &[location], &mut options, startup)?;
         tracing::info!("Loading entity data from location {location}, data types: {types}");
         records = records.saturating_add(load_one(facade, location, &options, &mut failed_files)?);
     } else if should_load_data(existing, flags, startup) {
@@ -2927,8 +2970,14 @@ fn load_in_context(
         // The conf locations are narrowed to the components; the loader does not filter a location it is given.
         let mut conf_files = conf_data_locations(facade)?;
         conf_files.retain(|location| location_in_components(location, &flags.components));
+        let locations: Vec<&String> = framework_files
+            .iter()
+            .chain(&conf_files)
+            .chain(component_data)
+            .collect();
+        ask_for_demo_data(facade, &locations, &mut options, startup)?;
         let mut listing = String::from("Loading entity data from the following locations:");
-        for location in framework_files.iter().chain(&conf_files).chain(component_data) {
+        for location in &locations {
             listing.push_str("\n - ");
             listing.push_str(location);
         }
@@ -2945,7 +2994,7 @@ fn load_in_context(
             facade.set_disable_data_feed(true);
         }
         // As Java's `loadAllData`, a location that fails is logged and the load goes on with the next one.
-        for location in framework_files.iter().chain(&conf_files).chain(component_data) {
+        for location in locations {
             match load_one(facade, location, &options, &mut failed_files) {
                 Ok(loaded) => records = records.saturating_add(loaded),
                 Err(err) => {

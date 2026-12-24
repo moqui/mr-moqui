@@ -260,7 +260,11 @@ fn fenced_call(call: &SimCall, label: &str) -> Result<BTreeMap<String, Value>, S
         let ran = moqui_core::service::call::sync_checked(
             &call.service_name,
             &call.parameters,
-            &moqui_core::service::call::CallOptions::default(),
+            &moqui_core::service::call::CallOptions {
+                // the tool names the service: a stored row or a proposal, as a generic tool does
+                generic: true,
+                ..Default::default()
+            },
         );
         let effects: Vec<String> = fence.violations().iter().map(fence::Violation::describe).collect();
         (ran, effects)

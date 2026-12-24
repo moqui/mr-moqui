@@ -1,4 +1,4 @@
-// What was given out and is not a key of an account, ended all at once: the codes, links and tokens that the kinds codes,
+// What was given out and is not a key of an account, ended all at once: the codes, links and tokens that the kinds issuedAccess,
 // otherLinks and mcpTokens of org.moqui.admin.IdentityServices.revoke#AllAccess end, and the helper a component ends its own
 // with, by a rule on end#ComponentLinks (docs/security/Credentials.md, "Ending access"). Each family is a set:
 //
@@ -54,8 +54,9 @@ function endGiven(sets, countOnly) {
 
 const ENDED_ADDRESS = "ended-"
 const sets = {
-    // the codes that were sent, shown or handed to a program and wait for their use, the mailed passwords among them
-    codes: [
+    // the mailed passwords, and the codes that were sent, shown or handed to a program and wait for their use. Those of one
+    // account end by impl/IssuedAccess.js
+    issuedAccess: [
         {entity: "moqui.security.UserAccount", fields: "userId", conditions: {resetPassword: isSet},
             set: () => ({resetPassword: null, resetPasswordSetDate: null})},
         {entity: "moqui.security.UserResetPassword", fields: "userResetPasswordId"},
@@ -63,9 +64,9 @@ const sets = {
         {entity: "moqui.security.UserAuthcFactor", fields: "factorId,thruDate",
             conditions: {factorTypeEnumId: "UafSingleUse", fromFactorId: isSet}, live: before("thruDate"), set: now("thruDate")},
         {entity: "moqui.security.UserAppCode", fields: "codeHash,expireDate", conditions: {usedDate: null},
-            live: until("expireDate"), set: now("expireDate")},
+            live: until("expireDate")},
         {entity: "moqui.security.ClientPairingCode", fields: "clientPairingCodeId,expireDate", conditions: {usedDate: null},
-            live: until("expireDate"), set: now("expireDate")},
+            live: until("expireDate")},
         {entity: "moqui.edge.EdgePairingCode", fields: "edgePairingCodeId,expireDate", conditions: {usedDate: null},
             live: until("expireDate"), set: now("expireDate")},
         {entity: "moqui.server.instance.AppInstancePairing", fields: "appInstanceId,pairingTokenExpireDate",

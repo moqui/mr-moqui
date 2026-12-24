@@ -269,6 +269,41 @@ fn rest_login_with_totp_needs_the_code_and_verify_otp_finishes_it() {
     assert_eq!(response.status, 401, "{}", response.body_text());
 }
 
+/// A right code of an account that owes a new password by then does not sign in, and the answer says why, as the password's
+/// own refusal does.
+#[test]
+fn a_sign_in_refused_after_its_code_is_a_401_with_the_reason() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let secret = flow.as_user(Some("ada"), || {
+        let parameters = BTreeMap::from([("userId".to_string(), Value::string("ada"))]);
+        let setup = crate::service::sync("org.moqui.impl.UserServices.setup#UserAuthcFactorTotp", &parameters).unwrap();
+        moqui_lib::object::to_plain_string(setup.get("qrSecret").expect("qrSecret"))
+    });
+    let mut session = Session::default();
+    let response = flow.post("/rest/login", "username=ada&password=Secret1!", &mut session);
+    assert_eq!(
+        json(&response)["secondFactorRequired"],
+        true,
+        "{}",
+        response.body_text()
+    );
+    flow.as_user(None, || {
+        let _authz = crate::context::ExecutionContext::with_current(|ec| ec.disable_authz()).unwrap();
+        let mut account = flow.facade.make_value("moqui.security.UserAccount").unwrap();
+        account.set("userId", Value::string("ada"));
+        account.set("requirePasswordChange", Value::string("Y"));
+        account.update(&flow.facade).unwrap();
+    });
+
+    let code = current_totp(&secret);
+    let response = flow.post("/rest/verifyOtp", &format!("code={code}"), &mut session);
+    assert_eq!(response.status, 401, "{}", response.body_text());
+    let errors = json(&response)["errors"].to_string();
+    assert!(errors.contains("requires a password change"), "{errors}");
+    assert_eq!(flow.signed_in(&session), "");
+}
+
 /// Forget the step of the last authenticator code `user_id`'s factor took, as if the next code were 30 seconds on: a code
 /// works once (SEC-WEB-12).
 fn forget_totp_step(flow: &Flow, user_id: &str) {

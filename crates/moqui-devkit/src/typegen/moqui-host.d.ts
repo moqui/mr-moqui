@@ -630,6 +630,10 @@ interface EntityDataLoader {
     messageNoActionFiles(flag: boolean): EntityDataLoader;
     restrictSensitiveEntities(flag: boolean): EntityDataLoader;
     protectUserAccounts(flag: boolean): EntityDataLoader;
+    /** On an instance whose purpose is production: load demo data, whose accounts have published passwords, after all. */
+    confirmDemoData(flag: boolean): EntityDataLoader;
+    /** The warning that names those accounts, for a load that needs `confirmDemoData(true)`; null when nothing has to be confirmed. */
+    demoDataWarning(): string | null;
     /** The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws. */
     load(messages?: string[], failures?: DataLoadFailure[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */

@@ -215,6 +215,7 @@ const accessKinds = [
     "ingestKeys",
     "shareLinks",
     "callLinks",
+    "issuedAccess",
     "agents"
 ]
 const signedInUser = () => {
@@ -697,6 +698,25 @@ function leftOfAccount(userId) {
     return left
 }
 
+// What was mailed or handed out for the account and lets its holder in later (of every account: GivenLinks.js): reset passwords,
+// codes, verification links and the invitations of an application's own rule (UserServices end#IssuedAccess, which ends each on
+// its own; one that failed is given to onError, or with none thrown). The number ended.
+function endIssuedAccess(userId, onError) {
+    const out = ec.service
+        .sync()
+        .name("org.moqui.impl.UserServices.end#IssuedAccess")
+        .parameters({userId})
+        .disableAuthz()
+        .call()
+    if (!out) throw new Error("What was issued for the account was not ended")
+    for (const kind of Array.from(out.failedKinds || [])) {
+        const error = new Error("see the log")
+        if (!onError) throw error
+        onError(kind, error)
+    }
+    return Object.values(out.endedCounts || {}).reduce((sum, count) => sum + Number(count), 0)
+}
+
 // End one credential of the account, or every one of its kind: the number that were current. With onError a row that one
 // write ends and that cannot be written is given to it and the rest go on; any other error is thrown.
 function endCredential(userId, kind, credentialId, onError = null) {
@@ -728,6 +748,8 @@ function endCredential(userId, kind, credentialId, onError = null) {
         ended += Number(out.revokedCount || 0)
     } else if (Object.hasOwn(heldRows, kind) && !credentialId) {
         ended += endHeldRows(kind, userId, onError)
+    } else if (kind === "issuedAccess" && !credentialId) {
+        ended += endIssuedAccess(userId, onError)
     } else if (kind === "agents") {
         // the triggers that run as the user (theirs, or their agent's run-as user) pause with their cron jobs
         const agentIds = new Set(rows("moqui.agent.AgentDefinition", {runAsUserId: userId}).map(row => row.agentId))
@@ -759,10 +781,10 @@ function endCredential(userId, kind, credentialId, onError = null) {
 }
 
 // revoke#AccountAccess: another user's access ended at once (impl-admin F3, F42): their sessions on every server, login keys,
-// app passwords, SSH keys, phones and mesh radios, their other tokens and the links they made (accessKinds), the agent
-// triggers that run as them paused and their open agent runs asked to cancel; or one credential (credentialKind and
-// credentialId). What they set that others may use is left and answered in leftList (leftOfAccount). The account itself is left as it is: disabling it is the lifecycle's
-// (P6), and its owner signs in again unless the account is disabled. Needs ADMIN_IDENTITY_MANAGE (the caller scopes the
+// app passwords, SSH keys, phones and mesh radios, their other tokens, the links they made and what was mailed or handed out
+// for the account (accessKinds), the agent triggers that run as them paused and their open agent runs asked to cancel; or one
+// credential (credentialKind and credentialId). What they set that others may use is left and answered in leftList
+// (leftOfAccount). The account itself is left as it is: disabling it is the lifecycle's (P6), and its owner signs in again unless the account is disabled. Needs ADMIN_IDENTITY_MANAGE (the caller scopes the
 // target and asks for ADMIN_IDENTITY_GLOBAL where the identity is shared); the caller's own credentials are Commons
 // Account's self-service. Each kind on its own, as endAccess has it: one that fails is named and the others still end.
 function revokeAccountAccess(p) {
@@ -945,10 +967,11 @@ function revokeOwnAccess(p) {
 // (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
 // job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
 // And what was given to someone and is no account's key (GivenLinks.js, and each component's own by a rule on
-// end#ComponentLinks): codes (mailed reset passwords, sent codes, pairing and registration codes), invitations, portalLinks
-// (links to one record of an application), otherLinks (guest location links, file addresses over XMPP, an application's
-// published calendars and the like) and mcpTokens (turn tokens of outside chat members, addresses for a task's updates).
-const givenKinds = ["codes", "invitations", "portalLinks", "otherLinks", "mcpTokens"]
+// end#ComponentLinks): issuedAccess (what was mailed or handed out and lets its holder in later: reset passwords, codes,
+// verification links, invitations; of one account end#IssuedAccess ends it), portalLinks (links to one record of an
+// application), otherLinks (guest location links, file addresses over XMPP, an application's published calendars and the like)
+// and mcpTokens (turn tokens of outside chat members, addresses for a task's updates).
+const givenKinds = ["issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
 const allAccessKinds = [
     "sessions",
     "loginKeys",

@@ -526,7 +526,8 @@ fn webhook(adapter: &Adapter, row: &EntityValue, incident: &EntityValue, token: 
             _ => return Ran::Failed(format!("header property {property} is not set")),
         }
     }
-    let response = {
+    // an adapter may allow the private network, never a host that the deployer's list leaves out
+    let response = moqui_core::outbound::check_listed(&adapter.url).and_then(|()| {
         let _suppressed = moqui_core::telemetry::suppress();
         moqui_core::outbound::send(moqui_core::outbound::Request {
             method: moqui_core::outbound::Method::Post,
@@ -536,7 +537,7 @@ fn webhook(adapter: &Adapter, row: &EntityValue, incident: &EntityValue, token: 
             timeout: Some(std::time::Duration::from_secs(10)),
             deny_internal: !adapter.allow_internal,
         })
-    };
+    });
     match response {
         Err(error) => Ran::Retry(error.to_string()),
         Ok(response) if !(200..300).contains(&response.status) => {
@@ -800,7 +801,7 @@ pub(crate) fn advance(
                 field(row, "recoveryActionId"),
                 field(row, "idempotencyKey")
             );
-            let response = {
+            let response = moqui_core::outbound::check_listed(&url).and_then(|()| {
                 let _suppressed = moqui_core::telemetry::suppress();
                 moqui_core::outbound::send(moqui_core::outbound::Request {
                     method: moqui_core::outbound::Method::Get,
@@ -810,7 +811,7 @@ pub(crate) fn advance(
                     timeout: Some(std::time::Duration::from_secs(10)),
                     deny_internal: !adapter.allow_internal,
                 })
-            };
+            });
             match response {
                 Ok(response) if (200..300).contains(&response.status) => match controller_status(&response.body) {
                     Ran::Running { .. } => Ok(()),

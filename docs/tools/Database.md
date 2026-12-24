@@ -276,12 +276,15 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
   naming the document (or the room of one not saved) and the time. The formulas of a calculation may take `calc@max-ms`
-  (2 seconds; the conditional formats are drawn after them, and are bounded by number and cells instead): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
+  (2 seconds; the conditional formats are drawn after them and may take as long again): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
-  formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
+  formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, or that would take
+  what the calculation's formulas hold at a time past about 2 GB, a function with more
   steps than it can take, a LAMBDA that calls itself too deeply, or a formula nested more than 256 levels deep is an error
-  in its cell alone.
+  in its cell alone. Each open workbook has that memory for itself, and a formula that another waits for shares it. What a
+  dynamic array makes the workbook remember of the empty cells its formulas read comes on top, and only the time limit
+  bounds it.
 - **In the terminal** (`moqui tui`, over SSH, the browser's terminal): the grid's list of records has a link to Calc,
   and `?mode=calc` (or a document's `definitionId`) shows the workbook as a sheet, the `calcgrid` component
   ([TUI](../ui/TUI.md#components)): the cells that fit, the formula bar, the sheet tabs and who else has it open,
@@ -368,15 +371,17 @@ What a person reads there is set in the authorization data, not in a document. A
   workbook with a sheet named as the data sheet, or a table or name of the data sheet's table name, is refused (rename it
   first), and so is a tab that differs from it only by what a name may hold unseen (a trailing space, a zero-width,
   bidirectional or other ignorable mark, an accent written apart); one of other letters that look alike is another
-  name. The data sheet holds only the rows its reader may read. Over an entity, without its data it is at most 8 MB,
-  as a saved document is. A saved document's workbook is held the same way when it opens, whatever wrote its
+  name. What the import leaves out of a workbook (a shape, a chart of a kind there is none of, a drawing past the
+  first 10,000, charts past 32 MiB, links past about a million) is not said here, and is gone from the document once
+  it is saved. The data sheet holds only the rows its reader may read. Over an entity, without its data it is at most
+  8 MB, as a saved document is. A saved document's workbook is held the same way when it opens, whatever wrote its
   definition: what a data sheet holds below its header, and what is drawn over its rows or hides them (conditional
-  formats, merged cells, comments, drawings, links, hidden rows, columns or sheet, a width or height too small to
-  see or too large to see past), is taken off, its widths, heights and frozen panes kept; its cells are drawn in a plain style of their own,
-  never the workbook's first, and its dates in the workbook's date system (a 1904 workbook from Excel for Mac shows the
-  same days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning, so the
-  document still opens; and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is renamed
-  like a data sheet.
+  formats, merged cells, comments, drawings, links, hidden rows, columns or sheet, a width or height too small to see
+  or too large to see past), is taken off, its widths, heights and frozen panes kept; its cells are drawn in a plain
+  style of their own, never the workbook's first, and its dates in the workbook's date system (a 1904 workbook from
+  Excel for Mac shows the same days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning,
+  so the document still opens; and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is
+  renamed like a data sheet.
 - **Add to dashboard** puts the cells selected (or the sheet's used area) of a saved document on one of the viewer's
   own dashboards, as a table, bars, a pie or a number: a panel over the dataset `calcgrid` (below). For a document
   with charts it also offers a chart of this document: the panel names the chart by its id and is drawn as the chart
@@ -1081,8 +1086,8 @@ cancel, table maintenance or entity sources.
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
 - **`calc@max-ms`** (default `2000`, `0` for no limit): how long the formulas of an open document, a save or a refresh
-  may take. The conditional formats are drawn after them, in time of their own, and have the limits of their number and
-  cells instead. A refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
+  may take. The conditional formats are drawn after them and may take as long again; the rules not come to by then are
+  not drawn. A refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
   work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
   (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others
   who have the sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and

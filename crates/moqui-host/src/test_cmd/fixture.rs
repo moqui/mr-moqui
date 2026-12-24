@@ -368,6 +368,8 @@ fn prepare_database(
         // a snapshot keeps the artifact index of a dev instance, so each spec's server does not build it again from
         // every component's files (the dev-aide specs; moqui-devkit index)
         build_artifact_index: matches!(mode, DbMode::Snapshot),
+        // the specs' own database, whatever the purpose of the conf
+        confirm_demo_data: true,
         ..crate::LoadFlags::default()
     };
     let report = crate::load_data(scratch, framework, &cluster, &flags)?;

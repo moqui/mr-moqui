@@ -188,8 +188,7 @@ fn an_end_links_command_names_its_kinds_and_its_reason() {
         "passDelegations",
         "shareLinks",
         "callLinks",
-        "codes",
-        "invitations",
+        "issuedAccess",
         "portalLinks",
         "otherLinks",
         "mcpTokens",
@@ -222,8 +221,8 @@ fn an_end_links_command_names_its_kinds_and_its_reason() {
 #[test]
 fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     let answer = json!({"ok": true, "dryRun": false, "ended": {
-        "revokedCounts": {"codes": 2, "sessions": 5, "jobs": 1},
-        "failedKinds": ["codes", "portalLinks"],
+        "revokedCounts": {"issuedAccess": 2, "sessions": 5, "jobs": 1},
+        "failedKinds": ["issuedAccess", "portalLinks"],
         "pausedJobNames": ["clean_ArtifactData_daily"],
     }});
     let (lines, failed) = end_links_lines(&answer);
@@ -232,7 +231,7 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
         [
             "Ended:",
             "  Sessions: 5",
-            "  Codes and mailed passwords: 2 (not all)",
+            "  Mailed passwords, codes and invitations: 2 (not all)",
             "  Service jobs (paused): 1",
             "Paused jobs, to resume after: clean_ArtifactData_daily",
             "Not ended by this command:",
@@ -242,7 +241,7 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     assert_eq!(
         failed,
         [
-            "Codes and mailed passwords",
+            "Mailed passwords, codes and invitations",
             "Links to one record (orders, invoices, quotes, cases)"
         ]
     );

@@ -125,8 +125,9 @@ with an `artifact` override and the receiver limits written out:
   At `0` (roots mode) request and job roots are kept (as the volume rules below sample them), and the child spans of a
   trace are kept only when the trace has an error or a slow root (over `slow-root-ms`, default 1000) or slow frame;
   the rest are dropped. At `1` every span is kept. The decision
-  is made from the trace id, so services with the same ratio agree. The sampled flag of an incoming `traceparent` is
-  not trusted.
+  is made from the trace id and a key derived from the session cookie key, so the members of a cluster with the same ratio
+  agree, and a caller does not choose it: neither the id nor the sampled flag of an incoming `traceparent` turns more
+  tracing on. A service with another cookie key decides for itself.
 - **Cost.** With telemetry on, a small service call costs about half as much again as with it off (about 10 → 14 µs
   after the review pass), and at full sampling a burst of requests can fill the queue on a Postgres store; larger
   screens dilute the fixed cost. Roots mode dropped nothing in the same burst. Raise the ratio for a development server, or for a while when you need full
@@ -170,7 +171,8 @@ with an `artifact` override and the receiver limits written out:
     spans are then a sample; the metrics (`http.server.request.duration`, `moqui.job.runs`) count every one.
   - **`visit-root-sample-ratio`** (default `0.1`): the same for a request root of a visit, which Visit List counts and
     Visit Detail lists: below `1` their counts and lists are a sample. Set `1` to store every one. A request that
-    joins a caller's trace (an incoming `traceparent`) is always stored, as it links the trace across services.
+    joins a caller's trace (an incoming `traceparent`) is stored, as it links the trace across services: each one of a
+    signed-in user, and up to 120 a minute of others, past which their ratio decides.
   - **`kept-trace-interval-seconds`** (default `3600`): a failed or slow trace keeps its child spans only when no trace
     of the same root (kind, name and route with digits ignored, and failed or slow) did within the interval. A later
     one keeps its root and its failed and slow spans with their parents. **`kept-traces-per-hour`** (default `4`)
@@ -833,7 +835,8 @@ by `crates/moqui-report/src/business.rs` (BOSS impl-insights P3, INS-03):
   `store#BusinessDatasetFields` (plain field paths only, no expression, secret or encrypted entity field; unique names; removing or renaming a field
   any definition over the dataset names is refused with those definitions' names) and `store#BusinessDatasetConditions` (a field of
   the document and an operator of the list, never a post-query expression). A field or condition is revised or removed only
-  by the dataset that added it, never one made with the document or in Tools. Both change the document every dataset over it reads, so they need the
+  by the dataset that added it, never one made with the document or in Tools; a dataset whose definition is saved with
+  another document, or deleted, has added nothing any more. Both change the document every dataset over it reads, so they need the
   steward to steward each other dataset over it too. `index#BusinessDataset` rebuilds the dataset's
   document of its feed only (`index#DataFeedDocuments` with the document), for its steward, recording the time and count. A
   create and a change of fields or conditions need the steward's groups to read the document (`DataDocumentUserGroup`). An

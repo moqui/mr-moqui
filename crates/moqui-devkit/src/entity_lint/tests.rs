@@ -18,7 +18,7 @@ use super::*;
 use crate::index::{extract::extract, FileInfo};
 use crate::ArtifactKind;
 use compatibility::{compare, snapshot, Snapshot};
-use moqui_db::model::EntityModel;
+use moqui_db::model::{EntityModel, GenericUse};
 
 const CONF: &str = r#"<database-list>
   <dictionary-type type="id" java-type="String" default-sql-type="VARCHAR(40)"/>
@@ -683,4 +683,42 @@ fn a_seed_text_longer_than_its_type_is_refused() {
     let mut nested = Vec::new();
     assert!(data::record(&row, &model, None, &mut |target| nested.push(target)));
     assert_eq!(nested, ["long:app.Note.words"]);
+}
+
+/// An entity that holds a credential says what the generic tools may do with it, and an extension only closes it more.
+#[test]
+fn an_entity_with_a_credential_says_its_generic_access() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let index = MemoryIndex::default();
+    let entity = |said: &str, field: &str| {
+        format!(
+            r#"<entity entity-name="Pass" package="app"{said}><field name="passId" type="id" is-pk="true"/>
+            <field name="{field}" type="text-medium"/></entity>"#
+        )
+    };
+    let finds = |xml: &str| {
+        rules::lint(&model(&conf, xml), &index)
+            .errors
+            .iter()
+            .any(|key| key.starts_with("credential-without-generic-access app.Pass"))
+    };
+    for field in ["tokenHash", "oneTimePinHash", "runAsUserId", "accessToken"] {
+        assert!(finds(&entity("", field)), "{field}");
+        for said in ["any", "read", "none"] {
+            assert!(
+                !finds(&entity(&format!(" generic-access=\"{said}\""), field)),
+                "{field} {said}"
+            );
+        }
+    }
+    assert!(!finds(&entity("", "contentHash")));
+    let extended = |own: &str, more: &str| {
+        let xml = format!(
+            "{}<extend-entity entity-name=\"Pass\" package=\"app\" generic-access=\"{more}\"/>",
+            entity(&format!(" generic-access=\"{own}\""), "tokenHash")
+        );
+        model(&conf, &xml).entity_full("app.Pass").unwrap().generic_access
+    };
+    assert_eq!(extended("read", "none"), Some(GenericUse::Closed));
+    assert_eq!(extended("none", "any"), Some(GenericUse::Closed));
 }

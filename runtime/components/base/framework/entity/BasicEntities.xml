@@ -916,7 +916,8 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- hemp: framework:data-statement/EmailAccountRecord#dwi9l -->
-    <entity entity-name="EmailServerAccessToken" package="moqui.basic.email" use="transactional" cache="never">
+    <entity entity-name="EmailServerAccessToken" package="moqui.basic.email" use="transactional" cache="never"
+            generic-access="read">
         <description>The current OAuth access token of an EatOAuth2 EmailServer, shared by the servers of a cluster so one
             refreshes it at a time (EmailServer locked for update) and a refresh token the provider rotates is not lost.
             Not on EmailServer, which is cached and exported. Written and deleted by the framework only.</description>

@@ -188,7 +188,9 @@ The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
 with the changes when it did not remove a working clone). Each needs the `ADMIN` group, and loading data of a type other
 than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well;
-the command line (`moqui load`) and a start have no such check.
+the command line (`moqui load`) and a start have no such check. On a production instance demo data also needs
+`confirmDemoData`: without it these services name the demo accounts and load nothing
+([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,

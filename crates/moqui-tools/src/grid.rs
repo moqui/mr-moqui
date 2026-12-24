@@ -997,7 +997,7 @@ fn editable_table(
     let Some(entity) = found else {
         return Err(format!("No entity is on table {table}"));
     };
-    if sensitive::is_generic_write_refused(&entity.full_name) {
+    if sensitive::is_write_refused(facade, &entity.full_name) {
         return Err(format!("{} is not available in the data grid", entity.full_name));
     }
     let mut fields = BTreeMap::new();

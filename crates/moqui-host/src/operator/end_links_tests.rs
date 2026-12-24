@@ -19,20 +19,20 @@ use super::*;
 #[test]
 fn a_request_names_its_kinds_and_its_reason() {
     let ask = Ask::of(
-        &json!({"command": "end-links", "kinds": ["sessions", "codes"], "dry_run": true, "reason": " a restore "}),
+        &json!({"command": "end-links", "kinds": ["sessions", "issuedAccess"], "dry_run": true, "reason": " a restore "}),
     )
     .unwrap();
     assert_eq!(
         ask,
         Ask {
-            kinds: vec!["sessions".to_string(), "codes".to_string()],
+            kinds: vec!["sessions".to_string(), "issuedAccess".to_string()],
             dry_run: true,
             reason: "a restore".to_string()
         }
     );
-    let ends = Ask::of(&json!({"kinds": ["codes"], "reason": "a restore"})).unwrap();
+    let ends = Ask::of(&json!({"kinds": ["issuedAccess"], "reason": "a restore"})).unwrap();
     assert!(!ends.dry_run, "a run ends unless it asks to count");
-    let no_reason = Ask::of(&json!({"kinds": ["codes"]})).unwrap_err().to_string();
+    let no_reason = Ask::of(&json!({"kinds": ["issuedAccess"]})).unwrap_err().to_string();
     assert!(no_reason.contains("--reason"), "{no_reason}");
     let no_kind = Ask::of(&json!({"kinds": [], "reason": "a restore"})).unwrap_err();
     assert!(no_kind.to_string().contains("kinds"));

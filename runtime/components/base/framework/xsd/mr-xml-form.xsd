@@ -992,7 +992,7 @@ along with this software (see the LICENSE.md file). If not, see
                 will guess based on definition of field.
 
                 Note that for form-list fields this governs the entire column for the field, and not just a single
-                row. A field hidden is not offered in the find dialog's Order By nor in Select Columns either. The
+                row. A field hidden is not offered in the find dialog, its Order By nor Select Columns either. The
                 request may still name it: where a field is hidden for what the user may see, leave it out of the
                 list's find too (search-form-inputs skip-fields), which takes no condition and no order on
                 it.</xs:documentation></xs:annotation>

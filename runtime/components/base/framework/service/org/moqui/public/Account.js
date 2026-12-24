@@ -151,6 +151,32 @@ function accountNamed(field, email) {
             .list(),
     )[0] || null
 }
+/* Whether an account of a registration not verified yet was taken into use another way: enabled or disabled by hand (the
+   audit log has the change), signed in to, or given a group. Its state is then the administrator's, not registration's. */
+function takenUp(userId) {
+    const rows = (entity, fields) => ec.entity.find(entity).condition(fields).useCache(false)
+    const has = (entity, fields) => rows(entity, fields).limit(1).list().length > 0
+    return (
+        has('moqui.entity.EntityAuditLog', {
+            changedEntityName: 'moqui.security.UserAccount',
+            changedFieldName: 'disabled',
+            pkPrimaryValue: userId,
+        }) ||
+        has('moqui.security.UserLoginHistory', { userId, successfulLogin: 'Y' }) ||
+        Array.from(rows('moqui.security.UserGroupMember', { userId }).list()).some((row) => row.userGroupId !== 'ALL_USERS')
+    )
+}
+/* end#OpenRegistration: an account that somebody enabled or disabled by hand waits for no first verification any more. Its
+   links stop working, and a later registration of its address makes no new one. */
+function endOpenRegistration(p) {
+    const open = find('RegistrationChallenge', { userId: p.userId, newAccount: 'Y' }).forUpdate(true).list()
+    for (const challenge of open) {
+        if (!challenge.usedDate) challenge.set('usedDate', ec.user.nowTimestamp)
+        challenge.set('newAccount', 'N')
+        challenge.update()
+    }
+    return { ended: open.length }
+}
 function beginRegistration(p) {
     // the length first (RFC 5321's longest address): the pattern's work grows with the square of it
     if (String(p.emailAddress || '').length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.emailAddress || ''))
@@ -174,7 +200,8 @@ function beginRegistration(p) {
         !!find('RegistrationChallenge', {
             userId: old.userId,
             newAccount: 'Y',
-        }).one()
+        }).one() &&
+        !takenUp(old.userId)
     // an address another account has as its user name (not its email address) cannot make an account: answered as every
     // other request is, so the answer does not tell it apart
     const nameTaken = !old && !!accountNamed('username', email)
@@ -286,6 +313,9 @@ function verifyRegistration(p) {
         .one()
     // the address compared ignoring case: an account stored with a capital is still its own (SEC-PSA-06)
     if (!ua || String(ua.emailAddress || '').toLowerCase() !== String(c.emailAddress || '').toLowerCase())
+        fail('NotFound', ec.l10n.localize('Verification link expired or not found'))
+    // the first verification sets the password and enables the account: only one that nobody has taken into use since
+    if (c.newAccount === 'Y' && takenUp(ua.userId))
         fail('NotFound', ec.l10n.localize('Verification link expired or not found'))
     if (
         !find('VerifiedAddress', {
@@ -645,6 +675,7 @@ function execute(op, p) {
             return beginRegistration(p)
         }
         if (op === 'sendVerification') return sendVerification(p)
+        if (op === 'endOpenRegistration') return endOpenRegistration(p)
         if (op === 'verifyRegistration') {
             throttle('verification')
             return verifyRegistration(p)
