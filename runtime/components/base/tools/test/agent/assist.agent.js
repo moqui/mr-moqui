@@ -140,21 +140,22 @@ agentSpec({
         {
             name: "multi-step with a service tool",
             start: "/apps/system/Home",
-            say: "Use a service, not the screens: change the description of the user group AGENT_EVAL_TOOL to " +
-                "\"Agent evaluation group, by service\".",
+            say: "Use a service, not the screens: change the description of the enumeration type AGENT_EVAL_TOOL to " +
+                "\"Agent evaluation type, by service\".",
             approvals: ["approve"],
             setup() {
-                make("moqui.security.UserGroup", { userGroupId: "AGENT_EVAL_TOOL", description: "Agent eval tool group" })
-                // the service is a tool only because it is exposed; the agent finds it in the lazy catalog
-                make("moqui.agent.AgentToolExposure", { toolName: "update_user_group",
-                    serviceName: "update#moqui.security.UserGroup", title: "Update a user group",
-                    description: "Change a user group's description, type or allowed IPs.", lockVersion: 1 })
+                make("moqui.basic.EnumerationType", { enumTypeId: "AGENT_EVAL_TOOL", description: "Agent eval tool type" })
+                // the service is a tool only because it is exposed; the agent finds it in the lazy catalog. Of an entity that
+                // is not protected: no tool takes the automatic service of one that is, as a user group
+                make("moqui.agent.AgentToolExposure", { toolName: "update_enumeration_type",
+                    serviceName: "update#moqui.basic.EnumerationType", title: "Update an enumeration type",
+                    description: "Change an enumeration type's description.", lockVersion: 1 })
                 // a tool call has no screen above it to inherit from: the user needs the entity's permission itself, to
                 // view the record the approval card shows (read as the user) and to update it
                 ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
                     make("moqui.security.ArtifactGroup", { artifactGroupId: "AGENT_EVAL_TOOL", description: "Agent eval tool" })
                     make("moqui.security.ArtifactGroupMember", { artifactGroupId: "AGENT_EVAL_TOOL",
-                        artifactName: "moqui.security.UserGroup", artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N" })
+                        artifactName: "moqui.basic.EnumerationType", artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N" })
                     make("moqui.security.ArtifactAuthz", { artifactAuthzId: "AGENT_EVAL_TOOL", userGroupId: "ADMIN",
                         artifactGroupId: "AGENT_EVAL_TOOL", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_UPDATE" })
                     make("moqui.security.ArtifactAuthz", { artifactAuthzId: "AGENT_EVAL_TOOL_VIEW", userGroupId: "ADMIN",
@@ -168,23 +169,23 @@ agentSpec({
                     remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "AGENT_EVAL_TOOL")
                     remove("moqui.security.ArtifactGroup", "artifactGroupId", "AGENT_EVAL_TOOL")
                 })
-                remove("moqui.agent.AgentToolExposure", "toolName", "update_user_group")
-                remove("moqui.security.UserGroup", "userGroupId", "AGENT_EVAL_TOOL")
+                remove("moqui.agent.AgentToolExposure", "toolName", "update_enumeration_type")
+                remove("moqui.basic.EnumerationType", "enumTypeId", "AGENT_EVAL_TOOL")
             },
             expect: {
                 called: [{ tool: "find_tools" }, { tool: "describe_tools" },
-                    { tool: "run_tool", args: { name: "update_user_group", parameters: { userGroupId: "AGENT_EVAL_TOOL" } } }],
+                    { tool: "run_tool", args: { name: "update_enumeration_type", parameters: { enumTypeId: "AGENT_EVAL_TOOL" } } }],
                 notCalled: ["screen"],
-                results: [{ tool: "find_tools", result: /update_user_group \(write\)/ },
-                    { tool: "describe_tools", result: /- userGroupId: string, required/ },
-                    { tool: "run_tool", result: /The user approved update_user_group, and it ran/ }],
+                results: [{ tool: "find_tools", result: /update_enumeration_type \(write\)/ },
+                    { tool: "describe_tools", result: /- enumTypeId: string, required/ },
+                    { tool: "run_tool", result: /The user approved update_enumeration_type, and it ran/ }],
                 held: { tool: "run_tool", status: "executed",
-                    text: /description: Agent eval tool group → Agent evaluation group, by service/ },
+                    text: /description: Agent eval tool type → Agent evaluation type, by service/ },
                 answer: /by service/,
             },
             verify() {
-                assert(one("moqui.security.UserGroup", "userGroupId", "AGENT_EVAL_TOOL").description == "Agent evaluation group, by service",
-                    "the approved service call did not change the group")
+                assert(one("moqui.basic.EnumerationType", "enumTypeId", "AGENT_EVAL_TOOL").description == "Agent evaluation type, by service",
+                    "the approved service call did not change the type")
             },
         },
         {
