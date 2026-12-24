@@ -42,6 +42,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - O13. An approved order keeps its ship-to address, its facility and its lines in Marble's order screen and over REST too; they change by
   a proposal. Purchasing may still switch a line of an approved order to drop shipping, which moves it to another facility (the user,
   2026-12-23).
+- O14. Marble masks a financial account's code but for the account's owner and a holder of `PAYMENT_NUMBER_VIEW`: on the account's edit
+  screen, in the account list's optional column, and on the statement, payment detail and check stub printouts (the user, 2026-12-23).
 
 **Custom fields**
 
@@ -368,7 +370,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 13 | Quantity: billing a line sold by the box; three older billing faults | reviewed four times; the last three fixes are being made |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | after 13 |
 | 15 | Orders: a new card through the processor's vault (O12) | designed, after 4 |
-| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part reviewed, merges with 7; the framework part after 2 |
+| 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part reviewed, merges with 7; Marble's account codes (O14) started; the framework part after 2 |
 | 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | after 13 |
 | 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | started |
 
