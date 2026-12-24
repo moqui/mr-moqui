@@ -31,6 +31,7 @@ use std::sync::Weak;
 use moqui_core::context::{Authz, Error, ExecutionContext, ExecutionContextFactory, Tarpit};
 use moqui_lib::object::Value;
 
+use crate::term::access::COMMAND_PERMISSION;
 use crate::worker::on_pool;
 
 /// Up to this many rows from `entity`.
@@ -128,6 +129,11 @@ pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str,
             let username = username.to_string();
             let from = from.to_string();
             let ran = on_pool(factory, move |factory| {
+                // asked for each command, so a permission taken away ends what an open prompt may do (ASVS 8.3.2)
+                moqui_core::user::internal_login_user(&username)?;
+                if !moqui_core::user::has_permission(COMMAND_PERMISSION)? {
+                    return Ok(Outcome::failed("the command line is not available to you any more"));
+                }
                 let audit = Audit {
                     kind: "command",
                     from: &from,

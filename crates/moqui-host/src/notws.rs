@@ -114,7 +114,6 @@ const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 /// While the socket carries a call, this often instead: a mobile network's NAT that drops a quiet TCP mapping sooner
 /// keeps it, and a dead socket is noticed in time for the leg's reconnect (plans/archive/Comms-Messaging.md §8.3 item 13).
 const PING_IN_CALL: std::time::Duration = std::time::Duration::from_secs(10);
-const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 /// A send to a socket whose client takes nothing for this long fails, and the socket closes, so a blocked write does
 /// not hold up the loop's own timeouts (`plans/archive/High-Level-Review.md` HL-027). The connection's write timeout does the
 /// same under HTTP/1.1; this covers a socket over HTTP/2, where one stream's window does not block the connection.
@@ -142,16 +141,18 @@ impl Credential {
         }
     }
 
-    /// The user the credential is for now, from a request worker, awaited without a waiting thread.
-    async fn user(&self, factory: &Arc<ExecutionContextFactory>) -> Result<Option<String>, CoreError> {
+    /// The user the credential is for now, from the client at `client`, by a request worker, awaited without a waiting
+    /// thread.
+    async fn user(&self, factory: &Arc<ExecutionContextFactory>, client: &str) -> Result<Option<String>, CoreError> {
+        let client = client.to_string();
         match self {
             Self::Session(id) => {
                 let (looked, id) = (Arc::clone(factory), id.clone());
-                on_pool(factory, move || user_of(&looked, &id)).await
+                on_pool(factory, move || user_of(&looked, &id, &client)).await
             }
             Self::LoginKeyHash(hash) => {
                 let hash = hash.clone();
-                on_pool(factory, move || moqui_core::user::login_key_user_by_hash(&hash)).await
+                on_pool(factory, move || key_user_of(&hash, &client)).await
             }
         }
     }
@@ -330,6 +331,7 @@ pub(crate) async fn upgrade(
     }
     // A browser has its session cookie; the terminal client (`moqui tui --server`) has its login key, and no session.
     let factory = Arc::clone(&state.factory);
+    let client = site.client_text();
     let (session_id, credential, loaded) = match session_cookie(&headers, site.https()) {
         Some(cookie) => {
             let session_id = match verify_session_cookie(&cookie) {
@@ -337,8 +339,11 @@ pub(crate) async fn upgrade(
                 Ok(_) | Err(_) => return plain(401, "unauthorized"),
             };
             let lookup_id = session_id.clone();
-            let looked = Arc::clone(&factory);
-            let found = on_pool(&factory, move || user_of(&looked, &lookup_id).map(|user| (user, false))).await;
+            let (looked, from) = (Arc::clone(&factory), client.clone());
+            let found = on_pool(&factory, move || {
+                user_of(&looked, &lookup_id, &from).map(|user| (user, false))
+            })
+            .await;
             (
                 session_id.clone(),
                 Credential::Session(session_id),
@@ -358,11 +363,11 @@ pub(crate) async fn upgrade(
                 Ok(hash) => hash,
                 Err(_) => return plain(401, "unauthorized"),
             };
-            let client = site.client_text();
+            let from = client.clone();
             (
                 "login-key".to_string(),
                 Credential::LoginKeyHash(hashed),
-                Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &client)).await),
+                Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &from)).await),
             )
         }
     };
@@ -385,7 +390,7 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     ws.max_message_size(moqui_core::cluster::MAX_CLUSTER_BODY)
         .max_frame_size(moqui_core::cluster::MAX_CLUSTER_BODY)
-        .on_upgrade(move |socket| run_socket(socket, factory, session_id, user_id, credential, closing))
+        .on_upgrade(move |socket| run_socket(socket, factory, session_id, user_id, (credential, client), closing))
 }
 
 /// The origin a request was made to (scheme, host and port), as the screens' CORS check works it out
@@ -479,16 +484,18 @@ pub(crate) fn session_cookie(headers: &HeaderMap, https: bool) -> Option<String>
     cookie_value(&cookies.join("; "), &session_cookie_name(https)).filter(|value| !value.is_empty())
 }
 
-/// The userId of an HTTP session, or none when no one is logged in to it. Blocks on the request pool.
+/// The userId of an HTTP session used from `client`, or none when no one is logged in to it ([`user_of`]). Blocks on the
+/// request pool.
 pub(crate) fn session_user(
     factory: Arc<ExecutionContextFactory>,
     session_id: String,
+    client: String,
 ) -> Result<Option<String>, CoreError> {
     let owner = Arc::clone(&factory);
     let looked = Arc::clone(&factory);
     let rx = factory
         .request_pool()
-        .try_submit(owner, move || user_of(&looked, &session_id))?;
+        .try_submit(owner, move || user_of(&looked, &session_id, &client))?;
     match rx.recv() {
         Ok(result) => result,
         Err(_) => Err(CoreError::new("request worker stopped")),
@@ -529,12 +536,24 @@ pub(crate) fn key_login(key: &str, client: &str) -> Result<(Option<String>, bool
 /// The user logged in to an HTTP session now, on a request worker: none when no one is, or when the account is disabled
 /// for good or past its end date (impl-admin F42), as a login key's user is ([`moqui_core::user::login_key_user_by_hash`]).
 /// Every upgrade and recheck of a socket or stream by a session cookie asks here, so an open one of an account closed
-/// since then ends at its next check.
-pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
+/// since then ends at its next check. None too when the account's or its groups' `ipAllowed` leaves out `client`, the
+/// address the request came from (empty when it had none).
+pub(crate) fn user_of(
+    factory: &ExecutionContextFactory,
+    session_id: &str,
+    client: &str,
+) -> Result<Option<String>, CoreError> {
+    let stands =
+        |user_id: &str| moqui_core::user::with_client_ip(client, || moqui_core::user::session_user_stands(user_id));
     match session_user_id(factory, session_id)? {
-        Some(user_id) if !moqui_core::user::user_account_closed(&user_id)? => Ok(Some(user_id)),
+        Some(user_id) if stands(&user_id)? => Ok(Some(user_id)),
         _ => Ok(None),
     }
+}
+
+/// [`user_of`] for a socket or stream opened with a login key, by the key's stored hash.
+pub(crate) fn key_user_of(hash: &str, client: &str) -> Result<Option<String>, CoreError> {
+    moqui_core::user::with_client_ip(client, || moqui_core::user::login_key_user_by_hash(hash))
 }
 
 /// The userId of an HTTP session, whatever the state of its account.
@@ -555,7 +574,7 @@ async fn run_socket(
     factory: Arc<ExecutionContextFactory>,
     session_id: String,
     user_id: String,
-    mut credential: Credential,
+    (mut credential, client): (Credential, String),
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(SOCKET_QUEUE);
@@ -579,7 +598,7 @@ async fn run_socket(
     let mut ping = tokio::time::interval(PING_IN_CALL);
     ping.tick().await;
     let mut pinged = tokio::time::Instant::now();
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     loop {
         tokio::select! {
             biased;
@@ -599,7 +618,7 @@ async fn run_socket(
             }
             _ = check.tick() => {
                 credential.follow(&factory);
-                let current = credential.user(&factory).await;
+                let current = credential.user(&factory, &client).await;
                 if !matches!(current, Ok(Some(ref user)) if user == &slot.user_id) {
                     let _ = send_within(&mut socket, Message::Close(Some(axum::extract::ws::CloseFrame {
                         code: 1008,

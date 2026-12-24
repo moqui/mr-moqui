@@ -52,9 +52,6 @@ use crate::notws::{origin_allowed, session_cookie, session_user, take, Bucket, R
 
 type CoreError = moqui_core::context::Error;
 
-/// How often the sign-in is checked for a logout.
-const SESSION_CHECK: Duration = Duration::from_secs(60);
-
 /// The open sockets of each user on this node.
 fn open_sockets() -> &'static Mutex<HashMap<String, usize>> {
     static OPEN: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
@@ -190,11 +187,12 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     let lookup = credential.clone();
     let client = site.client_text();
+    let from = client.clone();
     // the user, and whether the attempt counts as an authentication failure (a bad key, as `/notws` counts it)
     let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<String>, bool), CoreError> {
         match (key, lookup) {
-            (Some(key), _) => crate::notws::key_user(factory, key, client),
-            (None, Credential::Session(id)) => Ok((session_user(factory, id)?, false)),
+            (Some(key), _) => crate::notws::key_user(factory, key, from),
+            (None, Credential::Session(id)) => Ok((session_user(factory, id, from)?, false)),
             (None, Credential::KeyHash(_)) => Ok((None, false)),
         }
     })
@@ -229,7 +227,7 @@ pub(crate) async fn upgrade(
             socket,
             factory,
             Session::new(user_id, grant),
-            credential,
+            (credential, client),
             slot,
             shutdown,
         )
@@ -276,7 +274,12 @@ async fn as_user(
 }
 
 /// Whether the socket's user is still signed in. A busy pool or a failed read is not a logout.
-async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &mut Credential, user_id: &str) -> bool {
+async fn still_signed_in(
+    factory: &Arc<ExecutionContextFactory>,
+    (credential, client): &mut (Credential, String),
+    user_id: &str,
+) -> bool {
+    let client = client.clone();
     // a re-authentication gives the session a new id, which the socket stands on from then
     if let Credential::Session(id) = credential {
         *id = moqui_core::user::session::current_id(factory, id);
@@ -284,13 +287,13 @@ async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &mu
     let current = match credential.clone() {
         Credential::KeyHash(hash) => {
             crate::worker::on_pool(&Arc::downgrade(factory), move |_| {
-                moqui_core::user::login_key_user_by_hash(&hash)
+                crate::notws::key_user_of(&hash, &client)
             })
             .await
         }
         Credential::Session(id) => {
             let factory = Arc::clone(factory);
-            match tokio::task::spawn_blocking(move || session_user(factory, id)).await {
+            match tokio::task::spawn_blocking(move || session_user(factory, id, client)).await {
                 Ok(result) => result,
                 Err(_) => return true,
             }
@@ -300,6 +303,22 @@ async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &mu
         Ok(current) => current.as_deref() == Some(user_id),
         Err(_) => true,
     }
+}
+
+/// Whether the socket's user may still use Agent Code (ASVS 8.3.2): each call asks for its permission, but an open stream
+/// goes on by itself. A busy pool or a failed read changes nothing.
+async fn still_permitted(factory: &Arc<ExecutionContextFactory>, user_id: &str) -> bool {
+    let user_id = user_id.to_string();
+    crate::worker::on_pool(&Arc::downgrade(factory), move |_| {
+        moqui_core::user::user_has_permission(&user_id, moqui_code::USE_PERMISSION)
+    })
+    .await
+    .unwrap_or(true)
+}
+
+/// Why a user without the permission is closed out, at the hello and later.
+fn needs_permission() -> String {
+    format!("this needs permission {}", moqui_code::USE_PERMISSION)
 }
 
 /// A close's code by its reason: going away (1001) as the server stops, an internal error (1011) for a server error, so
@@ -341,7 +360,7 @@ async fn run_socket(
     mut socket: WebSocket,
     factory: Arc<ExecutionContextFactory>,
     session: Session,
-    mut credential: Credential,
+    mut opened_with: (Credential, String),
     slot: SocketSlot,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -358,7 +377,7 @@ async fn run_socket(
             // never told they lack it
             match moqui_core::user::has_permission(moqui_code::USE_PERMISSION) {
                 Ok(true) => {}
-                Ok(false) => return Step::Close(format!("this needs permission {}", moqui_code::USE_PERMISSION)),
+                Ok(false) => return Step::Close(needs_permission()),
                 Err(err) => {
                     tracing::warn!("Agent Code socket: {} not checked: {err}", moqui_code::USE_PERMISSION);
                     return Step::Close("server error".to_string());
@@ -388,7 +407,7 @@ async fn run_socket(
     }
     let mut ping = tokio::time::interval(Duration::from_secs(PING_SECONDS));
     ping.tick().await;
-    let mut session_check = tokio::time::interval(SESSION_CHECK);
+    let mut session_check = tokio::time::interval(crate::recheck::every());
     session_check.tick().await;
     let mut heard = Instant::now();
     let mut pings: u64 = 0;
@@ -436,10 +455,13 @@ async fn run_socket(
                 }
             }
             _ = session_check.tick() => {
-                if still_signed_in(&factory, &mut credential, &user_id).await {
+                if !still_signed_in(&factory, &mut opened_with, &user_id).await {
+                    Step::Close("signed out".to_string())
+                } else if !still_permitted(&factory, &user_id).await {
+                    Step::Close(needs_permission())
+                } else {
                     continue;
                 }
-                Step::Close("signed out".to_string())
             }
             // the guard of wait_for is not Send: drop it inside the arm's own future
             () = async { let _ = shutdown.wait_for(|stopped| *stopped).await; } => Step::Close("server stopping".to_string()),

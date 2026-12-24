@@ -114,6 +114,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Sign-In-Pathways.md](security/Sign-In-Pathways.md) | Every way to sign in or be known to the server: what it proves, its second factor, its limit on tries and its switch |
 | [Factor-Recovery.md](security/Factor-Recovery.md) | Replacing a lost second factor: how an administrator verifies the person, how a customer waits, what stops an attacker, and the settings |
 | [Credentials.md](security/Credentials.md) | The life of every credential: how it is made, shown and stored, how long it lives, who ends it, and which command ends which |
+| [Access-Context.md](security/Access-Context.md) | What an access decision looks at besides the user and the grants (address, limits, sign-in age, place), the threshold and the result of each, and what is not used |
 | [Recent-Auth.md](security/Recent-Auth.md) | Actions that need a sign-in a moment ago: what counts as one, and the check a sensitive action uses |
 | [Incident-Response.md](security/Incident-Response.md) | The runbook for a suspected compromise: what to have ready (who decides, offline copies, alerts outside the server), then contain (`moqui operator seal`, `revoke#AllAccess`), preserve, scope, rotate by what was compromised, recover, notify and learn |
 | [Review-Packet.md](security/Review-Packet.md) | For an outside reviewer of the stored-secret protection: what to read in order (the threat model, the seal, the crypto primitives, field encryption), what to look for, and how to run the tests |

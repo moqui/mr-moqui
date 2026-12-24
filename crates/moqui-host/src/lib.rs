@@ -215,6 +215,10 @@ mod cluster_notify;
 // whether the kernel's clock is synchronized (plans/archive/Chat-Mesh.md §4.2), read where a server boots
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod clock_sync;
+#[cfg(any(feature = "axum", feature = "tui"))]
+mod recheck;
+#[cfg(any(feature = "axum", feature = "tui"))]
+pub use recheck::set_recheck_for_tests;
 // The `moqui>` command line: SSH's admin shell, and the browser terminal's on a dev instance (devtools).
 #[cfg(any(feature = "ssh", all(feature = "devtools", feature = "tui")))]
 mod command;

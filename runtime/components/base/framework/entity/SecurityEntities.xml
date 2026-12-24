@@ -360,7 +360,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailAddress" type="text-medium" enable-audit-log="update">
             <description>The email address to use for forgot password emails and other system messages.</description></field>
         <field name="ipAllowed" type="text-medium" enable-audit-log="true">
-            <description>If specified only allow login from matching client IP. Comma separated patterns: IPv4 has 4
+            <description>If specified only allow login from matching client IP, and end an open session used from another
+                (docs/security/Access-Context.md). Comma separated patterns: IPv4 has 4
                 dot separated segments each segment may be number, '*' for wildcard, or '-' separate number range (like '0-31');
                 IPv6 is an exact match after canonicalization.</description>
         </field>

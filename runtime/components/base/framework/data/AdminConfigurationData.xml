@@ -137,6 +137,10 @@ along with this software (see the LICENSE.md file). If not, see
             description="Whether a password sent by a reset must be changed at the next sign-in" valueTypeEnumId="IsvText"
             confAttribute="user-facade/password/@email-require-change" sequenceNum="2060"
             operatorNote="Set email-require-change on user-facade password in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.adminResetOnly" title="Administrators only send resets" settingGroup="Sign-in policy"
+            description="Whether an administrator may only have a reset password mailed, and choose none for another account" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/password/@admin-reset-only" sequenceNum="2065"
+            operatorNote="Set admin-reset-only on user-facade password in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.resetExpireHours" title="Hours a reset stays usable" settingGroup="Sign-in policy"
             description="How long a password sent by a reset may be used" valueTypeEnumId="IsvText"
             confAttribute="user-facade/password/@email-expire-hours" sequenceNum="2070"

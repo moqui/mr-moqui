@@ -502,6 +502,79 @@ fn a_user_ends_another_session_of_theirs_by_its_visit() {
     assert_eq!(user_after, None);
 }
 
+/// ASVS 8.2.4: `ipAllowed`, asked at each credential's sign-in, holds for the session the sign-in began. The session
+/// goes on from any address the account's or a group's list allows; used from another, its login ends, so it is signed out
+/// where it was too. A list set or narrowed since, on the account or on a group, holds from the next request. Work with no
+/// address (the server's own, a PASS site's) is not checked, and a user held to no list goes on from anywhere.
+#[test]
+fn an_open_session_is_held_to_the_addresses_its_account_is_allowed() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "ada", "Secret1!");
+    create_user(&facade, "free", "Secret1!");
+    let _authz = login::without_authz();
+    let set = |entity: &str, key: &str, id: &str, list: Option<&str>| {
+        let mut value = facade
+            .find(entity)
+            .unwrap()
+            .eq(key, Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap();
+        value.set("ipAllowed", list.map_or(Value::Null, Value::string));
+        value.update(&facade).unwrap();
+    };
+    let on_account = |list: Option<&str>| set("moqui.security.UserAccount", "userId", "ada", list);
+    let on_group = |list: Option<&str>| set("moqui.security.UserGroup", "userGroupId", "OFFICE", list);
+    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+    group.set("userGroupId", Value::string("OFFICE"));
+    group.create(&facade).unwrap();
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("OFFICE"));
+    member.set("userId", Value::string("ada"));
+    member.set("fromDate", login::stamp_value(1));
+    member.create(&facade).unwrap();
+    // one request with `cookie` (a sign-in as `user` when none) from `address`: the cookie, and who it is signed in as
+    let request = |address: &str, cookie: Option<&str>, user: &str| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _request = VisitRequestGuard::set(VisitRequest {
+            client_ip: address.to_string(),
+            ..VisitRequest::default()
+        });
+        let guard = bind(&factory, cookie, None, false).unwrap();
+        if cookie.is_none() {
+            set_user(user, user);
+        }
+        let header = guard.session_cookie_header().unwrap();
+        (cookie_value(&header).to_string(), current_username().unwrap())
+    };
+    let signs_in = |user: &str| request("10.1.2.3", None, user).0;
+    let who = |address: &str, cookie: &str| request(address, Some(cookie), "").1;
+    let ada = Some("ada".to_string());
+
+    on_account(Some("10.1.*.*,192.168.0.9"));
+    let cookie = signs_in("ada");
+    assert_eq!(who("10.1.2.3", &cookie), ada);
+    assert_eq!(who("192.168.0.9", &cookie), ada, "another address the list allows");
+    assert_eq!(who("", &cookie), ada, "the server's own work has no address");
+    assert_eq!(who("203.0.113.9", &cookie), None, "an address the list leaves out");
+    assert_eq!(who("10.1.2.3", &cookie), None, "and the login ended");
+
+    let cookie = signs_in("ada");
+    on_account(Some("192.168.0.9"));
+    assert_eq!(who("10.1.2.3", &cookie), None, "the list was narrowed under it");
+
+    on_account(None);
+    let (cookie, free) = (signs_in("ada"), signs_in("free"));
+    assert_eq!(who("203.0.113.9", &cookie), ada, "held to no list");
+    on_group(Some("10.1.*.*"));
+    assert_eq!(who("10.1.2.3", &cookie), ada);
+    assert_eq!(who("203.0.113.9", &cookie), None, "a group of the user's has a list");
+    assert_eq!(who("203.0.113.9", &free).as_deref(), Some("free"), "a user not in it");
+}
+
 /// An administrator's revocation (impl-admin P4, F4, F42): every session and open visit of another user ends at once, on
 /// this server and by the cluster notice, while the caller's own session stays; and a live session of an account
 /// disabled for good signs out on its next request, where a tarpit lock (disabled with a time) leaves it signed in.

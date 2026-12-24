@@ -148,6 +148,11 @@ pub(crate) fn email_require_change() -> bool {
     conf_text("password", "email-require-change", "false") == "true"
 }
 
+/// `password/@admin-reset-only`: an administrator chooses no password for another account, only has one mailed.
+pub(crate) fn admin_reset_only() -> bool {
+    conf_text("password", "admin-reset-only", "false") == "true"
+}
+
 pub(crate) fn max_failures() -> i64 {
     conf_number("login", "max-failures", 3)
 }
@@ -347,6 +352,10 @@ mod tests {
         assert_eq!(
             shipped(conf, "password", "email-require-change"),
             super::email_require_change().to_string()
+        );
+        assert_eq!(
+            shipped(conf, "password", "admin-reset-only"),
+            super::admin_reset_only().to_string()
         );
         assert_eq!(
             shipped(conf, "login", "history-store"),

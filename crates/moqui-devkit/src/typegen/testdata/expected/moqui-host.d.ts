@@ -1120,8 +1120,8 @@ interface MoquiUserFacade {
     getVisitUserId(): string | null;
     /** Whether the login key logged its user in; a key that does not adds an error message. With `scope` (`git`), a key made for that scope logs in too, and a key of another scope does not. */
     loginUserKey(loginKey: string, scope?: string): boolean;
-    /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. */
-    checkOldPassword(userId: string | null, oldPassword: string | null): "password" | "resetPassword" | null;
+    /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. givenName is what the caller named the user by: guesses for a name with no account wait for each other as those of an account do. */
+    checkOldPassword(userId: string | null, oldPassword: string | null, givenName?: string | null): "password" | "resetPassword" | null;
     /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password; enrol, the first code of the factor that a recovery sets up (thirty minutes). */
     preAuthenticated(step: "signIn" | "passwordChange" | "enrol"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" | "factorRecovery" } | null;
     /** Keep in the session what checkOldPassword answered, for the code the password change asks for next. */

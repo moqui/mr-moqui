@@ -167,6 +167,7 @@ Accounts, passwords, second factors and the current user's keys.
 | Service | |
 |---|---|
 | `create#UserAccount` | `username*`, `newPassword*`, `newPasswordVerify*`, `emailAddress`, `requirePasswordChange`, the other `UserAccount` fields → `userId` |
+| `create#UserAccountForReset` | `username*`, `emailAddress*`, `userFullName`, `partyId`: an account with a random password nobody sees, its user mailed a reset password → `userId` |
 | `update#UserAccount` | `userId*` and the `UserAccount` fields |
 | `update#Password` | `oldPassword*`, `newPassword*`, `newPasswordVerify*`, `userId` or `username`, `code`, `endCredentials` (also end the account's login keys, MCP clients and app passwords) → `updateSuccessful`, `passwordIssues` |
 | `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only. Every rule for a new password is here ([what it may not be](../security/Sign-In-Pathways.md#what-a-new-password-may-not-be)); the reasons are public messages |

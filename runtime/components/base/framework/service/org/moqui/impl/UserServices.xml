@@ -97,6 +97,12 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="userId" required="true"/></out-parameters>
         <actions>
+            <!-- with password@admin-reset-only a signed-in user chooses no password for somebody else's new account; the
+                service below makes one that nobody sees -->
+            <if condition="ec.user.loginRules.adminResetOnly &amp;&amp; ec.user.userId &amp;&amp; !Array.from(ec.artifactExecution.getStack())
+                    .some(frame =&gt; frame.name === 'org.moqui.impl.UserServices.create#UserAccountForReset')">
+                <return error="true" message="Administrators choose no password here: create the account for a reset (create#UserAccountForReset), which mails its user one"/></if>
+
             <!-- see if username already in use (instead of catching on unique index) -->
             <entity-find entity-name="moqui.security.UserAccount" list="existingUaList">
                 <econdition field-name="username" ignore-case="true"/></entity-find>
@@ -109,6 +115,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
             </if>
 
+            <if condition="ipAllowed">
+                <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(null, ipAllowed)"/>
+                <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
+            </if>
+
             <service-call name="create#moqui.security.UserAccount" out-map="context" in-map="context"/>
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="updateOut"
                 in-map="{userId: userId, newPassword: newPassword, newPasswordVerify: newPasswordVerify,
@@ -119,6 +130,27 @@ along with this software (see the LICENSE.md file). If not, see
                 <message public="true" type="danger">Because of password issues not creating account with username ${username}</message>
                 <return error="true" message="Removed temporary account with username ${username} for password issues"/>
             </else-if></if>
+        </actions>
+    </service>
+    <service verb="create" noun="UserAccountForReset" allow-remote="false">
+        <description>An account whose user chooses the password: create#UserAccount with a random password that nobody sees,
+            then the reset password mailed to its address (reset#Password). The one way for a signed-in user to make an
+            account where user-facade/password@admin-reset-only is true (OWASP ASVS v5.0.0-6.4.6).</description>
+        <in-parameters>
+            <parameter name="username" required="true"/>
+            <parameter name="emailAddress" required="true"><text-email/></parameter>
+            <parameter name="userFullName"/>
+            <parameter name="partyId"/>
+        </in-parameters>
+        <out-parameters><parameter name="userId" required="true"/></out-parameters>
+        <actions>
+            <!-- the ending meets whatever min-digits and min-others ask -->
+            <set field="unseen" from="ec.user.randomString(40) + '0-'.repeat(8)"/>
+            <service-call name="org.moqui.impl.UserServices.create#UserAccount" out-map="context"
+                    in-map="{username: username, emailAddress: emailAddress, userFullName: userFullName, partyId: partyId,
+                        newPassword: unseen, newPasswordVerify: unseen}"/>
+            <check-errors/>
+            <service-call name="org.moqui.impl.UserServices.reset#Password" in-map="{userId: userId}"/>
         </actions>
     </service>
     <service verb="update" noun="UserAccount">
@@ -166,6 +198,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <entity-find entity-name="moqui.security.UserAccount" list="existingUaList">
                     <econdition field-name="emailAddress" ignore-case="true"/></entity-find>
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
+            </if>
+            <!-- the allowed addresses hold for open sessions too (OWASP ASVS v5.0.0-8.2.4): patterns a sign-in reads, the
+                caller's own address among their own, and an administrator left who can sign in (Identity.js) -->
+            <if condition="ipAllowed != null &amp;&amp; String(ipAllowed) !== String(userAccount.get('ipAllowed') ?? '')">
+                <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(userId, ipAllowed)"/>
+                <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
             </if>
 
             <service-call name="update#moqui.security.UserAccount" in-map="context"/>
@@ -244,7 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- Every refusal of the old password answers passwordUpdatePublicMsg and takes as long as a wrong password:
                 checkOldPassword with no user burns the same argon2 verify (SEC-WEB-02). It asks the account's ipAllowed too,
                 as a sign-in does. -->
-            <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword)</script>
+            <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword, userId || username)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             <set field="userId" from="userAccount.get('userId')"/>
             <set field="username" from="userAccount.get('username')"/>
@@ -256,6 +294,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="adminPath">
                 <set field="heldBeyond" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').heldBeyond(userId)"/>
                 <if condition="heldBeyond"><return error="true" message="${heldBeyond}: its password is not yours to set"/></if>
+                <!-- nor any other's where password@admin-reset-only is true (OWASP ASVS v5.0.0-6.4.6) -->
+                <if condition="ec.user.loginRules.adminResetOnly">
+                    <return error="true" message="Administrators choose no password here: send the account its reset password instead"/></if>
                 <!-- and only after the administrator signed in, or confirmed who they are, in the last five minutes
                     (require#RecentAuth, which a caller with authorization disabled passes), so a stolen session sets no
                     password; the browser's form asks and sends again on X-Moqui-Reauth -->
@@ -267,7 +308,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!adminPath &amp;&amp; ((userAccount.get('disabled') == 'Y' &amp;&amp; !userAccount.get('disabledDateTime')) ||
                     (userAccount.get('terminateDate') &amp;&amp; ec.user.timestampMillis(userAccount.get('terminateDate')) &lt; ec.user.timestampMillis(ec.user.nowTimestamp)))">
                 <log level="warn" message="Password change refused for closed account ${userId}"/>
-                <script>ec.user.checkOldPassword(null, oldPassword)</script>
+                <script>ec.user.checkOldPassword(null, oldPassword, username)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
             <if condition="!adminPath">
@@ -317,7 +358,7 @@ along with this software (see the LICENSE.md file). If not, see
                         is given, one check of the user runs at a time, a wrong password counts as a failed login and
                         every refusal is noted for the web protection (SEC-WEB-02, SEC-ADM-02). So the second factor's
                         message below answers only a caller who passed the gate with the right password. -->
-                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword)"/>
+                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword, username)"/>
                     <if condition="!proof">
                         <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
@@ -335,6 +376,14 @@ along with this software (see the LICENSE.md file). If not, see
                             <return message="Authentication code not valid" public="true" type="danger"/></if>
                     </if>
                 </if>
+            </if>
+
+            <!-- One proof makes one change: of two changes at once on the same mailed reset password (or old password) the
+                second waits here for the row, finds the password changed since it read the account, and is refused. -->
+            <if condition="!adminPath">
+                <entity-find-one entity-name="moqui.security.UserAccount" value-field="lockedAccount" for-no-key-update="true"/>
+                <if condition="lockedAccount == null || ec.user.timestampMillis(lockedAccount.get('passwordSetDate')) !== ec.user.timestampMillis(userAccount.get('passwordSetDate'))">
+                    <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             </if>
 
             <service-call name="org.moqui.impl.UserServices.update#PasswordInternal" out-map="context"

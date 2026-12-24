@@ -397,6 +397,11 @@ to Rust:
   - **A decision on what was reviewed** (an approval, an acceptance, an issue, a release) names the revision it is of, and
     the row keeps it (`decidedRevision`, `acknowledgedRevision`). It is no edit check: it says what was decided on.
   - **A dated row** (a policy, a price, a rate) is ended and another made, so an older edit is still there to read.
+- A check that decides a write (a code not yet used, a limit, a balance, stock left) holds when two calls make it at once:
+  read the row it is about with `forNoKeyUpdate` (`for-no-key-update="true"`; `forUpdate` where a key changes), check,
+  then write, in one transaction; or write with the check as the update's condition and look at the count. For a sum over
+  many rows lock the one they belong to (the customer, the promotion). `parallel` in a spec proves it. An entity-auto
+  update holds the row of a `statusId` it checks.
 - `optimistic-lock="true"` on an entity makes the check for every writer: an update of the row that does not carry the
   `lastUpdatedStamp` it read is refused ([Services](../logic/Services.md)). Use it where each writer reads the row first
   and losing an edit costs money (`Invoice`, `Payment`, `BankReconciliation`); a service, a job and an import that

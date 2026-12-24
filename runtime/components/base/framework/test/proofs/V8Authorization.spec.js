@@ -177,3 +177,30 @@ feature("v5.0.0-8.3.1: a method-override header is authorized as the action it n
         action != "view" || noUserAccountSecrets(res.json())
     },
 })
+
+// An administrator may not save a list of allowed addresses on their own account that leaves out the address they work
+// from: it holds for the open session too, so they would be signed out here and could not come back to mend it. A list that
+// takes any address is the control, and is taken away again.
+// Does not prove: the refusal of a list on a group, which asks for an administrator who can still sign in from here
+// (framework AdminAccessServices), nor that an open session ends when its address leaves the list (session_tests.rs).
+feature("v5.0.0-8.2.4: an administrator cannot shut their own address out of their account", {
+    given() { requireFixture("john.doe", "moqui") },
+    when() {
+        const s = session({ user: "john.doe", password: "moqui" })
+        const path = "/rest/s1/moqui/users/EX_JOHN_DOE"
+        const set = (ipAllowed) => s.patch(path, { json: { ipAllowed }, accept: "json" })
+        const refused = set("10.99.99.99")
+        const after = s.get(path, { accept: "json" })
+        try {
+            return { refused, after, any: set("*.*.*.*") }
+        } finally {
+            set("")
+        }
+    },
+    then({ refused, after, any }) {
+        refused.status != 200
+        refused.text.includes("Your own address is not among the allowed IPs")
+        after.status == 200 && !after.json().ipAllowed
+        any.status == 200
+    },
+})

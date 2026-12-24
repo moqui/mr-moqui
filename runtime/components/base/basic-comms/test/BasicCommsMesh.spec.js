@@ -100,6 +100,28 @@ feature("a radio is linked with a one-time code made after a recent sign-in, goo
     }
 })
 
+// ASVS 15.4.2: the code is read under its row's lock, so the second of two radios waits for the first and finds it used
+feature("one code links one radio, also when two send it at once", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const code = linkCode()
+        const said = parallel(2, (n, args) => {
+            ec.artifactExecution.disableAuthz()
+            sleep(n * 100)
+            const out = ec.service.sync().name(args.service).parameters({externalKey: args.keys[n], linkCode: args.linkCode}).call()
+            // the first holds its transaction open while the second comes
+            if (n === 0) sleep(300)
+            return {reasonCode: out.reasonCode ?? null, chatAddressId: out.chatAddressId ?? null}
+        }, {service: MESH + ".link#Address", keys: [KEY, OTHER_KEY], linkCode: code.linkCode})
+        for (const {chatAddressId} of said) if (chatAddressId) call(MESH + ".unlink#Address", {chatAddressId})
+        return {said}
+    },
+    then({said}) {
+        said[0].reasonCode == null && said[0].chatAddressId != null
+        said[1].reasonCode == "badCode" && said[1].chatAddressId == null
+    }
+})
+
 feature("a radio's TCP host is a loopback or private address unless the conf allows any", {
     when() {
         ec.user.internalLoginUser("john.doe")

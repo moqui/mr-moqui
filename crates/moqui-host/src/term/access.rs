@@ -336,6 +336,44 @@ fn open_to(switches: Switches, kind: Kind, permitted: &dyn Fn(&str) -> bool) -> 
     Ok(())
 }
 
+/// Whether `username` may go on with an open session of `kind`, asked at each [`crate::recheck`]: the kind is still switched on, and the user still holds
+/// its permission and an open account (ASVS 8.3.2). For a request worker, with nobody signed in.
+///
+/// # Errors
+///
+/// Returns a storage error, which a caller does not take for a change.
+pub(crate) fn still_open_to(
+    factory: &ExecutionContextFactory,
+    kind: Kind,
+    username: &str,
+) -> Result<bool, moqui_core::context::Error> {
+    let _authz =
+        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
+    let facade = factory
+        .entity()
+        .ok_or_else(|| moqui_core::context::Error::new("the entity facade is not installed"))?;
+    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
+        return Ok(false);
+    };
+    let user_id = account
+        .get("userId")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    if moqui_core::user::user_account_closed(&user_id)? {
+        return Ok(false);
+    }
+    // a permission that could not be read is an error of this check, not one the user lacks
+    let failed = std::cell::Cell::new(None);
+    let permitted = |permission: &str| {
+        moqui_core::user::user_has_permission(&user_id, permission).unwrap_or_else(|err| {
+            failed.set(Some(err));
+            false
+        })
+    };
+    let open = open_to(Switches::of(factory), kind, &permitted).is_ok();
+    failed.take().map_or(Ok(open), Err)
+}
+
 /// May a chat command run one of the command line's commands (plans/archive/Chat-Mesh.md §4.5)? The prompt's own gates
 /// for the user: a build with the dev tools, `terminal@command-line` on, and `SSH_SHELL`. [`check`]'s place and origin
 /// rules are asked of the request the message was sent in, when it is sent (`command::chat`'s `place`), since the line

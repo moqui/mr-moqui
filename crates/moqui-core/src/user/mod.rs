@@ -33,6 +33,7 @@ pub mod signin_core;
 mod standing;
 mod system;
 mod totp;
+mod unknown_names;
 mod visit;
 pub mod withhold;
 
@@ -70,7 +71,7 @@ pub(crate) use login::note_recent_auth;
 pub(crate) use login::note_recent_auth_at;
 pub use login::stamp_value;
 pub use login::RENEWED_MARK;
-pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
+pub use login::{account_may_sign_in, account_open, session_user_stands, user_account_closed, username_account_closed};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
     app_password_user, apply_header_keys, change_password, check_old_password, get_device_key, get_login_key,
@@ -135,6 +136,8 @@ pub(crate) struct LoginRules {
     pub(crate) email_expire_hours: i64,
     /// `password/email-require-change`
     pub(crate) email_require_change: bool,
+    /// `password/admin-reset-only`
+    pub(crate) admin_reset_only: bool,
     /// `login/sent-code-minutes`
     pub(crate) sent_code_minutes: i64,
     /// `login/sent-codes-per-hour`
@@ -150,6 +153,7 @@ pub(crate) fn policy_login_rules() -> LoginRules {
         history_limit: policy::history_limit(),
         email_expire_hours: policy::email_expire_hours(),
         email_require_change: policy::email_require_change(),
+        admin_reset_only: policy::admin_reset_only(),
         sent_code_minutes: policy::sent_code_minutes(),
         sent_codes_per_hour: policy::sent_codes_per_hour(),
         phone_codes: policy::phone_codes(),
