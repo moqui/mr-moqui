@@ -377,7 +377,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 2 | Framework | merged 2026-12-23 |
 | 3 | Orders | merged 2026-12-23 |
 | 4 | Orders | the page built for Customer Service, Sales and Commerce; merged 2026-12-24 |
-| 5 | Orders | Customer Service's order list, New order and Copy there, and the pages of Warehouse, Accounting, Manufacturing, Maintenance and Projects merged 2026-12-24; approval rules for changes, charges, moving lines, split orders' payments, Purchasing and the quote built, the other lists and translations built, in the last review |
+| 5 | Orders | merged 2026-12-24: the other apps' pages, Customer Service's list, New order and Copy; approval rules on changes, charges, moving lines, an order's payments settled over its invoices, Purchasing, the quote, the lists of Sales, Purchasing and Commerce, translations; a daily settling job and small points follow |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
