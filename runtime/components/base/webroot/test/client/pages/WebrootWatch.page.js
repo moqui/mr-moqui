@@ -136,6 +136,18 @@ test("a change nobody can see is not told, and the stamp a form sends is the new
     assert.equal(asked[asked.length - 1].tab, watch.tab + ";m2;" + part().id + ";" + part().load, "the check is the part's newest load");
 });
 
+test("a button that has the focus has it again on the page drawn anew", async () => {
+    const edit = () => $("[data-dialog-id=EditDialog] button");
+    const before = edit();
+    before.focus();
+    assert.equal(document.activeElement, before);
+    order.name = "First again";
+    await checked(() => news(part()));
+    await press("apply");
+    await until("the page anew", () => edit() && edit() !== before);
+    await until("the button's focus", () => document.activeElement === edit());
+});
+
 test("what is another at each load is not a change", () => {
     const page = (at, key) => `<p>Updated ${at} min ago</p><p class="m-volatile">as of 7:0${at}</p><a href="/apps/X?asOfDate=179811734731${at}">Check</a>` +
         `<m-panel :frame="{&quot;range&quot;:{&quot;from&quot;:&quot;2026-11-24T13:02:0${at}.876Z&quot;,&quot;thru&quot;:&quot;2026-12-24T13:02:0${at}.8Z&quot;}}"></m-panel>` +
@@ -183,7 +195,7 @@ test("a change is told without taking the focus, and Apply keeps what was typed"
     assert.ok(notice.closest("[data-float-body]"), "in a window that moves");
     assert.match(notice.textContent, /Someone else changed what this page shows/);
     assert.equal(document.activeElement, input("note"));
-    assert.equal($("#title").textContent, "First", "nothing changes before the user says so");
+    assert.equal($("#title").textContent, "First again", "nothing changes before the user says so");
     await press("apply");
     await until("the new page", () => $("#title").textContent === "Second");
     assert.deepEqual([input("name").value, input("note").value], ["Second", "my note"]);
@@ -332,6 +344,8 @@ test("a dialog of the page itself is told over it, and is open again after Apply
     await until("what was typed", () => next.value === "Call on Monday");
     assert.equal($(".q-dialog input[name=name]").value, "Eighth and a half");
     await until("the focus", () => document.activeElement === next);
+    const edit = () => $("[data-dialog-id=EditDialog] button");
+    assert.equal(vm.activeContainers.EditDialog.$refs.dialog.openerNow(), edit(), "where a save in it takes the keyboard");
     vm.activeContainers.EditDialog.hide();
     await until("the page alone", () => !$(".q-dialog input[name=next]"));
 });
