@@ -976,7 +976,8 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   own lines, passed on to the server's log, the last five said with an error when it ends); a model script's
   `ec.logger` lines come as messages and are logged with the model's id. The server asks its status every 10 s; three
   in a row unanswered take it as hung, and it is killed.
-- **When it dies** (a crash, a kill, taken as hung, or it does not start in time), every call in flight answers
+- **When it dies** (a crash, a kill, taken as hung, it does not start in time, or it ends itself because a GPU takes no
+  more work until another process opens it), every call in flight answers
   `failed` ("the built-in engine's helper ended, or is starting again; try again", with the helper's last log lines),
   which a caller may try again, every session it held is closed (a live transcription's next push answers the same),
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
