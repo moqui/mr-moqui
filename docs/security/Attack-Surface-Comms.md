@@ -1041,7 +1041,7 @@ a signed-in request over IP, and a strong sign-in, a password and a second facto
 agent's run or a mesh line); an unlocked session of that address (`unlock <code>` through
 `validate#UserAuthcFactorCode`, which takes the code, or `unlock` alone with the trusted mark `MeshAdminTrust`, set only
 by another holder of the sealed `MESH_ADMIN_TRUST`); the replay checks passed (the adapter's `accept#Line` before it posts
-the line: not earlier than the last accepted sender timestamp, its hash not seen, an app's ` ~<counter>.<mac>` good with a
+the line: not earlier than the last accepted sender timestamp, where the network's messages carry one, its hash not seen, an app's ` ~<counter>.<mac>` good with a
 counter past the last; the node finds the accepted line by the event id it was posted under, so a line through any other
 way in, another bridge or a forged post, meets none); a direct message over a trusted link (the adapter's
 `sender_verified`; a channel never posts as a user, a shared prefix is refused); and, for `service`, `cache clear`, `js`
@@ -1082,7 +1082,7 @@ names and targets, never arguments.
 
 | Threat | Answer |
 | --- | --- |
-| A replayed message | Single-use unlock codes (a TOTP step is used once too), the sender timestamp and line hash rules, the confirmation echo, the app's counter |
+| A replayed message | A message is known by what its sender's packet carries, never by when it was heard: the sender's timestamp (MeshCore) or the packet's id (Meshtastic), with the sender's key. One heard again is the message already posted, whichever room the radio used last, and a command line is kept to be known again (a day and by its order; 30 days where only an id is carried). Single-use unlock codes (a TOTP step is used once too), the confirmation echo and the app's counter stand beside it. Where the messages carry no time of the sender's, nothing says how old one not heard before is: there `unlock` alone is refused without a command key, whoever is marked trusted, and a command whose message has no id either is not taken. |
 | A stolen or copied radio (its key can be exported) | The unlock needs the person's second factor; `lock all`; notices of each unlock. For a user an admin marked trusted, only `lock all` and the notices: the mark trades this defence for access, and the dialog that grants it says so. Its lines and posts go on as the person until it is unlinked: by them, by the account's sign out everywhere or an administrator's revoke of its access, or by a password change that ends the account's keys. The code that links one needs a sign-in in the last five minutes |
 | A revoked or lost phone that made a radio's command key | The command key ends with the device, and admin commands are off for that radio until its user turns them on again |
 | A forged sender | Direct messages are authenticated by the radios; ambiguous prefixes refused; channels never post as a user; a line not accepted by the adapter meets no replay check |

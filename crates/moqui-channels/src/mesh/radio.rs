@@ -939,21 +939,23 @@ impl Session {
                 from,
                 sender_key,
                 sent_at,
+                mark,
                 text,
                 ..
             } => {
                 self.directs += 1;
-                let from_name = inbound::direct(inner, self, &from, sender_key.as_ref(), sent_at, &text);
+                let from_name = inbound::direct(inner, self, &from, sender_key.as_ref(), (sent_at, mark), &text);
                 self.hear("direct", &from_name, &format!("a direct message, {} bytes", text.len()));
             }
             MeshEvent::Channel {
                 channel,
                 from,
                 sent_at,
+                mark,
                 text,
                 ..
             } => {
-                inbound::channel(self, &channel, from.as_ref(), sent_at, &text);
+                inbound::channel(inner, self, facade, &channel, from.as_ref(), (sent_at, mark), &text);
                 self.hear("channel", &format!("channel {channel}"), &text);
             }
             MeshEvent::RoomPost { room, author, .. } => {

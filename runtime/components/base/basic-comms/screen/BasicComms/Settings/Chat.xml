@@ -329,7 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
             showMeshAdmin = !!(meshAdmin.mayAdmin && Array.from(meshAdmin.addressList || []).length)
             meshAdminLevelText = meshAdmin.level === 'admin' ? ''
                 : L('This server does not take admin commands over the mesh now (chat/mesh@admin-commands is not admin): what you turn on here waits for it.')
-            meshTrustText = meshAdmin.trust ? ec.resource.expand('${by} marked you trusted: your radios unlock with unlock alone, without a code${until}. Reason: ${reason}', '',
+            meshTrustText = meshAdmin.trust ? ec.resource.expand('${by} marked you trusted: your radios unlock with unlock alone, without a code${until} (one running Meshtastic needs a code or a command key). Reason: ${reason}', '',
                 {by: meshAdmin.trust.grantedByName, reason: meshAdmin.trust.reason || '',
                  until: meshAdmin.trust.thruDate ? ec.resource.expand(', until ${time}', '', {time: meshWhen(meshAdmin.trust.thruDate)}) : ''}) : ''
             meshAdminList = Array.from(meshAdmin.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),

@@ -115,7 +115,7 @@ A direct message to the server's radio is a line:
 | `help` | The lines, in one message |
 | `!status` | A chat command ([Chat-Commands](../tools/Chat-Commands.md)): it goes to your room with the node, tag 0 (as `0 status`), and the node's answer comes back as `0 <answer>` |
 | `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give |
-| `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
+| `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted (not from a radio running Meshtastic without a command key: its messages carry no time) ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
 | `lock`, `lock all` | End this radio's admin session; or every session of yours, with admin turned off for all your radios until you turn it on again in Settings |
 | `4821`, `no 4821` | Confirm or decline the command the node asked about (`confirm 4821: ...`), while one waits for this radio |
 | `where` | The server's local addresses and port (§4.8), for an app to reach it on the network when the internet is down |
@@ -131,9 +131,16 @@ address's direct message posts as a local user; a channel's sender is never one.
 `CHAT_COMMAND` or `SSH_SHELL` gets the vague refusal. Every command over the mesh waits on `chat/mesh@admin-commands`
 (`off` by default; `registered` for the registered commands), and the command line's commands and `assist` on an
 unlocked admin session of the radio (`admin`; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)).
-Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, its
-hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
+Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, or its
+packet's id where the network's messages carry no time, its hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
 event id it was accepted with, by which the node finds it.
+
+**One message, once.** A message is known by its sender's key and what its own packet carries, never by when it was
+heard: the sender's timestamp (MeshCore), or the packet's id (Meshtastic, whose messages carry no time; it shows as sent
+when it was heard). The same packet heard again later is the message already posted, though the radio used another room
+since, for as long as the event is kept; the same words sent again are another packet, so another message, and a radio
+that begins its ids anew says other words under one. A channel's packet that two of the server's radios hear, both
+carrying that channel to one room, is posted once. A message whose packet has no id goes by when it was heard.
 
 **What the switch does not cover.** It is about commands and positions only. The other lines of a radio on TCP are taken
 as its users' whether or not its network is trusted, so such a radio is only as safe as the network it is on. Keep it on a
