@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The limits on what [`crate::http::RestClient`] and [`crate::http::send_limited`] send: how long a URL and a request's headers may be (OWASP ASVS 4.2.5:
-//! a receiver answers one that is too long with an error of its own, or none), and how many requests are open at once
+//! The limits on what [`crate::http::RestClient`] and [`crate::http::send_limited`] send: how long a URL and a request's
+//! headers may be (OWASP ASVS 4.2.5: a receiver answers one that is too long with an error of its own, or none), and how
+//! many requests are open at once
 //! (13.2.6: without a limit a slow service that many calls wait on takes the threads and sockets of the process). A server
 //! gives the conf's (`resource-facade@outbound-max-uri-length` and beside it, [`install`]); a client program has none.
 
@@ -114,7 +115,6 @@ impl Slots {
     }
 
     /// [`Self::take`] with no wait, for a caller that waits in its own way.
-    #[cfg(feature = "http")]
     pub(crate) fn try_take(&'static self, max: usize) -> Option<Slot> {
         let mut open = lock(&self.open);
         (max == 0 || *open < max).then(|| {

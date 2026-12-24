@@ -19,13 +19,13 @@
 //! fails with "not built into this host". The browser installs a sender over `fetch`
 //! (`plans/archive/Wasm.md` W5). Sim denial and URL redaction are the caller's, before [`send`].
 
-use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use moqui_lib::error::Error;
+#[cfg(feature = "http")]
 use moqui_lib::outbound_limits::Limits;
-use moqui_lib::sync::{lock, InstallSlot};
+use moqui_lib::sync::InstallSlot;
 
 /// The methods `remote-rest` sends, those of Java's `RestClient.Method`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,19 +144,22 @@ static SENDER: InstallSlot<dyn HttpSender> = InstallSlot::new();
 /// this process sends to the limits beside it, each read as it is at each request.
 pub(crate) fn install_conf() {
     moqui_lib::net::install_outbound_hosts(|| crate::context::conf_env::setting("resource-facade@outbound-hosts"));
+    #[cfg(feature = "http")]
     moqui_lib::outbound_limits::install(|| limits_of(&crate::context::conf_env::setting));
 }
 
 /// The limits the conf gives (`setting` reads one of its settings). One that is not a number is the shipped one, with a
 /// warning the first time it is seen, never no limit.
+#[cfg(feature = "http")]
 fn limits_of(setting: &dyn Fn(&str) -> String) -> Limits {
+    use std::{collections::BTreeSet, sync::Mutex};
     static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let limit = |name: &str, shipped: usize| {
         let name = format!("resource-facade@outbound-{name}");
         let text = setting(&name);
         text.trim().parse().unwrap_or_else(|_| {
             let warning = format!("{name} \"{text}\" is not a number: the limit is {shipped}");
-            let mut warned = lock(&WARNED);
+            let mut warned = moqui_lib::sync::lock(&WARNED);
             // a few, however often the setting is changed
             if warned.len() < 16 && warned.insert(warning.clone()) {
                 tracing::warn!("{warning}");
