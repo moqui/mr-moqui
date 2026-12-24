@@ -125,7 +125,8 @@ not.
   succeeded and nothing is stored under the key. Caches are per repository, each with two marks. `protectedRef`: a run for a protected ref wrote
   it; such a run reads only these, since its steps work on what they restore. `mayHoldSecrets`: a run for a protected
   ref wrote it, or a job that was given secrets on a branch no rule protects (an environment whose `allowedRefs` names
-  it); an untrusted run never reads these. Any other trusted run reads all, and each kind has its own cache under a
+  it); an untrusted run never reads these. A cache stored before there were two marks is read by neither, so the first
+  such run after the upgrade makes its own. Any other trusted run reads all, and each kind has its own cache under a
   key. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
   is an error of the file.
 - **`artifact`**: files uploaded when the steps have run, also of a failed job, as one tar.gz download with a size, a

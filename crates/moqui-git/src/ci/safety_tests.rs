@@ -730,3 +730,56 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
         .expect("stored beside the branch's");
     assert_eq!(found(&protected), Some(own));
 }
+
+/// A cache stored before there were two marks: the branch's own trusted runs read it, an untrusted and a protected run
+/// do not, and the next cache under the key is stored beside it.
+#[test]
+fn a_cache_without_the_second_mark_is_for_the_branchs_own_runs() {
+    let fixture = operator_fixture("ci-cache-unmarked", "");
+    queued_run(&fixture, None);
+    let entity = fixture.entity.clone();
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
+        .unwrap()
+        .unwrap();
+    run.set("refName", s("refs/heads/feature-x"));
+    run.set("event", s("push"));
+    run.update(&entity).unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
+    let upload = Upload {
+        kind: Kind::Cache,
+        name: "deps",
+        path: None,
+        cache_key: Some("deps-1"),
+        retention_days: None,
+        size: None,
+    };
+    let store = |run: &EntityValue| {
+        artifact::store(&entity, run, &job, &upload, &mut &b"cached"[..])
+            .unwrap()
+            .expect("stored")
+    };
+    let mut protected = run.clone();
+    protected.set("protectedRef", s("Y"));
+    let mut untrusted = run.clone();
+    untrusted.set("trusted", s("N"));
+    let found = |run: &EntityValue| {
+        artifact::find_cache(&entity, run, "deps-1")
+            .unwrap()
+            .map(|row| text(&row, "gitRunArtifactId"))
+    };
+    let earlier = store(&protected);
+    let mut row = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &earlier)
+        .unwrap()
+        .unwrap();
+    row.set("mayHoldSecrets", Value::Null);
+    row.update(&entity).unwrap();
+    assert_eq!(found(&run), Some(earlier));
+    assert_eq!(found(&untrusted), None);
+    assert_eq!(found(&protected), None);
+    let own = store(&protected);
+    assert_eq!(found(&protected), Some(own));
+    let branch = store(&run);
+    assert_eq!(found(&untrusted), Some(branch));
+}

@@ -103,7 +103,8 @@ fn days(name: &str, default: u64) -> i64 {
 /// The cache a run reads for `key`, by its two marks: `protectedRef`, a protected run wrote it, and `mayHoldSecrets`, the
 /// job that wrote it may have had secrets. A run for a protected ref reads only what such a run wrote: its steps work on
 /// what they restore, with the ref's secrets, and another branch's job is whoever may push there. An untrusted run reads
-/// none that may hold secrets. Any other trusted run reads all, those no protected run wrote first.
+/// only what is marked to hold none. A cache stored before there were two marks has no `mayHoldSecrets`: neither reads it,
+/// and one is made anew beside it. Any other trusted run reads all, those no protected run wrote first.
 pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result<Option<EntityValue>, Error> {
     let _rows = crate::rows_guard();
     let protected = is_yes(run, "protectedRef");
@@ -117,8 +118,8 @@ pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result
         .list()?;
     let mut rows: Vec<&EntityValue> = rows
         .iter()
-        .filter(|row| !protected || is_yes(row, "protectedRef"))
-        .filter(|row| trusted || !is_yes(row, "mayHoldSecrets"))
+        .filter(|row| !protected || (is_yes(row, "protectedRef") && is_yes(row, "mayHoldSecrets")))
+        .filter(|row| trusted || field(row, "mayHoldSecrets").as_deref() == Some("N"))
         .collect();
     rows.sort_by_key(|row| is_yes(row, "protectedRef") != protected);
     Ok(rows.first().map(|row| (*row).clone()))
