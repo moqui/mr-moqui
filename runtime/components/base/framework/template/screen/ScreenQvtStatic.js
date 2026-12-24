@@ -1337,7 +1337,8 @@
             const initial = layeredInitial([targetOf(n, withInline(found, [])), passThroughOf(n), hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(at(n, "name"))]])]);
             const attrs = {
                 name: at(n, "name"), id: at(n, "name"), action: found.path, ":disable": disableOf(n, found), method: isForm && found.method === "get" ? "GET" : null, "read-only": isForm && found.readOnly ? true : null,
-                "focus-field": at(n, "focus-field") || null, "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                [isDynamic(at(n, "focus-field")) ? ":focus-field" : "focus-field"]: at(n, "focus-field") ? isDynamic(at(n, "focus-field")) ? exp(at(n, "focus-field"), n, "focus-field", false) : at(n, "focus-field") : null,
+                "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? at(n, "background-reload-id") || null : null, "submit-hide-id": isForm ? at(n, "background-hide-id") || null : null,
                 "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,
