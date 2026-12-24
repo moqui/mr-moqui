@@ -1018,6 +1018,7 @@ fn service_results_lose_user_account_secrets_and_nulls() {
         &service_path,
         r#"<services>
                 <service verb="get" noun="Accounts" authenticate="false">
+                    <in-parameters><parameter name="selected" type="Object" allow-html="any"/></in-parameters>
                     <out-parameters>
                         <parameter name="account" type="Map"/>
                         <parameter name="accounts" type="List"/>
@@ -1025,12 +1026,25 @@ fn service_results_lose_user_account_secrets_and_nulls() {
                         <parameter name="nothing"/>
                         <parameter name="record" type="Map"/>
                         <parameter name="records" type="List"/>
+                        <parameter name="keyed" type="List"/>
+                        <parameter name="viewed" type="List"/>
                         <parameter name="user" type="Map"/>
+                        <parameter name="secret" type="Map"/>
+                        <parameter name="secrets" type="Map"/>
+                        <parameter name="made" type="Map"/>
+                        <parameter name="length" type="Integer"/>
                     </out-parameters>
                     <actions><script>
                         account = {userId: "U1", currentPassword: "hash", passwordSalt: "salt", note: null};
                         record = ec.entity.find("moqui.test.TestCustom").condition("testId", "LIMITED").one();
                         records = ec.entity.find("moqui.test.TestCustom").list();
+                        keyed = [selected];
+                        viewed = [ec.entity.makeValue("moqui.test.TestCustomView").set("testId", "LIMITED").set("severity", record.customFields.shut)];
+                        secret = ec.entity.find("moqui.test.TestSecret").condition("fooId", "S1").one();
+                        secrets = {rows: ec.entity.find("moqui.test.FooAndSecret").list()};
+                        made = ec.entity.makeValue("moqui.test.TestSecret");
+                        made.secretText = "value-made";
+                        length = secret.secretText.length;
                         user = ec.entity.find("moqui.security.UserAccount").condition("userId", "U4").one();
                         accounts = [{userId: "U2", resetPassword: "reset", passwordHashType: "SHA", note: null}];
                         nested = {party: {users: [{userId: "U3", passwordBase64: "b64", customFields: {shut: "value-for-few"}}], kept: null}, gone: null};
@@ -1047,24 +1061,67 @@ fn service_results_lose_user_account_secrets_and_nulls() {
     ctx.factory().set_entity(facade.clone());
     let _entered = ctx.enter();
     crate::testing::json_fields::limited_record(&facade);
+    let limited = crate::testing::json_fields::SHUT_VALUE;
+    facade.set_crypt(
+        crate::entity::crypto::CryptConfig {
+            pass: "MoquiDefaultPassword:CHANGEME".to_string(),
+            salt: "20201202".to_string(),
+            iterations: 10,
+            algorithm: "PBEWithHmacSHA256AndAES_128".to_string(),
+        },
+        Vec::new(),
+    );
+    create(&facade, "moqui.test.Foo", &[("fooId", "S1"), ("fooText", "seen")]);
+    create(
+        &facade,
+        "moqui.test.TestSecret",
+        &[("fooId", "S1"), ("secretText", "value-kept")],
+    );
     let user = [("userId", "U4"), ("username", "u4"), ("currentPassword", "kept-hash")];
     create(&facade, "moqui.security.UserAccount", &user);
     let failures = crate::service::lint(std::slice::from_ref(&service_path)).unwrap();
     assert!(failures.is_empty(), "{failures:?}");
 
+    let result_for = |user: &str| {
+        // a record as a find that selects the key gives it, which the database here has no SQL for
+        let mut selected = facade.make_value("moqui.test.TestCustom").unwrap();
+        selected.set("testId", Value::string("LIMITED"));
+        selected.set("customFields.shut", Value::string(limited));
+        let selected = crate::script::host::entities::value_of(selected);
+        crate::user::session::set_user(user, user);
+        let parameters = BTreeMap::from([("selected".to_string(), selected)]);
+        let result = run(&["acct", "accounts"], "get", &parameters).unwrap();
+        crate::user::session::reset_session();
+        assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
+        result
+    };
+    // a custom field that a find selected by its key, or a view has an alias of, is answered to who sees it alone
+    let unseen = moqui_lib::json::to_json(&result_for("outsider"));
+    assert!(!unseen.to_string().contains(limited), "{unseen}");
+    let result = result_for("admin");
+    let answered = moqui_lib::json::to_json(&result);
+    // the view's alias is of a key that no definition names, which who administers the custom fields sees
+    for (list, name) in [("keyed", "customFields.shut"), ("viewed", "severity")] {
+        assert_eq!(unseen[list], serde_json::json!([{"testId": "LIMITED"}]), "{unseen}");
+        assert_eq!(answered[list][0][name], limited, "{answered}");
+    }
+
     // an entity value is answered as its fields: no password hash, and none of the custom fields, as some may be limited to
     // groups, for an administrator of them too
-    crate::user::session::set_user("admin", "admin");
-    let result = run(&["acct", "accounts"], "get", &BTreeMap::new()).unwrap();
-    crate::user::session::reset_session();
-    let answered = moqui_lib::json::to_json(&result);
     assert_eq!(answered["user"]["username"], "u4", "{answered}");
     assert!(!answered.to_string().contains("kept-hash"), "{answered}");
     for record in [&answered["record"], &answered["records"][0]] {
         assert_eq!(record["testId"], "LIMITED", "{answered}");
+        assert!(!record.to_string().contains(limited), "{answered}");
     }
-    let limited = crate::testing::json_fields::SHUT_VALUE;
-    assert!(!answered.to_string().contains(limited), "{answered}");
+    // of an encrypted field, a view's alias of one and one only set, whether it is set, as entity REST; the script read it
+    assert_eq!(answered["secret"]["fooId"], "S1", "{answered}");
+    assert_eq!(answered["secrets"]["rows"][0]["fooText"], "seen", "{answered}");
+    for record in [&answered["secret"], &answered["secrets"]["rows"][0], &answered["made"]] {
+        assert_eq!(record["secretTextIsSet"], true, "{answered}");
+        assert!(record.get("secretText").is_none(), "{answered}");
+    }
+    assert_eq!(answered["length"], 10, "{answered}");
     let Value::Map(result) = &result else {
         panic!("service result {result:?}")
     };

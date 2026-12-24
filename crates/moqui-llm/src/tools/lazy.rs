@@ -30,7 +30,7 @@
 
 use std::collections::BTreeMap;
 
-use moqui_lib::object::Value;
+use moqui_lib::object::{Value, ValueMap};
 use serde_json::{json, Map, Value as Json};
 
 use super::catalog::{self, Catalog, Entry, Target};
@@ -41,6 +41,7 @@ use crate::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, Targ
 use crate::run::context::TurnContext;
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{fence, EntityFacade};
+use moqui_core::script::AnswerReader;
 use moqui_core::service::call::{CallOptions, ToolService};
 use moqui_db::json_field::CUSTOM_FIELDS;
 
@@ -1490,15 +1491,23 @@ pub(crate) fn of_the_agent() -> CallOptions {
     }
 }
 
-/// What the model reads of a value: [`plain_json`] with its nulls left out, and every `customFields` map, as Service
-/// REST leaves it out: a map no longer says of which entity it is, so whose limits apply.
+/// What the model reads of a value, as Service REST answers it: [`plain_json`] with its nulls left out, the fields generic
+/// access hides of a record ([`AnswerReader`]), and every `customFields` map: a map no longer says of which entity it is,
+/// so whose limits apply.
 pub(super) fn shown_json(value: &Value) -> Json {
-    strip_nulls(&without_custom_fields(plain_json(value, 0)))
+    let mut reader = AnswerReader::default();
+    strip_nulls(&without_custom_fields(json_of(value, 0, &mut |value| {
+        reader.map(value)
+    })))
 }
 
 /// [`shown_json`] of a service's result.
 pub(super) fn result_json(result: &BTreeMap<String, Value>) -> Json {
-    let result = result.iter().map(|(name, value)| (name.clone(), plain_json(value, 0)));
+    let mut reader = AnswerReader::default();
+    let mut read = |value: &Value| reader.map(value);
+    let result = result
+        .iter()
+        .map(|(name, value)| (name.clone(), json_of(value, 0, &mut read)));
     strip_nulls(&without_custom_fields(Json::Object(result.collect())))
 }
 
@@ -1515,27 +1524,33 @@ fn without_custom_fields(value: Json) -> Json {
     }
 }
 
-/// A result value as JSON, the entity values and lists a service hands back as script objects read as maps and lists.
-pub(super) fn plain_json(value: &Value, depth: usize) -> Json {
+/// A result value as JSON, the entity values and lists a service hands back as script objects read as maps and lists,
+/// whole: for the server's own use, not for the model ([`shown_json`]).
+pub(super) fn plain_json(value: &Value) -> Json {
+    json_of(value, 0, &mut moqui_core::script::value_map)
+}
+
+/// A value as JSON, its entity values by `read`.
+fn json_of(value: &Value, depth: usize, read: &mut dyn FnMut(&Value) -> Option<ValueMap>) -> Json {
     if depth > 16 {
         return Json::Null;
     }
     match value {
         Value::Map(map) => Json::Object(
             map.iter()
-                .map(|(name, item)| (name.clone(), plain_json(item, depth + 1)))
+                .map(|(name, item)| (name.clone(), json_of(item, depth + 1, read)))
                 .collect(),
         ),
-        Value::List(items) => Json::Array(items.iter().map(|item| plain_json(item, depth + 1)).collect()),
+        Value::List(items) => Json::Array(items.iter().map(|item| json_of(item, depth + 1, read)).collect()),
         Value::Object(_) => {
-            if let Some(map) = moqui_core::script::value_map(value) {
+            if let Some(map) = read(value) {
                 Json::Object(
                     map.iter()
-                        .map(|(name, item)| (name.clone(), plain_json(item, depth + 1)))
+                        .map(|(name, item)| (name.clone(), json_of(item, depth + 1, read)))
                         .collect(),
                 )
             } else if let Some(items) = moqui_core::script::value_items(value) {
-                Json::Array(items.iter().map(|item| plain_json(item, depth + 1)).collect())
+                Json::Array(items.iter().map(|item| json_of(item, depth + 1, read)).collect())
             } else {
                 Json::Null
             }

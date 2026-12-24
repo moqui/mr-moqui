@@ -135,6 +135,7 @@ fn table() -> Vec<(&'static str, Does)> {
             "container",
             Does::Writes(vec![json!({"command": "ls", "keep": ["**"]})]),
         ),
+        ("test_held", Does::Elsewhere("a test's, a call that lasts: dev_implement.rs")),
         ("test_keeps", Does::Elsewhere("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
