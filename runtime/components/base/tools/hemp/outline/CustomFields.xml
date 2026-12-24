@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Custom fields" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings/CustomFields.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings/CustomFields/EditField.xml"/>
+    <section id="s9p3d" title="Custom fields">
+        <element id="e7wqk" kind="table" label="Custom fields">
+            <shows>the fields the business added to its records: the record and type of each, the screens that show it,
+                the types of record it is for, who sees it, and whether it is required, in lists and in find
+                options</shows>
+            <interaction>found by record, screen or label, the ended ones too when asked for; End or Bring back
+                chosen</interaction>
+            <response>an ended field goes from every screen and its values stay with the records; one brought back is
+                there again with them</response>
+            <link type="designs" ref="story/ConfigureInstance#ak3vx"/>
+            <link type="designs" ref="story/ConfigureInstance#ah8cy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/CustomFields.xml#CustomFieldFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/CustomFields.xml#CustomFieldList"/>
+        </element>
+    </section>
+    <section id="s2mfb" title="New field and Change">
+        <element id="e4hzn" kind="form" label="Custom field">
+            <shows>what the field is, what its values may be, where it is shown and who sees and changes it: a limit to groups
+                says that general administrators always see it, and is only shown to a manager of an app when a general
+                administrator set it</shows>
+            <interaction>the record, the type and the label chosen; for a list its options written, one on each
+                line</interaction>
+            <response>the field is on its screens at once; what records already hold keeps the type as it is, and an
+                option that is left out ends</response>
+            <link type="designs" ref="story/ConfigureInstance#ak3vx"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/CustomFields/EditField.xml#CustomField"/>
+        </element>
+    </section>
+</screen-outline>

@@ -383,6 +383,60 @@ test("the tree, its lead and the elapsed time are components, and the list views
     assert.ok(tree.template.indexOf('role="treegrid"') >= 0 && tree.template.indexOf(":aria-level") >= 0);
 });
 
+test("Tab goes through a tree to the rest of the page, and moves a row only once it is clicked or reached with the arrows", async () => {
+    const tree = moqui.qvt.components["m-list-tree"];
+    const box = document.createElement("div");
+    box.innerHTML = '<button>before</button><div class="tree"><div data-tree-key="A" tabindex="0"></div><div data-tree-key="B" tabindex="-1"><button>in</button></div></div>';
+    document.body.appendChild(box);
+    const at = box.querySelector(".tree");
+    const [rowA, rowB] = at.querySelectorAll("[data-tree-key]");
+    const moves = [];
+    const rows = ["A", "B"].map((key) => ({ kind: "row", key, level: 1, row: { key } }));
+    const vm = { rows, canMove: true, inTree: false, $emit() {}, $nextTick: (run) => run(), rowEl: (key) => (key === "A" ? rowA : rowB),
+        moveBy: (entry, how) => moves.push(entry.key + " " + how) };
+    ["focusRow", "onRowClick", "onFocusIn"].forEach((name) => { vm[name] = tree.methods[name].bind(vm); });
+    at.addEventListener("focusin", vm.onFocusIn);
+    // whether the key was left to the browser
+    const press = (el, key, shiftKey) => {
+        const event = new KeyboardEvent("keydown", { key, shiftKey: !!shiftKey, cancelable: true });
+        Object.defineProperty(event, "target", { value: el });
+        tree.methods.onKey.call(vm, event);
+        return !event.defaultPrevented;
+    };
+    box.querySelector("button").focus();
+    rowA.focus();
+    assert.ok(press(rowA, "Tab") && press(rowA, "Tab", true));
+    assert.deepEqual(moves, []);
+    // the arrows are of the tree, so Tab then is too, until Escape
+    press(rowA, "ArrowDown");
+    assert.equal(document.activeElement, rowB);
+    assert.ok(!press(rowB, "Tab") && !press(rowB, "Tab", true));
+    assert.deepEqual(moves, ["B indent", "B outdent"]);
+    press(rowB, "Escape");
+    assert.ok(press(rowB, "Tab"));
+    // a click too, until the focus is in a control or elsewhere
+    vm.onRowClick({ target: rowB, currentTarget: rowB }, rows[1]);
+    assert.ok(!press(rowB, "Tab"));
+    at.querySelector("button").focus();
+    rowB.focus();
+    assert.ok(press(rowB, "Tab"));
+    assert.equal(moves.length, 3);
+    // moved with a key: the tree that the page loads after it has the row in focus, once it shows it; with a drag it has not
+    const draw = (shown) => { const made = Object.assign({}, vm, { rows: shown, $el: at, prefKey: "T", itemsKey: "1", inTree: false, known: { B: rows[1] }, children: { "": ["A", "B"] },
+        tree: { transition: "move", parentField: "up", keyFields: "key" }, post: async () => true, setOpen() {} }); made.focusRow = tree.methods.focusRow.bind(made); return made };
+    const move = async (byKey) => { await tree.methods.postMove.call(draw(rows), "B", { parent: "A", previous: "" }, byKey); document.activeElement.blur(); };
+    await move(false);
+    tree.methods.focusMoved.call(draw(rows));
+    assert.equal(document.activeElement, document.body);
+    await move(true);
+    tree.methods.focusMoved.call(draw([rows[0]]));
+    assert.equal(document.activeElement, document.body);
+    const later = draw(rows);
+    tree.methods.focusMoved.call(later);
+    assert.ok(document.activeElement === rowB && later.inTree);
+    box.remove();
+});
+
 // A taxonomy node may occur under several parents. The first key is the path occurrence; the record and original
 // dated edge remain separate move parameters. This uses the existing view-tree protocol, without a second node model.
 test('tree occurrence keys keep a shared record under two parents and move just the selected dated edge', async () => {
@@ -563,6 +617,14 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         assert.deepEqual(peeked, ["O3"]);
         views.methods.onRowCurrent.call(Object.assign({}, vm, { peekShown: false }), { target: rows[0] });
         assert.deepEqual(peeked, ["O3"], "no pane, nothing peeked");
+        // what a form in the pane is answered with: the record peeked stays there, with a dialog to open again in the pane alone
+        const done = [];
+        const pane = { peekShown: true, peekKey: "O3", peek: { url: "/apps/app/Order", keyField: "orderId" }, reloadRows: () => done.push("list"),
+            $refs: { pane: { load: (url) => done.push(url) } }, $root: { getLinkPath: (url) => url.replace("/apps/", "/qapps/") } };
+        const stays = (url) => views.methods.peekAnswer.call(pane, url);
+        assert.deepEqual([stays("/apps/app/Order?orderId=O4"), stays("/apps/app/Orders?orderId=O3"), done.length], [false, false, 0]);
+        assert.deepEqual([stays("/qapps/app/Order?orderId=O3"), stays("/qapps/app/Order?orderId=O3&_openDialog=Edit"), done],
+            [true, true, ["list", "/apps/app/Order?orderId=O3&_openDialog=Edit&peek=true"]]);
     } finally {
         moqui.webrootVue = saved;
         keymap.screenDoc = null;

@@ -425,11 +425,19 @@ fn check_tree(facade: &EntityFacade, record: &Record, ancestor: &FieldMap, found
         Some(db) => {
             for name in &non_pk_names {
                 found.fields_checked = found.fields_checked.saturating_add(1);
-                let Some(check) = fields.get(name.as_str()).filter(|value| !value.is_null()) else {
+                // of a record's custom fields, a restricted check compares the ones the user sees
+                let shown = |value: &Value| {
+                    if restrict {
+                        access.limit(name, value.clone())
+                    } else {
+                        value.clone()
+                    }
+                };
+                let Some(check) = fields.get(name.as_str()).map(shown).filter(|value| !value.is_null()) else {
                     continue;
                 };
-                let stored = db.get(name).cloned().unwrap_or(Value::Null);
-                if same(check, &stored) {
+                let stored = db.get(name).map_or(Value::Null, shown);
+                if same(&check, &stored) {
                     continue;
                 }
                 if found.info {
@@ -442,7 +450,7 @@ fn check_tree(facade: &EntityFacade, record: &Record, ancestor: &FieldMap, found
                     found.messages.push(format!(
                         "Field {}.{name} did not match; check (file) value [{}], db value [{}] for primary key {pk_text}",
                         record.entity,
-                        value_display(check),
+                        value_display(&check),
                         value_display(&stored)
                     ));
                 }

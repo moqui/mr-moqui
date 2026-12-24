@@ -406,6 +406,18 @@ fn call_service(name: &str, values: &BTreeMap<String, Value>) -> Result<(), Erro
     }
 }
 
+/// An error for a row that sets a custom field the user may not change, or one no definition names.
+pub(super) fn refuse_custom_fields(
+    facade: &EntityFacade,
+    entity: &str,
+    values: &BTreeMap<String, Value>,
+) -> Result<(), Error> {
+    match moqui_core::entity::custom_fields::write_refusal(facade, entity, values) {
+        Some(refusal) => Err(Error::new(refusal)),
+        None => Ok(()),
+    }
+}
+
 /// The target's loader: an entity-auto service call or the target service, per row, as the user.
 fn target_loader(facade: &EntityFacade, mapping: &Mapping, options: &RunOptions) -> EtlLoader {
     let mut loader = facade.make_etl_loader();
@@ -419,7 +431,12 @@ fn target_loader(facade: &EntityFacade, mapping: &Mapping, options: &RunOptions)
     }
     let target = mapping.target_name.clone();
     match mapping.target_kind {
-        TargetKind::Service => loader.writer(Box::new(move |_, entry| call_service(&target, &entry.values))),
+        TargetKind::Service => loader.writer(Box::new(move |facade, entry| {
+            if let (_, entity, true) = super::access::service_target_parts(&target) {
+                refuse_custom_fields(facade, &entity, &entry.values)?;
+            }
+            call_service(&target, &entry.values)
+        })),
         TargetKind::Entity => {
             let verb = match mapping.load_mode {
                 LoadMode::Create => "create",
@@ -429,6 +446,7 @@ fn target_loader(facade: &EntityFacade, mapping: &Mapping, options: &RunOptions)
             let match_fields = mapping.match_fields.clone();
             loader.writer(Box::new(move |facade, entry| {
                 let mut values = entry.values.clone();
+                refuse_custom_fields(facade, &target, &values)?;
                 match_existing(facade, &target, &match_fields, &mut values)?;
                 values.retain(|_, value| !value.is_null() || verb != "create");
                 call_service(&format!("{verb}#{target}"), &values)

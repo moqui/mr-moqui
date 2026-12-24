@@ -178,7 +178,7 @@ A transition with no `service-call` and no `actions` is read-only: a link, not a
 | Pattern | |
 |---|---|
 | `ec.web.parameters` | The request's parameters as a map. `requestParameters` is the same map |
-| `ec.web.sendJsonResponse(value)` | Sends the value as JSON. Entity values and lists in it are sent as plain maps and lists. Use `default-response type="none"` |
+| `ec.web.sendJsonResponse(value)` | Sends the value as JSON. Entity values and lists in it are sent as plain maps and lists, an encrypted field as `<field>IsSet`. Use `default-response type="none"` |
 | `ec.web.sendJsonError(status, message)`, `sendError`, `sendTextResponse`, `sendResourceResponse` | Other answers a script sends itself |
 | `ec.web.sessionAttributes` | The session: read a name, assign one, `put`, `remove` |
 | `ec.web.sessionToken` | The CSRF token of the session |

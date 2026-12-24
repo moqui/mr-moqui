@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- CustomFields (docs/data/Custom-Fields.md): the custom fields of records, found by record, screen and text, each made and
+    changed in the dialog EditField, ended and brought back. org.moqui.impl.CustomFieldServices says which the user sees and
+    may change: an administrator (CUSTOM_FIELD_ADMIN) any of them, a manager of an app's settings those of its screens. An
+    app shows this screen at a location of its own with its path in adminMount.customFieldApp, takes in endField and
+    restoreField, and has EditField as a subscreen (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/CustomFields -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Custom fields" default-menu-index="3" menu-image="sym_o_playlist_add" menu-image-type="icon">
+    <parameter name="recordName"/>
+    <parameter name="screenPath"/>
+    <parameter name="text"/>
+    <parameter name="includeEnded"/>
+
+    <transition name="endField" method="post">
+        <service-call name="org.moqui.impl.CustomFieldServices.end#CustomField" in-map="{customFieldId}"/>
+        <default-response url="."><parameter name="recordName"/><parameter name="screenPath"/><parameter name="text"/><parameter name="includeEnded"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreField" method="post">
+        <service-call name="org.moqui.impl.CustomFieldServices.end#CustomField" in-map="{customFieldId, restore:true}"/>
+        <default-response url="."><parameter name="recordName"/><parameter name="screenPath"/><parameter name="text"/><parameter name="includeEnded"/></default-response>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <set field="withEnded" from="includeEnded == 'Y'"/>
+        <!-- a refusal is shown as its reason (AdminCalls.read; ignore-error would clear it) -->
+        <set field="called" from="ec.resource.script('component://framework/service/org/moqui/admin/AdminCalls.js').read('org.moqui.impl.CustomFieldServices.find#CustomField',
+                {screenPath:(screenPath || null), text:(text || null), includeEnded:withEnded, appPath:(ec.context.adminMount?.customFieldApp || null)},
+                'Custom fields are not available to you.')"/>
+        <set field="found" from="called.out"/>
+        <set field="failure" from="called.failure"/>
+        <script><![CDATA[
+            const say = value => ec.l10n.localize(value)
+            canMake = !!found?.entityList?.length
+            entityOptions = Array.from(found?.entityList || [])
+            screenOptions = Array.from(found?.screenList || [])
+            fields = Array.from(found?.fieldList || []).filter(row => !recordName || row.entityName === recordName).map(row => Object.assign({}, row, {
+                shownOn: row.screensText || say('Every screen of the record'),
+                endedText: row.ended ? ec.resource.expand('Ended ${when}', null, {when: ec.l10n.format(row.thruDate, null)}) : '',
+                shownFor: row.recordTypesText || say('All'),
+                seenBy: row.limitToGroups === 'Y' ? (row.groupsText || say('General administrators')) : say('Everyone'),
+                marks: [['isRequired', 'Required'], ['showInList', 'In lists'], ['isFilter', 'In find options'], ['isIndexed', 'Indexed']]
+                    .filter(([name]) => row[name] === 'Y').map(([, label]) => say(label)).join(', ')}))
+            noFields = fields.length ? '' : say(recordName || screenPath || text ? 'No custom field matches.' : 'There are no custom fields yet.')
+            findValues = {recordName, screenPath, text, includeEnded: withEnded ? 'Y' : ''}
+        ]]></script>
+    </actions>
+    <widgets>
+        <container style="row items-center q-col-gutter-sm q-mb-sm">
+            <container style="col">
+                <label text="Custom fields" type="h5"/>
+                <label text="Fields of your own on the records people work with: what each holds, the screens that show it and who sees it."
+                        type="p" style="text-caption m-muted q-mb-none"/>
+            </container>
+            <container style="col-auto">
+                <dynamic-dialog id="NewCustomField" button-text="New field" icon="sym_o_add" type="primary" transition="EditField" width="900" condition="canMake"/>
+            </container>
+        </container>
+        <!-- hemp: tools:outline/CustomFields#e7wqk -->
+        <form-single name="CustomFieldFind" transition="." map="findValues">
+            <field name="recordName"><default-field title="Record"><drop-down allow-empty="true">
+                <list-options list="entityOptions" key="${entityName}" text="${label}"/></drop-down></default-field></field>
+            <field name="screenPath"><default-field title="Screen"><drop-down allow-empty="true">
+                <list-options list="screenOptions" key="${screenPath}" text="${label}"/></drop-down></default-field></field>
+            <field name="text"><default-field title="Label"><text-line size="24"/></default-field></field>
+            <field name="includeEnded"><default-field title=""><check><option key="Y" text="Show ended fields"/></check></default-field></field>
+            <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
+            <field-layout><field-row-big><field-ref name="recordName"/><field-ref name="screenPath"/><field-ref name="text"/>
+                <field-ref name="includeEnded"/><field-ref name="submitButton"/></field-row-big></field-layout>
+        </form-single>
+        <label type="p" style="text-negative" condition="failure" text="${failure}"/>
+        <section name="FieldsSection" condition="!failure"><widgets>
+            <!-- hemp: tools:outline/CustomFields#e7wqk -->
+            <form-list name="CustomFieldList" list="fields" skip-form="true" paginate="false">
+                <field name="label"><default-field title="Label">
+                    <display/>
+                    <label text="${fieldKey}" type="div" style="text-caption m-muted"/>
+                    <label text="${endedText}" type="div" style="text-caption text-negative" condition="ended"/>
+                </default-field></field>
+                <field name="entityLabel"><default-field title="Record"><display/></default-field></field>
+                <field name="typeText"><default-field title="Type"><display/></default-field></field>
+                <field name="shownOn"><default-field title="Shown on"><display/></default-field></field>
+                <field name="shownFor"><default-field title="Types of record"><display/></default-field></field>
+                <field name="seenBy"><default-field title="Seen by"><display/></default-field></field>
+                <field name="marks"><default-field title="Options"><display/></default-field></field>
+                <field name="actions"><default-field title="">
+                    <dynamic-dialog id="EditCustomField_${customFieldId}" button-text="Change" icon="sym_o_edit" title="${label}" transition="EditField"
+                            parameter-map="{customFieldId:customFieldId}" width="900" condition="mayEdit &amp;&amp; !ended"/>
+                    <link url="endField" text="End" icon="sym_o_event_busy" link-type="hidden-form-link" btn-type="danger" condition="mayEdit &amp;&amp; !ended"
+                            parameter-map="Object.assign({customFieldId:customFieldId}, findValues)"
+                            confirmation="End ${label}? It goes from every screen. The values stay with the records, and it can be brought back."/>
+                    <link url="restoreField" text="Bring back" icon="sym_o_undo" link-type="hidden-form-link" condition="mayEdit &amp;&amp; ended"
+                            parameter-map="Object.assign({customFieldId:customFieldId}, findValues)"/>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="label"/><field-ref name="entityLabel"/></column>
+                    <column><field-ref name="typeText"/><field-ref name="seenBy"/><field-ref name="actions"/></column>
+                </columns>
+            </form-list>
+            <label type="p" style="q-pa-md m-muted" condition="noFields !== ''" text="${noFields}"/>
+        </widgets></section>
+    </widgets>
+</screen>

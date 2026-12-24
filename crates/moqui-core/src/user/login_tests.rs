@@ -2608,6 +2608,7 @@ fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
         floor_scope: Some("dav".to_string()),
     }));
     assert_eq!(crate::user::withhold::floor_scope().as_deref(), Some("dav"));
+    assert!(!session::narrow_credential() && crate::user::withhold::acts_by_narrow_credential());
     assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
     {
         let _lifted = crate::user::withhold::scoped_withheld(None);

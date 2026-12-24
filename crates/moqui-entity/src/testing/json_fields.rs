@@ -30,8 +30,18 @@ pub const LOCKED: &str = "moqui.test.TestCustomLocked";
 const VIEW: &str = "moqui.test.TestCustomView";
 const COUNT: &str = "moqui.test.TestCustomCount";
 const AUDIT: &str = "moqui.entity.EntityAuditLog";
-/// The entities whose tables the checks need.
-pub const ENTITIES: [&str; 4] = [CUSTOM, LOCKED, AUDIT, "moqui.entity.SequenceValueItem"];
+/// The entities whose tables the checks need, the custom field definitions a search form reads among them.
+pub const ENTITIES: [&str; 9] = [
+    CUSTOM,
+    LOCKED,
+    AUDIT,
+    "moqui.entity.SequenceValueItem",
+    "moqui.entity.CustomField",
+    "moqui.entity.CustomFieldOption",
+    "moqui.entity.CustomFieldScreen",
+    "moqui.entity.CustomFieldRecordType",
+    "moqui.entity.CustomFieldUserGroup",
+];
 
 /// Names no find, write or index takes as a key.
 pub const HOSTILE: [&str; 12] = [
@@ -82,6 +92,96 @@ fn value_of(facade: &EntityFacade, entity: &str, id: &str, fields: Option<Value>
     }
     value
 }
+
+/// Define `keys` of `entity` as custom fields, each `(key, fieldTypeEnumId)`, for the paths that take no other.
+pub fn define(facade: &EntityFacade, entity: &str, keys: &[(&str, &str)]) {
+    for (key, type_id) in keys {
+        let mut field = facade.make_value("moqui.entity.CustomField").unwrap();
+        let id = format!("{}.{key}", entity.rsplit('.').next().unwrap_or(entity));
+        for (name, value) in [
+            ("customFieldId", id.as_str()),
+            ("entityName", entity),
+            ("fieldKey", key),
+            ("fieldTypeEnumId", type_id),
+        ] {
+            field.set(name, text(value));
+        }
+        field.create(facade).unwrap();
+    }
+}
+
+/// A `TestCustom` record `LIMITED` with the fields `open`, which everyone sees, and `shut`, which is limited to a group.
+/// For the test of a path that shows records or takes values: it always shows [`OPEN_VALUE`], and [`SHUT_VALUE`] only to
+/// those of [`VIEWERS`] who see it, which are made too, and never with no user.
+pub fn limited_record(facade: &EntityFacade) {
+    define(facade, CUSTOM, &[("open", "CftText"), ("shut", "CftText")]);
+    let mut field = facade
+        .find("moqui.entity.CustomField")
+        .unwrap()
+        .eq("customFieldId", text("TestCustom.shut"))
+        .one()
+        .unwrap()
+        .unwrap();
+    field.set("limitToGroups", text("Y"));
+    field.update(facade).unwrap();
+    let mut group = facade.make_value("moqui.entity.CustomFieldUserGroup").unwrap();
+    group.set("customFieldId", text("TestCustom.shut"));
+    group.set("userGroupId", text(MEMBERS));
+    group.set("mayChange", text("Y"));
+    group.create(facade).unwrap();
+    for (user, group) in [("member", MEMBERS), ("admin", ADMINISTRATORS)] {
+        join(facade, user, group);
+    }
+    let mut permission = facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    for (name, value) in [
+        ("userGroupPermissionId", ADMINISTRATORS),
+        ("userGroupId", ADMINISTRATORS),
+        ("userPermissionId", crate::entity::custom_fields::ADMIN_PERMISSION),
+    ] {
+        permission.set(name, text(value));
+    }
+    permission.set("fromDate", crate::hooks::stamp_value(0));
+    permission.create(facade).unwrap();
+    let mut record = facade.make_value(CUSTOM).unwrap();
+    record.set("testId", text("LIMITED"));
+    let values = [("open", OPEN_VALUE), ("shut", SHUT_VALUE)];
+    record.set(
+        "customFields",
+        Value::Map(
+            values
+                .map(|(key, value)| (key.into(), text(value)))
+                .into_iter()
+                .collect(),
+        ),
+    );
+    record.create(facade).unwrap();
+}
+
+/// Who reads the [`limited_record`]: each user's ID, whether they see `shut` and whether they change it. A member of its
+/// group does both, and an administrator of the custom fields (`CUSTOM_FIELD_ADMIN`) outside the group sees it alone.
+pub const VIEWERS: [(&str, bool, bool); 3] = [
+    ("outsider", false, false),
+    ("member", true, true),
+    ("admin", true, false),
+];
+/// The group that sees and changes `shut` of the [`limited_record`].
+pub const MEMBERS: &str = "CF_MEMBERS";
+/// A group with the permission to administer the custom fields, made with the [`limited_record`].
+pub const ADMINISTRATORS: &str = "CF_ADMINISTRATORS";
+
+/// Put `user` in `group`, for a test whose user has an ID of its own.
+pub fn join(facade: &EntityFacade, user: &str, group: &str) {
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", text(group));
+    member.set("userId", text(user));
+    member.set("fromDate", crate::hooks::stamp_value(0));
+    member.create(facade).unwrap();
+}
+
+/// The value of [`limited_record`] everyone sees.
+pub const OPEN_VALUE: &str = "value-for-all";
+/// The value of [`limited_record`] few see.
+pub const SHUT_VALUE: &str = "value-for-few";
 
 fn read(facade: &EntityFacade, entity: &str, id: &str) -> EntityValue {
     facade
@@ -971,6 +1071,79 @@ pub fn check_same_key(facade: &EntityFacade) {
         map(&[("k", text("second")), ("first", text("own")), ("second", text("own"))])
     );
     assert!(audits(facade, "S1").contains(&"customFields.k: first > second".to_string()));
+}
+
+/// A number or a yes/no value given for a text field is compared as its text, and the same find or write given a text
+/// after it still finds only that text: MySQL compares a prepared statement's column as numbers once a number was bound
+/// to it, where every text that is no number is 0.
+pub fn check_numbers_for_text(facade: &EntityFacade) {
+    let row = |id: &str, medium: &str| {
+        let mut value = value_of(facade, CUSTOM, id, None);
+        value.set("testMedium", text(medium));
+        value
+    };
+    for (id, medium) in [("100001", "100001"), ("NX", "true"), ("NY", "y")] {
+        row(id, medium).create(facade).unwrap();
+    }
+    let number = Value::I64(100_001);
+    let one = |entity: &str, id: Value| -> Vec<String> {
+        let found = facade
+            .find(entity)
+            .unwrap()
+            .eq("testId", id)
+            .use_cache(false)
+            .one()
+            .unwrap();
+        found
+            .iter()
+            .map(|row| to_plain_string(row.get("testId").unwrap()))
+            .collect()
+    };
+    for entity in [CUSTOM, VIEW] {
+        assert_eq!(one(entity, number.clone()), ["100001"], "{entity}");
+        assert_eq!(one(entity, text("NY")), ["NY"], "{entity}");
+        // each shape of a condition: first with the number, then with a text
+        type Shape = fn(&str, Value) -> Condition;
+        let shapes: [(&str, Shape); 4] = [
+            ("equals", |field, value| Condition::equals(field, value)),
+            ("in", |field, value| {
+                Condition::is_in(field, vec![value, Value::string("-")])
+            }),
+            ("between", |field, value| {
+                Condition::between(field, value.clone(), value)
+            }),
+            ("like", |field, value| Condition::like(field, value)),
+        ];
+        for (name, shape) in shapes {
+            for (given, expected) in [(&number, "100001"), (&Value::Bool(true), "NX"), (&text("y"), "NY")] {
+                let rows = found(facade, entity, shape("testMedium", given.clone()));
+                assert_eq!(rows, expected, "{entity} {name} {given:?}");
+            }
+        }
+    }
+    // a write by the key, and a held row found by a number
+    facade.begin(CUSTOM, None).unwrap();
+    let mut value = row("100001", "7");
+    value.set("testId", number.clone());
+    value.update(facade).unwrap();
+    assert_eq!(
+        found(facade, CUSTOM, Condition::equals("testMedium", Value::I32(7))),
+        "100001"
+    );
+    facade.commit(CUSTOM).unwrap();
+    row("NY", "8").update(facade).unwrap();
+    let medium = |id: &str| to_plain_string(read(facade, CUSTOM, id).get("testMedium").unwrap());
+    assert_eq!(
+        ["100001", "NX", "NY"].map(medium),
+        ["7", "true", "8"],
+        "each write changed its own row"
+    );
+    let before = facade.find(CUSTOM).unwrap().count().unwrap();
+    value.delete(facade).unwrap();
+    row("NX", "").delete(facade).unwrap();
+    assert_eq!(facade.find(CUSTOM).unwrap().count().unwrap(), before - 2);
+    let gone = facade.find(CUSTOM).unwrap().eq("testMedium", Value::I32(8));
+    assert_eq!(gone.delete_all().unwrap(), 1);
 }
 
 /// The index of a key made by several callers at once: each is told it is there, it is, and no one undoes another's

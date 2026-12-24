@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- For the CustomFields spec only (tools/test/CustomFields.spec.js): an app that manages the custom fields of its screen -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Custom fields test">
+    <shell-providers>
+        <custom-field-screens name="test.customFields" service="org.moqui.customfieldtest.CustomFieldTestServices.get#ManagedScreens"/>
+    </shell-providers>
+    <!-- a screen that only passes a request through to the value services, which refuse it -->
+    <transition name="passThrough" method="post"><service-call name="org.moqui.impl.CustomFieldServices.store#CustomFieldValues" in-map="context"/>
+        <default-response type="none"/></transition>
+    <subscreens default-item="Record">
+        <subscreens-item name="Record" location="component://tools/test/screen/CustomFieldsRecord.xml"/>
+    </subscreens>
+    <widgets><subscreens-active/></widgets>
+</screen>

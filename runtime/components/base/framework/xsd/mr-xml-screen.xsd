@@ -771,6 +771,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="chat-calendar"/>
             <xs:element ref="shell-indicator"/>
             <xs:element ref="fill-source"/>
+            <xs:element ref="custom-field-screens"/>
         </xs:choice>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="provider-attributes">
@@ -840,6 +841,12 @@ along with this software (see the LICENSE.md file). If not, see
         that the user may see; given partyId, that one record, or none when the user may not see it. Each record
         {partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country,
         countryCode}. With no provider only the user's own account (name and email) is offered.</xs:documentation></xs:annotation></xs:element>
+    <xs:element name="custom-field-screens" type="provider-type"><xs:annotation><xs:documentation>The screens of the app whose
+        custom fields the current user manages (org.moqui.impl.CustomFieldServices.get#ManagedScreens, called by
+        find#CustomField and store#CustomField): screenList, each {screenPath, label, entityNames}, and groupList, the groups
+        {userGroupId, label} a field on them may be limited to. It checks that the user manages the app's settings, and
+        answers nothing when they do not. With no provider only a holder of CUSTOM_FIELD_ADMIN defines
+        fields.</xs:documentation></xs:annotation></xs:element>
 
     <!-- ================ Declared actions and panels ================ -->
     <xs:attributeGroup name="ext-item-attributes">
@@ -1627,6 +1634,31 @@ along with this software (see the LICENSE.md file). If not, see
         when the theme value is empty or the app root does not mount it; in html a plain link or nothing.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:attributeGroup ref="AttlistRecordPanel"/>
+    </xs:complexType></xs:element>
+    <xs:element name="custom-fields" substitutionGroup="AllWidgets"><xs:annotation><xs:documentation>
+        The custom fields of a record (docs/data/Custom-Fields.md, On screens): the values of those the user sees on this
+        screen, two on a line, and an Edit button for a user who may change one, whose dialog has the form that does. It
+        is written as a section named by id, with the forms [id]Values and [id]Form and the dialog [id]Edit. Nothing where
+        the record is null or has no field to show.
+    </xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="id" type="name-field" default="CustomFields"/>
+        <xs:attribute name="entity-name" type="name-full" use="required"/>
+        <xs:attribute name="record" type="xs:string" use="required"><xs:annotation><xs:documentation>An expression of the
+            record, a value of the entity or a Map that has its key, its customFields and the field that says its
+            type.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="transition" type="xs:string"><xs:annotation><xs:documentation>The transition the dialog's form posts
+            to, with the record's key, its lastUpdatedStamp and a customFields.[key] for each field. Its service checks the
+            record and passes them to org.moqui.impl.CustomFieldServices.store#CustomFieldValues. Without it there is no
+            Edit button.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="read-only" type="xs:string"><xs:annotation><xs:documentation>true, or an expression in ${} that is:
+            no Edit button, such as ${!canUpdate}.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="screen-path" type="xs:string"><xs:annotation><xs:documentation>The screen the fields are chosen for,
+            expanded, as auto-fields-custom has it.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="options-transition" type="xs:string"><xs:annotation><xs:documentation>The transition that finds the
+            users and parties of a field, as auto-fields-custom has it.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="title" type="xs:string" default="Custom fields"><xs:annotation><xs:documentation>The dialog's
+            title.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="style" type="xs:string"/>
     </xs:complexType></xs:element>
     <xs:element name="html-view" substitutionGroup="AllWidgets"><xs:annotation><xs:documentation>
         An email or other untrusted HTML body (IronStone design-drawers-commons §12 reading pane, §19 m-html-view), shown

@@ -15,7 +15,6 @@ addon/mr-boss/screen/Projects/Reports/Utilization.xml dayText
 addon/mr-boss/screen/Projects/Reports/WorkItems.xml millis
 addon/mr-boss/screen/Sales/Reports/PipelineAnalysis.xml millis
 addon/mr-boss/screen/Sales/Reports/WinLoss.xml millis
-addon/mr-boss/screen/Shared/WorkItemDetail.xml enumText
 addon/mr-boss/service/ironstone/accounting/AccountingLib.js statusText
 addon/mr-boss/service/ironstone/accounting/ProductionCosts.js statusText
 addon/mr-boss/service/ironstone/admin/Provisioning.js refused

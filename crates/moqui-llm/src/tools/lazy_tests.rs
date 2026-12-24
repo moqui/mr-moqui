@@ -1182,6 +1182,139 @@ fn a_refused_entity_tool_does_not_reveal_whether_its_key_exists() {
     assert_eq!(approvals(&bed), 0);
 }
 
+/// A custom field limited to a group the user is not in reaches neither the model nor a card nor what is kept of one, by a
+/// service's result, a write's record, a conflict or a refusal; and no write of it is asked for or runs.
+#[test]
+fn a_tool_keeps_the_custom_fields_the_user_does_not_see() {
+    use moqui_core::testing::json_fields::{join, limited_record, ADMINISTRATORS, OPEN_VALUE, SHUT_VALUE};
+    let bed = bed("limited");
+    let _entered = bed.ctx.enter();
+    limited_record(&bed.facade);
+    let exposure = [
+        ("toolName", "custom_update"),
+        ("serviceName", "update#moqui.test.TestCustom"),
+        ("title", "Change a thing"),
+        ("description", "Change a thing"),
+        ("lockVersion", "1"),
+    ];
+    row(&bed.facade, catalog::EXPOSURE, &exposure);
+
+    // a service that answers a record, as a value of the entity or a map in a list
+    let record =
+        moqui_core::script::eval_value("ec.entity.find('moqui.test.TestCustom').condition('testId', 'LIMITED').one()")
+            .unwrap();
+    let plain = moqui_lib::json::from_json(&json!([{"customFields": {"shut": SHUT_VALUE}, "id": "1"}]));
+    let answered = BTreeMap::from([
+        ("record".to_string(), record),
+        ("list".to_string(), plain),
+        // another system's, which is no map
+        ("customFields".to_string(), Value::List(vec![Value::string("kept")])),
+    ]);
+    let read = super::lazy::result_json(&answered);
+    assert_eq!(read["record"]["testId"], "LIMITED", "{read}");
+    assert_eq!(read["customFields"], json!(["kept"]));
+    assert!(!read.to_string().contains(SHUT_VALUE), "{read}");
+    assert_eq!(read["list"], json!([{"id": "1"}]));
+
+    // of a record's encrypted field the model reads whether it is set, and what undoes a call keeps the value
+    let made = moqui_core::script::eval_value(
+        "(() => { const made = ec.entity.makeValue('moqui.test.TestSecret'); made.fooId = 'S1'; made.secretText = 'value-made'; return made })()",
+    )
+    .unwrap();
+    let shown = json!({"fooId": "S1", "secretTextIsSet": true});
+    assert_eq!(super::lazy::shown_json(&made), shown);
+    let answered = BTreeMap::from([("rows".to_string(), Value::List(vec![made.clone()]))]);
+    assert_eq!(super::lazy::result_json(&answered)["rows"], json!([shown]));
+    assert_eq!(super::lazy::plain_json(&made)["secretText"], "value-made");
+
+    let update = |fields: Json| {
+        json!({"name": "custom_update", "parameters":
+            {"testId": "LIMITED", "testMedium": "new", "customFields": fields}})
+    };
+    let run_id = start(
+        &bed,
+        USER,
+        vec![
+            tool_step("r1", "run_tool", update(json!({"shut": "x"}))),
+            tool_step("r2", "run_tool", update(json!({"open": "y", "other": "x"}))),
+            fake::Reply::text("Done."),
+        ],
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    for refused in results(&bed) {
+        assert!(
+            refused.contains("not_allowed") && refused.contains("that you may change"),
+            "{refused}"
+        );
+    }
+    assert_eq!(approvals(&bed), 0, "no card was asked for");
+
+    let kept = |approval_id: &str| {
+        let find = bed.facade.find(approval::APPROVAL).unwrap();
+        let row = find.eq("agentApprovalId", Value::string(approval_id)).one().unwrap();
+        format!("{:?}", row.unwrap().fields())
+    };
+    let (run_id, approval_id) = paused(&bed, update(json!({"open": "y"})));
+    let card = kept(&approval_id);
+    assert!(card.contains(OPEN_VALUE) && !card.contains(SHUT_VALUE), "{card}");
+    // the record changes while the card waits
+    let mut record = bed
+        .facade
+        .find("moqui.test.TestCustom")
+        .unwrap()
+        .eq("testId", Value::string("LIMITED"))
+        .one()
+        .unwrap()
+        .unwrap();
+    record.set("testMedium", Value::string("meanwhile"));
+    std::thread::sleep(Duration::from_millis(5));
+    record.update(&bed.facade).unwrap();
+    decide(&bed, &approval_id, &Decision::Approve { arguments: None });
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let told = results(&bed).pop().unwrap();
+    assert!(told.contains("changed after custom_update was proposed"), "{told}");
+    assert!(told.contains(OPEN_VALUE) && !told.contains(SHUT_VALUE), "{told}");
+    assert!(!kept(&approval_id).contains(SHUT_VALUE), "{}", kept(&approval_id));
+
+    // nor by an edit of the arguments
+    let (run_id, approval_id) = paused(&bed, update(json!({"open": "y"})));
+    let edited = json!({"testId": "LIMITED", "customFields": {"shut": "x"}});
+    decide(
+        &bed,
+        &approval_id,
+        &Decision::Approve {
+            arguments: Some(edited),
+        },
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let told = results(&bed).pop().unwrap();
+    assert!(told.contains("that you may change"), "{told}");
+    assert_ne!(
+        approval::load(&bed.facade, &approval_id).unwrap().unwrap().status,
+        ApprovalStatus::Executed
+    );
+
+    // an administrator of the custom fields sees it on the card, and changes it no more than before
+    {
+        let _authz = bed.ctx.disable_authz();
+        join(&bed.facade, USER, ADMINISTRATORS);
+    }
+    let run_id = start(
+        &bed,
+        USER,
+        vec![
+            tool_step("r3", "run_tool", update(json!({"shut": "x"}))),
+            fake::Reply::text("Done."),
+        ],
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let refused = results(&bed).pop().unwrap();
+    assert!(refused.contains("that you may change"), "{refused}");
+    let (_, approval_id) = paused(&bed, update(json!({"open": "y"})));
+    let card = kept(&approval_id);
+    assert!(card.contains(OPEN_VALUE) && card.contains(SHUT_VALUE), "{card}");
+}
+
 #[test]
 fn a_key_pattern_or_a_missing_record_is_refused_and_an_edit_may_not_change_the_record() {
     let bed = bed("keys");

@@ -878,6 +878,61 @@ fn a_find_opens_an_encrypted_field_only_when_it_is_read_and_the_cache_keeps_ciph
     assert!(copy.sealed_field("secretText").is_none());
 }
 
+/// An answer that leaves the server says of an encrypted field only whether it is set, for a view's alias of one too, and
+/// opens none for it; an entity that hides nothing says so, and one built again is asked again.
+#[test]
+fn an_answer_says_only_whether_an_encrypted_field_is_set_and_opens_none() {
+    use crate::entity::{query_rest, sensitive};
+    let facade = secret_facade();
+    let answered = |entity: &str, change: &dyn Fn(&mut crate::entity::EntityValue)| {
+        let mut row = facade
+            .find(entity)
+            .unwrap()
+            .eq("fooId", Value::string("F1"))
+            .one()
+            .unwrap()
+            .unwrap();
+        change(&mut row);
+        let access = sensitive::generic_access(&facade, entity);
+        query_rest::concealed_fields(&facade, &row, &access)
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = opened_count();
+    for entity in ["moqui.test.TestSecret", "moqui.test.FooAndSecret"] {
+        assert!(sensitive::hides_fields(&facade, entity), "{entity}");
+        let fields = answered(entity, &|_| ());
+        assert_eq!(fields.get("fooId"), Some(&Value::string("F1")), "{entity}");
+        assert_eq!(fields.get("secretTextIsSet"), Some(&Value::Bool(true)), "{entity}");
+        assert!(!fields.contains_key("secretText"), "{entity} {fields:?}");
+    }
+    assert_eq!(opened_count(), before, "nothing is decrypted for an answer");
+    // never set in the record
+    let fields = answered("moqui.test.TestSecret", &|_| ());
+    assert_eq!(fields.get("lookupTokenIsSet"), Some(&Value::Bool(false)), "{fields:?}");
+    // emptied in the copy that is answered: not said to be unset, nor told from one that had no value
+    for empty in [Value::Null, Value::string("")] {
+        for name in ["secretText", "lookupToken"] {
+            let fields = answered("moqui.test.TestSecret", &|row| row.set(name, empty.clone()));
+            assert!(
+                !fields.contains_key(name) && !fields.contains_key(&format!("{name}IsSet")),
+                "{name} {empty:?} {fields:?}"
+            );
+        }
+    }
+    assert!(
+        sensitive::hides_fields(&facade, "moqui.security.UserAccount"),
+        "a password field"
+    );
+    assert!(
+        sensitive::hides_fields(&facade, "moqui.test.TestCustomView"),
+        "aliases of custom fields"
+    );
+    for entity in ["moqui.test.Foo", "moqui.test.TestCustom", "moqui.test.NoSuchEntity"] {
+        assert!(!sensitive::hides_fields(&facade, entity), "{entity}");
+    }
+}
+
 /// With the keys gone, a value the cache keeps does not open: it holds no plaintext.
 #[test]
 fn a_cached_value_does_not_open_once_the_keys_are_gone() {
