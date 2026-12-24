@@ -47,6 +47,7 @@ const define = fields => attempt(SERVICES + "store#CustomField", Object.assign({
 const CALLERS = {
     "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#store#Record": "the record is there (a test's service)",
     "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records",
+    "component://mr-boss/service/ironstone/shared/RecordFields.js#store#CustomFieldValues": "the place's requireChange, the rule of the record's own changes",
     "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#get#CustomFieldValues": "get#TaskAccess, or a sub-item the user sees",
     "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#store#CustomFieldValues": "the copy that the user just made"
 }
@@ -576,7 +577,8 @@ feature("the dialog of the Custom fields screen stores options by line and group
     then({saves, kept, ended, now, choices}) {
         saves[0].startsWith("The value a b has more than") && !saves[0].includes("service")
         saves[1] == "" && saves[2].includes("changed this field") && kept == ""
-        ended.join() == "The field Severity has ended,The field Severity is back"
+        ended[0].startsWith("The field Severity has ended. Records that keep their value: ") == true
+        ended[1] == "The field Severity is back"
         now.label == "Severity" && now.isRequired == "N"
         now.options.filter(option => !option.ended).map(option => `${option.optionValue}=${option.label}`).join() == "low=Low,middling=Middling"
         now.userGroups.map(group => group.userGroupId + group.mayChange).sort().join() == "ADMINN,CUSTOM_FIELD_TESTY"

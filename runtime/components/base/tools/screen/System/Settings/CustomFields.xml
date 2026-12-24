@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
             entityOptions = Array.from(found?.entityList || [])
             screenOptions = Array.from(found?.screenList || [])
             fields = Array.from(found?.fieldList || []).filter(row => !recordName || row.entityName === recordName).map(row => Object.assign({}, row, {
-                shownOn: row.screensText || say('Every screen of the record'),
+                shownOn: row.screensText || say('Everywhere the record does'),
                 endedText: row.ended ? ec.resource.expand('Ended ${when}', null, {when: ec.l10n.format(row.thruDate, null)}) : '',
                 shownFor: row.recordTypesText || say('All'),
                 seenBy: row.limitToGroups === 'Y' ? (row.groupsText || say('General administrators')) : say('Everyone'),
@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container style="row items-center q-col-gutter-sm q-mb-sm">
             <container style="col">
                 <label text="Custom fields" type="h5"/>
-                <label text="Fields of your own on the records people work with: what each holds, the screens that show it and who sees it."
+                <label text="Fields of your own on the records people work with: what each holds, where it shows and who sees it."
                         type="p" style="text-caption m-muted q-mb-none"/>
             </container>
             <container style="col-auto">
@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         <form-single name="CustomFieldFind" transition="." map="findValues">
             <field name="recordName"><default-field title="Record"><drop-down allow-empty="true">
                 <list-options list="entityOptions" key="${entityName}" text="${label}"/></drop-down></default-field></field>
-            <field name="screenPath"><default-field title="Screen"><drop-down allow-empty="true">
+            <field name="screenPath"><default-field title="Where it shows"><drop-down allow-empty="true">
                 <list-options list="screenOptions" key="${screenPath}" text="${label}"/></drop-down></default-field></field>
             <field name="text"><default-field title="Label"><text-line size="24"/></default-field></field>
             <field name="includeEnded"><default-field title=""><check><option key="Y" text="Show ended fields"/></check></default-field></field>
@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </default-field></field>
                 <field name="entityLabel"><default-field title="Record"><display/></default-field></field>
                 <field name="typeText"><default-field title="Type"><display/></default-field></field>
-                <field name="shownOn"><default-field title="Shown on"><display/></default-field></field>
+                <field name="shownOn"><default-field title="Where it shows"><display/></default-field></field>
                 <field name="shownFor"><default-field title="Types of record"><display/></default-field></field>
                 <field name="seenBy"><default-field title="Seen by"><display/></default-field></field>
                 <field name="marks"><default-field title="Options"><display/></default-field></field>

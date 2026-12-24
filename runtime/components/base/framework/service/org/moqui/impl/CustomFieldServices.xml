@@ -94,6 +94,8 @@ along with this software (see the LICENSE.md file). If not, see
                 apps root, and the entities whose custom fields the screen shows.</description></parameter>
             <parameter name="groupList" type="List"><description>Each {userGroupId, label}: the groups the app offers a field
                 to be limited to.</description></parameter>
+            <parameter name="screenLabels" type="Map"><description>The label of other screens of the app, by path, which a field that the user
+                sees in their list may be on too: without one it is shown by its path.</description></parameter>
             <parameter name="recordLabels" type="Map"><description>What the app calls a record of an entity, by the entity's
                 full name, such as Task for mantle.work.effort.WorkEffort. Without one it is the name of the
                 entity.</description></parameter>

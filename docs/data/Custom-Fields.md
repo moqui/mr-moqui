@@ -352,8 +352,8 @@ Not limited, as whoever has them may read all of the database or decided what is
 
   An app says which its screens are with a provider in its root screen, whose service implements `get#ManagedScreens`: it
   checks that the user manages the app's settings, and answers the screens they may open, the groups a field may be limited
-  to, and in `recordLabels` what the app calls a record (`{'mantle.work.effort.WorkEffort': 'Task'}`; without it, the name
-  of the entity). A path that is of no screen is left out with an error in the log.
+  to, in `screenLabels` the names of its other screens, and in `recordLabels` what the app calls a record
+  (`{'mantle.work.effort.WorkEffort': 'Task'}`; without it, the name of the entity). A path that is of no screen is left out with an error in the log.
 
   ```xml
   <shell-providers><custom-field-screens name="shop.fields" service="shop.SettingServices.get#ManagedScreens"/></shell-providers>

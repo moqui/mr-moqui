@@ -46,7 +46,9 @@ function managedScreens(appPath) {
     const screens = new Map()
     const groups = new Map()
     const recordLabels = new Map()
+    const labels = {}
     for (const found of list(answer?.results)) {
+        Object.assign(labels, found.screenLabels)
         for (const [name, label] of Object.entries(found.recordLabels || {})) {
             const entityName = blank(label) ? null : entityOf(name)?.fullEntityName
             if (entityName && !recordLabels.has(entityName)) recordLabels.set(entityName, localize(String(label)))
@@ -67,7 +69,7 @@ function managedScreens(appPath) {
             }
         }
     }
-    return {screens, groups, recordLabels}
+    return {screens, groups, recordLabels, labelOf: path => screens.get(path)?.label || labels[path] || path}
 }
 
 // Whether a path under the apps root is of a screen.
@@ -90,9 +92,9 @@ const seesNow = field => Array.from(ec.entity.getCustomFields(field.entityName, 
 // one on a screen of another app, is only for CUSTOM_FIELD_ADMIN.
 function screenRefusal(entityName, screenPaths, managed) {
     if (definesAll()) return null
-    if (!screenPaths.length) return localize("Choose a screen: only a general administrator makes one for every screen")
+    if (!screenPaths.length) return localize("Choose where it shows: only a general administrator makes a field that shows everywhere")
     const other = screenPaths.find(path => !managed.screens.get(path)?.entityNames.includes(entityName))
-    return other ? say("You do not manage the custom fields of ${screen}", {screen: other}) : null
+    return other ? say("You do not manage the custom fields of ${screen}", {screen: managed.labelOf(other)}) : null
 }
 
 // ===== the entities =====
@@ -211,7 +213,7 @@ function findDefinitions(p) {
             options, screens, recordTypes, userGroups, ended, mayEdit, mayLimit, revision: revisionOf(field, childrenOf(id)),
             typeText: localize(typeLabels.get(field.fieldTypeEnumId) || field.fieldTypeEnumId),
             entityLabel: labelOf(field.entityName),
-            screensText: screens.map(path => managed.screens.get(path)?.label || path).join(", "),
+            screensText: screens.map(managed.labelOf).join(", "),
             recordTypesText: recordTypes.map(value => recordTypeLabel(field.entityName, field.typeFieldName, value)).join(", "),
             groupsText: userGroups.map(group => group.label).join(", ")
         }))
@@ -501,7 +503,10 @@ function endDefinition(p) {
     // one that is as asked stays
     if (!field || (field.thruDate != null) !== !!p.restore) return {}
     field.set("thruDate", p.restore ? null : ec.user.nowTimestamp).update()
-    ec.message.addMessage(say(p.restore ? "The field ${label} is back" : "The field ${label} has ended", {label: field.label}), "success")
+    const count = p.restore || !entityOf(field.entityName) ? 0
+        : ec.entity.find(field.entityName).disableAuthz().condition(PREFIX + field.fieldKey, "is-not-null", null).count()
+    ec.message.addMessage(say(p.restore ? "The field ${label} is back" : count ? "The field ${label} has ended. Records that keep their value: ${count}"
+        : "The field ${label} has ended", {label: field.label, count}), "success")
     if (field.isIndexed === "Y") indexOnCommit(field.customFieldId, null)
     return {}
 }
