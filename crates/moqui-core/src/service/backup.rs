@@ -93,6 +93,11 @@ pub(super) fn backup_embedded_database(
         add_error(refusal);
         return Ok(BTreeMap::new());
     }
+    // the whole database in a file: a person who calls it confirms who they are, as whoever starts its job does; the
+    // schedule's run has nobody to ask (docs/security/Recent-Auth.md)
+    if !super::recent_auth::require_recent_auth() {
+        return Ok(BTreeMap::new());
+    }
     let Some(runner) = crate::backup::runner(facade) else {
         tracing::info!("embedded database backup skipped, this process has no embedded cluster");
         return Ok(outcome_map(

@@ -53,6 +53,8 @@ const updateRemote = fields => () => {
 }
 const as = (userId, run) => {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     try {
         return run()
     } finally {

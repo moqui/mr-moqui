@@ -100,3 +100,35 @@ feature("an export of records asks: a snapshot, a transfer's file, and the data 
         assert(recent.grid.out?.location && !stale.grid.out?.location, recent.grid.told)
     }
 })
+
+// ==== backups
+feature("a backup asks, however it is started, and so does a change of where backups go", {
+    when() {
+        const found = both({
+            // the schedule's parameters, which say what is kept and where
+            parameter: () =>
+                tried(() =>
+                    ec.entity
+                        .makeValue("moqui.service.job.ServiceJobParameter")
+                        .setFields({jobName: JOB, parameterName: "daysToKeep", parameterValue: "30"}, true, null, null)
+                        .createOrUpdate()
+                )
+        })
+        const runs = () => rows("moqui.service.job.ServiceJobRun", {jobName: JOB})
+        const before = runs()
+        signIn(6)
+        found.starts = {
+            asked: service(ADMIN + "BackupServices.run#Backup", {reason: "Spec"}),
+            start: service(ADMIN + "BackupServices.start#BackupRun"),
+            byName: service("org.moqui.impl.ServerServices.backup#EmbeddedDatabase"),
+            job: tried(() => ec.service.job(JOB).run())
+        }
+        return Object.assign(found, {made: runs() - before})
+    },
+    // a backup taken with a recent sign-in is AdminBackups'
+    then({stale, recent, starts, made}) {
+        assert(named(stale, true) === "", named(stale, true))
+        assert(named(starts, true) === "" && made === 0, named(starts, true))
+        assert(recent.parameter.told === "", recent.parameter.told)
+    }
+})

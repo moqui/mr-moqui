@@ -22,7 +22,8 @@ use crate::context::ExecutionContextFactory;
 
 /// Where a whole-database archive goes is its download (plans/archive/Security-Review-Medium.md SEC-TLS-83): a caller without
 /// ADMIN_BACKUP_DOWNLOAD who names a directory or a mirror other than a backup job's is refused before anything is
-/// dumped; the job's own destination, the default one and a call with authorization disabled pass.
+/// dumped; the job's own destination, the default one and a call with authorization disabled pass. A person whose sign-in is
+/// not recent takes none, wherever it goes (docs/security/Recent-Auth.md).
 #[test]
 fn a_destination_other_than_a_jobs_needs_the_download_permission() {
     let facade = crate::testing::open();
@@ -60,6 +61,14 @@ fn a_destination_other_than_a_jobs_needs_the_download_permission() {
         super::backup_embedded_database(&parameters, &facade).unwrap();
         ctx.message().errors().join("\n")
     };
+    let asked = |errors: String| errors.contains("Confirm it is you");
+    assert!(asked(call(&[])) && asked(call(&[("systemMessageRemoteId", "JobMirror")])));
+    {
+        let _authz = ctx.disable_authz();
+        assert!(!asked(call(&[])), "the schedule's own call");
+    }
+    crate::user::note_recent_auth_at("BKOPERATOR", crate::user::now_millis());
+    assert!(!asked(call(&[])));
     let refused = |errors: String| errors.contains("ADMIN_BACKUP_DOWNLOAD");
     assert!(refused(call(&[("systemMessageRemoteId", "TakerMirror")])));
     assert!(refused(call(&[("backupDir", "/srv/www/static")])));
