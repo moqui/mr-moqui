@@ -21,6 +21,22 @@ protects a value is what the table says.
 | Kept | Until it is replaced or removed | A chat room's by the room's own retention; conversations with an agent, recordings and captions as [Logs](Logs.md#tables-of-events) says; mail and the rest until someone deletes it | Logs, conversations and self audits as [Logs](Logs.md) says; the rest until someone deletes it | Until changed | Until changed |
 | In a backup | Yes, still encrypted; the key is in the recovery bundle, not in the backup | Yes | Yes | Yes | Yes |
 
+### Fields named for a secret
+
+A field of the framework's entities whose name says password, secret, token, key of a login or an API, credential or cookie
+is encrypted by the server, or its name says that it is a hash, a wrap or an id, or it is one of these:
+
+- A hash: `UserLoginKey.loginKey`, and what names a device by it: `UserLoginKeyUse.loginKey`, `AgentMcpOAuthGrant.loginKey`,
+  `LlmApiClient.loginKey`, `WebPushSubscription.loginKey`, `MapPackageDownload.userLoginKey`, `ChatBridge.deviceLoginKey`,
+  `ClientPairingCode.usedByLoginKey`, `UserAppPassword.deviceLoginKey`; `UserAccount.currentPassword`, `UserAccount.resetPassword`,
+  `UserPasswordHistory.password`, `UserResetPassword.resetPassword`.
+- What tells one holder of a lock from another, and opens nothing: `NamedLock.leaseToken`, `AlertRuleLock.leaseToken`,
+  `ScreenScheduledLock.leaseToken`, `RecoveryAction.leaseToken`, `ResourceLock.lockToken`.
+- A name, an address or a hint: `SecretValue.secretName`, `InstanceKindSecret.secretName`, `AppInstanceSecret.secretName`,
+  `RecoveryAdapter.secretProperty`, `MapProvider.apiKeyParameter`, `EdgeHost.stickyCookie`, `EmailOAuthProvider.tokenUrl`,
+  `OauthFlow.tokenUrl`; `UserAccount.passwordHint`, which its user writes.
+- `HttpSession.sessionToken`: the token against forged requests, which is good only with the session's own signed cookie.
+
 A value that is only encoded (Base64 in a header, a signed cookie's text) is in the class of what it holds: encoding
 and signing hide nothing.
 
@@ -49,3 +65,6 @@ code does less today; an application's own document names its fields.
 
 Whether the disk and the database's volume are encrypted; how long personal data is kept where the table says "until
 someone deletes it"; and whether a law puts one of these fields in a stricter class.
+
+`SecurityDocuments` (`runtime/components/base/framework/test/`) fails when an entity of the framework has a field named for a
+secret that is neither encrypted nor in [the list](#fields-named-for-a-secret).
