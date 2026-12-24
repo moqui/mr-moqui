@@ -40,7 +40,13 @@ out of time before it releases, and should look a payment up before it releases 
 completed without a cancel, which is the simplest fix for the second but wider than O19. Probes in `briefs/probes/release/` fail on purpose; the result is in the error text.
 One failure of `OrderSettlement` "two changes of one order at once" (1 in 14 runs) is not explained: 60 more runs of its cases did not fail.
 
-(more being filled in)
+**Returns, billing and locks** (`OTC-batch17-report3.md`; all 20 points in `OTC-batch17-plan.md`): most of it built, not reviewed. Trees clean. Heads: mr-mantle 9516dd41,
+mr-boss 91fa80c3. Point 17 (approving past the approval) is on master already. Left: 5, 13 and 18 (designs in the plan, no code), 7 (cut lines in the random run; drop it if
+nothing is found). To run: the wide mr-mantle run again (its 3 failures are fixed, but it was not repeated), mr-boss and mr-marble since the last locks, `work/Event*`, `marketing`, `product/Shop*`,
+mr-pass, the filtered specs, the lints. Then a review; the report says where to look hardest. One to weigh: an invoice of an order or shipment now holds
+the organization's lock while a card gateway answers. Probes: `briefs/probes/returns/README*`, with `MOQUI=/mnt/bigdisk/worktrees/briefs/bin/moqui-master`.
+
+All agents of the session that wrote this have stopped, and every `otc-*` checkout is free.
 
 ## Order of what is left
 
