@@ -1123,14 +1123,15 @@ fn an_answer_outside_the_screens_gets_the_security_headers_it_lacks() {
     }
 }
 
-/// ASVS 3.5.8: what a signed-in user is answered loads in no page of another origin, unless the answer says otherwise; an
-/// answer anyone may have, and one asked with no sign-in, load as they did.
+/// ASVS 3.5.8: what a signed-in user is answered loads in no other site's page, unless the answer says otherwise; a static
+/// file whatever its caching, an answer a shared cache may keep, and one asked with no sign-in, load as they did.
 #[test]
-fn what_a_signed_in_user_is_answered_loads_in_no_other_origins_page() {
+fn what_a_signed_in_user_is_answered_loads_in_no_other_sites_page() {
     let context = headers_context();
-    let policy = |user: Option<&str>, own: &[(&str, &str)]| -> Vec<String> {
+    let of = |user: Option<&str>, own: &[(&str, &str)], static_file: bool| -> Vec<String> {
         let mut response = super::WebResponse::new(200, Vec::new());
         response.headers = pairs(own);
+        response.static_file = static_file;
         response.http_log.user_id = user.map(str::to_string);
         let request = super::WebRequest::new("GET", "/apps/file");
         super::finish_response(context.factory(), &request, response, false)
@@ -1140,10 +1141,11 @@ fn what_a_signed_in_user_is_answered_loads_in_no_other_origins_page() {
             .map(|(_, value)| value)
             .collect()
     };
-    assert_eq!(policy(Some("U1"), &[]), ["same-origin"]);
+    let policy = |user: Option<&str>, own: &[(&str, &str)]| of(user, own, false);
+    assert_eq!(policy(Some("U1"), &[]), ["same-site"]);
     assert_eq!(
         policy(Some("U1"), &[("Cache-Control", "private, no-store")]),
-        ["same-origin"]
+        ["same-site"]
     );
     assert_eq!(
         policy(Some("U1"), &[("cross-origin-resource-policy", "cross-origin")]),
@@ -1151,6 +1153,7 @@ fn what_a_signed_in_user_is_answered_loads_in_no_other_origins_page() {
     );
     assert!(policy(Some("U1"), &[("Cache-Control", "max-age=60, must-revalidate, public")]).is_empty());
     assert!(policy(None, &[]).is_empty());
+    assert!(of(Some("U1"), &[("Cache-Control", "no-cache")], true).is_empty());
 }
 
 /// ASVS 3.4.7: a deployment that gives `webapp@csp-append` a `report-uri` has it in the policy of a screen's answer, of one

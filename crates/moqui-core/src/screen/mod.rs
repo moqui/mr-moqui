@@ -532,7 +532,10 @@ fn handle(
     let committed = web::stream::committed();
     let choice = match decided.get() {
         Some(choice) => choice,
-        None => session_choice(new_session, matches!(&outcome, Ok(response) if is_public(response)))?,
+        None => session_choice(
+            new_session,
+            matches!(&outcome, Ok(response) if web::is_public(response)),
+        )?,
     };
     if choice.declined {
         user::session::take_back_request_visit();
@@ -588,7 +591,7 @@ fn handle(
     };
     // a device's daily new secret goes on a response that reaches its browser with the header (this one, not streamed,
     // not one a shared cache may keep), else it is not made: a browser that misses it is stopped as a copy (user/device.rs)
-    if let Some(device) = device.as_mut().filter(|_| !is_public(&response)) {
+    if let Some(device) = device.as_mut().filter(|_| !web::is_public(&response)) {
         match device.rotate() {
             Ok(Some(cookie)) => response.headers.push(("Set-Cookie".to_string(), cookie)),
             Ok(None) => {}
@@ -749,7 +752,8 @@ fn serve_servlet(
     }
 }
 
-/// The HTTP log's session, visitor, and username. Read before the session guard drops.
+/// The HTTP log's session, visitor, and username, and whether the answer is a static file. Read before the session guard
+/// drops.
 fn stamp_http_log(response: &mut WebResponse) {
     let user::HttpLogIdentity {
         session_id: session,
@@ -767,6 +771,7 @@ fn stamp_http_log(response: &mut WebResponse) {
     {
         attributes.insert("exception.message".into(), Value::string(error));
     }
+    response.static_file = web::static_file();
     response.http_log = web::HttpLogIdentity {
         attributes,
         user_id: user::current_user_id().ok().flatten(),
@@ -936,6 +941,7 @@ fn dispatch_request(
         body,
         stream,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -952,6 +958,7 @@ fn fop_response() -> Result<WebResponse, Error> {
             body,
             stream,
             http_log: web::HttpLogIdentity::default(),
+            static_file: false,
         });
     }
     let bytes = PdfRenderer::render(&String::from_utf8_lossy(&body))?;
@@ -972,6 +979,7 @@ fn fop_response() -> Result<WebResponse, Error> {
         body: bytes,
         stream: None,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -1116,6 +1124,7 @@ fn error_page(
         body,
         stream,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -1144,16 +1153,6 @@ fn not_modified(request: &WebRequest, response: &mut WebResponse) {
     }
 }
 
-/// Whether the response says a shared cache may keep it: a `Cache-Control` with the `public` directive.
-fn is_public(response: &WebResponse) -> bool {
-    response.headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("cache-control")
-            && value
-                .split(',')
-                .any(|directive| directive.trim().eq_ignore_ascii_case("public"))
-    })
-}
-
 /// What the end of a request decides about its session. A page a shared cache may keep, for a visitor with no live
 /// session and nobody signed in, gets no session: no cookie or token is sent and the session made for the request is
 /// not kept (impl-shop F42). A signed cookie naming a session that is gone counts as none, so a public response never
@@ -1166,7 +1165,7 @@ struct SessionChoice {
     discard: bool,
 }
 
-/// The choice for a request whose response is `public` ([`is_public`]), as the request stands now.
+/// The choice for a request whose response is `public` ([`web::is_public`]), as the request stands now.
 fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Error> {
     let declined = user::session::session_declined();
     // a scoped key's request runs as its user, whom the session never holds: what the session itself has decides
@@ -1217,7 +1216,7 @@ struct HeadParts {
 /// request; preferences set after the head goes are not sent.
 fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
     Box::new(move |head: &mut WebResponse| {
-        let choice = session_choice(parts.new_session, is_public(head))?;
+        let choice = session_choice(parts.new_session, web::is_public(head))?;
         parts.decided.set(Some(choice));
         if !(choice.discard || choice.declined) {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool

@@ -987,6 +987,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         } else {
             super::static_files::respond(factory, job.request, file, versioned)?;
         }
+        web::mark_static_file();
         if info.target_screen.track_artifact_hit && web::output_status() == 200 {
             record_content_telemetry(file, started);
         }

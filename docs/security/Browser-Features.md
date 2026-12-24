@@ -27,7 +27,7 @@ the last column is what still holds there.
 | `Sec-Fetch-Site`, `Sec-Fetch-Dest` | A GET that changes something is refused when another site started it, or when a page loads it as an image or a script | `Referer` and `Accept` are read in their place. Over plain http a browser sends neither `Sec-Fetch` header, and a request that says nothing of where it comes from may be another site's: a sign-in started that way asks first (`web::may_be_another_sites`) |
 | `X-Content-Type-Options: nosniff` | A file is read as the type it was sent as | A user's file is sent as an inert type or as a download, with a policy that sandboxes it |
 | `Cross-Origin-Opener-Policy` | A site that opens a page here gets no handle on its window | Links out open with `noopener`; a page here can still be moved to another address by the one that opened it |
-| `Cross-Origin-Resource-Policy` | What a signed-in user is answered shows in no page of another origin | `SameSite` keeps the session from other sites, not from a page on another subdomain of the same site |
+| `Cross-Origin-Resource-Policy` | What a signed-in user is answered shows in no page of another site | `SameSite=Lax` keeps the session off what another site's page loads, so the answer there is a stranger's |
 
 ## What single functions need
 

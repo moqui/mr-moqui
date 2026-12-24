@@ -238,6 +238,7 @@ pub(super) fn commit() {
             body: Vec::new(),
             stream: None,
             http_log: super::HttpLogIdentity::default(),
+            static_file: false,
         };
         Some((hooks, head))
     });

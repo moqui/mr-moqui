@@ -882,11 +882,12 @@
             <!-- Cross-Origin-Opener-Policy: a page another site opens gets no handle on it and gives none; the pages' own pop-ups
                 (the mail sign-in window) still reach the page that opened them. Browsers take it over https and on localhost only -->
             <response-header type="screen-render" name="Cross-Origin-Opener-Policy" value="same-origin-allow-popups"/>
-            <!-- The screen-signed-in headers go on what a signed-in user is answered, but a public file (Cache-Control public: a
-                static file, a theme's or a shop's image). Cross-Origin-Resource-Policy: no page of another origin shows such an
-                answer as an image, a video, a script or a style. A deployment whose other subdomains show the user's own
-                images sets same-site. A frame, a link, a share link and what is asked with no sign-in are as they were -->
-            <response-header type="screen-signed-in" name="Cross-Origin-Resource-Policy" value="same-origin"/>
+            <!-- The screen-signed-in headers go on what a signed-in user is answered, but not on a static file (a file under a
+                screen) nor on an answer that says a shared cache may keep it (Cache-Control public: a theme's or a shop's
+                image). Cross-Origin-Resource-Policy: no page of another site shows such an answer as an image, a video, a script
+                or a style, a share link's file too when its visitor is signed in here; pages of this site's other subdomains do.
+                same-origin keeps those out too. Opening a frame or a link, and what is asked with no sign-in, are not held to it -->
+            <response-header type="screen-signed-in" name="Cross-Origin-Resource-Policy" value="same-site"/>
             <!-- CORS actual and preflight headers -->
             <!-- NOTE: Access-Control-Allow-Origin is set dynamically by MoquiServlet if Origin request header value is in the value of the webapp.@allow-origins attribute -->
             <!-- Access-Control-Allow-Credentials - always true so cookies, authc, etc always allowed -->

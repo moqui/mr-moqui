@@ -108,7 +108,7 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
         "same-origin-allow-popups",
         false,
     ),
-    ("screen-signed-in", "Cross-Origin-Resource-Policy", "same-origin", false),
+    ("screen-signed-in", "Cross-Origin-Resource-Policy", "same-site", false),
     ("cors-actual", "Vary", "Origin", false),
     ("cors-actual", "Access-Control-Allow-Credentials", "true", false),
     (

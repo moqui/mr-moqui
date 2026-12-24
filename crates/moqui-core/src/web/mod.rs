@@ -220,6 +220,8 @@ pub struct WebResponse {
     pub stream: Option<ResponseStream>,
     /// Filled while the session is still bound. Empty when the request never bound one.
     pub http_log: HttpLogIdentity,
+    /// The answer is a file under a screen, the same for whoever asks ([`mark_static_file`]).
+    pub static_file: bool,
 }
 
 /// `length` bytes of `source` from `offset`: the body of a response too large to hold.
@@ -253,6 +255,7 @@ impl WebResponse {
             body: body.into(),
             stream: None,
             http_log: HttpLogIdentity::default(),
+            static_file: false,
         }
     }
 
@@ -323,6 +326,8 @@ struct WebSlot {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     stream: Option<ResponseStream>,
+    /// [`mark_static_file`].
+    static_file: bool,
     /// The user preferences this request set, by key (`None` removed), which the response tells the client
     /// (`X-Moqui-Preferences`, [`take_changed_preferences`]).
     changed_preferences: BTreeMap<String, Option<String>>,
@@ -383,6 +388,7 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
             headers: Vec::new(),
             body: Vec::new(),
             stream: None,
+            static_file: false,
             streaming: None,
         })
     });
@@ -940,6 +946,21 @@ pub(crate) fn write_bytes(bytes: &[u8]) {
     }
 }
 
+/// The answer is a file under a screen (a script, a style, a font, an image of the application), the same for whoever
+/// asks: `WebResponse::static_file` of the request's response.
+pub(crate) fn mark_static_file() {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.static_file = true;
+        }
+    });
+}
+
+/// Whether the request was answered with a file under a screen.
+pub(crate) fn static_file() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.static_file))
+}
+
 /// Put a whole response in the slot, as the screen servlet made it, for the filters around it to see and change.
 pub(crate) fn put_response(response: WebResponse) {
     WEB.with(|slot| {
@@ -963,6 +984,7 @@ pub(crate) fn take_response() -> WebResponse {
         body,
         stream,
         http_log: HttpLogIdentity::default(),
+        static_file: false,
     }
 }
 
@@ -2778,9 +2800,11 @@ pub fn finish_response(
         &mut response.headers,
     );
     append_csp(&mut response.headers, &factory.webapp_setting("webroot", "csp-append"));
-    // what a signed-in user is answered loads in no page of another origin; a public answer is the same for anyone
-    if response.http_log.user_id.is_some() && !publicly_cached(&response.headers) {
-        apply_conf_headers(Some(factory), "screen-signed-in", &mut response.headers, true);
+    // What a signed-in user is answered loads in no other site's page. Not a static file, whatever its caching: the frame
+    // of an Assist canvas has an origin of its own and loads Vue from here, in the apps with the user's key on the
+    // request. Nor an answer that says a shared cache may keep it (a shop's image), which hands its headers to anyone.
+    if response.http_log.user_id.is_some() && !response.static_file && !is_public(&response) {
+        apply_signed_in_headers(factory, &mut response.headers);
     }
     if own_policy {
         frame_ancestors_of_own_policy(&mut response.headers);
@@ -2801,9 +2825,15 @@ pub fn finish_response(
 
 const OPENER_POLICY: &str = "Cross-Origin-Opener-Policy";
 
-/// Whether an answer may be kept for anyone (`Cache-Control: public`), as a static file, a theme's or a shop's image may.
-fn publicly_cached(headers: &[(String, String)]) -> bool {
-    headers
+/// The conf's `screen-signed-in` headers on what a signed-in user is answered, but those the answer has.
+pub fn apply_signed_in_headers(factory: &crate::context::ExecutionContextFactory, headers: &mut Vec<(String, String)>) {
+    apply_conf_headers(Some(factory), "screen-signed-in", headers, true);
+}
+
+/// Whether the response says a shared cache may keep it: a `Cache-Control` with the `public` directive.
+pub(crate) fn is_public(response: &WebResponse) -> bool {
+    response
+        .headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
         .flat_map(|(_, value)| value.split(','))

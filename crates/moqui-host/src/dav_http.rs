@@ -151,12 +151,12 @@ pub(crate) async fn handle(
 }
 
 fn respond(state: &HttpState, answer: DavResponse) -> Response {
-    // every answer is a signed-in user's: no page of another origin loads one, though a browser that was given the user's
-    // name and password for /dav sends them with such a load
-    let mut response = Response::builder()
-        .status(answer.status)
-        .header("Cross-Origin-Resource-Policy", "same-origin");
-    for (name, value) in answer.headers {
+    // every answer is a signed-in user's: no other site's page loads one, though a browser that was given the user's name
+    // and password for /dav sends them with such a load
+    let mut headers = answer.headers;
+    moqui_core::web::apply_signed_in_headers(&state.factory, &mut headers);
+    let mut response = Response::builder().status(answer.status);
+    for (name, value) in headers {
         response = response.header(name, value);
     }
     // a file's content streams a window at a time, as a web download's does

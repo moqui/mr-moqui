@@ -126,11 +126,12 @@ feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but fo
     },
 })
 
-// What a signed-in user is answered names the pages that may show it as an image, a script or a style: this origin's alone,
-// so not a sibling subdomain's either, whose request has the SameSite=Lax cookie. The controls are what any site may show: a
-// static file, whoever asks, and an answer to no one signed in.
+// What a signed-in user is answered names the pages that may show it as an image, a script or a style: this site's, which
+// the owner's other subdomains are of. The controls are what any page may load: a static file, whoever asks and however it
+// may be kept, and an answer to no one signed in. The frame of an Assist canvas has an origin of its own and loads Vue and
+// its runtime with a version that is not the file's (no-cache), in the apps with the user's key on the request.
 // Does not prove: that a browser holds to it, which is its part; that an application marks its public files as public.
-feature("v5.0.0-3.5.8: what a signed-in user is answered loads in no page of another origin", {
+feature("v5.0.0-3.5.8: what a signed-in user is answered loads in no other site's page", {
     when() {
         const { username, password } = account()
         const policy = (res) => res.headers("Cross-Origin-Resource-Policy").join(",")
@@ -138,12 +139,14 @@ feature("v5.0.0-3.5.8: what a signed-in user is answered loads in no page of ano
         return {
             page: policy(signedIn.get("/qapps")), data: policy(signedIn.get("/qapps/clientConfig")),
             dav: policy(session().request("PROPFIND", "/dav/")),
-            file: policy(signedIn.get("/js/MoquiLib.js")), stranger: policy(session().get("/Login")),
+            files: ["/js/MoquiLib.js", "/js/WebrootAssistSandbox.js?v=1", "/libs/vue/vue.global.prod.js?v=1"].map((path) => signedIn.get(path))
+                .map((res) => `${res.status} ${policy(res)}`),
+            stranger: policy(session().get("/Login")),
         }
     },
-    then({ page, data, dav, file, stranger }) {
-        page == "same-origin" && data == "same-origin" && dav == "same-origin"
-        file == "" && stranger == ""
+    then({ page, data, dav, files, stranger }) {
+        page == "same-site" && data == "same-site" && dav == "same-site"
+        files == ["200 ", "200 ", "200 "] && stranger == ""
     },
 })
 
