@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{clean_tag, model_fields};
+use super::{clean_tag, model_fields, OPTIONS_MAX};
 use moqui_lib::object::Value;
 use serde_json::json;
 
@@ -36,4 +36,13 @@ fn a_model_selection_picks_the_engine() {
     assert!(harness.contains(&("harnessModel", Value::string("opus"))));
     assert!(harness.contains(&("reasoningLevel", Value::string("high"))));
     assert!(model_fields(&json!("claude")).is_err());
+}
+
+#[test]
+fn model_options_are_kept_as_given_to_their_longest() {
+    let options = json!({"thinking": "x".repeat(OPTIONS_MAX - r#"{"thinking":""}"#.len())});
+    let fields = model_fields(&json!({"model": "gpt", "options": options})).unwrap();
+    assert!(fields.contains(&("modelOptionsJson", Value::string(options.to_string()))));
+    let longer = json!({"thinking": "x".repeat(OPTIONS_MAX)});
+    assert!(model_fields(&json!({"model": "gpt", "options": longer})).is_err());
 }

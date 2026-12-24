@@ -1159,7 +1159,7 @@ impl Outside for NodeOutside {
     }
 
     fn agent(&mut self, leg: &str) -> bool {
-        super::agent::is_running(leg)
+        super::agent::is_running(&self.room, leg)
     }
 
     fn said(&mut self) -> Vec<(Arc<str>, String)> {

@@ -22,8 +22,8 @@
 //! conversation and starts a run of the agent **as the sender** on the chat surface (a sender without `AgentUse` gets a
 //! short reply instead, and so does a message in a room an external user, `EXTERNAL_USER`, is in; nor does an external
 //! user decide a card); the thread's earlier messages go with the first message, as untrusted text. Messages of other
-//! agent members never start a run, so two agents do not talk to each other. The message's pictures go with it
-//! ([`crate::chat_pictures`]).
+//! agent members never start a run, so two agents do not talk to each other, nor does one that came through a bridge
+//! ([`through_bridge`]). The message's pictures go with it ([`crate::chat_pictures`]).
 //!
 //! The run's events come back through the observer worker ([`observe`], [`crate::run::observe`]): while it works
 //! the agent shows as typing every 3 seconds, with what it does as the status ("Using search…"); an approval or a
@@ -198,6 +198,25 @@ pub(crate) fn room_message(facade: &EntityFacade, room_id: &str, seq: i64) -> Re
         sent: row.get("sentDate").and_then(crate::millis_of),
     }))
 }
+
+/// Whether message `seq` came in through a bridge (a mesh radio's line, posted as the user it is linked to): it starts
+/// no agent, as only the network's word names its sender. `assist` from an unlocked admin session is the way to ask one
+/// from a radio.
+pub(crate) fn through_bridge(facade: &EntityFacade, room_id: &str, seq: i64) -> Result<bool, Error> {
+    Ok(!facade
+        .find("moqui.chat.ChatEventExternal")?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .eq("originEnumId", Value::string("CeoInbound"))
+        .limit(1)
+        .disable_authz()
+        .list()?
+        .is_empty())
+}
+
+/// What the room reads instead of an agent's answer to a message that came [`through_bridge`].
+pub(crate) const THROUGH_BRIDGE: &str = "I do not act on a message that came by radio or from another network. \
+    Write to me in Chat, or use assist from an unlocked admin session.";
 
 /// A message older than this is answered only when it is its sender's newest in the room.
 const STALE_MILLIS: i64 = 5 * 60_000;
@@ -571,6 +590,10 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(prepared) = prepared else {
         return Ok(BTreeMap::new());
     };
+    if quietly(|| through_bridge(facade, &room_id, seq))? {
+        post_reply(&room_id, &agent_user_id, prepared.thread_root, THROUGH_BRIDGE, None);
+        return Ok(BTreeMap::new());
+    }
     // the run is the sender's: they must be allowed to use the agents
     let may_use = moqui_core::user::user_has_permission(&prepared.sender, "AgentUse").unwrap_or(false);
     if !may_use {
@@ -1240,6 +1263,17 @@ pub(crate) fn in_numbers(card: &Json) -> Json {
     Json::Array(rows)
 }
 
+/// The rows a room shows of a card's changes: a form's fields that stay as the page had them are only counted, as a room's
+/// card folds nothing.
+fn room_rows(card: &Json) -> Json {
+    let changes = card["changes"].as_array().cloned().unwrap_or_default();
+    let (kept, mut rows): (Vec<Json>, Vec<Json>) = changes.into_iter().partition(|row| row["origin"] == "asItWas");
+    if !kept.is_empty() {
+        rows.push(json!({"label": "Fields that stay as they were", "current": "", "proposed": kept.len().to_string()}));
+    }
+    Json::Array(rows)
+}
+
 fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) -> Result<(), Error> {
     let approval_id = card.get("approvalId").and_then(Json::as_str).unwrap_or_default();
     if approval_id.is_empty() || card_of(facade, room, approval_id)?.is_some() {
@@ -1256,7 +1290,7 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     let rows = if kind == Some(TargetKind::ScreenTool) {
         in_numbers(card)
     } else {
-        card.get("changes").cloned().unwrap_or(json!([]))
+        room_rows(card)
     };
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,

@@ -1154,13 +1154,27 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
 pub(crate) const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
 
 /// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
-/// ([`super::run::wall::closed`]); never to a person.
+/// ([`super::run::wall::closed`]); never to a person. And whether it, or its run `agentRunId`, keeps to local models.
 fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let closed = text(parameters, "conversationId").is_some_and(|id| super::run::wall::closed(facade, &id));
-    let private = text(parameters, "conversationId").is_some_and(|id| super::private::is_private(facade, &id));
+    let conversation_id = text(parameters, "conversationId");
+    let closed = conversation_id
+        .as_deref()
+        .is_some_and(|id| super::run::wall::closed(facade, id));
+    let private = conversation_id
+        .as_deref()
+        .is_some_and(|id| super::private::is_private(facade, id));
+    let keeps_local = factory().is_none_or(|factory| {
+        let registry = crate::facade(&factory).registry(facade);
+        match (text(parameters, "agentRunId"), &conversation_id) {
+            (Some(run_id), _) => super::run::model::run_keeps_local(&registry, facade, &run_id),
+            (None, Some(id)) => super::run::model::conversation_held(&registry, facade, id),
+            (None, None) => false,
+        }
+    });
     Ok(out([
         ("closed", Value::Bool(closed)),
         ("isPrivate", Value::Bool(private)),
+        ("keepsLocal", Value::Bool(keeps_local)),
     ]))
 }
 
@@ -1569,6 +1583,7 @@ fn start_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 .map(str::to_string)
                 .collect()
         }),
+        keep_local: text(parameters, "localOnly").as_deref() == Some("true"),
         ..super::run::StartRequest::default()
     };
     match super::run::start_run(&factory, &request) {

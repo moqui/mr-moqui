@@ -96,7 +96,8 @@ along with this software (see the LICENSE.md file). If not, see
             outbound-check-service first. A success clears lastError and nextAttemptDate (a push asked for while it ran
             is pushed again at once); a failure sets lastError (the credential taken out), counts, and puts the next try
             off 1 minute doubling to 6 hours; the first failure after a success is a notification (topic
-            GitMirrorFailure) to the user who stored the mirror. A mirror another push holds is passed over. Refused in
+            GitMirrorFailure) to the user who gave the mirror's credential. A mirror whose giver may no longer push is
+            paused, told to that user and to who manages the repository's drive, or the ADMIN group. A mirror another push holds is passed over. Refused in
             sim mode.</description>
         <in-parameters><parameter name="mirrorId"/></in-parameters>
         <out-parameters>

@@ -33,13 +33,12 @@ use moqui_mesh::helper::proto::{self, Command, FromHelper};
 use super::super::drivers::meshtastic::MeshtasticDriver;
 use super::super::radio::{RadioRow, Session, RADIO_STATE};
 use super::super::{Inner, MeshAdapter};
-use super::{login, now, ok, options, out_text, row, text};
+use super::{link_code, login, now, ok, options, out_text, row, text};
 
 const BRIDGE: &str = "MTB1";
 const RADIO_ID: &str = "MTR1";
 const RADIO: &str = "moqui.chat.MeshRadio";
 const CHAT: &str = "org.moqui.chat.ChatServices";
-const MESH: &str = "org.moqui.chat.MeshServices";
 const WAIT: Duration = Duration::from_secs(5);
 /// Ann's radio's node number.
 const ANN: &str = "!a1b2c3d4";
@@ -296,7 +295,7 @@ impl Bed {
     /// alice's code, sent from Ann's radio by PKC: Ann's key is alice's address.
     fn link(&self) {
         login("alice");
-        let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+        let code = link_code();
         self.ann_says(&code, true);
         let heard = self.heard();
         assert!(
@@ -390,7 +389,7 @@ fn a_meshtastic_radio_links_by_a_pkc_code_and_only_pkc_lines_post_as_its_user() 
 
     // a code without PKC links nothing: a node number is no one
     login("alice");
-    let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+    let code = link_code();
     bed.ann_says(&code, false);
     assert!(bed.heard().is_empty());
     assert_eq!(field("statusId"), "MrsConnected");

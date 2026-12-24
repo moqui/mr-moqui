@@ -1673,6 +1673,51 @@ fn a_user_with_a_factor_or_a_requiring_group_is_pre_authenticated_not_logged_in(
     session::reset_session();
 }
 
+/// A password whose code is still to come signs nobody in: another user's session is left by them, the account's own goes
+/// on as it was. The code makes either a person's.
+#[test]
+fn a_password_that_waits_for_its_code_leaves_nobody_elses_session() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    create_user(&facade, "bob", "Secret1!", |_| {});
+    let mut factor = facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    factor.set("factorId", Value::string("ADA_TOTP"));
+    factor.set("userId", Value::string("ada"));
+    factor.set("factorTypeEnumId", Value::string("UafTotp"));
+    factor.set("factorOption", Value::string(super::super::factor::totp_secret()));
+    factor.set("fromDate", stamp(1));
+    factor.create(&facade).unwrap();
+    let user = || session::current_username().unwrap();
+    // bob, whose program signed in with a header
+    login_request_user("bob", "Secret1!").unwrap();
+    note_header_login();
+    assert!(header_login_session());
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(user(), None);
+    assert_eq!(last_auth_millis(), None);
+    internal_login_user_verified("ada", true).unwrap();
+    assert_eq!(user().as_deref(), Some("ada"));
+    assert!(!header_login_session());
+
+    // ada again, in a session of a header's: it stays that until the code
+    note_header_login();
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(user().as_deref(), Some("ada"));
+    assert!(header_login_session());
+    internal_login_user_verified("ada", true).unwrap();
+    assert!(!header_login_session());
+
+    // work with the credentials of its own runs as nobody, and what was before comes back
+    internal_login_user("bob").unwrap();
+    {
+        let _local = login_user_local("ada", "Secret1!").unwrap();
+        assert_eq!(user(), None);
+    }
+    assert_eq!(user().as_deref(), Some("bob"));
+    session::reset_session();
+}
+
 #[test]
 fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     let (ctx, facade) = open_ctx();

@@ -82,6 +82,15 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="end" noun="DeviceCommandKey" type="rust" location="moqui_core::service::mesh_admin::end_device_command_key"
+            authenticate="anonymous-all" allow-remote="false">
+        <description>Internal: the command key the device key userLoginKeyId (its stored hash) made ends with it, its address's
+            open admin sessions too, and admin commands are off for the address until its user turns them on again; the
+            radio stays linked. Called where an account's keys are ended (Identity.js); the device's own sign-out and the
+            Devices list do the same (user/login.rs, user_keys.rs).</description>
+        <in-parameters><parameter name="userLoginKeyId" required="true"/></in-parameters>
+    </service>
+
     <!-- ========== Administration: System, Mesh Admin (MESH_ADMIN_TRUST) ========== -->
 
     <service verb="find" noun="MeshAdmins" type="rust" location="moqui_core::service::mesh_admin::find_mesh_admins">

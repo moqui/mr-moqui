@@ -752,8 +752,6 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     text_or_null(crate::user::check_counted_code(&user_id, &code))
 }
 
-/// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
-/// ([`crate::user::count_failed_login`]).
 /// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in core reads it for a
 /// credential that is not the password (not disabled for good, not past its end date, not a display account, no
 /// password change owed; a lock window of the password does not stop it), changing nothing
@@ -782,6 +780,8 @@ fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
     )))
 }
 
+/// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
+/// ([`crate::user::count_failed_login`]). Refused in a sim.
 fn count_failed_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::count_failed_login(&call.text_or_empty(0))
         .map(|()| Ret::Undefined)

@@ -102,7 +102,7 @@ pub(super) fn flush_early(
         return Ok(());
     }
     stats::note_early_flush(tx, token, cause, entity);
-    tx.with_connection(|conn| flush_held(facade, token, conn, true))
+    tx.with_own_connection(|conn| flush_held(facade, token, conn, true))
         .map(|_| ())
 }
 
@@ -162,7 +162,7 @@ pub(super) fn flush_through(facade: &EntityFacade, entity: &str) -> Result<(), E
         return Ok(());
     };
     stats::note_early_flush(&tx, token, FlushCause::SelectiveFind, entity);
-    tx.with_connection(|conn| flush_writes(facade, prefix.into_iter(), &HashMap::new(), conn, true))
+    tx.with_own_connection(|conn| flush_writes(facade, prefix.into_iter(), &HashMap::new(), conn, true))
         .map(|_| ())
 }
 

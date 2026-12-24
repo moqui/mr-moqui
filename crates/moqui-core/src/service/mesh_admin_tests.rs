@@ -746,3 +746,51 @@ fn an_apps_link_mark_is_kept_when_its_command_key_is_refused() {
     );
     assert!(text_of(&row, "commandKey").is_none());
 }
+
+/// The command key an app made for its radio goes with the app's device key: to its renewal, and away when the device is
+/// revoked, with admin off until turned on again. The radio stays linked, and another device's is left.
+#[test]
+fn a_command_key_ends_with_the_device_that_made_it() {
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    made(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", Value::string("ann")), ("username", Value::string("ann"))],
+    )
+    .unwrap();
+    for (id, device) in [("CA1", "PHONE"), ("CA2", "LAPTOP")] {
+        made(
+            &facade,
+            ADDRESS,
+            &[
+                ("chatAddressId", Value::string(id)),
+                ("userId", Value::string("ann")),
+                ("networkEnumId", Value::string("MnMeshCore")),
+                ("externalKey", Value::string(id.repeat(16))),
+                ("adminEnabled", Value::string("Y")),
+                ("commandKey", Value::string(new_command_key().unwrap())),
+                ("commandLoginKey", Value::string(device)),
+            ],
+        )
+        .unwrap();
+    }
+    move_device_key(&facade, "PHONE", "PHONE_RENEWED");
+    let kept = load_address(&facade, "CA1").unwrap().unwrap();
+    assert!(
+        matches!(kept.key, Key::Good(_)) && kept.admin_enabled,
+        "a renewal keeps it"
+    );
+    forget_device_key(&facade, "PHONE_RENEWED");
+    let ended = load_address(&facade, "CA1").unwrap().unwrap();
+    assert_eq!(ended.key, Key::None);
+    assert!(ended.active && !ended.admin_enabled);
+    let other = load_address(&facade, "CA2").unwrap().unwrap();
+    assert!(matches!(other.key, Key::Good(_)) && other.admin_enabled);
+}

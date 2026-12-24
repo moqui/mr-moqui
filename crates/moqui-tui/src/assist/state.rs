@@ -109,7 +109,7 @@ pub struct Change {
     pub label: String,
     pub current: String,
     pub proposed: String,
-    /// A value a screen's tool is given, not a change of one.
+    /// A value a screen's tool is given or a screen write posts, not a change of one.
     pub given: bool,
     /// Where such a value comes from when the call does not give it.
     pub origin: String,
@@ -390,7 +390,7 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
                     .unwrap_or_else(|| text(change, "field")),
                 current: text(change, "current"),
                 proposed: text(change, "proposed"),
-                given: text(card, "targetKind") == "screen-tool",
+                given: text(card, "targetKind") == "screen-tool" || !text(change, "origin").is_empty(),
                 origin: text(change, "origin"),
                 folded: change["folded"] == true,
                 more: change["more"] == true,

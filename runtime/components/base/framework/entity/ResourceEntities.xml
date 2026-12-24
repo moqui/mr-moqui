@@ -389,8 +389,9 @@ along with this software (see the LICENSE.md file). If not, see
             enabled, inverted)</description></field>
         <field name="createdByUserId" type="id"/>
         <field name="credentialUserId" type="id"><description>Who stored it, or last gave its credential: told when its
-            pushes start to fail (notification topic GitMirrorFailure). Its pushes are held to this user's delete right
-            on the repository: one who lost it pauses the mirror (disabled Y) instead of using the credential.</description></field>
+            pushes start to fail, and with those who manage the repository when it is paused (notification topic
+            GitMirrorFailure). Its pushes are held to this user's delete right on the repository: one who lost it pauses
+            the mirror (disabled Y) instead of using the credential.</description></field>
         <field name="storedAuthzDisabled" type="text-indicator"><description>Y when it (or its credential) was stored
             with authorization disabled, by the application: its pushes are not held to credentialUserId's right</description></field>
         <field name="createdDate" type="date-time"/>

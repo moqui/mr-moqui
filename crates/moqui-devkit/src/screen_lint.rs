@@ -726,10 +726,7 @@ pub fn lint_screens(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
 }
 
 fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
-    let mut paths = Vec::new();
-    for root in roots {
-        collect(root, false, &mut paths)?;
-    }
+    let mut paths = collect_screen_files(roots)?;
     paths.sort();
     paths.dedup();
     let mut report = ScreenLintReport::default();
@@ -1382,11 +1379,7 @@ pub(crate) fn scan_for_tests(root: &MNode, file: &mut FileReport) {
 ///
 /// Returns an error when a directory cannot be read.
 pub fn lint_groovy(roots: &[PathBuf], show_all: bool) -> Result<ScreenLintReport, Error> {
-    let mut paths = Vec::new();
-    let mut groovy = Vec::new();
-    for root in roots {
-        collect_all(root, &mut paths, &mut groovy)?;
-    }
+    let (mut paths, mut groovy) = collect_all(roots)?;
     paths.sort();
     groovy.sort();
     let mut report = ScreenLintReport {
@@ -1418,52 +1411,31 @@ pub fn lint_groovy(roots: &[PathBuf], show_all: bool) -> Result<ScreenLintReport
     Ok(report)
 }
 
-/// Every `.xml` and `.groovy` file under `path`, skipping hidden directories and build output.
-pub(crate) fn collect_all(path: &Path, xml: &mut Vec<PathBuf>, groovy: &mut Vec<PathBuf>) -> Result<(), Error> {
-    if path.is_file() {
-        match path.extension().and_then(|ext| ext.to_str()) {
-            Some("xml") => xml.push(path.to_path_buf()),
-            Some("groovy") => groovy.push(path.to_path_buf()),
-            _ => {}
-        }
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(path).map_err(|err| Error::new(format!("{}: {err}", path.display())))?;
-    for entry in entries {
-        let entry = entry.map_err(|err| Error::new(err.to_string()))?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name == "build" || name == "target" || name == "node_modules" {
-            continue;
-        }
-        collect_all(&entry.path(), xml, groovy)?;
-    }
-    Ok(())
+/// Every `.xml` file under `roots`, then every `.groovy` one, skipping hidden directories and build output.
+pub(crate) fn collect_all(roots: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
+    let enters = |name: &str| !name.starts_with('.') && !["build", "target", "node_modules"].contains(&name);
+    let takes = |path: &Path| {
+        let hidden = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+        !hidden && (has_extension(path, "xml") || has_extension(path, "groovy"))
+    };
+    let files = crate::walk::project_files(roots, &enters, &takes)?;
+    Ok(files.into_iter().partition(|path| has_extension(path, "xml")))
 }
 
-/// The XML files under `root` the screen lint reads: those in its `screen`, `template` and `screen-extend` directories.
-pub(crate) fn collect_screen_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), Error> {
-    collect(root, false, out)
+/// The XML files under `roots` the screen lint reads: those in their `screen`, `template` and `screen-extend`
+/// directories, and a root that is a file.
+pub(crate) fn collect_screen_files(roots: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    let takes = |path: &Path| {
+        has_extension(path, "xml")
+            && (path.parent().is_some_and(path_in_screen_dirs) || roots.iter().any(|root| root == path))
+    };
+    Ok(crate::walk::project_files(roots, &|_| true, &takes)?)
 }
 
-fn collect(path: &Path, in_screen: bool, out: &mut Vec<PathBuf>) -> Result<(), Error> {
-    if path.is_file() {
-        if path.extension().is_some_and(|ext| ext == "xml") {
-            out.push(path.to_path_buf());
-        }
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(path).map_err(|err| Error::new(format!("{}: {err}", path.display())))?;
-    for entry in entries {
-        let entry = entry.map_err(|err| Error::new(err.to_string()))?;
-        let child = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if child.is_dir() {
-            collect(&child, in_screen || SCREEN_DIRS.contains(&name.as_str()), out)?;
-        } else if in_screen || path_in_screen_dirs(path) {
-            collect(&child, true, out)?;
-        }
-    }
-    Ok(())
+fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension().is_some_and(|ext| ext == extension)
 }
 
 /// The directories whose XML files are screens, templates of screen parts, or screen extensions.

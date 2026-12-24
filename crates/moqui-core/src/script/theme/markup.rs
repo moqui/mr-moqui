@@ -258,7 +258,7 @@ pub(crate) fn check_html(text: &str, mode: &Mode<'_>, policy: &Policy<'_>) -> Ve
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(text));
+    input.push_back(StrTendril::from_slice(&moqui_lib::html_bounds::bounded(text)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut state = tokenizer.sink.state.into_inner();

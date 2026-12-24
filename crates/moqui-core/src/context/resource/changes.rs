@@ -367,7 +367,7 @@ impl ResourceFacade {
         let _resource_rows =
             crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.write_bytes_noted(location, bytes, note);
         }
         if scheme_of(location) == "dbresource" {
@@ -415,7 +415,7 @@ impl ResourceFacade {
         }
         let mut outcome = if valid.is_empty() {
             ChangeSetOutcome::default()
-        } else if let Some(provider) = self.provider(root) {
+        } else if let Some(provider) = self.provider(root)? {
             provider.apply_changes(root, &valid, message)?
         } else {
             apply_each(&FacadeTarget(self), root, &valid, message)
@@ -437,7 +437,7 @@ impl ResourceFacade {
     /// changed it (a directory: anything under it), on `dbresource://` a file's current version, elsewhere the stat.
     pub fn last_change(&self, location: &str) -> Result<Option<ResourceChangeInfo>, Error> {
         let location = strip_hash(location);
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.last_change(location);
         }
         if scheme_of(location) == "dbresource" {
@@ -449,7 +449,7 @@ impl ResourceFacade {
     /// [`Self::last_change`] of each entry of a directory, by name, in name order.
     pub fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
         let location = strip_hash(location);
-        let mut found = if let Some(provider) = self.provider(location) {
+        let mut found = if let Some(provider) = self.provider(location)? {
             provider.child_changes(location)?
         } else if scheme_of(location) == "dbresource" {
             self.db_facade()?
@@ -473,7 +473,7 @@ impl ResourceFacade {
     /// directory the versions of the files under it (the first 500 files) merged by date.
     pub fn change_log(&self, location: &str, limit: usize) -> Result<Vec<ChangeLogEntry>, Error> {
         let location = strip_hash(location).trim_end_matches('/');
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.change_log(location, limit);
         }
         if scheme_of(location) != "dbresource" {
@@ -524,7 +524,7 @@ impl ResourceFacade {
         let location = strip_hash(location);
         let note = note.map(str::trim).filter(|note| !note.is_empty());
         self.check_lock(location, true)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.restore_version(location, version_name, note);
         }
         let bytes = self
@@ -543,7 +543,7 @@ impl ResourceFacade {
     /// [`Self::tree_size`] as far as `walk` lets.
     pub fn tree_size_within(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         let location = strip_hash(location);
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.tree_size(location, walk);
         }
         if scheme_of(location) == "dbresource" {

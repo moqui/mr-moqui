@@ -98,6 +98,14 @@ of this server.
 OAuth 2 provider enabled. Each password pathway then asks for the factor or refuses the password, and a key, an app password or
 a token stands for a sign-in that had it.
 
+### Which groups a sign-in at a provider gives
+
+The roles the provider names give and end the groups they are mapped to, at each sign-in. The provider's default group is
+given once: by the sign-in that makes the account or first links it, when no mapped role gives a group. So ending an
+account's memberships takes its access away while its account at the provider still works: it signs in with no groups. A
+person who loses the last mapped role is in no group either; map a role everybody has where all should keep a group.
+Closing the account keeps the person out altogether.
+
 ## What a new password may not be
 
 Every place that sets an account's password (the account pages, an administrator, the first administrator, an
