@@ -36,7 +36,7 @@ const systemLocation = "component://tools/screen/System.xml"
 // The registries' keys (plans/archive/Admin-Screens-Down.md A6): a readiness provider's or a check's fixRoute, a settings
 // entry's destinationRoute and a health card's route (framework/data/AdminConfigurationData.xml,
 // org.moqui.admin.ReadinessServices). Those of the framework's own registrations are here: the lists a check or a card
-// opens (adminJobRuns, adminSystemMessages, adminUsers, adminTopics, adminMessageTypes, adminVisits), a connection's
+// opens (adminJobRuns, adminSystemMessages, adminUsers, adminTopics, adminMessageTypes, adminVisits, adminKeys), a connection's
 // page with its two parameters (adminConnectionDetail), the protocols' home (adminProtocols), Monitor and its sources,
 // the Constitution, the LLM models (llmModels, the built-in models' readiness), the email templates in Tools' data grid, Maps' Configuration (mapsConfiguration, the Maps readiness
 // checks'), Health narrowed to a provider (adminHealth) and the support summary. Monitor, the Constitution and the visits are System's own screens beside the areas; an app that
@@ -67,6 +67,7 @@ const frameworkRoutes = {
     adminProtocols: {url: "../../Protocols/Home"},
     adminUsers: {url: "../../Security/UserAccount"},
     adminVisits: {url: "../../Visit"},
+    adminKeys: {url: "../../Security/Keys"},
     monitor: {url: "../../Monitor"},
     monitorSources: {url: "../../Monitor/Sources"},
     monitorMedia: {url: "../../Monitor/Media"},

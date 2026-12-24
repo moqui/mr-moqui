@@ -14,7 +14,28 @@
 
 //! The malware scan of a file as it has arrived (`moqui_core::resource::malware`), before a request's worker takes it.
 
+use moqui_core::resource::arrival::Rules;
 use moqui_core::resource::malware::Round;
+
+/// `what` once `hold` has held its files to the deployer's rules for what arrives, on one of tokio's blocking threads, or as it
+/// is with no rule on.
+///
+/// # Errors
+///
+/// The check panicked, or the server is stopping.
+pub(crate) async fn arrived<T: Send + 'static>(
+    mut what: T,
+    hold: impl FnOnce(&mut T, Rules) + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let Some(rules) = Rules::now() else {
+        return Ok(what);
+    };
+    tokio::task::spawn_blocking(move || {
+        hold(&mut what, rules);
+        what
+    })
+    .await
+}
 
 /// `what` once `scan` has had the scanner look at its files, or as it is with no scanner set. The wait for a place among
 /// the scans holds no thread, and the scan one of tokio's blocking threads: as many at a time as `max-scans` says, so they

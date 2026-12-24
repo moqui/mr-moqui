@@ -219,6 +219,9 @@ along with this software (see the LICENSE.md file). If not, see
 <script>
 const t = (text) => moqui.t(text);
 let composeCount = 0;
+// restoreKey to the draft of an internal message just sent, which Undo opens again: in the page's memory, for the message's
+// text is not left in the browser's storage in the clear (ASVS 14.3.3)
+const undoCopies = moqui.composeUndo || (moqui.composeUndo = new Map());
 // whether the user has a drive for Attach from Files, asked once per transition URL (pickerData checkOnly)
 const driveChecks = {};
 // the most a save posted as the page goes may carry: a keepalive request's body is capped at about 64 KB (as WebrootRum's)
@@ -762,9 +765,9 @@ module.exports = {
         },
         restoreLocal() {
             // what Undo send gave back, an internal message's draft from this browser, or an email's kept offline in the desktop client
-            let saved = null;
-            try { if (this.query.restoreKey) saved = JSON.parse(sessionStorage.getItem(this.query.restoreKey) || 'null'); } catch (err) { saved = null; }
-            if (saved || this.query.restoreKey) { this.applyLocal(saved); return; }
+            const undone = this.query.restoreKey ? undoCopies.get(this.query.restoreKey) : null;
+            // kept as a draft at once: a page read again has no copy to undo with
+            if (undone) { this.applyLocal(undone); this.$nextTick(() => this.onChange()); return; }
             if (this.query.copyRef && this.clientRef) { this.restoreCopy(String(this.query.copyRef)); return; }
             if (this.mode === 'internal' ? this.draft.emailMessageId : !this.clientRef) return;
             const parse = (key) => { try { return JSON.parse(moqui.drafts.get(key) || 'null'); } catch (err) { return null; } };
@@ -834,7 +837,7 @@ module.exports = {
                 if (pointer && pointer.indexOf(JSON.stringify(this.clientRef)) >= 0) moqui.drafts.remove(this.emailRefKey);
                 this.localEmailKey = null;
             }
-            try { if (this.query.restoreKey) sessionStorage.removeItem(this.query.restoreKey); } catch (err) { /* no storage */ }
+            if (this.query.restoreKey) undoCopies.delete(this.query.restoreKey);
         },
         // an answer that says the server cannot be reached in the desktop client, whose outbox and drafts keep the message
         unreachable(err) { return !!(moqui.unreachable && moqui.unreachable(err)); },
@@ -1163,7 +1166,7 @@ module.exports = {
                 let restoreKey = null;
                 if (json.mode === 'internal') {
                     restoreKey = 'ironstone.compose.undo.' + Date.now().toString(36);
-                    try { sessionStorage.setItem(restoreKey, JSON.stringify({ draft: Object.assign({}, this.draft) })); } catch (err) { restoreKey = null; }
+                    undoCopies.set(restoreKey, { draft: Object.assign({}, this.draft) });
                 }
                 this.clearLocal();
                 const info = Object.assign({}, json, { holdSeconds: params.holdSeconds ? Number(params.holdSeconds) : 0, restoreKey });

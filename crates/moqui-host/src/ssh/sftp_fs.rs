@@ -34,7 +34,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use moqui_core::context::{Error as CoreError, ExecutionContextFactory, Opened, ResourceStat};
 use moqui_core::resource::malware;
-use moqui_core::resource::source::{ByteSource, READ_WINDOW};
+use moqui_core::resource::source::{ByteSource, MemorySource, READ_WINDOW};
 use moqui_dav::dav::files::tree;
 use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version,
@@ -444,14 +444,27 @@ pub(super) fn normalize(path: &str) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-/// The bytes of a file of `username` as it is closed, and why the malware scan refuses it, if it does. No request worker
-/// waits for the scanner.
+/// The bytes to keep of a file of `username` as it is closed, and why it is refused, if it is: by a rule for what arrives or the
+/// malware scan. No request worker waits for the scanner.
 async fn scanned(
     username: &str,
     location: &str,
     bytes: Vec<u8>,
 ) -> Result<(Vec<u8>, Option<malware::Refusal>), StatusReply> {
     let name = file_name(location).to_string();
+    let (bytes, refusal) = crate::scan::arrived((bytes, None), |(bytes, refusal), rules| {
+        let content: Arc<dyn ByteSource> = Arc::new(MemorySource::new(bytes.clone()));
+        match rules.check(&content) {
+            Ok(Some(kept)) => *bytes = kept,
+            Ok(None) => {}
+            Err(why) => *refusal = Some(why),
+        }
+    })
+    .await
+    .map_err(|err| StatusCode::Failure.with_message(err.to_string()))?;
+    if refusal.is_some() {
+        return Ok((bytes, refusal));
+    }
     crate::scan::scanned(username, (bytes, None), move |(bytes, refusal), round| {
         *refusal = round.scan(&name, bytes.len() as u64, &mut bytes.as_slice()).err();
     })

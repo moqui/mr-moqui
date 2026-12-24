@@ -124,7 +124,7 @@ pub struct Server {
     /// Failed sign-ins per source address (moqui-lib's guard, as the SIP engine counts failed digests). An account is
     /// never locked by them. The host shares one with each server it starts ([`Server::sharing_guard`]), so a source
     /// blocked before a new start stays blocked.
-    pub guard: Arc<Mutex<SourceGuard>>,
+    guard: Arc<Mutex<SourceGuard>>,
     /// Stanzas to other servers (push notifications to app servers).
     pub outbound: Box<dyn Outbound>,
     /// Turns true when its sessions are to end ([`Server::stop_sessions`]).

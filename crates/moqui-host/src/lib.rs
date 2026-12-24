@@ -513,7 +513,7 @@ impl Server {
         #[cfg(feature = "inbound-smtp")]
         {
             let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| smtp::SmtpAddress::default()).0)
+            factory.extension(|_| smtp::SmtpAddress::default()).get()
         }
         #[cfg(not(feature = "inbound-smtp"))]
         {

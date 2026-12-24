@@ -2015,10 +2015,21 @@ fn xml_record_count(node: &RecordNode) -> u64 {
         .sum::<u64>()
 }
 
-/// One field as a CSV cell: base64 for bytes, ISO text for a date or time when `iso`, the CSV quoting.
-pub(crate) fn csv_cell(out: &mut String, value: Option<&Value>, iso: bool) {
+/// One field as a CSV cell: base64 for bytes, ISO text for a date or time when `iso`, the CSV quoting, and with `guard` no
+/// start of a formula.
+pub(crate) fn csv_cell(out: &mut String, value: Option<&Value>, iso: bool, guard: bool) {
     let text = value.map(|value| scalar_string(value, iso)).unwrap_or_default();
-    write_csv_field(out, &text);
+    if guard {
+        write_csv_field(out, &moqui_lib::string::csv_formula_guarded(&text));
+    } else {
+        write_csv_field(out, &text);
+    }
+}
+
+/// Whether an entity CSV that is sent to the caller is written so that no cell starts a formula: the conf's `entity-facade`
+/// `csv-formula-guard`, off by default, as the file is a data format to load back.
+fn formula_guard_on() -> bool {
+    (crate::hooks::get().conf_setting)("entity-facade", "csv-formula-guard").trim() == "true"
 }
 
 fn write_xml_node(out: &mut String, node: &RecordNode, element: &str, level: usize, prefix: &str, iso: bool) {
@@ -2252,6 +2263,7 @@ fn write_json_value(out: &mut String, value: &Value) {
 }
 
 fn render_csv(snap: &EntitySnap, records: &[BTreeMap<String, Value>], iso: bool) -> String {
+    let guard = formula_guard_on();
     let mut out = String::new();
     out.push_str(&snap.full_name);
     out.push_str(",export");
@@ -2272,11 +2284,7 @@ fn render_csv(snap: &EntitySnap, records: &[BTreeMap<String, Value>], iso: bool)
             if index > 0 {
                 out.push(',');
             }
-            let text = record
-                .get(name)
-                .map(|value| scalar_string(value, iso))
-                .unwrap_or_default();
-            write_csv_field(&mut out, &text);
+            csv_cell(&mut out, record.get(name), iso, guard);
         }
         out.push('\n');
     }

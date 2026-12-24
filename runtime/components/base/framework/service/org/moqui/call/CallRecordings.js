@@ -173,7 +173,8 @@ function recordingBytes(userId) {
 function quotaLeft(userId) {
   const drive = userId ? Array.from(find('moqui.resource.ResourceDrive').condition('ownerUserId', userId)
     .condition('driveKindEnumId', 'RdkPersonal').orderBy('driveId').limit(1).list())[0] : null
-  if (!drive || drive.quotaBytes == null) return null
+  const quotaBytes = drive ? ec.resource.script('component://framework/service/org/moqui/resource/DriveQuota.js').limits(drive).quotaBytes : null
+  if (quotaBytes == null) return null
   let files = 0
   try {
     files = Number(ec.resource.getTreeSize(drive.rootLocation) || 0)
@@ -181,7 +182,7 @@ function quotaLeft(userId) {
     ec.logger.warn(`Recording quota: drive ${drive.driveId} at ${drive.rootLocation} could not be sized: ${err && err.message ? err.message : err}`)
     return 0
   }
-  return Number(drive.quotaBytes) - files - recordingBytes(userId)
+  return quotaBytes - files - recordingBytes(userId)
 }
 
 /** The rtc frame every leg of the room gets (and a late joiner, from the media node). */

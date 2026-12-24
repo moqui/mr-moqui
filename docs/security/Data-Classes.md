@@ -18,7 +18,7 @@ protects a value is what the table says.
 | On the network | TLS; plain HTTP, and phones without TLS, are off until turned on | The same | The same | The same | The same |
 | Read by | The server's code. A stored secret is not shown again; the generic tools refuse these entities or mask the field | The people it belongs to or is shared with, by the service that owns it | Artifact authorization, entity filters and the services' own checks | Administrators | Anyone |
 | In logs | Masked by the name of the parameter or setting; each read of an encrypted field is a row of `SecretAccessLog` | No rule by class: a line is masked by a parameter's name only | The same; user ids and addresses are written | Written | Written |
-| Kept | Until it is replaced or removed | A chat room's by the room's own retention; conversations with an agent, recordings and captions as [Logs](Logs.md#tables-of-events) says; mail and the rest until someone deletes it | Logs, conversations and self audits as [Logs](Logs.md) says; the rest until someone deletes it | Until changed | Until changed |
+| Kept | Until it is replaced or removed | A chat room's by the room's own retention; conversations with an agent, recordings and captions as [Logs](Logs.md#tables-of-events) says; mail and the rest until someone deletes it | Logs, conversations and self audits as [Logs](Logs.md) says, for most once [a job is turned on](#how-long-each-is-kept); the rest until someone deletes it | Until changed | Until changed |
 | In a backup | Yes, still encrypted; the key is in the recovery bundle, not in the backup | Yes | Yes | Yes | Yes |
 
 ### Fields named for a secret
@@ -54,17 +54,42 @@ code does less today; an application's own document names its fields.
 | **Restricted** | Encryption | Identification numbers and door codes encrypted by the server; the rest at least by an encrypted disk, which the deployer sets up | Fields an application's document names as not encrypted; the answers of a filed W-2 or 1099 form, which hold the taxpayer's number (`FormResponseAnswer.valueText`); content whose document says it relies on the disk |
 | | Access, privacy | The person, those it is shared with, and a named permission; an identification number by its last four characters; to an AI model outside the server only when the user is told | Only some fields are kept from AI models |
 | | Integrity, logging | A change is in the audit log; the content is never in a log line | Not every field has an audit log, and a log line is masked by a parameter's name only |
-| | Retention | A period for each kind that the deployer can set | Only where [Logs](Logs.md) or an application's document names a job; sign-ins, refused uses, authorization changes and vault events have a job with a period for each, `purge_AccessRecords_daily`, which ships paused |
+| | Retention | A period for each kind that the deployer can set | Mail and voicemail stay until someone deletes them; [what has a period](#how-long-each-is-kept) |
 | **Confidential** | Encryption, integrity | TLS, and the disk's encryption, by the deployer; money and prices with an audit log | Not every such field has an audit log |
 | | Access, privacy, logging | Artifact authorization and the organization filter; only ids in log lines | User ids and client addresses are in log lines |
-| | Retention | Until someone deletes it, or a period the deployer sets | Most tables have no such setting; sign-ins, refused uses, authorization changes and vault events have a job with a period for each, `purge_AccessRecords_daily`, which ships paused |
+| | Retention | Until someone deletes it, or a period the deployer sets | Files, accounts and an application's records stay until someone deletes them; [what has a period](#how-long-each-is-kept) |
 | **Internal** | All | Administrators only; a change of authorization recorded; TLS | - |
 | **Public** | All | Anyone may read; only the owner or a moderator changes it | - |
 
+## How long each is kept
+
+What removes the old data of each class by itself. "Off" ships paused or with 0 days, which keep everything, and a
+deployer who has a period to keep to turns it on in System › Operations › Jobs. [Logs](Logs.md#tables-of-events) has each table.
+
+| Class | Data | Removed by |
+| --- | --- | --- |
+| **Secret** | A generated key replaced, a code, a session's keys | Its replacement or its end; an old keyring version by an operator |
+| **Restricted** | Chat | A room's own retention, once someone sets it; a message that expires, at its time |
+| | Calls | `purge_EventRecords_daily` `callDays`, off |
+| | Recordings; captions and transcripts | `calls/recording@retention-days`; `calls/captions@retention-days` |
+| | Live locations | When the share ends |
+| | Private conversations with an agent | `llm-facade/retention@private-days` |
+| | Mail, voicemail | Nothing. Whoever has the mailbox deletes; a deleted message goes from the trash |
+| **Confidential** | Conversations with agents, self audits | `llm-facade/retention`, `llm-facade/self-audit@days` |
+| | Telemetry, with addresses and user ids | The `retention-days` settings of `telemetry` |
+| | Visits | `purge_Visit_daily` `daysToKeep`, off |
+| | Sign-ins, refused uses and files, authorization changes, vault events | `purge_AccessRecords_daily`, off |
+| | Incidents, runs of syncs and loads, looks at conversations, deployments | `purge_EventRecords_daily`, off |
+| | The audit log | `purge_EntityAuditLog_daily`, off: applications read it as history |
+| | Reads of secrets; SQL that was run; job runs | `seal@secret-access-retention-days`; `tools@database-audit-days`; `clean_ServiceJobRun_daily` |
+| | Files in drives and on records | Those in the trash only (`purge_ResourceTrash_daily`) |
+| | Accounts, and the records of applications | Nothing: whoever keeps them decides, record by record, since orders and books name them |
+| **Internal**, **Public** | Settings, pages | Nothing: they are what is in use |
+
 ## What the deployer decides
 
-Whether the disk and the database's volume are encrypted; how long personal data is kept where the table says "until
-someone deletes it"; and whether a law puts one of these fields in a stricter class.
+Whether the disk and the database's volume are encrypted; how long personal data is kept, by turning on the jobs [above](#how-long-each-is-kept)
+and by deleting what has none; and whether a law puts one of these fields in a stricter class.
 
 `SecurityDocuments` (`runtime/components/base/framework/test/`) fails when an entity of the framework has a field named for a
 secret that is neither encrypted nor in [the list](#fields-named-for-a-secret).

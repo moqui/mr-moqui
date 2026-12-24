@@ -92,6 +92,10 @@ pub(crate) async fn read_multipart(
             if parsed.files.is_empty() {
                 return Ok(parsed);
             }
+            let spool = Spool::under(state.factory.runtime_dir());
+            let parsed = crate::scan::arrived(parsed, move |parsed, rules| parsed.arrive(rules, &spool))
+                .await
+                .map_err(|err| BodyRefused::Failed(err.to_string()))?;
             return crate::scan::scanned(&owner_of(client), parsed, |parsed, round| parsed.scan(round))
                 .await
                 .map_err(|err| BodyRefused::Failed(err.to_string()));
@@ -157,6 +161,13 @@ pub(crate) async fn read_to_spool(
         }
         if done {
             let file = spool.finish(file_name, content_type).map_err(refused)?;
+            let spool = Spool::under(state.factory.runtime_dir());
+            let file = crate::scan::arrived(file, move |file, rules| file.arrive(rules, &spool))
+                .await
+                .map_err(|err| BodyRefused::Failed(err.to_string()))?;
+            if file.refusal().is_some() {
+                return Ok(file);
+            }
             return crate::scan::scanned(&owner_of(client), file, |file, round| file.scan(round))
                 .await
                 .map_err(|err| BodyRefused::Failed(err.to_string()));

@@ -898,6 +898,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="csp-append" type="xs:string" default=""><xs:annotation><xs:documentation>Directives added to every screen response's Content-Security-Policy, or the whole policy where none is set; empty adds none (the Desktop app's sidecar: upgrade-insecure-requests). report-uri and an https address has browsers report there what the policy refused.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="static-types-append" type="xs:string" default=""><xs:annotation><xs:documentation>File extensions, comma separated (csv,zip), served from beside a screen besides those a page loads: styles, scripts, fonts, images, audio, video, html, txt, json, pdf, wasm. A file of any other type there, or with no extension, is a 404. A source (xml, sql, properties, a template) is refused even when it is named here.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="show-version" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the account menu shows the version of MR Moqui and the browser and desktop clients are given it. false leaves it out for every user; the System screens show it to those who may open them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="leave-notice" type="boolean" default="false"><xs:annotation><xs:documentation>true asks before a link in the browser client goes to another site: it names the host, and the user goes on or stays. A link that opens this server is never asked about. Not asked for: a sign-in at another provider, which the user chose, an address a script opens by itself, or a page outside the client (/apps, a public page).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http2" type="boolean" default="true"><xs:annotation><xs:documentation>HTTP/2 on the HTTPS listener, chosen by ALPN beside HTTP/1.1: true, or false for HTTP/1.1 only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tls12" type="boolean" default="true"><xs:annotation><xs:documentation>TLS 1.2 beside TLS 1.3 on the HTTPS listener (and on TURN's and XMPP's TLS): true, or false for TLS 1.3 only, where every handshake can take the hybrid post-quantum key exchange (X25519MLKEM768), which TLS 1.2 does not have.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="qvt-static-only" type="boolean" default="false"><xs:annotation><xs:documentation>true sends the qvt pages with the Vue build that has no template compiler, for a deployment whose pages are all server-static and whose CSP has no unsafe-eval.</xs:documentation></xs:annotation></xs:attribute>
@@ -1477,6 +1478,17 @@ along with this software (see the LICENSE.md file). If not, see
                             <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="refuse"/><xs:enumeration value="allow"/></xs:restriction></xs:simpleType>
                         </xs:attribute>
                         <xs:attribute name="max-scans" type="non-neg-int-expandable" default="8"><xs:annotation><xs:documentation>The files that are with the scanner at a time, at most 128; no more than the scanner's own threads (clamd's MaxThreads). One user or address has at most half of them, and the others wait.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="uploads">
+                    <xs:annotation><xs:documentation>What is asked of each file a person gives the server by a form, DAV or SFTP, as
+                        it arrives, and what a user's own drive may hold (docs/security/Attack-Surface-Files.md). Read at each
+                        file. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="refuse-archive-links" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true refuses a zip, tar or tar.gz that holds a symbolic or hard link, or that cannot be read. Archives in archives and other formats are not opened.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="remove-image-metadata" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true keeps a jpeg, png or webp without its EXIF, XMP, IPTC and comments, such as where a photo was taken; the picture, its color profile and the way up it is shown stay as they are. One whose metadata cannot be taken off is refused. Other kinds of files (gif, tiff, heic, avif, svg, video, PDF, Office) are kept as they came.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The most bytes a user's own drive may hold, their call recordings with it, also when its own quotaBytes is higher or empty. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
             </xs:sequence>
@@ -2413,6 +2425,12 @@ along with this software (see the LICENSE.md file). If not, see
                 The most bytes of rows one Postgres reply may bring to this server: past it the rest of the reply is read
                 and dropped and the query fails, so a server (or a query) cannot hold this process's memory with one
                 result (SEC-DAT-94). Read when a connection opens. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="csv-formula-guard" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                True: a text that a spreadsheet would run as a formula gets a leading apostrophe in an entity CSV sent to a
+                person or a client (the Tools export downloaded in the browser, the entity REST API's CSV). Off by default,
+                as such a file is a data format: one loaded back holds the apostrophe as text. Snapshots, and exports written
+                to a file on the server, are never changed. The CSV of screens, reports and data grids always has
+                it. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2890,7 +2908,13 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="key-rotation-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>The
                 rotation policy of the keyring's keys (plans/archive/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
-                key whose active version is older; 0 warns of none. Read at each view of the screen.</xs:documentation></xs:annotation></xs:attribute>
+                key whose active version is older, and System › Operations › Health of the secrets the server keeps too, one
+                period or three by their class (docs/security/Key-Policy.md); 0 warns of none. Read at each view of the
+                screens.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="rotate-due-keys" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Whether
+                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, as Rotate on System ›
+                Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
+                job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
                 long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/archive/Sealed-Secrets.md
                 §3.10) keep a row: the daily job purge_SecretAccessLog_daily deletes older ones; 0 keeps them. Read at each
