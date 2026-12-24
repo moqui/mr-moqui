@@ -36,8 +36,6 @@ const WRITES_ON_GET = {
     "basic-comms/screen/BasicComms/Chat.xml#attachment": ["make#AttachmentMedia"],
     // an export of the page's rows (a render mode of it), in the audit log
     "tools/screen/Dashboards/Explore.xml": ["audit#Export"],
-    // the test is the page: rows of a table of its own, removed by it
-    "tools/screen/Tools/Database/SpeedTest.xml": ["create", "delete", "update"],
     // a test's screen: a mark that shows whether a transition ran
     "framework/test/screen/HomeItem.xml#markSeen": ["entity-create"],
 }

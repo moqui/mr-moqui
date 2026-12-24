@@ -1064,7 +1064,8 @@ is in a table no set reads (the inventory's exclusions), and the report counts t
   - It is not in the menu. Overview links to it ("External databases") only when the server offers external
     databases to the user.
   - Saving replaces a connection whole, under the password-clearing rule.
-- **Speed Test:** Java's entity speed test, as it was.
+- **Speed Test:** Java's entity speed test. It runs on the Run button's POST, for at most 2,000 calls of each kind, never as the page
+  opens, and shows its results once.
 
 ## External databases
 
