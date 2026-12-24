@@ -403,10 +403,12 @@ the oldest queued job of the pool with a job token, runs it in a directory of it
 one job at a time, and nothing but `--step-user` isolates a job from the machine: use such a pool for trusted runs,
 of one owner, or for untrusted runs with runners started with `--step-user`. Each
 step's process group is killed when the step ends (before the step's process is reaped, so a reused group id is
-never hit), and after each job `poll` kills the processes of the runner's user that started since the job began, but
-itself and what it runs under (never as root; `--keep-processes` leaves them), so what a job left running, in a group
-or session of its own, does not see the next job, and a process started before it (a `tee` of the runner's output)
-is left alone: run the runner as a user of its own.
+never hit). A step past its time, or stopped, ends within five seconds, also when a process it started in a group or
+session of its own still holds its output: what that process writes after is not kept. After each job `poll` kills the
+processes of the runner's user that started since the job began, but itself and what it runs under (never as root;
+`--keep-processes` leaves them), so what a job left running, in a group or session of its own, does not see the next
+job, and a process started before it (a `tee` of the runner's output) is left alone: run the runner as a user of its
+own.
 
 A pool token registers runners for `git-ci` `pool-token-days` (7), or the `validDays` of `create#RunnerPoolToken`;
 one with no expiry (made before tokens expired) registers nothing: make a new one. A new token replaces it, and with
