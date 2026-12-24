@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use moqui_db::sql::Condition;
+use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::object::Value;
 
 use super::super::session;
@@ -72,6 +72,17 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="productId" entity-alias="PROD" field="productId"/>
         <alias name="organizationPartyId" entity-alias="BOOK" field="organizationPartyId"/>
         <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
+    </view-entity>
+    <view-entity entity-name="ProductCounts" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="heldProductId" entity-alias="PROD" field="productId" default-select="false"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+        <alias name="productCount" entity-alias="PROD" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductTotals" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+        <alias name="productCount" entity-alias="PROD" field="productId" function="count"/>
     </view-entity>
 </entities>
 "#;
@@ -218,6 +229,54 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
     assert_eq!(on("test.product.ProductBooks", &Default::default()), own);
     assert_eq!(on("test.product.ProductMaybeBooks", &books), own);
     assert_eq!(on("test.product.Product", &books), own);
+}
+
+/// A view that counts the records of a filtered field counts those the filter lets through: the condition is on the view's
+/// plain alias of the field, and on the member's own column when the count is its only alias. It is never on the count,
+/// which a find refuses, nor left out, with a set that allows a missing alias either.
+#[test]
+fn a_count_of_a_filtered_field_is_of_the_records_the_filter_lets_through() {
+    let (facade, _model_dir) = product_facade();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for id in ["P1", "P2", "P3"] {
+        create(
+            &facade,
+            "test.product.Product",
+            &[("productId", id), ("ownerPartyId", "ORG1")],
+        );
+    }
+    let held = Value::List(vec![Value::string("P1"), Value::string("P3")]);
+    let filter: std::collections::BTreeMap<String, Value> = [("productId".to_string(), held.clone())].into();
+    for (view, field) in [
+        ("test.product.ProductCounts", FieldRef::new("heldProductId")),
+        ("test.product.ProductTotals", FieldRef::aliased("PROD", "productId")),
+    ] {
+        for allow_missing in [false, true] {
+            let condition = facade
+                .with_entity(view, |entity, _, _| {
+                    super::conditions_for(
+                        entity,
+                        "test.product.Product",
+                        &filter,
+                        (false, ""),
+                        allow_missing,
+                        &Default::default(),
+                    )
+                })
+                .unwrap()
+                .unwrap_or_else(|| panic!("{view} is not filtered"));
+            let Value::List(ids) = &held else { unreachable!() };
+            assert_eq!(condition, Condition::is_in(field.clone(), ids.clone()), "{view}");
+            let rows = facade.find(view).unwrap().condition(condition).list().unwrap();
+            let counts: Vec<String> = rows
+                .iter()
+                .map(|row| moqui_lib::object::to_plain_string(&row.get("productCount").unwrap()))
+                .collect();
+            assert_eq!(counts, ["2"], "{view}");
+        }
+    }
 }
 
 /// SEC-DAT-11: a filter term an `allowMissingAlias` set leaves out of a find on a view with no alias for its field is

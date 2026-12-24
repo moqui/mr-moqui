@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use moqui_db::model::{EntityDefinition, MemberEntity, Relationship};
+use moqui_db::model::{AliasExpr, EntityDefinition, MemberEntity, Relationship};
 use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -1102,9 +1102,13 @@ fn comparison_enum(operator: &str) -> Result<String, moqui_lib::error::Error> {
 }
 
 /// View aliases that read `field` of the member entity `member_name`, of the one member with entity alias `only` when
-/// it is given. `aliases` already holds what each `alias-all` expands to.
+/// it is given. `aliases` already holds what each `alias-all` expands to. An alias that is computed from the field (a
+/// `function` as a count of the records, an expression) is not the field and takes no condition of its own; a member with
+/// only such aliases of it is held by its own column, so an aggregate is of the records the filter lets through.
 fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, only: Option<&str>) -> Vec<FieldRef> {
     let mut names = Vec::new();
+    let mut plain: BTreeSet<&str> = BTreeSet::new();
+    let mut computed: BTreeSet<&str> = BTreeSet::new();
     for alias in &entity.aliases {
         let Some(entity_alias) = alias.entity_alias.as_deref() else {
             continue;
@@ -1115,14 +1119,21 @@ fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, onl
         let Some(member) = entity.member(entity_alias) else {
             continue;
         };
-        if member.entity_name != member_name {
+        if member.entity_name != member_name || alias.field_name() != field {
             continue;
         }
-        let source = alias.field.as_deref().unwrap_or(alias.name.as_str());
-        if source == field {
+        if alias.function.is_none() && alias.expr == AliasExpr::Column {
+            plain.insert(entity_alias);
             names.push(FieldRef::new(alias.name.as_str()));
+        } else {
+            computed.insert(entity_alias);
         }
     }
+    names.extend(
+        computed
+            .difference(&plain)
+            .map(|member| FieldRef::aliased(*member, field)),
+    );
     names
 }
 
