@@ -14,7 +14,8 @@
 
 //! Entity filter timings and allocations: finds and writes under a grant whose filter set is of an application's size
 //! ([`OTHER_FILTERS`] on other entities), for an entity the set has nothing for, one it holds by a field of its own, one
-//! held as its header is (`relationship@filter-through`), one held as a part of that, and one held by either of two.
+//! held as its header is (`relationship@filter-through`), one held as a part of that, one held by either of two, and two
+//! held by the records that name them: by a list of their ids that the map reads, and by `_exists`.
 //!
 //! Out of the default `cargo test` link, and ignored so naming the binary does not start a postmaster.
 //!
@@ -54,13 +55,19 @@ const ORDER: &str = "speed.hold.Order";
 const ASSET: &str = "speed.hold.Asset";
 
 /// The entities timed, each with the same fields and rows, and what holds them.
-const TIMED: [(&str, &str); 5] = [
+const TIMED: [(&str, &str); 7] = [
     ("speed.hold.Free", "no rule"),
     ("speed.hold.Own", "own field"),
     ("speed.hold.Part", "one parent"),
     ("speed.hold.Note", "chain of two"),
     ("speed.hold.Reservation", "any of two"),
+    ("speed.hold.Listed", "a list of ids"),
+    ("speed.hold.Named", "a record that names it"),
 ];
+
+/// Names the orders a party has a part in: the owner, and [`GUESTS`] others for each.
+const MEMBER: &str = "speed.hold.Member";
+const GUESTS: usize = 3;
 
 const FIELDS: &str = r#"<field name="rowId" type="id" is-pk="true"/><field name="orderId" type="id"/>
     <field name="assetId" type="id"/><field name="partId" type="id"/><field name="ownerPartyId" type="id"/>
@@ -89,11 +96,16 @@ fn entities() -> String {
         "<entities>".to_string(),
         header("Order", "orderId"),
         header("Asset", "assetId"),
+        r#"<entity entity-name="Member" package="speed.hold"><field name="orderId" type="id" is-pk="true"/>
+            <field name="partyId" type="id" is-pk="true"/></entity>"#
+            .to_string(),
         timed("Free", ""),
         timed("Own", ""),
         timed("Part", &mark("Order", "all", "")),
         timed("Note", &mark("Part", "all", part_key)),
         timed("Reservation", &(mark("Order", "any", "") + &mark("Asset", "any", ""))),
+        timed("Listed", ""),
+        timed("Named", ""),
         "</entities>".to_string(),
     ]
     .join("\n")
@@ -362,6 +374,21 @@ fn seed(facade: &EntityFacade) {
             ],
         );
     }
+    let listed = "({ orderId: Array.from(ec.entity.find('speed.hold.Member').condition('partyId', 'in', filterOrgIds)\
+                  .disableAuthz().list(), row => row.orderId) })";
+    let named = "({ _exists: 'speed.hold.Member', _on: { orderId: 'orderId' }, _where: { partyId: filterOrgIds } })";
+    for (entity, map) in [("speed.hold.Listed", listed), ("speed.hold.Named", named)] {
+        store(
+            facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", entity),
+                ("entityFilterSetId", "SPEED_ORG"),
+                ("entityName", entity),
+                ("filterMap", map),
+            ],
+        );
+    }
     store(
         facade,
         "moqui.security.ArtifactAuthzFilter",
@@ -376,6 +403,14 @@ fn seed(facade: &EntityFacade) {
         let (id, owner) = (order_id(order), owner(order));
         store(facade, ORDER, &[("orderId", &id), ("ownerPartyId", &owner)]);
         store(facade, ASSET, &[("assetId", &id), ("ownerPartyId", &owner)]);
+        store(facade, MEMBER, &[("orderId", &id), ("partyId", &owner)]);
+        for guest in 0..GUESTS {
+            store(
+                facade,
+                MEMBER,
+                &[("orderId", &id), ("partyId", &format!("GUEST{guest}"))],
+            );
+        }
     }
     for (entity, _) in TIMED {
         let values = (0..ORDERS * PARTS).map(|index| {
