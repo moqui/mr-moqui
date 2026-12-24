@@ -2427,7 +2427,18 @@ module.exports = {
             this.meshAction('set', { positionOut: !!box.positionOut, latitudeE6: e6(box.latitude), longitudeE6: e6(box.longitude), kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
                 host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
-        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
+        // linking asks a recent sign-in, which a new device key does not have (as turnContactsOn), and once more if the
+        // server still asks
+        meshLink() {
+            const reauth = moqui.reauth;
+            return (reauth ? reauth.ensure() : Promise.resolve()).then(() => this.meshAction('link')).then((linked) => {
+                if (linked && linked.reasonCode === 'reauthRequired' && reauth) return reauth.confirm().then(() => this.meshAction('link'));
+            }).catch((err) => {
+                if (err && err.reasonCode === 'cancelled') return;
+                this.failed((err && err.errors) || err);
+            });
+        },
+        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said; answers what a link did
         meshAction(action, setting) {
             this.meshBox.busy = true;
             this.meshBox.result = action === 'link' ? t('Linking: the code goes from your radio to the server radio') : '';
@@ -2436,10 +2447,12 @@ module.exports = {
                 this.meshStatus = (answer && answer.status) || this.meshStatus;
                 const linked = answer && answer.linked;
                 if (!linked) this.meshBox.result = said[action] || '';
+                else if (linked.reasonCode === 'reauthRequired') this.meshBox.result = t('Confirm it is you to link this radio');
                 else if (linked.commandKey === 'kept') this.meshBox.result = t('Linked, with a command key for server commands from it.');
                 else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
                 else this.meshBox.result = t('Linked.');
-            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+                return linked;
+            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then((linked) => { this.meshBox.busy = false; return linked; });
         },
         // ---- speech on this computer: the models, read as the dialog opens and every second while one downloads ----
         openSpeech() {
@@ -3826,7 +3839,7 @@ module.exports = {
                                         class: "m-shell-mesh-link",
                                         label: _ctx.t('Link this radio'),
                                         loading: _ctx.meshBox.busy,
-                                        onClick: $event => (_ctx.meshAction('link'))
+                                        onClick: _ctx.meshLink
                                       }, null, 8, ["label", "loading", "onClick"]))
                                     : _createCommentVNode("", true),
                                   _createVNode(_component_q_btn, {
@@ -26542,11 +26555,19 @@ module.exports = {
             }, moqui.handleAjaxError);
         },
         unsubscribe(message) {
-            this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => {
-                this.post('unsubscribe', { emailMessageId: message.emailMessageId }).then((json) => {
-                    if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
-                }, () => {});
-            });
+            const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
+                if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
+                if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
+            }, () => {});
+            // a list that asks for a message has one question, with that message in it
+            if (message.unsubscribeMethod === 'mailto') leave(false);
+            else this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => leave(false));
+        },
+        confirmUnsubscribeMail(mail) {
+            const lines = [t('Stop getting mail from this list? It asks for this message from your address:'), '', t('To') + ': ' + mail.to,
+                t('Subject') + ': ' + mail.subject, t('Text') + ': ' + mail.body];
+            if (mail.isOwnDomain) lines.push('', t('This address is in your own mail domain.'));
+            return this.confirm(t('Unsubscribe'), lines.join('\n'), t('Send'));
         },
         blockSender(message) {
             const who = message.from ? this.personFull(message.from) : '';
@@ -27094,7 +27115,7 @@ module.exports = {
         // a confirmation (Quasar's Dialog plugin): resolves on OK; Cancel, Esc or a click outside resolves nothing
         confirm(title, message, okLabel, danger) {
             return new Promise((resolve) => {
-                this.$q.dialog({ title, message, ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
+                this.$q.dialog({ title, message, style: 'white-space:pre-line;overflow-wrap:anywhere', ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
                     cancel: { label: t('Cancel'), flat: true, noCaps: true } }).onOk(() => resolve());
             });
         },

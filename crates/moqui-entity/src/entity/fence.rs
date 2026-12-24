@@ -125,6 +125,9 @@ pub enum Effect {
     Process,
     /// Changing a document people have open (a co-edited page, a sheet), in memory before anything is written.
     Live,
+    /// Checking a password or a second factor's code: a wrong one is counted toward the account's lock, which a sim
+    /// has no copy of. Refused in a sim alone; elsewhere a check counts whatever is fenced.
+    Credential,
 }
 
 impl Effect {
@@ -138,6 +141,7 @@ impl Effect {
             Effect::Resource => "a resource write",
             Effect::Notify => "a notification",
             Effect::Process => "running a program or changing what the server runs",
+            Effect::Credential => "checking a password or a code",
             Effect::Live => "a change of an open document",
         }
     }
@@ -154,6 +158,7 @@ impl Effect {
             Effect::Notify => "notify",
             Effect::Process => "process",
             Effect::Live => "live",
+            Effect::Credential => "credential",
         }
     }
 
@@ -675,25 +680,28 @@ pub fn check_sql(sql: &str) -> Result<(), Error> {
     if !active() {
         return Ok(());
     }
+    if only_reads(sql) {
+        return Ok(());
+    }
+    check_effect(Effect::Sql, &shown_sql(sql))
+}
+
+/// Whether `sql` is a plain query, as [`check_sql`] tells one.
+pub(super) fn only_reads(sql: &str) -> bool {
     let lower = sql.to_ascii_lowercase();
     let mut words = lower
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
         .filter(|word| !word.is_empty());
     let first = words.next().unwrap_or("");
-    let query = matches!(first, "select" | "with" | "values" | "table" | "show" | "explain")
+    matches!(first, "select" | "with" | "values" | "table" | "show" | "explain")
         && !words.any(|word| WRITE_WORDS.contains(&word))
-        && !lower.contains(';');
-    if query {
-        return Ok(());
-    }
-    let shown: String = sql
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(60)
-        .collect();
-    check_effect(Effect::Sql, &shown)
+        && !lower.contains(';')
+}
+
+/// The start of `sql` on one line, for a refusal.
+pub(super) fn shown_sql(sql: &str) -> String {
+    let words: Vec<_> = sql.split_whitespace().collect();
+    words.join(" ").chars().take(60).collect()
 }
 
 fn refuse(violation: Violation) -> Result<(), Error> {

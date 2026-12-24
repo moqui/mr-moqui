@@ -85,6 +85,10 @@ pub(crate) struct PoolConfig {
     /// Landlock on Linux), and that worker's job directories are made under it, so no helper reaches another worker's
     /// jobs. None (a test's fake): no root is passed, and the job directories go under the caller's base.
     pub root_base: Option<PathBuf>,
+    /// Each helper is told to take no job unless the kernel holds it (`--require-sandbox`): one that is not held refuses
+    /// its hello with the reason, which is why the pool is unavailable. A helper that does not know the option ends before
+    /// its hello, so it converts nothing either.
+    pub require_sandbox: bool,
 }
 
 /// A job's progress, to whoever asked.
@@ -299,13 +303,17 @@ impl Worker {
 }
 
 impl Layer for Worker {
-    /// `media --root <this worker's root>`: the helper holds itself to it before it reads its hello.
+    /// `media --root <this worker's root>`: the helper holds itself to it before it reads its hello, and with
+    /// `--require-sandbox` answers no hello when the kernel does not hold it.
     fn args(&self) -> Result<Vec<String>, String> {
         let mut args = vec!["media".to_string()];
         if let Some(root) = &self.root {
             std::fs::create_dir_all(root).map_err(|error| format!("its root directory was not made: {error}"))?;
             args.push("--root".to_string());
             args.push(root.to_string_lossy().into_owned());
+        }
+        if self.config.require_sandbox {
+            args.push("--require-sandbox".to_string());
         }
         Ok(args)
     }

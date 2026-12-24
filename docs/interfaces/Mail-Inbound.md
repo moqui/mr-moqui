@@ -231,8 +231,9 @@ cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1). So is a message wh
 with a line that is neither a field nor the continuation of one.
 
 - **Hourly limits.** `smtp-server` `internet-messages-per-hour` (1000) and `internet-bytes-per-hour` (1073741824, 1 GiB)
-  limit the messages stored in an hour from one client address (IPv6 by its /64), over all its connections, and from
-  one envelope sender (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
+  limit the messages of an hour from one client address (IPv6 by its /64), over all its connections, each message
+  whose data was read, whether it was stored or refused; and the messages stored in an hour from one envelope sender
+  (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
   its `SIZE` counted toward the bytes, is answered `451 4.7.1` and the peer tries again later. Mail counts as its
   sender's only when SPF passed for it; other mail that names the sender counts by the network it comes from, with the
   same limits, and past them is answered `451 4.7.1` after its data. A message counts once,

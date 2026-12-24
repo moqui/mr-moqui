@@ -737,6 +737,10 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     }
+    if quietly(|| chat::through_bridge(facade, &room_id, seq))? {
+        say(chat::THROUGH_BRIDGE);
+        return Ok(BTreeMap::new());
+    }
     let sender_name = chat::display_name(facade, &prepared.sender);
     // the turn is for the sender: they must be allowed to use the agents
     if !moqui_core::user::user_has_permission(&prepared.sender, "AgentUse").unwrap_or(false) {

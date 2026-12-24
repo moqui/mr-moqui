@@ -205,12 +205,13 @@ function roomMember(chatRoomId, userId) {
   return !!access?.isMember && !access?.isArchived
 }
 
-/** Whether the user may see the call: a participant, or a member of the room of a group call. */
+/** Whether the user may see the call: a participant not taken out of it, or a member of the room of a group call. */
 function canSee(session, userId) {
   if (!session || !userId) return false
   const participant = participantOf(session.callSessionId, userId)
   if (participant && participant.admissionStatusId !== 'CasRevoked') return true
-  if (participant) return false
+  // out of the call since they left its room (leaveRoom): the room decides again, as for someone who was never in it
+  if (participant && !participant.leftRoomDate) return false
   if (linkOwner(session) === userId) return true
   // a phone call in its number pair's room (C4-SMS) is shown there, but the room's members are not in it
   return session.kindEnumId !== 'CskDirect' && session.kindEnumId !== 'CskPhone' && roomMember(session.chatRoomId, userId)
@@ -403,9 +404,13 @@ function participantUserIds(callSessionId) {
   return participantsOf(callSessionId).map((p) => p.userId).filter((id) => id)
 }
 
-/** Pushes the call's new state to everyone in it, each with their own view. */
+/**
+ * Pushes the call's new state to everyone in it, each with their own view: someone taken out of it hears that they left and
+ * that it ended, and nothing in between.
+ */
 function pushState(session, action, extra) {
-  for (const userId of new Set(participantUserIds(session.callSessionId))) {
+  const hears = (p) => p.admissionStatusId !== 'CasRevoked' || p.userId === extra?.leftBy || session.statusId === 'CssEnded'
+  for (const userId of new Set(participantsOf(session.callSessionId).filter(hears).map((p) => p.userId).filter((id) => id))) {
     push([userId], Object.assign({ action, callSessionId: session.callSessionId, revision: Number(session.revision || 1),
       call: view(session, userId) }, extra || {}))
   }
@@ -786,8 +791,14 @@ const AGENT_SERVICE_PREF = 'moqui.call.agentService'
  * The services an agent's preference may name (calls/agent@services). A user sets their own preferences and a room
  * owner may make a member an agent, so the preference alone would let anyone run any service as a call's starter.
  */
-const agentServices = () => new Set(String(ec.factory.getConfValue('calls/agent@services') || '').split(',')
+const agentServices = () => listedServices('calls/agent@services')
+const listedServices = (setting) => new Set(String(ec.factory.getConfValue(setting) || '').split(',')
   .map((name) => name.trim()).filter((name) => name))
+/**
+ * Whether join#AgentLeg may name a service for the agent's events (calls/agent@event-services, or one of the services
+ * above): the media node calls it as internal work, so the conf says which, there too (rtc/agent.rs).
+ */
+const isEventService = (service) => listedServices('calls/agent@event-services').has(service) || agentServices().has(service)
 
 /**
  * A call started in a room with agent members: each agent whose user has the moqui.call.agentService preference has
@@ -829,6 +840,10 @@ function joinAgent(p) {
   if (!session) return refuse('notFound', 'Call not found')
   if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
   if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so an agent cannot hear it')
+  if (p.eventService && !isEventService(p.eventService)) {
+    ec.logger.warn(`The event service ${p.eventService} of join#AgentLeg is not in calls/agent@event-services: the agent does not join call ${session.callSessionId}`)
+    return refuse('eventServiceRefused', 'This service cannot take an agent\'s events: it is not in calls/agent@event-services')
+  }
   if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
   const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
     .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
@@ -966,6 +981,9 @@ function sendAgent(p) {
 function leaveAgent(p) {
   const { refusal, session, leg } = agentLegOf(p.callLegId)
   if (refusal) return refusal
+  if (!edgeCallerAllowed(session, leg)) {
+    return refuse('notAllowed', 'The edge node ends agent legs only of calls whose media is on it')
+  }
   if (leg.statusId !== 'ClsAnswered' || session.statusId === 'CssEnded') return { repeated: true }
   mediaControl(session, { action: 'stopAgent', callLegId: leg.callLegId })
   const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
@@ -1424,7 +1442,7 @@ function join(p) {
   const offered = legOfMine(session, me, ['ClsOffered'])
   if (offered.leg) return answer(p)
   let participant = participantOf(session.callSessionId, me)
-  if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId)) {
+  if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId) && !participant.leftRoomDate) {
     return refuse('notAllowed', 'You were removed from this call')
   }
   if (session.kindEnumId === 'CskDirect' && !participant) return refuse('notFound', 'Call not found')
@@ -1439,7 +1457,8 @@ function join(p) {
   }
   const now = ec.user.nowTimestamp
   if (participant) {
-    participant.setFields({ admissionStatusId: 'CasAdmitted', admittedDate: participant.admittedDate || now }, true, null, null)
+    participant.setFields({ admissionStatusId: 'CasAdmitted', admittedDate: participant.admittedDate || now,
+      revokedDate: null, leftRoomDate: null }, true, null, null)
     participant.update()
   } else {
     participant = makeParticipant(session, me, owner ? 'CprHost' : 'CprMember', 'CasAdmitted')
@@ -2155,12 +2174,30 @@ function revokeLink(p) {
   const link = me && p.callLinkId ? find(LINK).condition('callLinkId', p.callLinkId).forUpdate(true).one() : null
   if (!link || link.ownerUserId !== me) return refuse('notFound', 'Call link not found')
   if (link.revokedDate) return { revoked: true, repeated: true }
+  endLink(link)
+  return { revoked: true }
+}
+
+function endLink(link) {
   link.set('revokedDate', ec.user.nowTimestamp)
   link.update()
   for (const guest of rows(GUEST, { callLinkId: link.callLinkId })) {
     if (!guest.revokedDate) revokeGuest(guest, 'CerRemoved')
   }
-  return { revoked: true }
+}
+
+/** Internal (admin/Identity.js, where an account's access ends): every open link of userId ends as its owner ends one. */
+function revokeUserLinks(p) {
+  if (!p.userId) throw new Error('userId is required')
+  const ids = rows(LINK, { ownerUserId: p.userId }).filter(link => !link.revokedDate).map(link => link.callLinkId)
+  let revokedCount = 0
+  for (const callLinkId of ids) {
+    const link = find(LINK).condition('callLinkId', callLinkId).forUpdate(true).one()
+    if (!link || link.revokedDate) continue
+    endLink(link)
+    revokedCount++
+  }
+  return { revokedCount }
 }
 
 /**
@@ -2375,6 +2412,47 @@ function admitOrDeny(p, admit) {
   return { call: view(session, me) }
 }
 
+/** Takes a user out of a call not ended: they are no longer admitted (with fields), and their legs, a phone's too, close. */
+function takeOut(session, participant, reason, fields) {
+  participant.setFields(Object.assign({ admissionStatusId: 'CasRevoked', revokedDate: ec.user.nowTimestamp }, fields || {}), true, null, null)
+  participant.update()
+  recheckBoards(session.callSessionId)
+  let ringing = false
+  for (const leg of rows(LEG, { callParticipantId: participant.callParticipantId })) {
+    if (session.statusId === 'CssEnded') break
+    if (!['ClsAnswered', 'ClsOffered'].includes(leg.statusId)) continue
+    if (isDeviceLeg(leg)) sipLegControl(session, leg.callLegId, 'hangup')
+    if (leg.statusId === 'ClsAnswered') leaveLeg(session, leg, reason, participant.userId)
+    else {
+      closeLeg(leg, 'ClsCanceled', reason)
+      ringing = true
+    }
+  }
+  if (ringing && session.statusId !== 'CssEnded') {
+    bump(session)
+    session.update()
+    pushState(session, 'left', { leftBy: participant.userId })
+  }
+  updatePresence([participant.userId])
+}
+
+/**
+ * A user is no longer a member of a room, taken out or gone by themselves (ChatServices.remove#Member, once it committed):
+ * out of the room's calls that go on, as from its messages and boards, but for a meeting of their own call link. Back in the
+ * room they may join again (canSee, join), unless the call's host had removed them.
+ */
+function leaveRoom(p) {
+  if (!p.chatRoomId || !p.userId || roomMember(p.chatRoomId, p.userId)) return {}
+  for (const { callSessionId } of rows(SESSION, { chatRoomId: p.chatRoomId }).filter((s) => s.statusId !== 'CssEnded')) {
+    const session = lockSession(callSessionId)
+    if (!session || session.statusId === 'CssEnded' || ['CskDirect', 'CskPhone'].includes(session.kindEnumId)) continue
+    const participant = participantOf(callSessionId, p.userId)
+    if (!participant || participant.admissionStatusId === 'CasRevoked' || linkOwner(session) === p.userId) continue
+    takeOut(session, participant, p.removed ? 'CerRemoved' : 'CerHangup', { leftRoomDate: ec.user.nowTimestamp })
+  }
+  return {}
+}
+
 /** The host (or the link's owner) removes someone from the call: their legs close, a user cannot come back, and a guest only when let in (straightIn). */
 function removeParticipant(p) {
   const me = currentUser()
@@ -2388,13 +2466,7 @@ function removeParticipant(p) {
     const guest = one(GUEST, { callGuestId: target.callGuestId })
     if (guest) revokeGuest(guest, 'CerRemoved')
   } else {
-    target.setFields({ admissionStatusId: 'CasRevoked', revokedDate: ec.user.nowTimestamp }, true, null, null)
-    target.update()
-    recheckBoards(session.callSessionId)
-    for (const leg of rows(LEG, { callParticipantId: target.callParticipantId })) {
-      if (leg.statusId === 'ClsAnswered') leaveLeg(session, leg, 'CerRemoved', target.userId)
-      else if (leg.statusId === 'ClsOffered') closeLeg(leg, 'ClsCanceled', 'CerRemoved')
-    }
+    takeOut(session, target, 'CerRemoved', { leftRoomDate: null })
   }
   return { call: view(lockSession(session.callSessionId), me) }
 }
@@ -3318,9 +3390,9 @@ const operations = {
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
   joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
-  registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
+  registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, revokeUserLinks, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),
-  removeParticipant, iceServers, guestIceServers, registerDevice, setRoomEncryption, deviceRevoked, edgeAllowed,
+  removeParticipant, leaveRoom, iceServers, guestIceServers, registerDevice, setRoomEncryption, deviceRevoked, edgeAllowed,
 }
 
 function execute(op, parameters) {

@@ -17,11 +17,13 @@
 //!
 //! The account sync is Java's: the `AuthFlowFieldMap` rules map the profile attributes (an expression, or a mapping
 //! service), the `UserAccount` is updated through `update#UserAccount` or created, and `UserGroupMember` follows
-//! `AuthFlowRoleMap`: a mapped role adds its group, a current group no mapped role names is ended unless it is the
-//! flow's `defaultUserGroupId`, and a user left with no group gets the default group. Unlike Java, the account is first
-//! the one whose `externalUserId` is the provider's id, and only then the one with the profile's username; an account
-//! linked to a different provider id is refused. The sync runs in its own transaction, so a failure part way changes
-//! nothing. The login replaces the session id. A failure is logged and the browser goes back to `/Login`, as in Java.
+//! `AuthFlowRoleMap`: a mapped role adds its group, and a current group no mapped role names is ended unless it is the
+//! flow's `defaultUserGroupId`. The default group is given once: by the sign-in that makes the account or first links it,
+//! when no mapped role gave a group. A later sign-in with no active membership gives none, so an account whose
+//! memberships were ended has no groups until somebody gives it one. Unlike Java, the account is first the one whose
+//! `externalUserId` is the provider's id, and only then the one with the profile's username; an account linked to a
+//! different provider id is refused. The sync runs in its own transaction, so a failure part way changes nothing. The
+//! login replaces the session id. A failure is logged and the browser goes back to `/Login`, as in Java.
 //!
 //! Bounded delegation (mr-boss plan/design-admin.md §1.1, §6; impl-admin P10), which a sign-in obeys whoever wrote the
 //! flow's rows. The membership rules still apply when sync disables artifact authorization.
@@ -940,6 +942,10 @@ fn sync_account_rows(
             unscoped_link_allowed(facade, &auth_flow_id, account)?;
         }
     }
+    // The sign-in that makes the account, or first names its provider on it, is the one that may give the default group.
+    let first_sign_in = existing.as_ref().is_none_or(|account| {
+        field(account, "externalUserId").is_empty() || field(account, "externalAuthFlowId").is_empty()
+    });
     let mut parameters = mapped;
     parameters.insert("externalUserId".to_string(), Value::string(&profile.id));
     // the provider the id is of: no other provider signs the account in by it
@@ -968,6 +974,8 @@ fn sync_account_rows(
 
     let now = now_value();
     let current = active_members(facade, &user_id)?;
+    // Somebody ended a membership of the account before it was linked: the sign-in does not make up for it.
+    let gives_default = first_sign_in && !has_ended_member(facade, &user_id)?;
     let held: BTreeSet<String> = current.iter().map(|member| field(member, "userGroupId")).collect();
     // The groups the flow's role maps name are the ones a sign-in gives and ends; every other membership is left as an
     // administrator made it, and a group a sign-in may not give (privileged, or granting a sealed permission) is neither
@@ -1027,7 +1035,7 @@ fn sync_account_rows(
             call("update#moqui.security.UserGroupMember", parameters)?;
         }
     }
-    if !default_group.is_empty() && active_members(facade, &user_id)?.is_empty() {
+    if gives_default && !default_group.is_empty() && active_members(facade, &user_id)?.is_empty() {
         add_member(facade, &default_group, &user_id, &now)?;
     }
     Ok(username)
@@ -1256,6 +1264,21 @@ fn note_verified_address(
     row.set("verifiedDate", now_value());
     row.create(facade)?;
     Ok(())
+}
+
+/// Whether a membership of the user has ended.
+fn has_ended_member(facade: &EntityFacade, user_id: &str) -> Result<bool, LibError> {
+    let now = crate::user::now_value();
+    let rows = facade
+        .find("moqui.security.UserGroupMember")?
+        .disable_authz()
+        .eq("userId", Value::string(user_id))
+        .use_cache(false)
+        .list()?;
+    Ok(rows
+        .values()
+        .iter()
+        .any(|row| !crate::user::grant_not_ended(row.get("thruDate"), &now)))
 }
 
 /// The user's `UserGroupMember` rows in date now.

@@ -254,6 +254,7 @@ fn trunk_config(trunk: &FakeTrunk, register: bool) -> TrunkConfig {
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: false,
+        own_number: None,
     }
 }
 
@@ -1173,6 +1174,7 @@ async fn a_call_over_tls_with_srtp_between_two_user_agents() {
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: true,
+        own_number: None,
     };
     near.set_trunks(vec![peer("FAR", far_tls.port(), Transport::Tls)]).await;
     far.set_trunks(vec![peer("NEAR", 1, Transport::Tls)]).await;
@@ -1499,6 +1501,7 @@ fn named_trunk(id: &str, host: &str, transport: Transport, register: bool) -> Tr
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: false,
+        own_number: None,
     }
 }
 
@@ -1600,10 +1603,11 @@ async fn calls_in_are_taken_from_every_srv_target_of_a_trunk() {
     h.ua.set_trunks(vec![named_trunk("T1", "trunk.test", Transport::Udp, false)])
         .await;
     for ip in ["127.0.0.2", "127.0.0.3"] {
-        let trunk = h.ua.inner.trunk_by_address(ip.parse().unwrap()).map(|t| t.id);
+        let ip = ip.parse().unwrap();
+        let trunk = h.ua.inner.trunk_by_address(ip, "+15551230000").map(|t| t.id);
         assert_eq!(trunk.as_deref(), Some("T1"), "{ip}");
     }
-    assert!(h.ua.inner.trunk_by_address("127.0.0.4".parse().unwrap()).is_none());
+    assert!(!h.ua.inner.trunk_address("127.0.0.4".parse().unwrap()));
     // a call from the backup target is the trunk's
     let local = LocalMedia::new("127.0.0.1".parse().unwrap(), 4000, None);
     second
@@ -1616,6 +1620,32 @@ async fn calls_in_are_taken_from_every_srv_target_of_a_trunk() {
         }
         other => panic!("{other:?}"),
     }
+    h.ua.shutdown();
+}
+
+#[tokio::test]
+async fn trunks_at_one_address_each_take_their_own_number_s_calls() {
+    // a carrier's address with an administrator's trunk and two numbers' own ones, as two JMP numbers have; their hosts
+    // resolve to nothing here, so nothing is sent
+    let h = Harness::resolving(Some(Arc::new(Fixed::default()))).await;
+    let at_carrier = |id: &str, own: Option<&str>| TrunkConfig {
+        inbound: vec!["127.0.0.1".to_string()],
+        own_number: own.map(str::to_string),
+        ..named_trunk(id, "carrier.test", Transport::Udp, false)
+    };
+    h.ua.set_trunks(vec![
+        at_carrier("A1", Some("+15551230001")),
+        at_carrier("A2", Some("+15551230002")),
+        at_carrier("T1", None),
+    ])
+    .await;
+    let trunk = |called: &str| {
+        let found = h.ua.inner.trunk_by_address("127.0.0.1".parse().unwrap(), called);
+        found.map(|trunk| trunk.id).unwrap_or_default()
+    };
+    assert_eq!(trunk("+15551230001"), "A1");
+    assert_eq!(trunk("5551230002"), "A2");
+    assert_eq!(trunk("+15551230000"), "T1");
     h.ua.shutdown();
 }
 

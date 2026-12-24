@@ -22,7 +22,9 @@ use moqui_lib::object::Value;
 use crate::entity::{EntityFacade, EntityValue};
 
 /// `EntityAutoServiceRunner.checkStatus`: when an update passes `statusId` for an entity with that field, the results
-/// get `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old to the new.
+/// get `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old to the new. A
+/// status that a flow has is not cleared from a request ([`super::from_request`]).
+/// Out: whether the user finds the row; `None` when there is no status to check.
 pub(super) fn check_status(
     facade: &EntityFacade,
     noun: &str,
@@ -30,15 +32,16 @@ pub(super) fn check_status(
     pk_names: &[String],
     parameters: &BTreeMap<String, Value>,
     out: &mut BTreeMap<String, Value>,
-) -> Result<bool, LibError> {
+    from_request: bool,
+) -> Result<Option<bool>, LibError> {
     let Some(new_status) = parameters.get("statusId") else {
-        return Ok(false);
+        return Ok(None);
     };
     let (has_status, flow_field) = facade.with_entity(noun, |entity, _, _| {
         Ok((entity.has_field("statusId"), entity.status_flow_field.clone()))
     })?;
     if !has_status {
-        return Ok(false);
+        return Ok(None);
     }
     let mut find = facade.find(noun)?.use_cache(false);
     if flow_field.is_some() && facade.transactions_for(noun)?.in_transaction() {
@@ -48,7 +51,7 @@ pub(super) fn check_status(
         find = find.eq(name, record.get(name).cloned().unwrap_or(Value::Null));
     }
     let Some(existing) = find.one()? else {
-        return Ok(false);
+        return Ok(Some(false));
     };
     let old_status = existing.get("statusId").cloned().unwrap_or(Value::Null);
     out.insert("oldStatusId".to_string(), old_status.clone());
@@ -58,8 +61,16 @@ pub(super) fn check_status(
         moqui_lib::object::to_plain_string(&old_status),
         moqui_lib::object::to_plain_string(new_status),
     );
-    if same || old_id.is_empty() || new_id.is_empty() || old_status.is_null() || new_status.is_null() {
-        return Ok(true);
+    if same || old_id.is_empty() || old_status.is_null() {
+        return Ok(Some(true));
+    }
+    if new_id.is_empty() || new_status.is_null() {
+        if from_request && in_a_flow(facade, &old_id)? {
+            return Err(refused(localize_or(
+                "The status can be changed to another one, not cleared",
+            )));
+        }
+        return Ok(Some(true));
     }
     let mut transitions = facade
         .find("moqui.basic.StatusFlowTransition")?
@@ -106,14 +117,27 @@ pub(super) fn check_status(
             ("lookedUpStatusName", name_of(&old_id)?),
             ("parameterStatusName", name_of(&new_id)?),
         ];
-        // a refusal of the request, not a failure: a web answer with it is a 400 (MD5-5)
-        return Err(crate::context::Error::of_kind(
-            crate::context::ErrorKind::Conflict,
-            status_transition_message(&values),
-        )
-        .into());
+        return Err(refused(status_transition_message(&values)));
     }
-    Ok(true)
+    Ok(Some(true))
+}
+
+/// A refusal of the request, not a failure: a web answer with it is a 400 (MD5-5).
+fn refused(message: String) -> LibError {
+    crate::context::Error::of_kind(crate::context::ErrorKind::Conflict, message).into()
+}
+
+/// Whether a status flow moves from or to `status_id`.
+fn in_a_flow(facade: &EntityFacade, status_id: &str) -> Result<bool, LibError> {
+    for field in ["statusId", "toStatusId"] {
+        let moves = facade
+            .find("moqui.basic.StatusFlowTransition")?
+            .eq(field, Value::string(status_id));
+        if moves.count()? > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `text` in the session locale, or as it is.

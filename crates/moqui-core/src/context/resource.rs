@@ -54,22 +54,22 @@ enum Stored {
 #[derive(Clone, Debug)]
 struct HttpRef {
     url: String,
-    /// True when sim mode forbids the call.
-    sim: bool,
+    /// Why the call is not made: sim mode, or a factory that only reads files.
+    denied: Option<&'static str>,
     fetched: Arc<OnceLock<Result<String, String>>>,
 }
 
 impl HttpRef {
     fn fetch(&self) -> &Result<String, String> {
-        self.fetched.get_or_init(|| http_get(&self.url, self.sim))
+        self.fetched.get_or_init(|| http_get(&self.url, self.denied))
     }
 }
 
-/// GET through [`crate::outbound`]. Sim mode denies before anything is sent.
-fn http_get(url: &str, sim: bool) -> Result<String, String> {
-    if sim {
+/// GET through [`crate::outbound`]. Nothing is sent when it is `denied`, which says why.
+fn http_get(url: &str, denied: Option<&str>) -> Result<String, String> {
+    if let Some(why) = denied {
         return Err(format!(
-            "HTTP GET {} denied because sim mode is active",
+            "HTTP GET {} denied because {why}",
             crate::outbound::redacted(url)
         ));
     }
@@ -481,6 +481,9 @@ pub struct ResourceFacade {
     /// Shared with the factory. `None` until the host installs an entity facade.
     entity: Arc<RwLock<Option<EntityFacade>>>,
     providers: RwLock<HashMap<String, Arc<dyn crate::native::ResourceProvider>>>,
+    /// A factory booted for its artifacts only ([`super::BootOptions::artifacts_only`]): the files it reads name the
+    /// addresses, so an `http(s)` location is not fetched.
+    artifacts_only: bool,
 }
 
 impl ResourceFacade {
@@ -494,7 +497,18 @@ impl ResourceFacade {
             components: RwLock::new(components),
             entity,
             providers: RwLock::new(HashMap::new()),
+            artifacts_only: false,
         }
+    }
+
+    pub(super) fn with_artifacts_only(mut self, artifacts_only: bool) -> Self {
+        self.artifacts_only = artifacts_only;
+        self
+    }
+
+    /// Whether the factory was booted for its artifacts only.
+    pub(crate) fn artifacts_only(&self) -> bool {
+        self.artifacts_only
     }
 
     /// Add or replace `component://` roots: a component loaded on a running server (plans/archive/Component-Deploy.md).
@@ -551,11 +565,17 @@ impl ResourceFacade {
 
     /// True when a provider (a component's scheme, or `git`) serves `location`.
     pub fn has_provider(&self, location: &str) -> bool {
-        self.provider(location).is_some()
+        moqui_lib::sync::read(&self.providers).contains_key(scheme_of(location))
     }
 
-    fn provider(&self, location: &str) -> Option<Arc<dyn crate::native::ResourceProvider>> {
-        moqui_lib::sync::read(&self.providers).get(scheme_of(location)).cloned()
+    /// The provider that serves `location`, for whatever is read or written there: each function of the facade asks here,
+    /// so proposed code, which reads the files of components alone, gets nothing of what another storage keeps.
+    fn provider(&self, location: &str) -> Result<Option<Arc<dyn crate::native::ResourceProvider>>, Error> {
+        let provider = moqui_lib::sync::read(&self.providers).get(scheme_of(location)).cloned();
+        if provider.is_some() && moqui_lib::proposal::current().is_some() {
+            return Err(Error::new(format!("{location} is not open to proposed code")));
+        }
+        Ok(provider)
     }
 
     pub fn get(&self, location: &str) -> Result<ResourceRef, Error> {
@@ -563,19 +583,15 @@ impl ResourceFacade {
             return Err(Error::new("resource location is empty"));
         }
         let found = self.find(location)?;
-        // proposed code reads the files of components alone, and nothing of what another storage keeps
-        match &found.stored {
-            Stored::File(file) => moqui_lib::proposal::check(file.path()).map_err(|err| Error::new(err.to_string()))?,
-            Stored::Native(_) if moqui_lib::proposal::current().is_some() => {
-                return Err(Error::new(format!("{location} is not open to proposed code")))
-            }
-            _ => {}
+        // proposed code reads the files of components alone
+        if let Stored::File(file) = &found.stored {
+            moqui_lib::proposal::check(file.path()).map_err(|err| Error::new(err.to_string()))?;
         }
         Ok(found)
     }
 
     fn find(&self, location: &str) -> Result<ResourceRef, Error> {
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             // A `#version` suffix names a version (`getLocationText`), not part of the path.
             return Ok(ResourceRef {
                 location: strip_hash(location).to_string(),
@@ -589,7 +605,13 @@ impl ResourceFacade {
                 location: location.to_string(),
                 stored: Stored::Http(HttpRef {
                     url: strip_hash(location).to_string(),
-                    sim: self.installed().is_some_and(|facade| facade.sim_active()),
+                    denied: if self.artifacts_only {
+                        Some("this factory only reads the files of a project")
+                    } else {
+                        self.installed()
+                            .is_some_and(|facade| facade.sim_active())
+                            .then_some("sim mode is active")
+                    },
                     fetched: Arc::new(OnceLock::new()),
                 }),
             }),
@@ -620,7 +642,7 @@ impl ResourceFacade {
         let _resource_rows =
             crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.write_bytes(location, bytes);
         }
         if scheme_of(location) == "dbresource" {
@@ -646,7 +668,7 @@ impl ResourceFacade {
                 return self.open_version(path, version_name);
             }
         }
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return Ok(provider.open(location)?.map(|(stat, source)| Opened { stat, source }));
         }
         if scheme_of(location) == "dbresource" {
@@ -714,7 +736,7 @@ impl ResourceFacade {
                     Some((format!("{scheme}://{top}"), path.trim_matches('/').to_string()))
                 })
                 .filter(|(_, path)| !path.is_empty());
-            match under.filter(|_| self.provider(location).is_some()) {
+            match under.filter(|_| self.has_provider(location)) {
                 Some((root, path)) => by_root.entry(root).or_default().push(ResourceChange::Write {
                     path,
                     bytes: bytes.clone(),
@@ -744,7 +766,7 @@ impl ResourceFacade {
         let _resource_rows =
             crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.write_from(location, input, size);
         }
         if scheme_of(location) == "dbresource" {
@@ -764,7 +786,7 @@ impl ResourceFacade {
 
     /// The kind, size, and last-modified milliseconds of a location, or `None` when nothing is there.
     pub fn stat(&self, location: &str) -> Result<Option<ResourceStat>, Error> {
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.stat(location);
         }
         if scheme_of(location) == "dbresource" {
@@ -809,7 +831,7 @@ impl ResourceFacade {
 
     /// The files and directories directly under a directory location, sorted by name.
     pub fn list(&self, location: &str) -> Result<Vec<ResourceEntry>, Error> {
-        let mut entries = if let Some(provider) = self.provider(location) {
+        let mut entries = if let Some(provider) = self.provider(location)? {
             provider.list(location)?
         } else if scheme_of(location) == "dbresource" {
             let info = self.db_facade()?.read_db_resource(location).map_err(Error::from)?;
@@ -851,7 +873,7 @@ impl ResourceFacade {
         let _resource_rows =
             crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.make_directory(location);
         }
         if scheme_of(location) == "dbresource" {
@@ -874,7 +896,7 @@ impl ResourceFacade {
     }
 
     fn delete_at(&self, location: &str) -> Result<bool, Error> {
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.delete(location);
         }
         if scheme_of(location) == "dbresource" {
@@ -912,7 +934,7 @@ impl ResourceFacade {
     }
 
     fn rename_at(&self, location: &str, new_location: &str) -> Result<(), Error> {
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             if scheme_of(location) != scheme_of(new_location) {
                 return Err(Error::new("cannot rename between resource schemes"));
             }
@@ -944,7 +966,7 @@ impl ResourceFacade {
 
     /// The storage that keeps versions of `location`, if any.
     fn versioned(&self, location: &str) -> Result<Versioned, Error> {
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return Ok(if provider.supports_version(location) {
                 Versioned::Provider(provider)
             } else {
@@ -962,8 +984,9 @@ impl ResourceFacade {
     pub fn supports_version(&self, location: &str) -> bool {
         let location = strip_hash(location);
         match self.provider(location) {
-            Some(provider) => provider.supports_version(location),
-            None => scheme_of(location) == "dbresource",
+            Ok(Some(provider)) => provider.supports_version(location),
+            Ok(None) => scheme_of(location) == "dbresource",
+            Err(_) => false,
         }
     }
 
@@ -1066,7 +1089,7 @@ impl ResourceFacade {
             Some((path, version_name)) => (path, Some(version_name)),
             None => (strip_hash(location), None),
         };
-        if let Some(provider) = self.provider(path) {
+        if let Some(provider) = self.provider(path)? {
             return provider.content_address(path, version_name);
         }
         if scheme_of(path) != "dbresource" {

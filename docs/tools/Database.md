@@ -178,7 +178,9 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   yet (a new one, a file) is a room of the one person who opened it; saved, it becomes the document's room for their
   scope. A call finds a room only when the caller has it open, at most eight a person; a member is dropped after
   twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
-  and the screen opens the document again, on whichever server it reached.
+  and the screen opens the document again, on whichever server it reached. A saved document's room in which an edit or
+  a calculation failed inside the engine is closed in the same way, with an error in the log, and opened anew from the
+  document and its edits; a workbook not saved yet is loaded again from the room as it is and goes on.
 - **Editing.** Sheets are added beside the data sheet and its first one (the + by the tabs; a right click renames or
   deletes one), and their cells are edited: typing on a cell or a double click opens it, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
@@ -273,8 +275,8 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
-  naming the document (or the room of one not saved) and the time. A calculation may take `calc@max-ms` (2 seconds):
-  past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
+  naming the document (or the room of one not saved) and the time. The formulas of a calculation may take `calc@max-ms`
+  (2 seconds; the conditional formats are drawn after them, and are bounded by number and cells instead): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
   formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
@@ -1078,8 +1080,9 @@ cancel, table maintenance or entity sources.
   room's state carries it (`slowMs`, beside `evaluateMs`), an author sees a warning with the time, and the server logs
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
-- **`calc@max-ms`** (default `2000`, `0` for no limit): how long a calculation of an open document, a save or a refresh
-  may take; a refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
+- **`calc@max-ms`** (default `2000`, `0` for no limit): how long the formulas of an open document, a save or a refresh
+  may take. The conditional formats are drawn after them, in time of their own, and have the limits of their number and
+  cells instead. A refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
   work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
   (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others
   who have the sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and

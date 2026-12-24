@@ -24,7 +24,7 @@ use moqui_db::model::EntityDefinition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::super::exec::{after_statement, execute_deferred_tx, execute_tx, pipelining};
+use super::super::exec::{after_statement, execute_deferred_tx, execute_own_tx, pipelining};
 use super::super::facade::EntityFacade;
 use super::super::{cache, field_rw, fk, load_feed};
 use super::{bind_columns, has_field_defaults, pk_values, EntityArtifact, EntityValue, FieldMap, WriteNote, STAMP};
@@ -56,6 +56,9 @@ impl EntityFacade {
     /// Where a row needs a write of its own, each row is created by [`Self::create_value`]: an entity ECA rule on
     /// create runs, dummy foreign keys are on (a row's missing related row, its own parent among them, is made first),
     /// or a sim or a transaction cache would hold the writes.
+    ///
+    /// The user's entity filters do not hold these rows as they hold those of [`Self::create_value`] (`write-filters` of the
+    /// conf): it is for the server's own work (an import, an index, a load), never for what a user asks to have written.
     ///
     /// # Errors
     ///
@@ -181,7 +184,7 @@ impl EntityFacade {
                 if deferred {
                     execute_deferred_tx(&tx, &sql, params, None)?;
                 } else {
-                    execute_tx(&tx, &sql, &params)?;
+                    execute_own_tx(&tx, &sql, &params)?;
                 }
             }
             if tx.lock_track_enabled() {

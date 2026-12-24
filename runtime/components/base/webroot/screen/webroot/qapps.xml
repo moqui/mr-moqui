@@ -38,7 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
             const tail = qappsMatch[1] || ''
             const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
             let transition = false
-            if (!documentMode && tail.length > 1) {
+            // only a path of plain names, and of what a file's name may hold, can be a transition's
+            if (!documentMode && tail.length > 1 && /^[\w./%~+=:@!'()*,;-]+$/.test(tail)) {
                 try {
                     transition = sri.buildUrl('/apps' + tail).isTransition()
                 } catch (err) {
@@ -390,7 +391,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- An app's own mesh radio (plans/archive/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
-        radio sends to the server's (create#LinkCode); a command key for one of the user's addresses (create#CommandKey,
+        radio sends to the server's (create#LinkCode), after a sign-in in the last five minutes (this transition's own
+        check#RecentAuth, as contactsAppPassword's: else reasonCode reauthRequired, answered 200 so the app reads it); a command key for one of the user's addresses (create#CommandKey,
         with a strong sign-in in the last hour: else reasonCode reauthRequired, answered 200 so the app reads it; to a device
         key's request alone, else 403); and the
         messages two apps carried with no server, filed (file#DirectMessages, messagesJson a JSON array). The services
@@ -398,7 +400,10 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="meshLinkCode" method="post">
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
-            else {
+            else if (ec.service.sync().name('org.moqui.sso.RecentAuthServices.check#RecentAuth').disableAuthz().call()?.recent !== true) {
+                ec.message.clearErrors()
+                ec.web.sendJsonResponse({reasonCode: 'reauthRequired'})
+            } else {
                 const out = ec.service.sync().name('org.moqui.chat.MeshServices.create#LinkCode').disableAuthz().call() || {}
                 if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason}) }
                 else ec.web.sendJsonResponse({linkCode: out.linkCode, codeExpireDate: out.codeExpireDate})

@@ -37,6 +37,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="clientMessageId"/>
             <parameter name="clientCaps"><description>What the client can do, a comma list of capabilities, which only
                 lowers the surface's: a job run without approval.policy has no write approved by its agent's policy.</description></parameter>
+            <parameter name="localOnly" type="Boolean"><description>true: the conversation keeps to local models from now on,
+                as for words that do</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="runId"/>

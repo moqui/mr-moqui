@@ -110,10 +110,17 @@ pub(crate) fn read_module(location: &str) -> Result<(super::ScriptText, bool), E
             }
         }
     }
-    let path = crate::context::locate(location)?;
-    let modified = modified_of(&path);
-    let text = moqui_lib::vfs::read_to_string(&path)
-        .map_err(|err| Error::new(format!("could not read script {location}")).with_source(err))?;
+    // a script the program carries has no file whose time could change
+    let (path, modified, text) = match crate::built_in::script_text(location) {
+        Some(text) => (std::path::PathBuf::new(), None, std::borrow::Cow::Borrowed(text?)),
+        None => {
+            let path = crate::context::locate(location)?;
+            let modified = modified_of(&path);
+            let text = moqui_lib::vfs::read_to_string(&path)
+                .map_err(|err| Error::new(format!("could not read script {location}")).with_source(err))?;
+            (path, modified, std::borrow::Cow::Owned(text))
+        }
+    };
     let inert = component_library(&path, &text) || crate::script::parse::module_is_inert(&text);
     let text: Arc<str> = crate::script::parse::file_function(&text).into();
     let script = super::ScriptText::named(text, location);

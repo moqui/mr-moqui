@@ -1174,8 +1174,8 @@ fn register(
 }
 
 /// Runs a voice service on a request worker, as internal work, for `owner`'s item; its answer as JSON, or its errors.
-/// A paired node's (E12, `owners.rs`) runs as that node's, so a delegated service goes down its link, with the ids
-/// bare, and its answer's ids keyed again.
+/// A paired node's (E12, `owners.rs`) runs as that node's: the service goes down its link, with the ids bare, and its
+/// answer's ids are keyed again; one that the conf does not delegate is refused.
 async fn call_service(
     factory: &Arc<ExecutionContextFactory>,
     owner: Owner,
@@ -1194,7 +1194,8 @@ async fn call_service(
         };
         let job = move || {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-            let called = moqui_core::edge::owner::with(owner, || moqui_core::service::sync(name, &parameters));
+            let called =
+                moqui_core::edge::owner::with(owner, || moqui_core::edge::delegate::sync_for_owner(name, &parameters));
             let errors = ExecutionContext::with_current(|ec| {
                 let errors = ec.message().errors().join("; ");
                 ec.message().clear_errors();
@@ -1287,6 +1288,8 @@ async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::No
 struct TrunkInfo {
     emergency: bool,
     srtp: bool,
+    /// A number's own trunk ([`TrunkConfig::own_number`]): its media is at public addresses only.
+    public_only: bool,
 }
 
 /// A leg here: its room, its media and its SDP; an inbound one's caller, and whether its user answered.
@@ -1736,11 +1739,13 @@ impl Engine {
                         error: String::new(),
                     });
                 }
+                let own_number = Some(text(trunk, "ownPhoneNumber")).filter(|n| !n.is_empty());
                 self.trunks.insert(
                     id.clone(),
                     TrunkInfo {
                         emergency: flag(trunk, "emergencyCapable"),
                         srtp,
+                        public_only: own_number.is_some(),
                     },
                 );
                 trunks.push(TrunkConfig {
@@ -1767,6 +1772,7 @@ impl Engine {
                     inbound: texts(trunk, "inboundAddresses"),
                     inbound_digest: flag(trunk, "inboundDigest"),
                     srtp,
+                    own_number,
                 });
             }
         }
@@ -2022,7 +2028,9 @@ impl Engine {
             );
             return false;
         }
-        let started = self.local_media(offer.secure).and_then(|(socket, local)| {
+        let public_only = self.trunks.get(&call.trunk_id).is_some_and(|t| t.public_only);
+        let started = self.local_media(offer.secure).and_then(|(socket, mut local)| {
+            local.public_only = public_only;
             let (answer, settled) = sdp::answer(&offer, &local).map_err(|e| e.to_string())?;
             let notes = self.notes_sender();
             let media = LegMedia::start(room, leg, socket, Some(settled), notes)?;
@@ -2304,19 +2312,27 @@ impl Engine {
         }
     }
 
+    /// Whether the dial of `leg` into `room` is over before it starts, as the engine stops or the call was given up: the
+    /// services hear why.
+    fn dial_is_over(&self, room: &str, leg: &str) -> bool {
+        let (status, why) = if self.stopping.load(Ordering::Acquire) {
+            (503, "the SIP engine is stopping")
+        } else if self.abandoned.get(room).is_some_and(|at| at.elapsed() < ABANDONED_FOR) {
+            (480, "the call was given up")
+        } else {
+            return false;
+        };
+        tracing::warn!("SIP call {leg} refused: {why}");
+        self.note_leg(room, leg, "failed", Some(status), why);
+        true
+    }
+
     /// An outbound call the services placed, checked again here before it goes to a trunk (a Jingle dial is
-    /// [`Self::dial_jingle`]'s).
+    /// [`Self::dial_jingle`]'s, with the same checks of the call and the number).
     fn dial(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
-        if self.stopping.load(Ordering::Acquire) {
-            tracing::warn!("SIP call {leg} refused: the SIP engine is stopping");
-            self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine is stopping");
-            return;
-        }
-        if self.abandoned.get(&room).is_some_and(|at| at.elapsed() < ABANDONED_FOR) {
-            tracing::warn!("SIP call {leg} refused: its call was given up");
-            self.note_leg(&room, &leg, "failed", Some(480), "the call was given up");
+        if self.dial_is_over(&room, &leg) {
             return;
         }
         let trunk_id = text(body, "voiceTrunkId");
@@ -2328,23 +2344,19 @@ impl Engine {
         let Some(trunk) = self.trunks.get(&trunk_id).cloned() else {
             return refuse(self, "the trunk is not known to this SIP engine");
         };
-        let Some((to, class)) = dial::classify(&text(body, "toNumber"), &self.policy) else {
-            return refuse(self, "not a phone number");
+        let to = match dial_target(body, emergency, &self.policy) {
+            Ok(to) => to,
+            Err(why) => return refuse(self, why),
         };
-        if emergency != (class == DestinationClass::Emergency) {
-            return refuse(self, "an emergency number goes only through the emergency path");
-        }
         if emergency && !trunk.emergency {
             return refuse(self, "the trunk does not take emergency calls");
-        }
-        if let Err(code) = dial::deployment_allows(class, &self.policy) {
-            return refuse(self, code);
         }
         if !emergency && self.max_concurrent > 0 && self.legs.len() >= self.max_concurrent {
             return refuse(self, "tooManyCalls");
         }
         let from = text(body, "fromNumber");
-        let started = self.local_media(trunk.srtp).and_then(|(socket, local)| {
+        let started = self.local_media(trunk.srtp).and_then(|(socket, mut local)| {
+            local.public_only = trunk.public_only;
             let media = LegMedia::start(&room, &leg, socket, None, self.notes_sender())?;
             Ok((media, local))
         });
@@ -2397,6 +2409,18 @@ impl Engine {
             self.note_leg(&room, &leg, "failed", Some(503), &err);
         }
     }
+}
+
+/// The number a dial (`toNumber`) is placed to, as the engine dials it, or why it is refused whatever the services
+/// checked: no phone number, an emergency number outside the emergency path (or another number on it), or a kind of
+/// number the deployment does not call.
+fn dial_target(body: &Json, emergency: bool, policy: &DialPolicy) -> Result<String, &'static str> {
+    let (to, class) = dial::classify(&text(body, "toNumber"), policy).ok_or("not a phone number")?;
+    if emergency != (class == DestinationClass::Emergency) {
+        return Err("an emergency number goes only through the emergency path");
+    }
+    dial::deployment_allows(class, policy)?;
+    Ok(to)
 }
 
 #[cfg(test)]
