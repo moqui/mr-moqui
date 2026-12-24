@@ -278,6 +278,18 @@ answered with the screen (`formFocus.again`) the cursor goes back there, so the 
 as the page is drawn. `m-static-form-list` takes `focus-field` and `focus-rows` (the rows that draw the field, in that order)
 and gives the row forms it makes the same.
 
+**The keyboard after a save** (`moqui.focusBack`): when a form's save is answered with its screen again, or with the page that is
+shown (a dialog that is a screen of its own answers `url=".."`; the address may have more parameters than the answer), or reloads a
+container (`submit-reload-id`), the screen drawn again has the focus on the button that sent the form, or on the control that opened
+the form's dialog (for an item of a menu, the menu's button). It is found again by its label in the nearest box around it that has an
+id; when the save took it away, the focus goes to the same button of the row now in its place, else to the control in its place.
+A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
+the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
+as it closes. The page does not scroll to it.
+A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
+while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on its
+button again.
+
 **A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it, by the screen that holds the
 box and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`. The macros write the holding
 screen as `m-container-box`'s `memory-key` (a short hash of the location of the screen rendering the box, `screenKey`), so a

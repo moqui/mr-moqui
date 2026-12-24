@@ -493,7 +493,7 @@ fn unheld_member(
     scoped: &BTreeSet<&str>,
 ) -> Result<Option<String>, moqui_lib::error::Error> {
     // whether the join holds each key field of `whole` in a key field of `part`: (field of whole, field of part)
-    let part_of = |whole: &str, part: &str, joined: &[(&str, &str)]| -> Result<bool, moqui_lib::error::Error> {
+    let part_of = |whole: &str, part: &str, joined: &[(String, String)]| -> Result<bool, moqui_lib::error::Error> {
         let part_key = key_fields(facade, part)?;
         let within = key_fields(facade, whole)?.iter().all(|field| {
             joined
@@ -508,7 +508,7 @@ fn unheld_member(
         }
         let from = member.join_from_alias.as_deref().and_then(|alias| view.member(alias));
         let held = if let Some(from) = from {
-            let joined: Vec<(&str, &str)> = join_fields(member).collect();
+            let joined = facade.with_model(|model| model.join_pairs(member));
             let one = key_fields(facade, &member.entity_name)?
                 .iter()
                 .all(|field| joined.iter().any(|(_, related)| related == field));
@@ -523,7 +523,8 @@ fn unheld_member(
                 if whole.join_from_alias.as_deref() == Some(member.entity_alias.as_str())
                     && scoped.contains(whole.entity_name.as_str())
                 {
-                    let joined: Vec<(&str, &str)> = join_fields(whole).map(|(from, to)| (to, from)).collect();
+                    let pairs = facade.with_model(|model| model.join_pairs(whole));
+                    let joined: Vec<_> = pairs.into_iter().map(|(from, to)| (to, from)).collect();
                     held = part_of(&whole.entity_name, &member.entity_name, &joined)?;
                 }
             }
@@ -615,14 +616,6 @@ fn by_key(entity: &EntityDefinition, relationship: &Relationship) -> bool {
 /// A relationship to one record that the entity's own definition states, not the reverse of another entity's.
 fn to_one(relationship: &Relationship) -> bool {
     !relationship.is_auto_reverse && relationship.relationship_type.starts_with("one")
-}
-
-/// A member's join, as (field of the member it is joined from, field of its own).
-fn join_fields(member: &MemberEntity) -> impl Iterator<Item = (&str, &str)> {
-    member.key_map.iter().map(|key| {
-        let from = key.field_name.as_str();
-        (from, key.related.as_deref().unwrap_or(from))
-    })
 }
 
 /// `ec.artifactExecution.getFindFiltersForUser(entityName)`: the `EntityFilter` records that apply to a find on
@@ -1148,7 +1141,11 @@ fn conditions_for(
                 if let Some(held) = map.condition(entity, Relation::OneMember(&member.entity_alias), allow_missing)? {
                     // a sub-select or an aggregate gives no row to tell a member that is not there by
                     let told = !member.sub_select.is_on() && !names_aggregate(entity, &held);
-                    parts.push(if told { or_no_member(member, held) } else { held });
+                    parts.push(if told {
+                        or_no_member(map.model, member, held)
+                    } else {
+                        held
+                    });
                 }
             }
             return Ok(join_conditions(parts, false));
@@ -1170,12 +1167,11 @@ fn names_aggregate(view: &EntityDefinition, condition: &Condition) -> bool {
 }
 
 /// `held` of the rows of `member`, or no row of it where the view may have none.
-fn or_no_member(member: &MemberEntity, held: Condition) -> Condition {
-    match member.key_map.first().filter(|_| member.join_optional) {
+fn or_no_member(model: &EntityModel, member: &MemberEntity, held: Condition) -> Condition {
+    match model.join_pairs(member).first().filter(|_| member.join_optional) {
         // a joined row always has a value in the column it is joined by
-        Some(key) => {
-            let joined_by = key.related.as_deref().unwrap_or(&key.field_name);
-            let none = Condition::is_null(FieldRef::aliased(member.entity_alias.as_str(), joined_by));
+        Some((_, joined_by)) => {
+            let none = Condition::is_null(FieldRef::aliased(member.entity_alias.as_str(), joined_by.as_str()));
             Condition::or(vec![none, held])
         }
         None => held,
@@ -1198,7 +1194,7 @@ fn document_conditions(
             continue;
         }
         if let Some(held) = map.condition(entity, Relation::Columns(&member.entity_alias), false)? {
-            parts.push(or_no_member(member, held));
+            parts.push(or_no_member(map.model, member, held));
         }
     }
     Ok(join_conditions(parts, false))

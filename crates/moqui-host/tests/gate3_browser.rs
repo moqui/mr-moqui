@@ -4382,7 +4382,9 @@ module.exports = {
         );
         browser.click(
             "Save on the write's confirm",
-            "[...document.querySelectorAll('.q-dialog button')].find((b) => b.innerText.trim() === 'Save')",
+            // the frame's confirm stays under it while it saves, with a Save of its own
+            "[...document.querySelector('.q-dialog [data-assist-canvas-confirm-parameters]').closest('.q-dialog').querySelectorAll('button')]\
+             .find((b) => b.innerText.trim() === 'Save')",
         );
         let start = std::time::Instant::now();
         while field_of(
