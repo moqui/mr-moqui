@@ -185,7 +185,7 @@ or was told. A `prompt_cache_key` or `user` keeps a proxy's end users in namespa
 without one they share the namespace, never a conversation's cache.
 
 **Bounds**: at most 2,048 messages and 1 MiB of prompt text, 128 tools, a tool or a schema at most 64 KiB of JSON and
-16 deep (as are a call's arguments sent back) and with no object of more than 64 required properties (the most the
+16 deep (as are a call's arguments sent back, whose JSON counts in the prompt text) and with no object of more than 64 required properties (the most the
 grammar holds), 4 stop strings of at most 256 characters; each is a 400 `invalid_request_error` naming the parameter. A
 prompt over the model's context is 400 `context_length_exceeded`.
 
