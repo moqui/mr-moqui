@@ -4409,14 +4409,14 @@ const chatRoom = {
                     return json;
                 }, restore);
             }
+            const noWait = () => moqui.notifyMessages([{ type: 'warning', message: t('This message cannot wait to be sent: it is too large, or too many wait. Send it when you are back online.') }]);
             return moqui.chat.send({ chatRoomId: this.roomId, url: this.url('send'), params, text: plainOf(message.body) || t('Files'),
                 threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }, onSafe).then((outcome) => {
                 if (outcome && outcome.failed && outcome.error) moqui.notifyMessages([{ type: 'warning', message: outcome.error }]);
-                return outcome;
-            }, (err) => {
-                moqui.notifyMessages([{ type: 'warning', message: t('This message cannot wait to be sent: it is too large, or too many wait. Send it when you are back online.') }]);
-                return restore(err);
-            });
+                else if (outcome && outcome.unkept) noWait();
+                // neither sent nor waiting: the composer takes it back
+                return outcome && outcome.unkept ? restore(outcome) : outcome;
+            }, (err) => { noWait(); return restore(err); });
         },
         // a message of this room answered (now, or later from the outbox): in its place, and read
         onSent(payload) {

@@ -1426,8 +1426,13 @@
             if (!chat.state.online) return keeping.then(() => ({ queued: true, clientRef: kept.clientRef }));
             return chat.sendItem(kept, keeping);
         },
-        // A message sent at once, not kept (the host would not): resolves as send does, {sent, json} or {failed, error}.
+        // A message sent at once, not kept (the host would not): resolves as send does, {sent, json} or {failed, unkept, error}: one that
+        // failed is nowhere, so its composer takes it back.
         sendNow(item) {
+            const failed = (json) => {
+                delete chat.whenSafe[item.clientRef];
+                return { failed: true, unkept: true, clientRef: item.clientRef, error: json && json.errors ? [].concat(json.errors).join(" ") : null };
+            };
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
             return moqui.request(item.url, { method: "POST", params }).then((result) => {
                 const json = (result && result.json) || {};
@@ -1436,11 +1441,8 @@
                     chat.emit("sent", { clientRef: item.clientRef, chatRoomId: item.chatRoomId, threadRootEventSeq: item.threadRootEventSeq ?? null, json });
                     return { sent: true, json };
                 }
-                return { failed: true, clientRef: item.clientRef, error: json.errors ? [].concat(json.errors).join(" ") : null };
-            }, (err) => {
-                const json = err && err.json;
-                return { failed: true, clientRef: item.clientRef, error: json && json.errors ? [].concat(json.errors).join(" ") : null };
-            });
+                return failed(json);
+            }, (err) => failed(err && err.json));
         },
         newClientRef() { return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); },
         retry(clientRef) {

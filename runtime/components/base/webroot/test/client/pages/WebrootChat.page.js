@@ -913,6 +913,13 @@ test("with the desktop client's host the outbox is the host's: this browser's dr
         assert.equal(direct.sent, true);
         assert.deepEqual(requests, ["/qapps/x/Chat/send"]);
         requests.length = 0;
+        // and one the server then refuses is nowhere: its composer is told to take it back, and lets go of its draft itself
+        const answer = moqui.request;
+        moqui.request = () => Promise.reject({ json: { errors: ["Join the room to post in it"] } });
+        const refused = await chat.send({ clientRef: "c6", chatRoomId: "R1", url: "/qapps/x/Chat/send", params: { body: "six" }, text: "six" }, () => assert.fail("not safe"));
+        moqui.request = answer;
+        assert.deepEqual(refused, { failed: true, unkept: true, clientRef: "c6", error: "Join the room to post in it" });
+        assert.deepEqual([chat.whenSafe, chat.state.outbox.some((item) => item.clientRef === "c6")], [{}, false]);
         // its outbox full: refused, and not shown
         host.failAdd = true;
         await assert.rejects(chat.send({ clientRef: "c4", chatRoomId: "R1", url: "/apps/chat/send", params: {}, text: "four" }), (err) => err.outbox === true);
