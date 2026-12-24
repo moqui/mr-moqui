@@ -40,13 +40,18 @@ cancelled payment (Marble can); a shared payment with such an amount has no spec
 credited, shares divided under a draft). With the posting guard off, others wait for a card gateway no longer than before. It then merges the release on cancel, takes its locks in the same order, and has a review of
 these changes alone.
 
-**Leftovers, first half** (`otc-tasks`, `otc/leftovers`; `OTC-leftovers1-report.md`): built, in review.
+**Leftovers: merged 2026-12-24** (`OTC-leftovers1-*`): the browser tests, the focus after a save, moves of a task between projects and out of one, a sister company's kits, two broken views. Also a kit
+short of a part, which was made and billed at times. What waits until after 0.1.0 is in [Future-Plans](Future-Plans.md#small-points-left-by-the-order-and-task-work).
+
+**Demo custom fields** (`otc-review`, `otc/demo-fields`; `OTC-batch11-demo.md`): in the works.
+
+**Upstream:** the user's follow-up set is merged (1a0b4a18a and its components), so the stop before the full run is over once the last pieces are in.
 
 ## Order of what is left
 
 1. For each piece: finish it, merge local master into it, a review by an agent that did not write it, fixes, then land it (below).
    The release on cancel and the locks of batch 17 both take locks on payments: land one, then merge it into the other and run both sets of at-once probes.
-2. `OTC-end-notes.md`: small leftovers and two questions for the user. The likely ones for 0.1.0: `gate3_browser` failures, focus after a save, the screen lint and `<custom-fields>`, packing a kit for a sister company's order, a parent moved between projects ending read-only plan items.
+2. One run of mr-mantle with the organization filters on (`briefs/filtered-specs/`).
 3. One full regression run on a quiet machine (`./moq test-all`; [Build-Test](../docs/Build-Test.md)), then specs over 15 seconds and budgets. The budgets of mr-marble and mr-pass were over in large runs on a loaded machine.
 4. With the user's permission: the acceptance specs that this work touched (list in `OTC-end-notes.md`).
 5. Remove the merged branches and checkouts `otc-*`. Never touch `sec-*` or `gpl-helper-tags` (it holds uncommitted work), nor `/home/jonesde/work/moquiwork/mr-moqui`.

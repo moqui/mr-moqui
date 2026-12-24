@@ -897,6 +897,27 @@ copy, a true answer held without telling its sender, and four small ones. Before
   most of the rules go;
 - answers taken only straight from the sender's own server (SPF of their domain), and none that came through a forwarder.
 
+## Small points left by the order and task work
+
+From [Order-Task-Screens](Order-Task-Screens.md), found in its reviews in December 2026. None is new with that work unless it says so.
+
+- **Specs with the organization filters on.** Specs run with authorization off, so they do not show what the filters hide; run once with them on, they
+  showed six faults. A mode of the test kit (`moqui test --filters`) would sign in the users of a component as its data has them. All of mr-mantle takes
+  about 18 minutes so, with two workers.
+- **Saved finds.** Any `FormListFind` opens by its ID, whoever owns it, so who knows or guesses the ID reads its parameters.
+- **Money taken at a gateway by hand** (new). BOSS cannot settle an amount that the gateway does not tell, nor that of a cancelled payment; Marble's Edit
+  Payment can. A payment shared by several sellers' orders with such an amount has no spec.
+- **Sister companies.** An order of ours on a sister's stock in her warehouse is not changed or cancelled (`update#AssetFromDetail` finds the asset under
+  the user's filters); `captureGroup` looks up as the user; Marble's order queues sum issues under the filters; `merge#OrderItems` refuses a sister's
+  product. A kit that a sister sells to us is packed by someone who works for her.
+- **Kits.** A kit of our own uses parts reserved in another warehouse than the one it is packed in. A sister's does not.
+- **Work item import** (new). A file's assignee, reporter and labels are added to those the item has, every row needs a title, and a new label with a
+  comma in its name is split.
+- **Views.** `AssetIssuanceOriginFacilityAndOwnerDetail` gives an issuance once for each party that the owner owns; nothing uses it.
+- **Encrypted fields** of a record that is passed whole to a template or theme are opened there (`snapshot_json`, `json_of`), and
+  `AgentToolCall.inverseJson` is stored in clear.
+- **The order page after a cancel** shows a released authorization until it is reloaded, as the release runs after the commit.
+
 ## One day for everyone on an order
 
 From [Order-Task-Screens](Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
