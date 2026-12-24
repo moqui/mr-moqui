@@ -973,7 +973,16 @@ fn send_web_push(
             keys.iter().map(Value::string).collect(),
         ));
     }
-    let rows = find.list()?;
+    let mut rows = find.list()?.into_values();
+    // a registration whose secret could not be decrypted is sent nothing for now, and it is no failure of its own
+    rows.retain(|row| match row.secret_text("authSecret") {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::warn!("Push not sent: {err}");
+            tally.count(false);
+            false
+        }
+    });
     let (native, rest): (Vec<&EntityValue>, Vec<&EntityValue>) = rows
         .iter()
         .partition(|row| field(row, "pushProviderEnumId") == PROVIDER_FCM);

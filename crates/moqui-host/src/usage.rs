@@ -1025,10 +1025,12 @@ moqui operator <command> [--socket PATH | --files]
                              root key and the recovery shares stay. From the dev seal (a production server waits
                              with one, and moqui load refuses it): a new root key, and the recovery shares made and
                              shown once
-    rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
-                             switched in one rename, with the recovery shares. Refused on a member of a cluster with
-                             other live members (each member's seal.json holds the same root key); --force rotates
-                             this member's alone, whose root then differs from the others'
+    rotate-root [--force]    A new root key, with the recovery shares: seal.json's wraps and bootstrap secrets are
+                             written again, with new keys for the keyring's rows and the stored secrets, and
+                             switched in one rename; the server then moves the rows to the new keys. Refused on a
+                             member of a cluster with other live members (each member's seal.json holds the same
+                             root key); --force rotates this member's alone, and the rows stay under the keys before
+                             until every live member is restored from this one's new recovery bundle
     export-seal FILE         Write the recovery bundle (seal.json, the database identity), mode 0600: it goes
                              with the offline backups; a restore needs it and the recovery shares
     init --from FILE         Restore a recovery bundle on a clean runtime; then unseal --recovery, and rekey
@@ -1057,8 +1059,11 @@ moqui operator <command> [--socket PATH | --files]
     keyring-reset PURPOSE --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
-                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup instead
-                             where there is one
+                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup, or the
+                             seal the rows are of from its recovery bundle, instead where there is one. It is the
+                             way for a database copied from another server, to be used under this one's seal. No
+                             row that does not open is replaced. Refused where the rows are under a newer root key than this seal's:
+                             restore the seal from its recovery bundle
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off

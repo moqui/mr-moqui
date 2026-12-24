@@ -159,7 +159,7 @@ pub(crate) fn seal_read(
 }
 
 /// The text of `stored`, the `v2` value of `name` in a row of `entity_name` read under the primary key `pk`
-/// ([`seal_read`]); [`DECRYPT_FAILED`] when it does not open, logged, as a read that decrypts gives it.
+/// ([`seal_read`]); [`decrypt_failed`] when it does not open, logged, as a read that decrypts gives it.
 pub(crate) fn open_sealed(facade: &EntityFacade, entity_name: &str, name: &str, stored: &str, pk: &[String]) -> Value {
     let opened = facade.with_entity(entity_name, |entity, _, _| {
         let fields = encrypted_fields(entity);
@@ -189,7 +189,7 @@ pub(crate) fn open_sealed(facade: &EntityFacade, entity_name: &str, name: &str, 
         Ok(plain) => Value::string(plain),
         Err(err) => {
             tracing::error!(error = %err, "Error decrypting field {name} of entity {entity_name}");
-            Value::string(DECRYPT_FAILED)
+            Value::string(decrypt_failed())
         }
     }
 }
@@ -258,7 +258,7 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
             }
             continue;
         };
-        if plain == DECRYPT_FAILED {
+        if is_decrypt_failed(&plain) {
             return Err(Error::new(format!(
                 "To prevent data loss, not allowing decrypt failed placeholder for field {} of entity {}",
                 field.name, entity.full_name
@@ -321,8 +321,29 @@ fn blind_index_columns(entity: &EntityDefinition) -> Vec<&str> {
     }
 }
 
-/// The value of an encrypted field that could not be decrypted, as Java's `FieldInfo.decryptFailedMagicString`.
-pub const DECRYPT_FAILED: &str = "_DECRYPT_FAILED_";
+/// How the placeholder of every process begins ([`decrypt_failed`]), as Java's `FieldInfo.decryptFailedMagicString`.
+pub const DECRYPT_FAILED_PREFIX: &str = "_DECRYPT_FAILED_";
+
+/// The placeholder an encrypted field that could not be decrypted reads as: [`DECRYPT_FAILED_PREFIX`] and a part made at
+/// random by each process, so it is no fixed text that is known before it is shown. It is never a value to use: a check
+/// asks [`is_decrypt_failed`], which knows another process's placeholder too.
+#[must_use]
+pub fn decrypt_failed() -> &'static str {
+    static PLACEHOLDER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PLACEHOLDER.get_or_init(|| {
+        let mut random = [0u8; 16];
+        moqui_vault::rng::Rng::fill(&mut moqui_vault::rng::OsRng, &mut random);
+        let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{DECRYPT_FAILED_PREFIX}{hex}")
+    })
+}
+
+/// Whether `text` is the placeholder of a value that could not be decrypted, this process's or another's (an earlier
+/// start, another member of a cluster): the one check of it, for a write, a comparison and every use of a secret.
+#[must_use]
+pub fn is_decrypt_failed(text: &str) -> bool {
+    text.starts_with(DECRYPT_FAILED_PREFIX)
+}
 
 /// The text of each of `names` in `values`, in order, as the associated data of a `v2` value holds them; `None` when
 /// one is missing or null.
@@ -360,7 +381,7 @@ fn open_read(
     if moqui_lib::proposal::services_held() && facade.sim_active() {
         for field in fields {
             if take_string(entity, field.name, &values)?.is_some() {
-                values.insert(Arc::from(field.name), Value::string(DECRYPT_FAILED));
+                values.insert(Arc::from(field.name), Value::string(decrypt_failed()));
             }
         }
         return Ok((values, sealed));
@@ -386,7 +407,7 @@ fn open_read(
                         entity.full_name,
                         field.entity
                     );
-                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                    values.insert(Arc::from(name), Value::string(decrypt_failed()));
                 }
             }
             continue;
@@ -422,7 +443,7 @@ fn open_read(
                 }
                 Err(err) => {
                     tracing::error!(error = %err, "Error decrypting field {name} of entity {}", entity.full_name);
-                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                    values.insert(Arc::from(name), Value::string(decrypt_failed()));
                 }
             }
             continue;
@@ -435,7 +456,7 @@ fn open_read(
                 entity.full_name,
                 field.entity
             );
-            values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+            values.insert(Arc::from(name), Value::string(decrypt_failed()));
             continue;
         }
         if !encrypts {
@@ -447,7 +468,7 @@ fn open_read(
                 let pk = pk_texts(&field.pk_names, &values).unwrap_or_default();
                 if let Err(err) = facade.log_decrypt(field.entity, field.field, &pk, &stored, &plain, None) {
                     tracing::error!(error = %err, "Field {name} of entity {} not read", entity.full_name);
-                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                    values.insert(Arc::from(name), Value::string(decrypt_failed()));
                     continue;
                 }
                 values.insert(Arc::from(name), Value::string(plain));
@@ -465,12 +486,12 @@ fn open_read(
                     "Field {name} of entity {} holds text that is not ciphertext; not read (crypt-read-plain is off)",
                     entity.full_name
                 );
-                values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                values.insert(Arc::from(name), Value::string(decrypt_failed()));
             }
             // As Java's `FieldInfo`, the read goes on with a clear placeholder, which a write refuses.
             Err(err) => {
                 tracing::error!(error = %err, "Error decrypting field {name} of entity {}", entity.full_name);
-                values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                values.insert(Arc::from(name), Value::string(decrypt_failed()));
             }
         }
     }
@@ -527,7 +548,12 @@ impl BlindCheck {
     pub(super) fn holds(&self, row: &FieldMap) -> bool {
         row.get(self.name.as_str())
             .and_then(Value::as_str)
-            .is_some_and(|value| self.values.iter().any(|wanted| wanted == value))
+            .is_some_and(|value| self.answers(value))
+    }
+
+    /// Whether `value`, opened, is one asked for; never the placeholder of one that did not open.
+    fn answers(&self, value: &str) -> bool {
+        !is_decrypt_failed(value) && self.values.iter().any(|wanted| wanted == value)
     }
 
     /// [`Self::holds`] for a row a find read with its `v2` values left stored ([`seal_read`]): the field checked is
@@ -546,9 +572,7 @@ impl BlindCheck {
             return false;
         };
         let opened = open_sealed(facade, entity_name, &self.name, stored, &read.pk);
-        opened
-            .as_str()
-            .is_some_and(|value| value != DECRYPT_FAILED && self.values.iter().any(|wanted| wanted == value))
+        opened.as_str().is_some_and(|value| self.answers(value))
     }
 }
 

@@ -166,6 +166,8 @@ interface EntityValueMethods<N extends string = string> {
     /** Whether the field changed since the value was read or last written, so an update writes it. */
     isFieldModified(field: string): boolean;
     isModified(): boolean;
+    /** Whether the field is encrypted and could not be decrypted, so it reads as a placeholder: not a value to compare with, sign with or send. */
+    isUnreadable(field: string): boolean;
     /** What the field held when the value was read or last written. */
     getOriginalDbValue(field: string): unknown;
     /** Whether every primary key field has a value. */

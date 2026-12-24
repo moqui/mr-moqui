@@ -248,11 +248,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
+            let warning = settled(keeper);
             Ok(json!({
                 "ok": true,
                 "method_shares": texts(&issued.method_shares),
                 "recovery_shares": texts(&issued.recovery_shares),
                 "status": status(keeper),
+                "warning": warning,
             }))
         }
         "rotate-root" => {
@@ -273,7 +275,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 shares: request.shares,
                 passphrase: request.passphrase,
             })?;
-            Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
+            let warning = settled(keeper);
+            Ok(json!({
+                "ok": true,
+                "method_shares": texts(&issued.method_shares),
+                "status": status(keeper),
+                "warning": warning,
+            }))
         }
         "export-seal" => {
             let bundle = keeper.export_bundle()?;
@@ -596,6 +604,29 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
                  as the conf and runtime/.env say",
             )
         })
+}
+
+/// Move the database's rows to the keys of a new root key now, where this server serves, and the rest of the way in the
+/// background: what the operator has to do for it, if anything. With no server the next start does it.
+fn settled(keeper: &Keeper) -> Option<String> {
+    use moqui_core::seal::settle::{self, Settled};
+    let factory = serving(keeper).ok()?;
+    let facade = factory.entity()?;
+    let answer = match settle::settle(keeper, &facade) {
+        Ok(Settled::Waiting(members)) => Some(format!(
+            "the keyring's keys and the stored secrets stay under the keys the old root key opened until {} are \
+             restored from this server's new recovery bundle: rotate the keys after that",
+            members.join(", ")
+        )),
+        Ok(Settled::Done | Settled::Moving) => None,
+        Err(err) => Some(format!(
+            "the keyring's keys and the stored secrets were not all moved to the new root key's keys: {} (it is tried \
+             again each minute; the log says when it is done)",
+            err.message()
+        )),
+    };
+    settle::start(&factory);
+    answer
 }
 
 /// The name a `secret` command gives.

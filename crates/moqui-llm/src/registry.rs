@@ -269,7 +269,16 @@ impl Registry {
                 endpoint.protocol = protocol;
             }
             let row_url = text_of(row, "baseUrl");
-            let row_key = text_of(row, "apiKey");
+            let secrets = row
+                .secret_text("apiKey")
+                .and_then(|key| Ok((key, row.secret_text("headersJson")?)));
+            let (row_key, row_headers) = match secrets {
+                Ok(secrets) => secrets,
+                Err(problem) => {
+                    self.problems.push(format!("LlmEndpoint {id} is left out: {problem}"));
+                    continue;
+                }
+            };
             // the conf's key goes only to the conf's host: a row that moves the endpoint elsewhere brings its own
             if let Some(url) = &row_url {
                 let keyed = endpoint.api_key.is_some() || endpoint.api_key_env.is_some();
@@ -292,7 +301,7 @@ impl Registry {
             }
             set_some(&mut endpoint.auth_header, text_of(row, "authHeader"));
             set_some(&mut endpoint.auth_scheme, text_of(row, "authScheme"));
-            if let Some(text) = text_of(row, "headersJson") {
+            if let Some(text) = row_headers {
                 match json_object(&text) {
                     Ok(serde_json::Value::Object(map)) => {
                         for (name, value) in map {

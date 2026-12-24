@@ -66,7 +66,10 @@ pub(super) fn poll_server(
     };
     let host = field_text(&server, "storeHost");
     let user = field_text(&server, "mailUsername");
-    let password = field_text(&server, "mailPassword");
+    let password = match server.secret_text("mailPassword") {
+        Ok(password) => password.unwrap_or_default(),
+        Err(err) => return fail(err.to_string()),
+    };
     if host.is_empty() {
         note_error(format!("EmailServer [{server_id}] has no storeHost"));
     }
@@ -660,6 +663,18 @@ fn open_store(settings: &StoreSettings) -> Result<Box<dyn Mailbox>, Error> {
     }
 }
 
+/// Why a store at `host` is not signed in to with a stored password that could not be decrypted: checked by each sign-in
+/// with a password, so none sends the placeholder it reads as.
+pub(super) fn password_opened(password: &str, host: &str) -> Result<(), String> {
+    if moqui_core::entity::field_rw::is_decrypt_failed(password) {
+        return Err(format!(
+            "The stored password for the mail server {host} could not be decrypted, so it is not used; the server's log \
+             says why"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn use_tls(protocol: &str, port: u16) -> bool {
     matches!(protocol, "imaps" | "pop3s") || port == 993 || port == 995
 }
@@ -897,6 +912,9 @@ impl Pop3 {
     fn open_as(settings: &StoreSettings, token: Option<&str>) -> Result<Self, Error> {
         if settings.folder != "INBOX" {
             return Err(Error::new(format!("No {} folder found", settings.folder)));
+        }
+        if token.is_none() {
+            password_opened(&settings.password, &settings.host).map_err(Error::new)?;
         }
         // They go into the USER and PASS lines (or the XOAUTH2 response) as they are.
         if [

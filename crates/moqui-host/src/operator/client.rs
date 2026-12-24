@@ -131,10 +131,15 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             print_shares(&answer);
             print_status(&answer["status"]);
             scrub(&mut answer);
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
             if status["status"]["method"] == "dev" {
                 println!("{OFF_DEV}");
+                println!("{NEW_ROOT}");
+            } else {
+                println!("Export the recovery bundle again: moqui operator export-seal <file>");
             }
-            println!("Export the recovery bundle again: moqui operator export-seal <file>");
             Ok(())
         }
         ["rotate-root", options @ ..] => {
@@ -152,7 +157,10 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             print_shares(&answer);
             print_status(&answer["status"]);
             scrub(&mut answer);
-            println!("Export the recovery bundle again: moqui operator export-seal <file>");
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
+            println!("{NEW_ROOT}");
             Ok(())
         }
         ["secret", "put", name, options @ ..] => {
@@ -299,7 +307,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             let answer = to.call(json!({"command": "keyring-reset", "name": purpose, "force": accept}))?;
             println!(
-                "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable.",
+                "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable. No key row was \
+                 replaced: the seal they are of, restored from its recovery bundle, still reads them.",
                 answer["keyId"].as_str().unwrap_or_default()
             );
             Ok(())
@@ -945,13 +954,21 @@ fn init(to: &Transport, options: &[&str]) -> Result<(), Error> {
     scrub(&mut answer);
     if before == "dev" {
         println!("{OFF_DEV}");
+        println!("{NEW_ROOT}");
     }
     Ok(())
 }
 
+/// Said after a new root key: the database's rows move to its keys at once, or at the server's next start.
+const NEW_ROOT: &str = "Export the recovery bundle now: moqui operator export-seal <file>. The bundle from before the \
+                        new root key no longer opens this database (keep it for the backups made before), so until \
+                        then seal.json is the only copy of its keys.";
+
 /// Said after the rekey off the dev seal, whose file held what wraps the data keys.
-const OFF_DEV: &str = "The production seal replaces the dev seal. The data keys predate it (the dev seal's file held \
-                       what wraps them): once the server serves, `moqui operator rotate field` makes new ones.";
+const OFF_DEV: &str =
+    "The production seal replaces the dev seal. The keyring's keys and the stored secrets predate it \
+                       (the dev seal's file held what wraps them): once the server serves, `moqui operator rotate all \
+                       --emergency` makes new keys (every session ends).";
 
 fn unseal(to: &Transport, options: &[&str]) -> Result<(), Error> {
     to.needs_server("unseal")?;

@@ -508,11 +508,8 @@ pub(in crate::manage_link) mod manager {
 
     pub(super) fn revoke_instance_link(params: &Params, facade: &EntityFacade) -> Out {
         let instance_id = required(params, "appInstanceId")?;
+        // the member that holds the link closes it at the commit (moqui_core::notify::INSTANCE_LINK)
         moqui_instance::link::revoke(facade, &instance_id)?;
-        let factory = factory()?;
-        if let Some(server) = super::super::accept::server_of(&factory) {
-            server.close(&instance_id);
-        }
         Ok(BTreeMap::new())
     }
 }

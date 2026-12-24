@@ -389,7 +389,7 @@ impl SftpClient {
     ///
     /// # Errors
     ///
-    /// A bad port in `host`, or a host that is not on the list.
+    /// A bad port in `host`, a host that is not on the list, or a key or password that could not be decrypted.
     pub fn for_remote(remote: &crate::entity::EntityValue, host: &str, username: &str) -> Result<Self, Error> {
         let field = |name: &str| match remote.get(name) {
             None | Some(moqui_lib::object::Value::Null) => String::new(),
@@ -399,12 +399,10 @@ impl SftpClient {
         if let Some(refusal) = moqui_lib::net::outbound_refusal(&client.config.host, client.config.port, None) {
             return Err(Error::new(refusal));
         }
-        let private_key = field("privateKey");
-        if private_key.is_empty() {
-            client.password(&field("password"));
-        } else {
-            client.public_key_pkcs8(&private_key, Some(&field("publicKey")));
-        }
+        match remote.secret_text("privateKey")? {
+            Some(private_key) => client.public_key_pkcs8(&private_key, Some(&field("publicKey"))),
+            None => client.password(&remote.secret_text("password")?.unwrap_or_default()),
+        };
         client.host_key_fingerprint(&field("sshHostKeyHash"));
         client.config.deny_internal = crate::outbound::deny_private_network(&field("allowPrivateNetwork"));
         Ok(client)

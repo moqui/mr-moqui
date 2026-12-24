@@ -215,6 +215,9 @@ fn in_first_start(row: &EntityValue) -> bool {
         .is_some_and(|paired| moqui_core::user::now_millis() - paired <= crate::kinds::PAIRING_TOKEN_MINUTES * 60_000)
 }
 
+/// What an unseal over a link whose key is not pinned is told.
+const NOT_PINNED: &str = "this instance's link key is not pinned on the manager, or was revoked: transit refuses it";
+
 /// An unseal by transit (see the module doc). Refused: an instance whose link key is not the one pinned (never paired,
 /// or revoked), an environment whose method is not the manager's transit, a wrap that does not open with its transit
 /// key, a root key whose proof key is not the one pinned, and an ephemeral key that is not one.
@@ -227,9 +230,7 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
              refused",
             ask.instance_id
         );
-        return Err(fail(
-            "this instance's link key is not pinned on the manager, or was revoked: transit refuses it",
-        ));
+        return Err(fail(NOT_PINNED));
     }
     if environment_method(facade, &row)? != "transit" {
         return Err(fail(
@@ -287,7 +288,9 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
         !known.is_empty() && !ask.remote.is_empty() && !known.split(',').any(|seen| seen.trim() == ask.remote);
     crate::common::store_detail(facade, &row)?;
     // the Monitor event of an unseal, and its new-address alert (§4.8)
-    crate::link::note_state(facade, ask.instance_id, "linked", Some("unsealed"), ask.remote);
+    if !crate::link::note_linked(facade, ask.instance_id, ask.link_fingerprint, "unsealed", ask.remote) {
+        return Err(fail(NOT_PINNED));
+    }
     let mut report = format!(
         "unsealed by transit on link generation {} from {}",
         ask.generation, ask.remote

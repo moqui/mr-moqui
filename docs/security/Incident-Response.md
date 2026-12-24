@@ -65,8 +65,10 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
    and the security events above.
 4. **Rotate, by what was compromised:**
    - **BOSS process (the server's memory or root on it):** `moqui operator rotate-root` first, since the attacker may
-     hold the old root key; then `moqui operator rotate all --emergency` (every keyring key: the previous signing keys
-     are refused at once, the encryption keys decrypt only until the rewrap moves the values); then every external
+     hold the old root key: the new one comes with new keys for the keyring's rows and the stored secrets, and on a
+     cluster the other members are restored from this one's new bundle; then `moqui operator rotate all --emergency`
+     (every keyring key: the previous signing keys are refused at once, the encryption keys decrypt only until the rewrap
+     moves the values), whose new keys the old root key does not open; then every external
      credential at its provider (OAuth clients, SMTP, API keys, FCM), each put back with `moqui operator secret put`.
      It ends every session, and within a minute the SSH connections signed in by a password; those by key end with their
      key (step 1).

@@ -299,6 +299,8 @@ pub fn secrets_for(
         };
         // the use is the secret's GitCiSecretUse row, not the secret's own (D4)
         if touch {
+            // the job is given each secret it asks for as it was set, or it is not run
+            secret.secret_text("secretValue")?;
             if let Some(id) = field(secret, "secretId") {
                 let mut used = moqui_core::entity::EntityValue::make(entity, super::CI_SECRET_USE)?;
                 used.set("secretId", Value::string(&id));

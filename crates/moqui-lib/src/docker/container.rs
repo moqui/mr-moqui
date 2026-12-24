@@ -49,8 +49,9 @@ pub struct ContainerInfo {
     pub health: Option<String>,
     /// The id of its image (`sha256:...`), the digest of the image's configuration.
     pub image_id: String,
-    /// The image's registry digests (`name@sha256:...`), when it came from a registry.
-    pub repo_digests: Vec<String>,
+    /// The image's registry digests (`name@sha256:...`), empty when it came from no registry; none when the host did not
+    /// say.
+    pub repo_digests: Option<Vec<String>>,
     pub labels: BTreeMap<String, String>,
 }
 
@@ -276,28 +277,36 @@ impl DockerHost {
         }))
     }
 
-    /// The registry digests of the image `image_id`; none when it has none or the host does not say.
-    fn repo_digests(&self, image_id: &str) -> Vec<String> {
+    /// The registry digests of the image `image_id`: empty when it has none, `None`, logged, when the host does not say.
+    fn repo_digests(&self, image_id: &str) -> Option<Vec<String>> {
         let name = image_id.strip_prefix("sha256:").unwrap_or(image_id);
         if !valid_name(name) {
-            return Vec::new();
+            return None;
         }
+        let unread = |why: &str| tracing::warn!("the digests of image {image_id} were not read: {why}");
         match self.send(Method::Get, &format!("/images/{name}/json"), None, CALL_TIMEOUT) {
-            Ok(response) if response.status() < 300 => serde_json::from_str::<serde_json::Value>(response.body())
-                .ok()
-                .and_then(|body| {
-                    body["RepoDigests"].as_array().map(|digests| {
-                        digests
-                            .iter()
-                            .filter_map(|digest| digest.as_str().map(str::to_string))
-                            .collect()
-                    })
-                })
-                .unwrap_or_default(),
-            Ok(_) => Vec::new(),
+            Ok(response) if response.status() < 300 => {
+                let Ok(body) = serde_json::from_str::<serde_json::Value>(response.body()) else {
+                    unread("the answer is not JSON");
+                    return None;
+                };
+                // an engine leaves the list out, or null, for an image with none
+                let digests = body["RepoDigests"].as_array();
+                Some(
+                    digests
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|digest| digest.as_str().map(str::to_string))
+                        .collect(),
+                )
+            }
+            Ok(response) => {
+                unread(&format!("status {}", response.status()));
+                None
+            }
             Err(err) => {
-                tracing::warn!("the digests of image {image_id} were not read: {err}");
-                Vec::new()
+                unread(&err.to_string());
+                None
             }
         }
     }

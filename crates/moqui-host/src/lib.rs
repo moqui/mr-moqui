@@ -2530,6 +2530,8 @@ fn boot_server_factory(
     #[cfg(feature = "edge")]
     edge_link::member_key::MemberKey::publish_before_start(&factory);
     moqui_core::cluster::start(&factory).map_err(moqui_lib::error::Error::from)?;
+    // rows still under the keys from before a new root key, once this member sees the cluster's others
+    moqui_core::seal::settle::start(&factory);
     if let Some(instance) = moqui_core::cluster::instance_id(&factory) {
         moqui_core::telemetry::for_factory(&factory).set_instance_id(instance);
     }
