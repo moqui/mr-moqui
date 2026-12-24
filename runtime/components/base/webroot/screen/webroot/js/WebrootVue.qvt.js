@@ -2446,7 +2446,11 @@
                 this.counted = open;
                 if (moqui.assist && moqui.assist.pageModal) moqui.assist.pageModal(open);
             },
-            onOpen() { this.opener = root.document.activeElement; },
+            onOpen() {
+                this.opener = root.document.activeElement;
+                // the user has gone on: what a save before this kept is over
+                focusBack.now = null;
+            },
             // what the keyboard goes back to: the opener, or the dialog's own button where the page was drawn again under the dialog
             openerNow() {
                 if (this.opener && this.opener.isConnected && this.opener !== root.document.body) return this.opener;
@@ -2469,6 +2473,12 @@
                 if (header) {
                     header.removeEventListener("pointerdown", this.onGrab);
                     header.classList.remove("m-dialog-drag");
+                }
+                // the page was drawn again under the open dialog, and what opened it with the page: the focus is nowhere
+                const doc = root.document;
+                if (!doc.activeElement || doc.activeElement === doc.body) {
+                    const opener = this.openerNow();
+                    if (opener) opener.focus({ preventScroll: true });
                 }
                 this.$emit("onHide");
             },
@@ -3284,11 +3294,20 @@
             const el = vm && vm.$refs && vm.$refs.qForm ? vm.$refs.qForm.$el : vm && vm.$el;
             return (el && el.id) || "";
         },
-        // again: the answer is the form's screen again (screenAgain: a transition's url="."), whatever its parameters
+        // Whether an answer names the page that is shown, as that of a dialog that is a screen of its own does (url=".."): its path,
+        // and no parameter that the address has not; the address may have more (a tab, a filter). Another record's page is not.
+        shown(vm, url) {
+            if (!url || !vm || !vm.currentLinkUrl) return false;
+            const to = moqui.parseHref(vm.getLinkPath ? vm.getLinkPath(url) : url);
+            const here = moqui.parseHref(vm.currentLinkUrl);
+            return to.path === here.path && Object.keys(to.query).every((name) => String(to.query[name]) === String(here.query[name]));
+        },
+        // again: the answer is the form's screen again (screenAgain: a transition's url="."), whatever its parameters, or the page
+        // under its dialog (shown)
         submit(vm, again, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now, again: !!again }; },
         reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; focusBack.reload(); },
         // another screen: forms focus their field as they are drawn. The first navigation after a submit the server answered with
-        // the form's screen again (screenAgain; its parameters need not be the address's, so setUrl cannot tell it by the URL) is
+        // the form's screen again (its parameters need not be the address's, so setUrl cannot tell it by the URL) is
         // that screen again, where only the submitted form takes the cursor; any later one, or one after another answer (a copy
         // landing on its new record, a record walk), is another screen.
         navigate(now) {
@@ -3669,10 +3688,11 @@
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
-                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && (resp.screenAgain === true || this.submitReloadId))
+                    const again = resp.screenAgain === true || formFocus.shown(this.$root, resp.screenUrl);
+                    if (!wizard && !keep && !moqui.responseHasErrors(resp) && (again || this.submitReloadId))
                         focusBack.keep(this.mDialog ? this.mDialog.openerNow() : this.pressed);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
+                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, again);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) { if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl); }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning

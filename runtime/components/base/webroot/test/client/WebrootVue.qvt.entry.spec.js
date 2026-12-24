@@ -317,6 +317,8 @@ feature("a save that draws its page again gives the keyboard back to where the u
                 <m-form :id="'Remove_' + row" :action="'/remove/' + row"><q-btn type="submit" label="Remove"></q-btn></m-form></div>
               <q-btn-dropdown label="More"><m-container-dialog id="MoveDialog" button-text="Move"><m-form id="Move" action="/save">
                 <q-btn type="submit" label="Move it"></q-btn></m-form></m-container-dialog></q-btn-dropdown>
+              <m-container-dialog v-if="!late" id="AddDialog" button-text="Add" keep-open><m-form id="AddForm" action="/add" v-slot="form"><m-text-line name="line" label="Line" v-model="form.fields.line"></m-text-line>
+                <q-btn type="submit" label="Add it"></q-btn></m-form></m-container-dialog>
               <m-form v-if="open" id="Complete" action="/complete"><q-btn type="submit" label="Complete"></q-btn></m-form><q-btn label="Last"></q-btn></div></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
@@ -324,9 +326,11 @@ feature("a save that draws its page again gives the keyboard back to where the u
             window.fetch=async(url)=>{ url=String(url); await new Promise(done=>setTimeout(done,300));
                 if(vm.refuse)return new Response('{"errors":["No"]}',{status:400,headers:{'Content-Type':'application/json'}});
                 window.saved=url;
-                return new Response('{"screenUrl":"/qapps/app/Order","screenAgain":true}',{status:200,headers:{'Content-Type':'application/json'}}); };
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],open:true,refuse:false,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
-                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},setUrl(){moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;this.round++;},100);}}});
+                return new Response(JSON.stringify(vm.answer),{status:200,headers:{'Content-Type':'application/json'}}); };
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,round:0,rows:['a','b','c'],open:true,refuse:false,late:false,
+                answer:{screenUrl:'/qapps/app/Order',screenAgain:true},currentLinkUrl:'/qapps/app/Order?orderId=A&tab=lines',currentParameters:{}};},
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){setTimeout(()=>{this.round++;this.late=true;setTimeout(()=>{this.late=false;},300);},100);},
+                    setUrl(url){if(url===this.currentLinkUrl)moqui.formFocus.reload();else moqui.formFocus.navigate();setTimeout(()=>{this.rows=this.rows.filter(row=>saved!=='/remove/'+row);if(saved==='/complete')this.open=false;this.round++;},100);}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-dialog','m-container-dialog'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -374,5 +378,34 @@ feature("a save that draws its page again gives the keyboard back to where the u
         drawnAgain(5)
         page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 400)))
         assert.equal(page.evaluate(() => at("Elsewhere")), true)
+        // a dialog that is a screen of its own answers with a way back: the address shown, or what of it names the record
+        const saved = (screenUrl, round) => {
+            page.evaluate((screenUrl) => { vm.answer = {screenUrl}; return true }, screenUrl)
+            press("Edit")
+            page.waitFor(() => document.activeElement.name === 'name')
+            press("Save")
+            drawnAgain(round)
+        }
+        saved("/qapps/app/Order?orderId=A&tab=lines", 6)
+        page.waitFor(() => at("Edit"))
+        page.evaluate(() => { document.activeElement.blur(); return true })
+        saved("/qapps/app/Order?orderId=A", 7)
+        page.waitFor(() => at("Edit"))
+        // another record's page is another page
+        saved("/qapps/app/Order?orderId=B", 8)
+        assert.equal(page.evaluate(() => moqui.focusBack.now), null)
+        // a dialog that stays open for the next one, closed after the page was drawn again: its button, as it is now, and not that
+        // of the dialog saved just before (the page draws this one last)
+        saved("/qapps/app/Order?orderId=A", 9)
+        page.waitFor(() => at("Edit"))
+        press("Add")
+        page.waitFor(() => document.activeElement.name === 'line')
+        press("Add it")
+        drawnAgain(10)
+        page.waitFor(() => document.activeElement.name === 'line')
+        page.keyboard.press("Escape")
+        page.waitFor(() => !document.querySelector('.q-dialog') && at("Add"))
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 400)))
+        assert.equal(page.evaluate(() => at("Add")), true)
     },
 })
