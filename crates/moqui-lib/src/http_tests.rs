@@ -786,14 +786,32 @@ fn every_http_client_is_the_rest_client_or_one_named_here() {
             "Client::builder(",
             "Client::default(",
             "ClientBuilder::",
+            // a client of its own for one request
+            "get(",
         ]
         .iter()
         .any(|made| text.contains(&format!("reqwest::{made}")))
-            || text
-                .split("use reqwest::")
-                .skip(1)
-                .any(|used| used.split(';').next().is_some_and(|names| names.contains("Client")))
+            || text.split("use reqwest::").skip(1).any(|used| {
+                let names = used.split(';').next().unwrap_or_default();
+                names.contains("Client")
+                    || names
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|name| name == "get")
+            })
     };
+    for client in [
+        "reqwest::Client::new()",
+        "reqwest::blocking::Client::builder()",
+        "reqwest::get(url).await",
+        "reqwest::blocking::get(url)",
+        "use reqwest::{header, Client};",
+        "use reqwest::blocking::get;",
+    ] {
+        assert!(builds(client), "{client}");
+    }
+    assert!(!builds(
+        "use reqwest::header; reqwest::Url::parse(url); client.get(url)"
+    ));
     let mut found = Vec::new();
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

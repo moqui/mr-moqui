@@ -15,17 +15,15 @@
 // The paths under /qapps, whose shell answers for every screen: qapps.xml and the menuData transition of webroot.xml read
 // them here.
 
-// a name with a file's extension at its end
-const FILE_NAME = /\.[a-z][a-z0-9]{1,11}$/i
+// a file's extension at the end of a path, or where a cache may take its end to be: before a path parameter (none.css;x)
+// or a decoded ?, # or control character (none.css%3Fx)
+const FILE_NAME = /\.[a-z][a-z0-9]{1,11}[\/\s]*([;?#\x00-\x1f]|$)/i
 
 // Whether the names after /qapps, as the server reads them (decoded, with no empty one), name a file that no app has: the
 // shell's page or the user's menu at such a path is what a browser or a cache would take for the file (OWASP ASVS 14.2.5).
-// A cache may read the last name with or without a path parameter (none.css;x, AppList;none.css), so both are tried. A
-// screen that takes extra path (a wiki page, a file of a repository) is one the path finds, so it stays.
+// A screen that takes extra path (a wiki page, a file of a repository) is one the path finds, so it stays.
 function isMissingFile(sri, names) {
-    const last = String(names[names.length - 1] || '')
-    const isFile = [last, last.split(';')[0]].some((name) => FILE_NAME.test(name.replace(/[\/\s\x00-\x1f]+$/, '')))
-    if (!isFile) return false
+    if (!FILE_NAME.test(names.join('/'))) return false
     try {
         const target = sri.buildUrl('/apps/' + names.map((name) => encodeURIComponent(name)).join('/'))
         return !target.isTransition() && !target.isScreenUrl()

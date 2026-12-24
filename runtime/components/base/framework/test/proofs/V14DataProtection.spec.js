@@ -150,8 +150,11 @@ feature("v5.0.0-14.2.5: a missing file is a 404 that no cache keeps, not the she
     when() {
         const { username, password } = account()
         const s = session({ user: username, password })
-        const names = ["none.css", "AppList/none.js", "none%2Ecss", "none.css;x", "none.css%3Bx", "none.css/", "none.css%2F", "AppList;none.css"]
-        const missing = ["/js/none.js", "/none.png", ...names.flatMap((name) => ["/qapps/" + name, "/menuData/qapps/" + name])].map((path) => s.get(path))
+        const names = ["none.css", "AppList/none.js", "none%2Ecss", "none.css;x", "none.css%3Bx", "none.css/", "none.css%2F", "none.css%3Fx",
+            "none.css%23x", "none.css%3Fa/b", "none.css%00", "AppList;none.css"]
+        // one script decides for the page and for menuData, so menuData is asked with a few
+        const menu = ["none.css", "none.css;x", "none.css%3Fx"].map((name) => "/menuData/qapps/" + name)
+        const missing = ["/js/none.js", "/none.png", ...names.map((name) => "/qapps/" + name), ...menu].map((path) => s.get(path))
         return {
             missing: missing.map((res) => `${res.url} ${res.status}`),
             kept: missing.filter((res) => /public|max-age=[1-9]/i.test(res.header("Cache-Control") ?? "")).map((res) => res.url),
