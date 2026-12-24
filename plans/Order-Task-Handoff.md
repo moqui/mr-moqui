@@ -27,6 +27,12 @@ A branch has the same name in the framework checkout and in the component reposi
 a hole. Next: run `WorkItemMail,ProjectRequests,CommsHome,MailSettings,CustomerServiceChannels` (not rerun after the last small changes), a review
 with the probes in `briefs/probes/rev-mail/` (`own4.js`, `own5.js`), land. It can wait past 0.1.0 without harm: an organization with no reply account has none of it.
 
+**Custom fields** (`OTC-batch11-report2.md`): tasks (6), import (7) and orders (8) built and committed, not reviewed; demo fields (9) not started. Trees clean. Heads:
+framework f87abf918, mr-mantle f617c3a49, mr-boss 54f9ca2fb, mr-l10n e4eb19a. It changes Rust: build its own server. Next: merge local master, rerun `cargo lint`,
+`cargo lint-min`, the screen lint and the HEMP check (not run after the last change), a review (the report's end says where to look hardest: `WorkItemCustom.js`,
+`Edit.xml toldValues`, `WorkItemFind.js`), land; then commit 9 alone and last, as the specs share its data (what it holds is in the report and in the design's
+section 7). Open: bulk Edit was not seen in a browser; order pages count 2 to 4 queries more with no field defined, part of it noise; three specs are over their time on a loaded machine; agents' tools were not tried.
+
 (more being filled in)
 
 ## Order of what is left
