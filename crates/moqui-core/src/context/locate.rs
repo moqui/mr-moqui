@@ -193,6 +193,7 @@ mod tests {
             ("NOTIFICATION_DIGEST", "NotificationDigestEmail.xml"),
             ("SCREEN_RENDER", "ScreenRenderEmail.xml"),
             ("ACCOUNT_SIGN_IN", "AccountSignInEmail.xml"),
+            ("ACCOUNT_NOTICE", "AccountNoticeEmail.xml"),
             ("FACTOR_RECOVERY_LINK", "FactorRecoveryEmail.xml"),
             ("FACTOR_RECOVERY_NOTICE", "FactorRecoveryEmail.xml"),
             ("FACTOR_RECOVERY_CODE", "FactorRecoveryEmail.xml"),

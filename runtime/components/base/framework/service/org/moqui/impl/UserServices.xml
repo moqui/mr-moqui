@@ -1215,8 +1215,10 @@ along with this software (see the LICENSE.md file). If not, see
             </service-call>
             <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
 
-            <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent -->
-            <if condition="userAccount.get('emailAddress') &amp;&amp; userAccount.get('emailAddress') != emailAddress">
+            <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent;
+                the first code to one just added needs none: that it was added is told already (AccountNotice.js) -->
+            <if condition="userAccount.get('emailAddress') &amp;&amp; userAccount.get('emailAddress') != emailAddress &amp;&amp;
+                    !(userAuthcFactor.get('needsValidation') == 'Y' &amp;&amp; ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').enabled())">
                 <service-call name="org.moqui.mail.EmailServices.send#EmailTemplate" async="true">
                     <field-map field-name="emailTemplateId" value="ADDED_EMAIL_AUTHC_FACTOR"/>
                     <field-map field-name="toAddresses" from="userAccount.get('emailAddress')"/>

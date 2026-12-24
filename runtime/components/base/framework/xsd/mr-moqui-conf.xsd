@@ -1201,6 +1201,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="login-key"/>
                 <xs:element minOccurs="0" ref="login"/>
                 <xs:element minOccurs="0" ref="factor-recovery"/>
+                <xs:element minOccurs="0" ref="account-notices"/>
                 <xs:element minOccurs="0" ref="authz"/>
             </xs:sequence>
         </xs:complexType>
@@ -1222,6 +1223,34 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>The service of a component that limits administrators to organizations: of
                     administratorIds, those who reach the account userId (out administratorIds). moqui operator acts only where
                     none is left</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="account-notices">
+        <xs:annotation><xs:documentation>What an account's owner is told about its sign-in, in the application and by mail
+            (docs/security/Account-Notices.md). No Java counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="enabled" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether suspicious attempts, changed sign-in details and credentials that end
+                    soon are told; the notice of a sign-in from a new device does not depend on it</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="attempt-hours" type="xs:positiveInteger" default="24">
+                <xs:annotation><xs:documentation>Hours in which one mail of a kind of suspicious attempt goes to an account; those
+                    after it are counted and told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="failures-before" type="xs:positiveInteger" default="3">
+                <xs:annotation><xs:documentation>How many failed attempts before a sign-in with a password are told
+                    of</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="change-minutes" type="xs:positiveInteger" default="15">
+                <xs:annotation><xs:documentation>Minutes in which one mail of a kind of change goes to an account; those after it
+                    are told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="lock-mails-per-hour" type="xs:nonNegativeInteger" default="500">
+                <xs:annotation><xs:documentation>The most mails of locked accounts sent in an hour, to all accounts together; past
+                    them the notice is in the application alone</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="reminder-days" type="xs:string" default="30,7,1">
+                <xs:annotation><xs:documentation>How many days before a password, printed code, access token or SSH key ends its
+                    owner is reminded, comma separated, 1 to 150; empty for never</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="site-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>The service of a component that answers the site of a customer's account: in
+                    userId; out siteName, accountUrl and resetUrl, or nothing for an account of this server's own
+                    applications</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="authz">

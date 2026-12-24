@@ -527,22 +527,55 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['cardUrl'], secrets: ['authJson'], origin: true})</script></actions>
     </eeca>
-    <!-- The new-device sign-in notice (mr-boss plan/impl-admin.md P10, design-admin §4 Sessions): a successful sign-in's
-        history row is written by a worker after the sign-in itself (crates/moqui-core/src/user/login.rs save_history, at
-        most one row a minute for a user), with its visit; the notice is decided and stored then, in a transaction of its
-        own, and goes out (socket, email, push) once that commits, an email that cannot be sent being logged. It never fails
-        the row: a failure is logged. A sign-in the server made for itself (madeForEnumId) is no device of the user's. -->
-    <eeca id="UserLoginHistoryNewDevice" entity="moqui.security.UserLoginHistory" on-create="true">
-        <condition><expression>successfulLogin == 'Y' &amp;&amp; !!visitId &amp;&amp; !madeForEnumId</expression></condition>
+    <!-- What an account's owner is told of its sign-ins (docs/security/Account-Notices.md; mr-boss plan/impl-admin.md P10,
+        design-admin §4 Sessions): the history row of an attempt is written by a worker after the attempt was answered
+        (crates/moqui-core/src/user/login.rs save_history, at most one row of a kind a minute for a user), with its visit. A
+        lock, a right password without its second factor and a sign-in after failed attempts are noted
+        (AccountNoticeServices); any other sign-in may be from a new device (notify#NewDeviceSignIn). Each in a transaction
+        of its own, sent once it commits, and a failure is logged and never fails the row. A sign-in the server made for
+        itself (madeForEnumId) is no attempt of anybody's. -->
+    <!-- hemp: framework:process/SignInUser -->
+    <eeca id="UserLoginHistoryNotice" entity="moqui.security.UserLoginHistory" on-create="true">
+        <condition><expression>(successfulLogin == 'Y' || !!resultEnumId) &amp;&amp; !madeForEnumId</expression></condition>
         <actions><script><![CDATA[
-            ec.message.pushErrors()
-            try {
-                ec.service.sync().name('org.moqui.admin.IdentityServices.notify#NewDeviceSignIn')
-                    .parameters({userId: userId, visitId: visitId, fromDate: fromDate}).requireNewTransaction(true).disableAuthz().call()
-                if (ec.message.hasError()) ec.logger.error('New-device notice for ' + userId + ': ' + ec.message.getErrorsString())
-            } catch (err) {
-                ec.logger.error('New-device notice for ' + userId + ': ' + (err && err.message ? err.message : err))
-            } finally { ec.message.clearErrors(); ec.message.popErrors() }
+            const ask = (what, name, parameters) => {
+                ec.message.pushErrors()
+                try {
+                    const out = ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).disableAuthz().call()
+                    if (ec.message.hasError()) ec.logger.error(what + ' for ' + userId + ': ' + ec.message.getErrorsString())
+                    return out || {}
+                } catch (err) {
+                    ec.logger.error(what + ' for ' + userId + ': ' + (err && err.message ? err.message : err))
+                    return {}
+                } finally { ec.message.clearErrors(); ec.message.popErrors() }
+            }
+            const noted = ask('Sign-in notice', 'org.moqui.impl.AccountNoticeServices.note#SignIn',
+                {userId: userId, visitId: visitId, successfulLogin: successfulLogin, resultEnumId: resultEnumId, failedBefore: failedBefore}).noted
+            if (!noted && successfulLogin == 'Y' && visitId)
+                ask('New-device notice', 'org.moqui.admin.IdentityServices.notify#NewDeviceSignIn', {userId: userId, visitId: visitId, fromDate: fromDate})
         ]]></script></actions>
+    </eeca>
+    <!-- a changed sign-in detail or a new key, whoever made it: noted in the transaction of the change, told after it -->
+    <eeca id="UserAccountNotice" entity="moqui.security.UserAccount" on-update="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js')
+            .accountChanged(entityValue, originalValue)</script></actions>
+    </eeca>
+    <eeca id="UserAuthcFactorNotice" entity="moqui.security.UserAuthcFactor" on-create="true" on-update="true" on-delete="true"
+            get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js')
+            .factorChanged(entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="UserAppPasswordNotice" entity="moqui.security.UserAppPassword" on-create="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
+    </eeca>
+    <eeca id="UserSshKeyNotice" entity="moqui.security.UserSshKey" on-create="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
+    </eeca>
+    <eeca id="UserLoginKeyNotice" entity="moqui.security.UserLoginKey" on-create="true">
+        <condition><expression>['git', 'gateway', 'tasks', 'terminal'].includes(scope)</expression></condition>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
+    </eeca>
+    <eeca id="AgentMcpOAuthGrantNotice" entity="moqui.agent.AgentMcpOAuthGrant" on-create="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').keyMade(entityValue)</script></actions>
     </eeca>
 </eecas>

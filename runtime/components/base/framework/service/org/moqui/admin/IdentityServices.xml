@@ -336,7 +336,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
     <!-- The new-device sign-in notice (mr-boss plan/design-admin.md §4 Sessions; impl-admin P10, F15; IdentityNewDevice.js).
-        Called by the EECA UserLoginHistoryNewDevice once a successful sign-in's history row is written, with authorization
+        Called by the EECA UserLoginHistoryNotice once a successful sign-in's history row is written, with authorization
         off; no group is authorized to call it, so a signed-in user cannot ask for a notice to another account. -->
     <!-- hemp: framework:process/SignInUser -->
     <service verb="notify" noun="NewDeviceSignIn" allow-remote="false">

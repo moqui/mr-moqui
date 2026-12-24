@@ -15,7 +15,7 @@ below only narrows them, and none ever grants anything. The numbers are the sett
 | How the user signed in | What an account must have for a sign-in (`requireAuthcFactor` of its groups); what a login key, access token or app password may do | The key's scopes | A second factor is asked for; a call outside the scopes is refused ([Credentials](Credentials.md)) |
 | The server's own machine or anywhere else | A command line or a host session in the browser; the first administrator's setup | `terminal@remote`, `@remote-reauth-minutes`; `login@initial-admin-local` | From elsewhere a terminal is refused, or with the setting taken over HTTPS after a recent enough sign-in ([Terminal](../ui/Terminal.md)); a setup asks for its secret |
 | The page's own site (`Origin`) | Writes and sockets of a browser | The server's own origin and `allow-origins` | Refused ([Web](Attack-Surface-Web.md)) |
-| A browser the account has not used | A sign-in | No earlier sign-in like it in the history | Nothing is refused: the owner gets a notice ([Admin](Attack-Surface-Admin.md#the-new-device-notice)) |
+| A browser the account has not used | A sign-in | No earlier sign-in like it in the history | Nothing is refused: the owner gets a notice ([Account-Notices](Account-Notices.md)) |
 
 The client address is the connection's peer, or what a proxy in `trusted-proxies` says; a header from anybody else is not
 read. An address is not a person: people behind one address share its limits, and one person may use several. A list
