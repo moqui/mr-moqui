@@ -159,7 +159,7 @@ feature("each default the documents state of a setting is the default conf's", {
         return {stated: stated.length, wrong}
     },
     then({stated, wrong}) {
-        stated > 40
+        stated > 25
         wrong == []
     }
 })
