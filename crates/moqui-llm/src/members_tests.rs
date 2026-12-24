@@ -1300,6 +1300,27 @@ fn a_failing_trigger_trips_its_breaker() {
         ],
         "not as trigger.boss",
     );
+    // and as another agent's service user only by who may log in as it
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[("agentId", "poster"), ("runAsUserId", "trigger.boss")],
+    );
+    refused(
+        "org.moqui.agent.AgentTriggerServices.store#AgentTrigger",
+        &[
+            ("triggerId", text("CRON2")),
+            ("agentId", text("watcher")),
+            ("runAsUserId", text("trigger.boss")),
+        ],
+        "ADMIN_LOGIN_AS",
+    );
+    store_trigger(&[
+        ("triggerId", text("CRON3")),
+        ("agentId", text("poster")),
+        ("triggerTypeEnumId", text("AgttDocument")),
+        ("runAsUserId", text("trigger.boss")),
+    ]);
     // with no limits named, a trigger still has its defaults
     let defaults = crate::trigger::Trigger::load(&bed.facade, &trigger_id)
         .unwrap()
