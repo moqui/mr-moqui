@@ -2181,6 +2181,37 @@ fn a_test_sets_the_backoff_of_a_peer_whose_posts_failed() {
     assert!(!super::peer_down(&state, "https://down.example:8444"));
 }
 
+/// Entity Watch: every member hashes a record to the same key, though the secret the key is made of can be read only once
+/// the member has its database, as a stored secret is.
+#[test]
+fn members_hash_a_record_to_one_key() {
+    let _lock = lock();
+    let _clean = Clean;
+    let key_of = |instance: &str, cookie_key: &str| {
+        let (ctx, facade) = open_facade();
+        preset(instance);
+        env::set_property(
+            "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
+            cookie_key,
+        );
+        let _entered = ctx.enter();
+        let _authz = ctx.disable_authz();
+        super::start(ctx.factory()).unwrap();
+        let mut values = crate::entity::FieldMap::new();
+        values.insert("printJobId".into(), Value::string("W1"));
+        crate::entity::watch::record_key(&facade, "moqui.basic.print.PrintJob", &values)
+            .unwrap()
+            .expect("a watched record")
+    };
+    let [one, other] = [
+        "b25lIGNsdXN0ZXIncyBzZXNzaW9uIGNvb2tpZSBrZXk=",
+        "YW5vdGhlciBjbHVzdGVyJ3Mgc2Vzc2lvbiBrZXkuLi4=",
+    ];
+    let first = key_of("inst-watch-one", one);
+    assert_eq!(key_of("inst-watch-two", one), first);
+    assert_ne!(key_of("inst-watch-three", other), first);
+}
+
 /// Entity Watch: a member says when it has tabs; one that hears of another's sends it the keys of what is committed, and
 /// tells its own tabs of what another committed; a render for a tab of another member is registered there; and a gap in
 /// the messages has every tab look again.

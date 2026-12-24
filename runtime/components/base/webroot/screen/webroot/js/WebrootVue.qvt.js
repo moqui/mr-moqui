@@ -6376,6 +6376,8 @@
             this.failed = null;
             this.destroyed = false;
             this.peers = [];
+            // the last awareness of those no peer frame has named yet, by their client
+            this.unnamed = new Map();
             this.unacked = new Set();
             this.nextId = 0;
             this.queue = [];
@@ -6452,6 +6454,7 @@
             const others = Array.from(this.awareness.getStates().keys()).filter((id) => id !== this.awareness.clientID);
             if (others.length) this.lib.removeAwarenessStates(this.awareness, others, this);
             this.peers = [];
+            this.unnamed.clear();
             this.tell();
         }
         dropQueue() {
@@ -6490,7 +6493,13 @@
             if (!message || this.destroyed || this.failed) return;
             const own = message.client === this.clientId;
             if (message.type === "joined") { if (own) this.onJoined(message); }
-            else if (message.type === "update") { if (!own && message.update) this.applyRemote(message.update); }
+            else if (message.type === "update") {
+                if (own || !message.update) return;
+                this.applyRemote(message.update);
+                // one who only followed writes: known before their peer frame says it, which from another server takes a moment
+                const writer = this.peers.find((peer) => peer.client === message.client);
+                if (writer && !writer.edits) { writer.edits = true; this.tell(); }
+            }
             else if (message.type === "ack") {
                 if (!own) return;
                 this.unacked.delete(Number(message.id));
@@ -6498,15 +6507,10 @@
                 this.tell();
             } else if (message.type === "awareness") {
                 if (own || !message.update) return;
-                // only the sender's own entry: the awareness id its peer frame names (none before it is known)
                 const sender = this.peers.find((peer) => peer.client === message.client);
-                const update = moqui.coedit.ownAwareness(moqui.coedit.fromBase64(message.update), sender ? sender.awareness : null);
-                if (!update) return;
-                try {
-                    this.lib.applyAwarenessUpdate(this.awareness, update, this);
-                } catch (err) {
-                    console.error("m-coedit: an awareness update of " + this.docKey + " did not apply: " + err);
-                }
+                if (sender) this.applyAwareness(sender, message.update);
+                // from another server of a cluster it may come before the frame that says whose it is, and waits for that
+                else if (this.unnamed.size < 32 || this.unnamed.has(message.client)) this.unnamed.set(message.client, message.update);
             } else if (message.type === "peer") { if (!own) this.onPeer(message); }
             // the right to change it was given or taken away: given, a join says what was written meanwhile, on both sides
             else if (message.type === "access") {
@@ -6516,6 +6520,20 @@
             }
             else if (message.type === "saved") { if (this.options.onSaved) this.options.onSaved(message); }
             else if (message.type === "error") { if (own) this.onError({...message, message: moqui.l10n?.localize(message.message) || message.message}); }
+        }
+        // only the sender's own entry: the awareness id its peer frame names
+        applyAwareness(sender, text) {
+            const update = moqui.coedit.ownAwareness(moqui.coedit.fromBase64(text), sender.awareness);
+            if (!update) return;
+            try {
+                this.lib.applyAwarenessUpdate(this.awareness, update, this);
+            } catch (err) {
+                console.error("m-coedit: an awareness update of " + this.docKey + " did not apply: " + err);
+            }
+        }
+        takeUnnamed(peer) {
+            const text = this.unnamed.get(peer.client);
+            if (text && this.unnamed.delete(peer.client)) this.applyAwareness(peer, text);
         }
         // the server's diff against our state vector, then ours against its, when it holds anything (an empty update is 2 bytes)
         onJoined(message) {
@@ -6537,6 +6555,7 @@
             this.dropQueue();
             if (message.update) this.applyRemote(message.update);
             this.peers = (message.peers || []).filter((peer) => peer && peer.client !== this.clientId).map(peerOf);
+            this.peers.forEach((peer) => this.takeUnnamed(peer));
             if (this.canEdit) {
                 const diff = this.lib.Y.encodeStateAsUpdate(this.doc, message.sv ? moqui.coedit.fromBase64(message.sv) : undefined);
                 if (diff.length > 2) this.sendUpdate(diff);
@@ -6551,6 +6570,7 @@
             this.peers = this.peers.filter((other) => other.client !== peer.client);
             if (message.joined !== false) {
                 this.peers.push(peer);
+                this.takeUnnamed(peer);
                 // one who came sees where this one is, not only from the next move on
                 if (!known && !this.awarenessTimer) this.awarenessTimer = setTimeout(() => { this.awarenessTimer = null; this.sendAwareness(); }, this.batchMs);
                 // a state that came before its peer frame takes the peer's name now, and the editors draw it again
@@ -6559,7 +6579,10 @@
                     this.awareness.emit("change", [{ added: [], updated: [peer.awareness], removed: [] }, this]);
                 }
             }
-            else if (peer.awareness !== null) this.lib.removeAwarenessStates(this.awareness, [peer.awareness], this);
+            else {
+                this.unnamed.delete(peer.client);
+                if (peer.awareness !== null) this.lib.removeAwarenessStates(this.awareness, [peer.awareness], this);
+            }
             this.tell();
         }
         // Before the join is answered any error is the end (the host shows its own field). After it, 403 is read-only, and

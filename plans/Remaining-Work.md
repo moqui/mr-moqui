@@ -145,7 +145,6 @@ Built 2026-12-24; plan [Entity-Watch](Entity-Watch.md), guide [Entity-Watch](../
 | Forms | Those of server-static screens are not filled in together; in a formatted text area (`rich`, `rich-light`, `html`) the last text set stands, where a shared document as Knowledge's would merge it | [Measured, P6 and P7](Entity-Watch.md#measured) |
 | Lists | A new row that a list's find would match now is not told; only one whose owner the page shows is | [Limits](Entity-Watch.md#limits-and-why) |
 | Records | Ten record types that screens name in `<context>` (a job offer, financial and GL accounts, gateway and schedule setup) show nobody, as `check#RecordVisible` of mr-boss does not know them | [Measured, P5](Entity-Watch.md#measured) |
-| Not checked | A CalcGrid sheet with two users in browsers (no two demo users may open one), and two servers of a cluster side by side: both have unit and page tests | [Measured, P7](Entity-Watch.md#measured) |
 
 ## Maps
 

@@ -38,9 +38,9 @@ impl Server {
         let context = ExecutionContextFactory::test_context();
         let factory = Arc::clone(context.factory());
         let facade = moqui_core::testing::open();
-        facade
+        assert!(facade
             .watches()
-            .set_hash_key(HashKey::of_secret(b"one for the cluster"));
+            .set_hash_key(HashKey::of_secret(b"one for the cluster")));
         factory.set_entity(facade.clone());
         Self { factory, facade }
     }

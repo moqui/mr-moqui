@@ -22,6 +22,7 @@ use std::sync::Arc;
 use moqui_lib::sync::lock;
 
 use super::index::ByKey;
+use super::news::Focus;
 use super::tabs::{Tab, Tabs};
 use super::{now, TabKey, Watcher, Watches};
 
@@ -76,6 +77,25 @@ impl Presence {
             + self.announced.as_ref().map_or(0, |announced| announced.capacity() * 17)
             + self.changers.capacity() * 33
             + self.moved.capacity() * 9
+    }
+}
+
+/// Who changed a record last, by its key, and when.
+pub(super) type Changer = (u64, (Arc<str>, u64));
+
+impl Presence {
+    /// Those of the records of `focus`, for a set that takes the place of one of theirs ([`Self::keep_changers`]).
+    pub(super) fn changers_of(&self, focus: &[Focus]) -> Vec<Changer> {
+        let held = focus.iter().map(|focus| focus.key);
+        held.filter_map(|key| Some((key, self.changers.get(&key)?.clone())))
+            .collect()
+    }
+
+    /// The records are still open: who changed them stays known, though for a moment no tab was about them.
+    pub(super) fn keep_changers(&mut self, held: Vec<Changer>) {
+        for (key, changer) in held {
+            self.changers.entry(key).or_insert(changer);
+        }
     }
 }
 

@@ -667,6 +667,28 @@ fn deliver_presence(factory: &ExecutionContextFactory, message: &TopicMessage) {
     broadcast(doc, Some(client), None, frame);
 }
 
+/// Tell this server's views of the document `doc` what each may call `user_id`, who joined it on another server as
+/// `client`: that server could ask for its own views only, so [`deliver_presence`] gave them the name for all.
+async fn name_newcomer(factory: Arc<ExecutionContextFactory>, doc: String, client: String, user_id: String) {
+    let job_doc = doc.clone();
+    let asked = super::on_pool(&factory, move || {
+        for viewer in viewers(&job_doc) {
+            names::ask(&viewer, [user_id.as_str()]);
+        }
+        Ok(())
+    });
+    if let Err(err) = asked.await {
+        return tracing::warn!(document = %doc, "CalcGrid: the name of one who joined was not asked: {}", err.message());
+    }
+    // where they are by now, or nothing when they left
+    let peers = Presence::of(&factory).peers(&doc, "");
+    if let Some(mut frame) = peers.into_iter().find(|peer| peer["client"] == client.as_str()) {
+        let kind = if frame["sheet"].is_null() { "peer" } else { "select" };
+        frame["type"] = Json::String(kind.to_string());
+        broadcast(&doc, Some(&client), None, &frame);
+    }
+}
+
 /// An edit, save, refresh or revert of a document on any server, this one too: this server's rooms of it apply it on a
 /// request worker, then their views are told; a view whose room was dropped is told to open the document again.
 async fn deliver_update(factory: Arc<ExecutionContextFactory>, body: Json) {
@@ -779,12 +801,22 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>, mut shutdown: toki
             let _ = tx.send(message.body.clone());
         }),
     );
-    let weak = Arc::downgrade(factory);
+    let (weak, tasks) = (Arc::downgrade(factory), tokio::runtime::Handle::current());
     let presence = moqui_core::notify::subscribe(
         CALC_PRESENCE,
         Arc::new(move |message: &TopicMessage| {
-            if let Some(factory) = weak.upgrade() {
-                deliver_presence(&factory, message);
+            let Some(factory) = weak.upgrade() else { return };
+            deliver_presence(&factory, message);
+            let text = |value: &Json| value.as_str().map(str::to_string);
+            let frame = &message.body["frame"];
+            if frame["joined"] == true && message.origin_id != moqui_core::notify::origin_id() {
+                if let (Some(doc), Some(client), Some(user_id)) = (
+                    text(&message.body["doc"]),
+                    text(&frame["client"]),
+                    text(&frame["userId"]),
+                ) {
+                    tasks.spawn(name_newcomer(factory, doc, client, user_id));
+                }
             }
         }),
     );
@@ -916,6 +948,57 @@ mod tests {
         );
         assert!(Presence::of(&factory).peers(doc, "o1").is_empty());
         socket_closed(&factory, otto.id);
+    }
+
+    /// One who joins on another server is first called what anyone may see, then what the view's own user may, where they
+    /// are by then.
+    #[tokio::test]
+    async fn one_who_joins_on_another_server_is_named_to_each_view() {
+        let context = ExecutionContextFactory::test_context();
+        let factory = Arc::clone(context.factory());
+        factory.request_pool().start(1, 4).unwrap();
+        let (ann, mut ann_rx) = slot("calc-names-ann");
+        let doc = "calc-newcomer";
+        lock(members()).push(Member {
+            slot: weak(&ann),
+            slot_id: ann.id,
+            room: "newcomer-room".into(),
+            doc: doc.into(),
+            client: "a1".into(),
+            user_id: ann.user_id.clone(),
+            name: "ann".into(),
+            watch: false,
+        });
+        let hear = |frame: Json| {
+            let message = TopicMessage {
+                origin_id: "another-server".into(),
+                message_id: String::new(),
+                body: json!({"doc": doc, "frame": frame}),
+            };
+            deliver_presence(&factory, &message);
+        };
+        let mut told = || {
+            let frame: Json = serde_json::from_str(&ann_rx.try_recv().unwrap().text).unwrap();
+            let text = |name: &str| frame[name].as_str().unwrap_or_default().to_string();
+            (text("type"), text("name"), frame["area"]["column"].as_i64())
+        };
+        let bob = json!({"type": "peer", "client": "b1", "userId": "calc-names-bob", "name": "bob", "joined": true});
+        hear(bob);
+        assert_eq!(told(), ("peer".into(), "bob".into(), None));
+        hear(
+            json!({"type": "select", "client": "b1", "userId": "calc-names-bob", "name": "bob", "sheet": 0,
+            "area": {"row": 1, "column": 4, "width": 1, "height": 1}}),
+        );
+        assert_eq!(told(), ("select".into(), "bob".into(), Some(4)));
+        names::put_for_test("calc-names-ann", "calc-names-bob", "Bob Hill");
+        let named = || name_newcomer(Arc::clone(&factory), doc.into(), "b1".into(), "calc-names-bob".into());
+        named().await;
+        assert_eq!(told(), ("select".into(), "Bob Hill".into(), Some(4)));
+        // one who left meanwhile is not back
+        Presence::of(&factory).leave(doc, "b1");
+        named().await;
+        assert!(ann_rx.try_recv().is_err());
+        socket_closed(&factory, ann.id);
     }
 
     /// CG7.6: a join is answered with the member's own `userId`, and its user's other clients (another tab) are among

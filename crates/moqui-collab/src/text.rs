@@ -417,6 +417,13 @@ pub(crate) fn join(key: &str, user_id: &str, client_state_vector: &[u8]) -> Resu
     })
 }
 
+/// See [`crate::written_since`].
+pub(crate) fn written_since(key: &str, state_vector: &[u8]) -> Option<Vec<u8>> {
+    let room = room_of(key)?;
+    let room = lock(&room);
+    super::written_in(&room.doc, state_vector)
+}
+
 /// An update from a member; refused when the user did not join, their answer is stale, or it would take the document
 /// past its bounds.
 pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {

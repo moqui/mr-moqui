@@ -352,6 +352,14 @@ test("one who follows what the others write is one who edits from the first chan
         assert.equal(ed.last().peers[0].edits, false);
         peer({ canEdit: true, follows: false });
         assert.equal(ed.last().peers[0].edits, true);
+        // and from their first change, before a frame says so
+        peer({ canEdit: true, follows: true });
+        assert.equal(ed.last().peers[0].edits, false);
+        const theirs = new Y.Doc();
+        typeParagraph(theirs, "theirs");
+        client.deliver({ topic: "collab:WikiPage:100023", type: "update", client: "bob", update: b64(Y.encodeStateAsUpdate(theirs)) });
+        assert.equal(ed.last().peers[0].edits, true);
+        theirs.destroy();
         assert.equal(wrote, 0);
         typeParagraph(ed.doc, "mine");
         typeParagraph(ed.doc, "more");
@@ -539,6 +547,38 @@ test("a peer's awareness frame changes its own state only, not another's caret",
         assert.equal(coedit.ownAwareness(new Uint8Array([5, 1]), 1), null, "not an update");
     } finally {
         ed.done();
+    }
+});
+
+test("a caret that comes before the frame that says whose it is, as from another server, is shown once that comes", () => {
+    const client = fakeClient();
+    const ed = editor(client);
+    const topic = "collab:WikiPage:100023";
+    const other = new Y.Doc();
+    other.clientID = 88;
+    const awareness = new T.Awareness(other);
+    try {
+        fakeServer().attach(client, "EX_ANN", "Ann");
+        client.open = true;
+        ed.provider.start();
+        const move = (anchor) => {
+            awareness.setLocalState({ user: { name: "Vic", color: "#43a047" }, cursor: { anchor } });
+            client.deliver({ topic, type: "awareness", client: "vic", update: b64(T.encodeAwarenessUpdate(awareness, [88])) });
+        };
+        const peer = (more) => client.deliver(Object.assign({ topic, type: "peer", client: "vic", userId: "EX_VIC", name: "Vic", awareness: 88, joined: true }, more));
+        move(1);
+        move(2);
+        assert.equal(ed.awareness.getStates().has(88), false, "nobody's yet");
+        peer();
+        assert.deepEqual(ed.awareness.getStates().get(88).cursor, { anchor: 2 });
+        // one who left before that is not shown, nor when another comes with their client's name
+        peer({ joined: false });
+        move(3);
+        peer({ joined: false });
+        peer();
+        assert.equal(ed.awareness.getStates().has(88), false);
+    } finally {
+        ed.done(); awareness.destroy(); other.destroy();
     }
 });
 

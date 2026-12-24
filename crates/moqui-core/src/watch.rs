@@ -28,7 +28,7 @@ use moqui_lib::object::{to_plain_string, Value};
 
 pub use moqui_entity::entity::watch::*;
 
-use crate::context::{conf_env, ExecutionContext, ExecutionContextFactory};
+use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::{EntityFacade, FieldMap};
 use crate::screen::{self, RenderOrigin};
 use crate::{user, web};
@@ -91,19 +91,22 @@ pub fn valid_scope(text: &str) -> bool {
     (1..=200).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic() && byte != b';')
 }
 
-/// Set up the registry of the facade the factory is given: its hash key, the same on each member of the cluster, and
-/// the memory its limit is a share of.
+/// Set up the registry of the facade the factory is given: the memory its limit is a share of.
 pub(crate) fn attached(factory: &ExecutionContextFactory, facade: &EntityFacade) {
-    let watches = facade.watches();
-    // no key set, as in a test: the random one of the process
-    if conf_env::secret(user::session::COOKIE_KEY).is_some() {
-        match user::session::derived_cookie_key(HASH_LABEL) {
-            Ok(key) => watches.set_hash_key(HashKey::of_secret(&key)),
-            Err(err) => tracing::warn!("Entity Watch works on this server alone: {err}"),
-        }
-    }
     let limit = crate::context::resources::readings(factory).memory_limit();
-    watches.set_memory_limit(limit.map(|(bytes, _)| bytes));
+    facade.watches().set_memory_limit(limit.map(|(bytes, _)| bytes));
+}
+
+/// Hash the records with the key every member of the cluster works out, as this one starts in it and before a page can
+/// open. Not as the facade is attached: the session cookie key it is made of may be a row of the database
+/// (`moqui.security.SecretValue`), which cannot be read before. A server that never starts in a cluster (`moqui test`)
+/// keeps the random key of its process.
+pub(crate) fn share_hash_key(facade: &EntityFacade) {
+    match user::session::derived_cookie_key(HASH_LABEL) {
+        Ok(key) if facade.watches().set_hash_key(HashKey::of_secret(&key)) => {}
+        Ok(_) => tracing::error!("Entity Watch works on this server alone: records were hashed before it started"),
+        Err(err) => tracing::warn!("Entity Watch works on this server alone: {err}"),
+    }
 }
 
 /// What signed the request on this thread in, which its tab's watches end with. None for one with neither a session

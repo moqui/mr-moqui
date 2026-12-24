@@ -208,9 +208,10 @@ impl Watches {
         read_lock(&self.in_force).settings.enabled
     }
 
-    /// Set the key the records are hashed with, before the first is: one for the cluster. Later it changes nothing.
-    pub fn set_hash_key(&self, key: HashKey) {
-        let _ = self.hash_key.set(Some(key));
+    /// Set the key the records are hashed with, before the first is: one for the cluster. Whether it is the one in force:
+    /// once a record was hashed another changes nothing.
+    pub fn set_hash_key(&self, key: HashKey) -> bool {
+        *self.hash_key.get_or_init(|| Some(key)) == Some(key)
     }
 
     fn hash_key(&self) -> Option<HashKey> {

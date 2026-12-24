@@ -173,6 +173,15 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         server.contains("Alice's line.") && server.contains("Bob's line."),
         "{server}"
     );
+    // who joined before these and was not yet told of others' updates gets both; one who has them, nothing
+    let late = client(&alice);
+    let missed = super::written_since(&key, &alice.state_vector).unwrap();
+    late.transact_mut()
+        .apply_update(Update::decode_v1(&missed).unwrap())
+        .unwrap();
+    assert_eq!(super::markdown::render(&late).unwrap(), server);
+    let current = late.transact().state_vector().encode_v1();
+    assert_eq!(super::written_since(&key, &current), None);
     // nothing is written to the page until a save
     assert_eq!(page_text("TEAM", "Plan"), "# Plan\n\nFirst draft.\n");
 
@@ -1480,6 +1489,71 @@ fn what_was_written_is_saved_when_the_last_who_edits_leaves_though_others_still_
     super::leave_as(&key, Some("alice"));
     super::tick();
     assert!(super::room_of(&key).is_none());
+}
+
+/// A page edited on two servers of a cluster: no version is made while someone edits it on either, and the one after is of
+/// both and names both.
+#[test]
+fn a_page_edited_on_two_servers_is_one_version_made_when_the_last_has_left() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let space = [
+        ("wikiSpaceId", Value::string("PAIR")),
+        ("description", Value::string("Pair")),
+    ];
+    call("org.moqui.resource.WikiServices.create#WikiSpace", &space);
+    let page = [
+        ("wikiSpaceId", Value::string("PAIR")),
+        ("pageName", Value::string("Two")),
+        ("pageText", Value::string("Before.\n")),
+    ];
+    let page = call("org.moqui.resource.WikiServices.update#WikiPage", &page);
+    let page_id = page.get("wikiPageId").unwrap().clone();
+    let key = format!("WikiPage:{}", to_plain_string(&page_id));
+    let elsewhere = [key.clone()].into();
+    let write = |user_id: &str, words: &str| {
+        let editor = client(&super::join(&key, user_id, &[]).unwrap());
+        super::apply(&key, user_id, &type_paragraph(&editor, words)).unwrap();
+    };
+
+    // alice's server: bob edits on the other one, whether she only looks on or has left
+    write("alice", "From alice.");
+    super::follows(&key, true);
+    super::tick_beside(&elsewhere);
+    super::follows(&key, false);
+    super::leave_as(&key, Some("alice"));
+    super::tick_beside(&elsewhere);
+    assert_eq!(page_text("PAIR", "Two"), "Before.\n");
+    let room = super::room_of(&key).expect("open until bob has left too");
+    super::flush(&key, &room).unwrap();
+    assert_eq!(super::stored_editors(&key).unwrap(), ["alice".to_string()].into());
+
+    // bob's, which does not know of her
+    super::lock(&room).unsaved.clear();
+    write("bob", "From bob.");
+    super::flush(&key, &room).unwrap();
+    assert_eq!(super::stored_editors(&key).unwrap().len(), 2, "hers is kept");
+    super::leave_as(&key, Some("bob"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+    let text = page_text("PAIR", "Two");
+    assert!(text.contains("From alice.") && text.contains("From bob."), "{text}");
+    assert!(super::stored_editors(&key).unwrap().is_empty());
+    let versions = facade
+        .find("moqui.resource.wiki.WikiPageHistory")
+        .unwrap()
+        .eq("wikiPageId", page_id)
+        .order_by("historySeqId", true)
+        .list()
+        .unwrap();
+    assert_eq!(versions.values().len(), 2, "the page made, and one of what both wrote");
+    let note = versions.values()[0].get("versionNote").map(to_plain_string);
+    assert_eq!(note.as_deref(), Some("Edited together by alice Example, bob Example"));
 }
 
 /// plans/archive/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches

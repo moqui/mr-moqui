@@ -826,6 +826,18 @@ fn the_last_change_has_its_user() {
     };
     watches.apply(&[(super::Record::Key(7), by(Some("bob")))]);
     assert_eq!(&*watches.last_change(7).unwrap().0, "bob");
+    let again = Focus {
+        entity: Arc::from(THING),
+        id: Arc::from("T1"),
+        key: 7,
+        viewers: true,
+    };
+    assert!(watches.register(part(&ada, "s1", 2), watches.seen_now(vec![(7, 1)], vec![again])));
+    assert_eq!(
+        &*watches.last_change(7).unwrap().0,
+        "bob",
+        "the only page about it looked again"
+    );
     watches.apply(&[(super::Record::Key(7), by(None))]);
     assert_eq!(watches.last_change(7), None, "a job");
     watches.apply(&[(super::Record::Key(7), by(Some("bob")))]);

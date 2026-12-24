@@ -195,7 +195,7 @@ at once: nothing lost, each cursor after its own word. A whiteboard: the drawing
   is answered as `refused`, never as an error.
 - The save of a document did not name the document, so those who wrote it were asked about their own text.
 - A script's request with no session left (the chat's poll) was kept as the page to come back to after signing in.
-- **Not seen by hand:** a sheet with two users, as no two demo users may open one; it has its tests (`moqui-calc` `together`, `WebrootCalc`, `CalcGrid`). Two servers have unit tests only.
+- A sheet with two users and two servers side by side were tried after this: see "Two servers" below.
 - **Formatted text areas** (`rich`, `rich-light`, `html`) are not merged: the last text set stands. Merging their markup as text would break it; it takes a shared document, as Knowledge has.
 
 P8, the full run (framework and application suites, once). Two faults of this work, both fixed:
@@ -203,6 +203,19 @@ P8, the full run (framework and application suites, once). Two faults of this wo
   right, and it and the notice are regions, as they open by themselves and leave the focus alone. A screen reader no longer says that a dialog opened.
 - The `ScreenQvt` spec had no stand-in for `sri.coEditForm`.
 - With the watch off the slowest specs take the same time: 29.9 s against 29.7 s for two of Mantle's, and no measurable difference for the page specs.
+
+Two servers, by hand (December 24, 2026): two on one Postgres, a user on each, with the acceptance walk (opportunity, its form together, a Knowledge page) and a CalcGrid sheet. All of it
+works across them now; what was wrong, each fixed with a test:
+
+- **Nothing was told across servers:** each hashed the records with a key of its own, as the cluster's is a row of the database that could not be read when the registry was set up. It is taken as the
+  server joins its cluster.
+- **"Someone else changed" without the name:** a page that looked again after a change forgot who had made it, when it was the only one there with the record open.
+- **A page edited by two:** one who joined as another typed could miss that change, and with it all after it; the other's cursor was missing for up to 15 seconds; each server saved a version when its own
+  editors had left, so there were several, with not all names. The version is made once all have left, on any server.
+- **A sheet:** an edit told of while the cells were being read could stay unseen; a read that failed was not made again, nor said; a document deleted and made again under its id went on as the old one on
+  another server; one who joined there was called by their username.
+
+The text of a wiki page in a git repository was not tried: the two servers had a copy each.
 
 ## Verification
 

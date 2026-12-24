@@ -106,6 +106,29 @@ fn heard() -> &'static Mutex<Vec<Said>> {
     HEARD.get_or_init(Mutex::default)
 }
 
+/// When one last joined a document here, and the other servers were asked whom they have in it, by the document.
+fn asked() -> &'static Mutex<HashMap<String, Instant>> {
+    static ASKED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    ASKED.get_or_init(Mutex::default)
+}
+
+/// How long the answers are waited for: each server gives its own at its next tick, and this one takes it in at its own.
+const ANSWERED_IN: Duration = Duration::from_secs(4);
+
+/// The documents someone edits on another server, or may, as the others were asked only now.
+fn edited_elsewhere() -> BTreeSet<String> {
+    let edits = |one: &Remote| one.peer["canEdit"] == true && one.peer["follows"] != true;
+    let mut edited: BTreeSet<String> = lock(remote())
+        .iter()
+        .filter(|(_, list)| list.iter().any(edits))
+        .map(|(doc, _)| doc.clone())
+        .collect();
+    let mut asked = lock(asked());
+    asked.retain(|_, at| at.elapsed() < ANSWERED_IN);
+    edited.extend(asked.keys().cloned());
+    edited
+}
+
 /// How often a server says whom it has, and how long one it says nothing more of is taken to be there.
 const SAY_EVERY: Duration = Duration::from_secs(60);
 const HEARD_FOR: Duration = Duration::from_secs(150);
@@ -323,6 +346,9 @@ fn join(
     }
     let factory = Arc::clone(factory);
     let slot = Arc::clone(slot);
+    if crosses_cluster(&doc) && moqui_core::cluster::has_live_peers(&factory) {
+        lock(asked()).insert(doc.clone(), Instant::now());
+    }
     tokio::spawn(async move {
         let _reserved = reserved;
         let user_id = slot.user_id.clone();
@@ -372,12 +398,27 @@ fn join(
             names::told(&slot.user_id, &answer)
         };
         send(&slot, &told.unwrap_or(answer));
+        // written between the state it was answered and its place among those who get the updates: without it, an editor
+        // keeps every later one back
+        let (late_doc, vector) = (doc.clone(), joined.state_vector);
+        let late = super::on_pool(&factory, move || Ok(moqui_collab::written_since(&late_doc, &vector)));
+        match late.await {
+            Ok(Some(update)) => send(&slot, &server_update(&doc, &update)),
+            Ok(None) => {}
+            // it joins again
+            Err(err) => error(&slot, &doc, &client, 503, err.message()),
+        }
         peer["topic"] = json!(topic(&doc));
         peer["type"] = json!("peer");
         peer["joined"] = json!(true);
         broadcast(&doc, Some(&client), &peer);
         publish_remote(&factory, json!({"doc": doc, "peers": [peer], "ask": true}));
     });
+}
+
+/// An update of `doc` that is the server's to tell, not one of a client's own.
+fn server_update(doc: &str, update: &[u8]) -> Json {
+    json!({"topic": topic(doc), "type": "update", "client": "server", "update": b64().encode(update)})
 }
 
 /// Ask what `user_id` is told those in `doc` are called, and they of `user_id`.
@@ -709,9 +750,11 @@ fn deliver_remote(message: &TopicMessage) {
 fn take_heard(factory: &ExecutionContextFactory, say: bool) {
     let news = std::mem::take(&mut *lock(heard()));
     let mut asked: BTreeSet<String> = BTreeSet::new();
+    let open: BTreeSet<String> = moqui_collab::open_documents().into_iter().collect();
     for (origin, doc, peers) in news {
         let here = users_of(&doc);
-        if here.is_empty() {
+        // one the last has left here is open until its tick, which goes by who edits it elsewhere
+        if here.is_empty() && !open.contains(&doc) {
             lock(remote()).remove(&doc);
             continue;
         }
@@ -795,9 +838,7 @@ pub(crate) fn deliver_events(factory: &ExecutionContextFactory, events: Vec<moqu
                 publish_remote(factory, json!({"doc": document_key, "frame": frame}));
             }
             moqui_collab::Event::Update { document_key, update } => {
-                let frame = json!({"topic": topic(&document_key), "type": "update", "client": "server",
-                    "update": b64().encode(&update)});
-                broadcast(&document_key, None, &frame);
+                broadcast(&document_key, None, &server_update(&document_key, &update));
             }
             // the user may no longer view the page: each client of theirs leaves it, told why (SEC-TLS-112)
             moqui_collab::Event::Revoked { document_key, user_id } => {
@@ -907,7 +948,7 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>, mut shutdown: toki
             let job_factory = Arc::clone(&factory);
             match super::on_pool(&factory, move || {
                 take_heard(&job_factory, say);
-                moqui_collab::tick();
+                moqui_collab::tick_beside(&edited_elsewhere());
                 Ok(moqui_collab::take_events())
             })
             .await
@@ -973,6 +1014,7 @@ mod tests {
         let came = next(&mut to_ann);
         assert_eq!((&came["type"], &came["joined"]), (&json!("peer"), &json!(true)));
         assert_eq!(came["name"], "Bob Hill");
+        assert!(edited_elsewhere().contains(doc), "no version is made here yet");
         // said again each minute: the same is no news
         hear(json!({"doc": doc, "peers": [bob]}));
         assert!(to_ann.try_recv().is_err());
@@ -992,6 +1034,16 @@ mod tests {
         hear(json!({"doc": doc, "frame": gone_frame(doc, &bob)}));
         assert_eq!(next(&mut to_eve)["joined"], false);
         assert!(!lock(remote()).get(doc).is_some_and(|list| !list.is_empty()));
+        assert!(!edited_elsewhere().contains(doc));
+        let mut looks_on = bob;
+        looks_on["follows"] = json!(true);
+        hear(json!({"doc": doc, "peers": [looks_on]}));
+        assert!(!edited_elsewhere().contains(doc), "one who only follows");
+        // asked only now, whom the others have is not known
+        lock(asked()).insert(doc.into(), Instant::now());
+        assert!(edited_elsewhere().contains(doc));
+        lock(asked()).remove(doc);
+        lock(remote()).remove(doc);
         lock(members()).remove(doc);
     }
 

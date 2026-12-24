@@ -478,11 +478,13 @@ fn stored_editors(key: &str) -> Result<BTreeSet<String>, Error> {
     editors_of(&entity()?, key)
 }
 
-/// Make the document's editor rows `unsaved`: the ones no longer in it deleted, the new ones created.
+/// Make the document's editor rows `unsaved`: the new ones created, and the ones no longer in it deleted unless `more`,
+/// when they are those of another server's editors.
 fn write_editors(
     facade: &moqui_core::entity::EntityFacade,
     key: &str,
     unsaved: &BTreeSet<String>,
+    more: bool,
 ) -> Result<(), Error> {
     let rows = facade
         .find(COLLAB_EDITOR)?
@@ -493,7 +495,7 @@ fn write_editors(
         let editor = row_editor(row);
         if unsaved.contains(&editor) {
             present.insert(editor);
-        } else {
+        } else if !more {
             row.delete(facade)?;
         }
     }
@@ -910,7 +912,7 @@ fn write_row(
         } else {
             row.update(&facade)?;
         }
-        write_editors(&facade, key, unsaved)?;
+        write_editors(&facade, key, unsaved, stored == Stored::Merge)?;
         Ok(Written {
             adopt_existing: false,
             stamp,
@@ -1035,6 +1037,26 @@ pub fn join_scoped(
         seed: None,
         base_hash: None,
     })
+}
+
+/// What was written in the open document since `state_vector` ([`Joined::state_vector`]); none when nothing was. A client
+/// gets the updates of others from when it is on the host's list: what came between its join and that is asked for here.
+#[must_use]
+pub fn written_since(key: &str, state_vector: &[u8]) -> Option<Vec<u8>> {
+    if text::is_key(key) {
+        return text::written_since(key, state_vector);
+    }
+    let room = room_of(key)?;
+    let room = lock(&room);
+    written_in(&room.doc, state_vector)
+}
+
+/// What `doc` has that a document at `state_vector` lacks; none when that is nothing.
+fn written_in(doc: &Doc, state_vector: &[u8]) -> Option<Vec<u8>> {
+    let vector = StateVector::decode_v1(state_vector).ok()?;
+    let update = doc.transact().encode_state_as_update_v1(&vector);
+    // one with no block and nothing deleted is two bytes
+    (update.len() > 2).then_some(update)
 }
 
 /// A user's name in full, for the note of a version.
@@ -1283,6 +1305,13 @@ const WRITE_SPAN: Duration = Duration::from_secs(5);
 /// [`WRITE_SPAN`], so what a large document takes delays no other room's access or, for long, its write. Runs on a
 /// request worker in a fresh context every second or two.
 pub fn tick() {
+    tick_beside(&BTreeSet::new());
+}
+
+/// [`tick`] of a member of a cluster, with the documents someone edits on another one: what was written here is stored, and
+/// the version of it waits until they have left too, the document open meanwhile. The first server to see that makes it, of
+/// what all wrote; the others find nothing more to save.
+pub fn tick_beside(edited_elsewhere: &BTreeSet<String>) {
     let mut revoked = Vec::new();
     text::tick(&mut revoked);
     lock(events()).extend(revoked);
@@ -1313,7 +1342,7 @@ pub fn tick() {
         if !open(key, room) {
             continue;
         }
-        if let Err(err) = tick_room(key, room) {
+        if let Err(err) = tick_room(key, room, edited_elsewhere.contains(key)) {
             tracing::error!("co-edited {key}: {}", err.message());
         }
     }
@@ -1457,7 +1486,7 @@ fn age_grants(key: &str, by: Duration) {
     }
 }
 
-fn tick_room(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
+fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error> {
     let (dirty, quiet, left, unsaved, on_database, failed_lately) = {
         let room = lock(room);
         (
@@ -1469,7 +1498,9 @@ fn tick_room(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
             room.save_failed_at.is_some_and(|at| at.elapsed() < IDLE_SAVE),
         )
     };
-    let editors_left = unsaved && !failed_lately && lock(room).editors_left();
+    let waits = unsaved && elsewhere;
+    let left = left && !waits;
+    let editors_left = unsaved && !waits && !failed_lately && lock(room).editors_left();
     if dirty && quiet >= FLUSH_AFTER {
         flush(key, room)?;
     }
@@ -1598,13 +1629,16 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
 fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -> Result<Option<String>, Error> {
     let saving = Arc::clone(&lock(room).saving);
     let _save = lock(&saving);
-    // what other servers stored goes into the version too, though an update of theirs was lost on its way here
+    // what other servers stored goes into the version too, though an update of theirs was lost on its way here, and who
+    // wrote it into its note
     let row = stored(key)?;
+    let wrote_elsewhere = stored_editors(key)?;
     let (target, rendered, editors, meeting_names, saved_at) = {
         let mut room = lock(room);
         if let Some(row) = &row {
             merge_stored(key, &mut room, row);
         }
+        room.unsaved.extend(wrote_elsewhere);
         (
             room.target.clone(),
             room.target.codec.render(&room.doc),

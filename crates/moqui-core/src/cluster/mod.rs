@@ -481,6 +481,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
     let base_url = cluster_base_url(factory)?;
     reject_peer_mismatch(&facade, factory, &instance_id, &fingerprints)?;
     warn_ssh_key_mismatch(&facade, factory, &instance_id);
+    crate::watch::share_hash_key(&facade);
     let member = Member {
         instance_id: instance_id.clone(),
         base_url,

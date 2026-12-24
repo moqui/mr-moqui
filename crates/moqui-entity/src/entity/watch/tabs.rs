@@ -298,6 +298,8 @@ impl Tabs {
             self.counters.late += 1;
             return None;
         }
+        // a page that looks again after a change is to be told next who made it
+        let changers = self.presence.changers_of(&new.focus);
         if let Some(before) = before {
             self.remove_set(before, index);
         }
@@ -351,6 +353,7 @@ impl Tabs {
                 }
             }
         }
+        self.presence.keep_changers(changers);
         self.watches += records.len();
         self.users.entry(user).or_default().0 += records.len();
         if let Some(tab) = self.tabs.get_mut(place) {

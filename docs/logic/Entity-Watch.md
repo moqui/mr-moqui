@@ -139,9 +139,14 @@ tab open on any other server nothing is sent. A request that another server answ
 tab's socket. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
 users at each record, and forget those of a server they have not heard for a minute and a half.
 
+The servers name a record to each other by a hash, which is the same on all of them as each makes it with the key it derives
+from the cluster's stored secret when it joins. A server that cannot read the secret then says so in its log: its tabs are told of
+the changes made on it only.
+
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
 own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all.
-Where the servers talk through the
+A page or a sheet is edited together from any server, and the version of a page is made once those who edit it have left on
+all of them. Where the servers talk through the
 database (`cluster-member@transport="notify"`) drafts are not sent, since a message may be stored there: a form is then edited
 together by those on one server.
 
