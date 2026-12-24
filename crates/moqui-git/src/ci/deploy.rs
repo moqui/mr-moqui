@@ -656,7 +656,7 @@ fn ready(entity: &EntityFacade, id: &str, from: &str, more: Vec<(&str, Value)>) 
 }
 
 /// Approve or refuse a deployment that waits for approval, as `user_id`; the caller checked that the user is an
-/// approver and not the requester. Its new state.
+/// approver and not the requester. The state it is in then (another than decided when a cancel came first).
 ///
 /// # Errors
 ///
@@ -731,7 +731,7 @@ pub fn decide(
                 ("decisionNote", opt(reason.map(str::to_string))),
             ],
         )?;
-        return Ok(DEPLOYING.to_string());
+        return state_now(entity, &id, DEPLOYING);
     }
     let message = format!(
         "Refused by {}{}",
@@ -753,7 +753,14 @@ pub fn decide(
             ("decisionNote", opt(reason.map(str::to_string))),
         ],
     )?;
-    Ok(REFUSED.to_string())
+    state_now(entity, &id, REFUSED)
+}
+
+/// The state deployment `id` is in: `moved_to`, unless something else moved it first (a cancel at the same time).
+fn state_now(entity: &EntityFacade, id: &str, moved_to: &str) -> Result<String, Error> {
+    Ok(one(entity, DEPLOYMENT, "deploymentId", id)?
+        .and_then(|row| word_of(&row))
+        .unwrap_or_else(|| moved_to.to_string()))
 }
 
 /// Cancel a deployment whose deploy step has not begun; a run of its pipeline that has not ended is cancelled too.

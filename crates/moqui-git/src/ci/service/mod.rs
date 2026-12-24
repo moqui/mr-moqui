@@ -527,7 +527,7 @@ fn find_pipeline_runs(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let index = usize::try_from(number(parameters, "pageIndex", 0).max(0)).unwrap_or(0);
     let page: Vec<Value> = visible
         .iter()
-        .skip(index * size)
+        .skip(index.saturating_mul(size))
         .take(size)
         .map(|run| run_value(run))
         .collect();

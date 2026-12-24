@@ -470,7 +470,7 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let page = filtered()?
         .order_by("createdDate", true)
         .order_by("deploymentId", true)
-        .offset(index * size)
+        .offset(index.saturating_mul(size))
         .limit(size)
         .list()?;
     drop(rows);
