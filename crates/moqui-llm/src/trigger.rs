@@ -301,13 +301,15 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                     row
                 }
             };
-            let before = WORK.map(|field| text_of(&row, field));
+            // a browser posts its lines with another line end than they were stored with
+            let work = |row: &EntityValue| WORK.map(|field| text_of(row, field).map(|text| text.replace("\r\n", "\n")));
+            let before = work(&row);
             for field in FIELDS {
                 if let Some(value) = parameters.get(*field) {
                     row.set(*field, if is_empty(value) { Value::Null } else { value.clone() });
                 }
             }
-            let changes_work = creating || before != WORK.map(|field| text_of(&row, field));
+            let changes_work = creating || before != work(&row);
             if text_of(&row, "agentId").is_none() {
                 return Err(crate::refused(
                     moqui_core::context::ErrorKind::BadRequest,
@@ -329,7 +331,8 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                         format!("a trigger runs as an agent's service user or as yourself, not as {run_as}"),
                     ));
                 }
-                // the account of another agent was given to that agent: work for this one as it is asked for as that was
+                // An account of another agent than the trigger's: who has a trigger work as it, or changes that work,
+                // needs what giving an agent the account needs. When and how often it runs, and a pause, do not.
                 if run_as != me && changes_work && !is_agents_own(facade, &row, &run_as)? {
                     if let Some(problem) = crate::agent_admin::act_as_problem(&run_as)? {
                         return Err(crate::refused(moqui_core::context::ErrorKind::Unauthorized, problem));

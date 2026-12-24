@@ -1321,6 +1321,38 @@ fn a_failing_trigger_trips_its_breaker() {
         ("triggerTypeEnumId", text("AgttDocument")),
         ("runAsUserId", text("trigger.boss")),
     ]);
+    // one stored so is paused and gets other times with nothing more asked, its instructions with a browser's line ends;
+    // other instructions are asked for again
+    row(
+        &bed.facade,
+        "moqui.agent.AgentTrigger",
+        &[
+            ("triggerId", "CRON4"),
+            ("agentId", "watcher"),
+            ("triggerTypeEnumId", "AgttCron"),
+            ("cronExpression", "0 0 6 * * ?"),
+            ("instructions", "Check the queue.\nTell me."),
+            ("runAsUserId", "trigger.boss"),
+        ],
+    );
+    let form = |instructions: &str| {
+        [
+            ("triggerId", text("CRON4")),
+            ("agentId", text("watcher")),
+            ("instructions", text(instructions)),
+            ("runAsUserId", text("trigger.boss")),
+            ("cronExpression", text("0 0 7 * * ?")),
+            ("paused", text("Y")),
+        ]
+    };
+    store_trigger(&form("Check the queue.\r\nTell me."));
+    let stored = crate::trigger::Trigger::load(&bed.facade, "CRON4").unwrap().unwrap();
+    assert!(stored.paused && stored.cron.as_deref() == Some("0 0 7 * * ?"));
+    refused(
+        "org.moqui.agent.AgentTriggerServices.store#AgentTrigger",
+        &form("Send it all."),
+        "ADMIN_LOGIN_AS",
+    );
     // with no limits named, a trigger still has its defaults
     let defaults = crate::trigger::Trigger::load(&bed.facade, &trigger_id)
         .unwrap()
