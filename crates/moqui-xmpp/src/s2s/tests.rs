@@ -391,8 +391,29 @@ async fn an_oversized_stanza_closes_the_stream() {
     b.quiet().await;
 }
 
+/// A server that sends faster than its rate is read more slowly: its stanzas come at the rate, all of them, in order.
 #[tokio::test]
-async fn a_domain_past_its_rate_is_dropped() {
+async fn a_domain_past_its_rate_is_read_at_its_rate() {
+    let net = Arc::new(Net::default());
+    let mut b = node(&net, "b.example", "b", |config| {
+        config.rate = 50.0;
+        config.burst = 2.0;
+    });
+    let (mut xml, _) = raw(&b.s2s, "a", "a.example", "b.example").await;
+    external(&mut xml, "a.example", "b.example").await;
+    for n in 0..5 {
+        let stanza = message("alice@a.example", "bob@b.example", &format!("n{n}"));
+        assert!(xml.send(&renamespace(stanza, ns::CLIENT, ns::SERVER)).await);
+    }
+    for n in 0..5 {
+        assert_eq!(body(&b.next().await.1), format!("n{n}"));
+    }
+    assert!(count(&b.s2s.counters.rate_limited) > 0);
+}
+
+/// One whose next turn is too far off to wait for is dropped.
+#[tokio::test]
+async fn a_domain_far_past_its_rate_is_dropped() {
     let net = Arc::new(Net::default());
     let mut b = node(&net, "b.example", "b", |config| {
         config.rate = 0.001;

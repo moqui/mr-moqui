@@ -69,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
             ec.message.clearErrors()
             listText = !listOut.reasonCode ? '' : listOut.reasonCode === 'notConnected'
                 ? L('JMP\'s commands could not be listed: this server is not signed in to your XMPP account just now; try again in a minute')
+                : listOut.reasonCode === 'bridgeDisabled' ? L('JMP\'s commands could not be listed: the number\'s bridge is disabled')
                 : L('JMP\'s commands could not be listed: the number\'s texts come through this server\'s XMPP federation, which must be on and reach JMP')
             const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
             running = kept.chatBridgeId === chatBridgeId ? kept : null

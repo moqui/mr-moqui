@@ -19,6 +19,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_db::model::GenericUse;
 use moqui_lib::object::Value;
 
 /// `UserAccount` fields that are password material. Left out of REST JSON and not taken on generic entity writes.
@@ -35,7 +36,8 @@ pub const USER_ACCOUNT_SECRET_FIELDS: &[&str] = &[
 /// flags and the counters, and what ends, marks or recovers an account (`terminateDate`, which a cleared one reopens an
 /// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), and the username's
 /// canonical form that every sign-in finds the account by (`canonicalUsername`, set only by its rule; Sealed-Secrets
-/// §3.6). No generic write takes them,
+/// §3.6), and the party an application puts the account on (Mantle's `partyId`), whose organizations decide the records
+/// the user works with. No generic write takes them,
 /// a Service REST entity resource's included, an ADMIN's too: `update#UserAccount` changes them, with its rules.
 pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "disabled",
@@ -55,6 +57,7 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "displayAccount",
     "passwordHint",
     "resetPasswordSetDate",
+    "partyId",
 ];
 
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
@@ -232,6 +235,12 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "acmename",
     "acmechallenge",
     "acmecertificate",
+    // a custom field's key, type and group limit: CustomFieldServices keep what its stored values are and who sees them
+    "customfield",
+    "customfieldoption",
+    "customfieldscreen",
+    "customfieldrecordtype",
+    "customfieldusergroup",
     // a job's serviceName and parameters run with authorization off; its users decide whom it runs as
     "servicejob",
     "servicejobparameter",
@@ -586,16 +595,28 @@ pub struct GenericAccess {
     pub secret: Vec<String>,
     /// The encrypted fields ([`encrypted_fields`]): answered only as whether one is set, never a condition.
     pub encrypted: Vec<String>,
+    /// The custom fields the current user may not see ([`super::custom_fields`]): never answered, never a condition.
+    pub custom: super::custom_fields::CustomFieldLimits,
 }
 
 impl GenericAccess {
     /// A field generic access never answers in clear or takes a condition or order on: a password field (by name on
-    /// any entity, or by origin through a view) or an encrypted one.
+    /// any entity, or by origin through a view), an encrypted one, or a custom field the user may not see, named as a
+    /// key (`customFields.weight`) or as an alias of a view. `customFields` itself is not one: its value is limited
+    /// ([`Self::limit`]).
     #[must_use]
     pub fn hidden(&self, field: &str) -> bool {
         USER_ACCOUNT_SECRET_FIELDS.contains(&field)
             || self.secret.iter().any(|name| name == field)
             || self.encrypted.iter().any(|name| name == field)
+            || self.custom.hides(field)
+    }
+
+    /// `value` of `field` as generic access answers it: of a record's `customFields`, only the ones the user sees. For a
+    /// field that is not [`Self::hidden`].
+    #[must_use]
+    pub fn limit(&self, field: &str, value: Value) -> Value {
+        self.custom.limit(field, value)
     }
 
     /// A password field, by name on any entity or by origin through a view.
@@ -604,10 +625,22 @@ impl GenericAccess {
         USER_ACCOUNT_SECRET_FIELDS.contains(&field) || self.secret.iter().any(|name| name == field)
     }
 
-    /// The fields of one record as generic access answers them: the password fields left out, and each encrypted
-    /// field replaced by `<field>IsSet`, true when it has a value.
+    /// `value` of `field` as an answer or a file has it, or `None` for a field left out: a hidden one, and
+    /// `customFields` with no value the user sees.
+    fn shown(&self, field: &str, value: Value) -> Option<Value> {
+        if self.hidden(field) {
+            return None;
+        }
+        let had = !value.is_null();
+        let value = self.limit(field, value);
+        (!had || !value.is_null()).then_some(value)
+    }
+
+    /// The fields of one record as generic access answers them: the password fields and the custom fields the user may
+    /// not see left out, and each encrypted field replaced by `<field>IsSet`, true when it has a value.
     #[must_use]
-    pub fn conceal(&self, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    pub fn conceal(&self, mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+        self.custom.drop_audit_values(&mut fields);
         let mut out = Vec::with_capacity(fields.len());
         for (name, value) in fields {
             if self.encrypted.contains(&name) {
@@ -615,41 +648,76 @@ impl GenericAccess {
                     format!("{name}IsSet"),
                     Value::Bool(!moqui_lib::object::is_empty(&value)),
                 ));
-            } else if !self.hidden(&name) {
+            } else if let Some(value) = self.shown(&name, value) {
                 out.push((name, value));
             }
         }
         out
     }
 
-    /// The fields of one record as a file of records (an export) holds them: the password and encrypted fields left
-    /// out.
+    /// The fields of one record as a file of records (an export) holds them: the password and encrypted fields, and the
+    /// custom fields the user may not see, left out.
     #[must_use]
-    pub fn drop_hidden(&self, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-        fields.into_iter().filter(|(name, _)| !self.hidden(name)).collect()
+    pub fn drop_hidden(&self, mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+        self.custom.drop_audit_values(&mut fields);
+        fields
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = self.shown(&name, value)?;
+                Some((name, value))
+            })
+            .collect()
     }
 }
 
 /// [`GenericAccess`] of `entity_name`.
 #[must_use]
 pub fn generic_access(facade: &crate::entity::EntityFacade, entity_name: &str) -> GenericAccess {
-    let full_name =
-        definition_of(facade, entity_name).map_or_else(|| entity_name.to_string(), |entity| entity.full_name);
     let read = !is_restricted_entity_or_view(facade, entity_name);
     GenericAccess {
         read,
-        write: read && !is_generic_write_refused(entity_name) && !is_generic_write_refused(&full_name),
+        write: read && !is_write_refused(facade, entity_name),
         secret: secret_fields(facade, entity_name),
         encrypted: encrypted_fields(facade, entity_name),
+        custom: super::custom_fields::CustomFieldLimits::of(facade, entity_name),
     }
 }
+
+/// Whether [`GenericAccess::conceal`] leaves out or replaces a field of a record of `entity_name`, for one user or
+/// another; `customFields` and its keys are not counted: an answer has the map from no record
+/// ([`super::custom_fields::strip_custom_fields`]), and a record with keys selected by name says so
+/// ([`crate::entity::EntityValue::custom_field_keys`]).
+/// Kept for each entity until the definitions change, so an answer of an entity that hides nothing costs this lookup.
+#[must_use]
+pub fn hides_fields(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    // read before the definition, so what a changed one gave is not kept under the older count
+    let generation = super::derived::generation(facade);
+    if let Some(known) = facade.with_slot_read(HidesFields::default, |kept| kept.0.get(entity_name, generation)) {
+        return known;
+    }
+    let access = generic_access(facade, entity_name);
+    let hides = !access.secret.is_empty()
+        || !access.encrypted.is_empty()
+        || super::custom_fields::limits_other_fields(facade, entity_name);
+    facade.with_slot(HidesFields::default, |kept| {
+        kept.0.insert(entity_name, generation, hides)
+    });
+    hides
+}
+
+/// [`hides_fields`] by entity, for a facade slot.
+#[derive(Default)]
+struct HidesFields(super::derived::ByDefinition<bool>);
 
 fn restricted_definition(
     facade: &crate::entity::EntityFacade,
     entity: &moqui_db::model::EntityDefinition,
     depth: u32,
 ) -> bool {
-    if is_restricted_generic_entity(&entity.full_name) || is_restricted_generic_entity(&entity.entity_name) {
+    if is_restricted_generic_entity(&entity.full_name)
+        || is_restricted_generic_entity(&entity.entity_name)
+        || entity.generic_access == Some(GenericUse::Closed)
+    {
         return true;
     }
     if !entity.is_view {
@@ -663,6 +731,69 @@ fn restricted_definition(
             || definition_of(facade, &member.entity_name)
                 .is_some_and(|definition| restricted_definition(facade, &definition, depth + 1))
     })
+}
+
+/// Whether no generic write takes the entity: by its name ([`is_generic_write_refused`]), or by its definition's
+/// `generic-access` ([`GenericUse`]). Every generic way to write asks this one, by whatever name it was given.
+#[must_use]
+pub fn is_write_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_generic_write_refused(entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(is_generic_write_refused(&entity.full_name)
+                    || entity.generic_access.unwrap_or_default() != GenericUse::Any)
+            })
+            .unwrap_or(false)
+}
+
+/// What a generic write takes and a sync partner's data does not write: a package (its name ends in a dot) or an entity.
+/// The service jobs, which run with authorization off; the records a grant shows, and what a bundle of grants gives and
+/// who may give it; the services that a sign-in flow, a payment or a price calls by a register's row.
+const REPLICA_REFUSED: &[&str] = &[
+    "moqui.service.job.",
+    "moqui.service.ServiceRegister",
+    "moqui.security.ArtifactAuthzFilter",
+    "moqui.security.EntityFilterSet",
+    "moqui.security.EntityFilter",
+    "moqui.security.CapabilityBundle",
+    "moqui.security.CapabilityBundlePermission",
+    "moqui.security.CapabilityBundleArtifact",
+    "moqui.security.CapabilityBundleArtifactFilter",
+];
+
+/// Whether a replica takes no row of the entity from an entity sync: no generic write does ([`is_write_refused`]), or it
+/// is one of [`REPLICA_REFUSED`]. Asked by the server that sends, so it sends none, and by the one that loads.
+#[must_use]
+pub fn is_replica_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_write_refused(facade, entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(REPLICA_REFUSED.iter().any(|name| {
+                    entity.full_name == *name || (name.ends_with('.') && entity.full_name.starts_with(name))
+                }))
+            })
+            .unwrap_or(false)
+}
+
+/// Whether the definition of the entity, or of a member of a view, closes it to generic reads (`generic-access`
+/// `none`). [`is_restricted_entity_or_view`] asks this and the names.
+#[must_use]
+pub fn is_closed_by_definition(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    fn closed(facade: &crate::entity::EntityFacade, name: &str, depth: u32) -> bool {
+        let read = facade.with_entity(name, |entity, _, _| {
+            let members: Vec<String> = entity
+                .member_entities
+                .iter()
+                .map(|member| member.entity_name.clone())
+                .collect();
+            Ok((entity.generic_access == Some(GenericUse::Closed), members))
+        });
+        read.is_ok_and(|(said, members)| {
+            said || (!members.is_empty()
+                && (depth > MAX_VIEW_DEPTH || members.iter().any(|member| closed(facade, member, depth + 1))))
+        })
+    }
+    closed(facade, entity_name, 0)
 }
 
 /// [`is_restricted_generic_entity`], and a view any of whose members (through views of views) is restricted: a view
@@ -831,6 +962,8 @@ mod tests {
             "moqui.server.AcmeCertificate",
             "moqui.chat.ChatRoomInvite",
             "moqui.entity.EntityAuditLog",
+            "moqui.entity.CustomField",
+            "moqui.entity.CustomFieldUserGroup",
             "moqui.monitor.RecoveryAction",
             "moqui.monitor.RecoveryAdapter",
             "moqui.monitor.RecoveryPolicy",

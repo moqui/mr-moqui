@@ -709,9 +709,9 @@ fn the_entity_members_keep_their_names_and_lengths() {
     let got = crate::script::eval_value(probe).unwrap();
     let expected = [
         "addJsonKeyIndex/2 checkTables/1 clearEntityDefinitionFromCache/0 clearQueryStats/0 createAllAutoReverseManyRelationships/0 \
-         createBulk/1 dropJsonKeyIndex/2 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
+         createBulk/1 customFieldAuditCondition/1 dropJsonKeyIndex/2 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
          getAllEntitiesInfo/0 getAllEntityInfo/0 \
-         getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 \
+         getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 getCustomFieldEntityNames/0 getCustomFields/1 \
          getDataDocuments/1 getDatabaseConfName/1 getDatabaseTimeZone/0 getDatasourceGroupNames/0 getEecaRuleCount/0 \
          getEecaRulesByEntityName/0 getEntityDataDocument/0 getEntityDefinition/1 getEntityGroupName/1 \
          getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 lockGrantPeriods/3 \
@@ -737,7 +737,7 @@ fn the_entity_members_keep_their_names_and_lengths() {
          get/1 getBigDecimal/1 getBoolean/1 getBytes/1 getDate/1 getDouble/1 getEntityName/0 getEntityNamePretty/0 \
          getLong/1 getMap/0 getMasterValueMap/0 getNoCheckSimple/1 getOriginalDbValue/1 getPlainValueMap/1 \
          getPrimaryKeys/0 getPrimaryKeysString/0 getString/1 getTime/1 getTimestamp/1 isField/1 isFieldGiven/1 isFieldModified/1 \
-         isFieldSet/1 isModified/0 isMutable/0 mapMatches/1 refresh/0 resolveEntityName/0 resolveEntityNamePretty/0 \
+         isFieldSet/1 isModified/0 isMutable/0 isUnreadable/1 mapMatches/1 refresh/0 resolveEntityName/0 resolveEntityNamePretty/0 \
          set/2 setAll/1 setBytes/2 setFields/3 setSequencedIdPrimary/0 setSequencedIdSecondary/0 setString/2 store/0 \
          update/0",
     ]

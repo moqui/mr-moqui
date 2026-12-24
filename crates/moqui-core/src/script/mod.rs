@@ -61,7 +61,9 @@ pub use runtime::{
 pub use runtime::{forget_scripts, oxide_heap_line};
 pub use trace::traced;
 // for the test harnesses outside this crate: moqui-devkit's spec engine, moqui-llm's agent specs
-pub use runtime::{eval_named_value, install_spec_global, js_error, value_items, value_map};
+pub use runtime::{eval_named_value, install_spec_global, js_error, value_items, value_map, AnswerReader};
+// what the request sent, apart from what the actions set
+pub(crate) use runtime::{drop_request_values, RequestFrames};
 // a thread whose scripts the host does not trust with the server's functions (a load run's users)
 pub(crate) use runtime::host_call_allowed;
 pub use runtime::{

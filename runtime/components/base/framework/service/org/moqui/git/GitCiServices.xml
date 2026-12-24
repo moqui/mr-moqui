@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="runList" type="List"><description>Maps: pipelineRunId, repositoryId, runNum,
                 pipelineName, definitionSource, event, refName, commitId, mergeRequestId, sourceRepositoryId,
-                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
+                triggeredByUserId, ownerId, trusted, protectedRef, outsideRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
                 statusMessage, environmentId, retryOfRunId, createdDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="runCount" type="Integer"/>
         </out-parameters>
@@ -266,7 +266,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="rerun" noun="PipelineRun" type="rust" location="moqui_git::ci::service::rerun_pipeline_run">
         <description>A new run of the same pipeline for the same commit and event, as the caller. A run that was
-            untrusted for where its commits came from stays untrusted. Needs the update right.</description>
+            untrusted for where its commits came from stays untrusted. For a ref that is protected now, a run that was not
+            a protected one, or whose commit the ref no longer has, is given no secrets (outsideRef), and a message says so.
+            Needs the update right.</description>
         <in-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="repositoryId"/>
@@ -294,7 +296,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="retry" noun="JobRun" type="rust" location="moqui_git::ci::service::retry_job_run">
         <description>Run an ended job again in its run, with the run's trust: a new attempt is queued, the jobs
             skipped for it wait again, and the old attempt is superseded. Needs the update right. A job that still
-            runs is an error.</description>
+            runs is an error, and so is one of a protected run whose branch or tag no longer has the commit.</description>
         <in-parameters>
             <parameter name="jobRunId" required="true"/>
             <parameter name="includeHidden" type="Boolean"/>
@@ -462,8 +464,8 @@ along with this software (see the LICENSE.md file). If not, see
                 no user or password in it); the repository's public clone URL when empty</description></parameter>
             <parameter name="requiredPipeline"><description>The pipeline, with the deploy event, that must pass</description></parameter>
             <parameter name="approvalRequired" type="Boolean"/>
-            <parameter name="approverGroupId"><description>The user group whose members approve; a maintainer of
-                the repository (the delete right) when none is set. Left out, empty or null on a change, the stored one
+            <parameter name="approverGroupId"><description>The user group whose members approve its deployments; a
+                maintainer of the repository (the delete right) when none is set, and for a run with a job in it always. Left out, empty or null on a change, the stored one
                 stays (a caller with no groups sends null)</description></parameter>
             <parameter name="allowedRefs"><description>Branch patterns, separated by spaces, whose runs get the
                 environment's secrets, and which deploy to it, besides protected refs (a deployment of one no branch
@@ -552,7 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="find" noun="GitDeployments" type="rust" location="moqui_git::ci::service::deploys::find_git_deployments">
         <description>The deployments of a repository the caller views, newest first, paged in the database;
-            errorText to a maintainer (the delete right) only.</description>
+            what the target says of itself (errorText, the rest of deployResult) to a maintainer (the delete right) only.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="environment"><description>The environment's name</description></parameter>
@@ -566,8 +568,9 @@ along with this software (see the LICENSE.md file). If not, see
                 environmentId, environment, commitId, refName, componentName, statusId, statusCode (requested, waiting-pipeline,
                 waiting-approval, deploying, deployed, failed, refused, cancelled), pipelineRunId, runNum,
                 requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, decidedDate, decisionNote (a maintainer's only),
-                deployResult (the
-                target's answer as JSON), errorText (a maintainer's only: it may hold the target's own words),
+                leaseId (for a maintainer and who may approve it), deployResult (the
+                target's answer as JSON: its status, component and commitId, and for a maintainer its problems, instances
+                and actions), errorText (a maintainer's only: it may hold the target's own words),
                 createdDate, startedDate, finishedDate</description></parameter>
             <parameter name="deploymentCount" type="Integer"><description>All that match</description></parameter>
         </out-parameters>

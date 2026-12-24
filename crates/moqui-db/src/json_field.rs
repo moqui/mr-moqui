@@ -333,7 +333,7 @@ pub fn key_name(field: &str, key: &str) -> String {
 #[must_use]
 pub fn compared_whole(field: &str) -> Error {
     Error::new(format!(
-        "{field} is a json field: a condition compares one key of it, as customFields.severity"
+        "{field} is a json field: a condition or an order names one key of it, as customFields.severity"
     ))
 }
 

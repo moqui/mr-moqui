@@ -296,11 +296,22 @@ fn fitted_size(size: (usize, usize), max_area: usize, multiple: usize) -> ((usiz
 }
 
 /// Share the decoder's format checks, EXIF handling and memory permit with models
-/// that have a different patch grid and resize filter. Keep the permit through resize.
+/// that have a different patch grid and resize filter. Keep the permit through resize, which
+/// takes `resampling` bytes for an upright width and height, the decoded pixels counted.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) fn with_decoded<T>(bytes: &[u8], resize: impl FnOnce(Vec<u8>, usize, usize) -> Result<T>) -> Result<T> {
-    let (pixels, _permit) = decode(bytes, &ImageLimits::default())?;
+pub(crate) fn with_decoded<T>(
+    bytes: &[u8],
+    resampling: impl Fn(usize, usize) -> u64,
+    resize: impl FnOnce(Vec<u8>, usize, usize) -> Result<T>,
+) -> Result<T> {
+    let (pixels, _permit) = super::decode::decode_for(bytes, &ImageLimits::default(), &resampling)?;
     resize(pixels.rgb, pixels.width, pixels.height)
+}
+
+/// The upright width and height of an encoded image, from its headers alone.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn size_of(bytes: &[u8]) -> Result<(usize, usize)> {
+    super::decode::upright_size(bytes, &ImageLimits::default())
 }
 
 #[cfg(test)]

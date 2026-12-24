@@ -153,7 +153,10 @@ pub(super) fn send_rest(
         .unwrap_or_else(|| field(&remote, "messageAuthEnumId"));
     match auth.as_str() {
         "" | "SmatLogin" => {
-            let credentials = format!("{}:{}", field(&remote, "username"), field(&remote, "password"));
+            let Some(password) = send_secret(&remote, "password", &message_id) else {
+                return Ok(BTreeMap::new());
+            };
+            let credentials = format!("{}:{password}", field(&remote, "username"));
             headers.push((
                 "Authorization".to_string(),
                 format!("Basic {}", STANDARD.encode(credentials)),
@@ -162,9 +165,13 @@ pub(super) fn send_rest(
         "SmatHmacSha256" | "SmatHmacSha256Timestamp" | "SmatHmacSha512" => {
             let header_name = field(&remote, "authHeaderName");
             // sendSharedSecret when the secret for sending differs from the one received messages are verified by
-            let secret = Some(field(&remote, "sendSharedSecret"))
-                .filter(|secret| !secret.is_empty())
-                .unwrap_or_else(|| field(&remote, "sharedSecret"));
+            let secret = match send_secret(&remote, "sendSharedSecret", &message_id) {
+                Some(secret) if secret.is_empty() => send_secret(&remote, "sharedSecret", &message_id),
+                secret => secret,
+            };
+            let Some(secret) = secret else {
+                return Ok(BTreeMap::new());
+            };
             if header_name.is_empty() || secret.is_empty() {
                 add_error(format!(
                     "Send REST HMAC for remote {remote_id} needs authHeaderName and sharedSecret"
@@ -457,7 +464,7 @@ fn receive_checked(
         // parameter (`token` when empty). No signature over the body and no replay window: the receive service keeps
         // each provider event once.
         "SmatUrlToken" => {
-            let secret = field(&remote, "sharedSecret");
+            let secret = receive_secret(&remote, remote_id);
             if secret.is_empty() {
                 tracing::error!("System message receive URL token for remote {remote_id} needs a sharedSecret");
                 refuse(&format!("remote system {remote_id} auth configuration not valid"));
@@ -542,10 +549,32 @@ fn field(row: &EntityValue, name: &str) -> String {
     text_of(row.get(name))
 }
 
+/// The remote's secret `name` for sending `message_id`; `None`, with an error for the message, when it could not be
+/// decrypted.
+fn send_secret(remote: &EntityValue, name: &str, message_id: &str) -> Option<String> {
+    remote
+        .secret_text(name)
+        .map(Option::unwrap_or_default)
+        .map_err(|err| add_error(format!("System message {message_id} is not sent: {err}")))
+        .ok()
+}
+
+/// The remote's shared secret, which what it sends is checked with; empty, as with none set, when it could not be
+/// decrypted (logged): nothing passes a check against it.
+fn receive_secret(remote: &EntityValue, remote_id: &str) -> String {
+    remote
+        .secret_text("sharedSecret")
+        .unwrap_or_else(|err| {
+            tracing::error!("System message receive for remote {remote_id}: {err}");
+            None
+        })
+        .unwrap_or_default()
+}
+
 /// The remote's HMAC header name and shared secret. Both are required: anyone can sign with an empty secret.
 fn hmac_settings(remote: &EntityValue, remote_id: &str) -> Option<(String, String)> {
     let header_name = field(remote, "authHeaderName");
-    let secret = field(remote, "sharedSecret");
+    let secret = receive_secret(remote, remote_id);
     if header_name.is_empty() || secret.is_empty() {
         tracing::error!("System message receive HMAC for remote {remote_id} needs authHeaderName and sharedSecret");
         return None;

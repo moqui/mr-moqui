@@ -227,6 +227,11 @@ impl Server {
 /// [`NoFederation`].
 pub trait Outbound: Send + Sync {
     fn send(&self, stanza: minidom::Element) -> Result<(), String>;
+
+    /// Whether `domain` is reached without a new connection: its stream is open, or no stream is opened for it here.
+    fn reaches(&self, _domain: &str) -> bool {
+        true
+    }
 }
 
 /// No federation: a stanza for another server is not sent.
@@ -254,7 +259,7 @@ pub trait Router: Send + Sync {
 }
 
 /// A stanza's place in the work of a [`Router`] that bounds it, given back when dropped; the default is none (a stanza
-/// that is not counted: an iq's answer, one of ours returned).
+/// that is not counted: an iq's answer).
 #[derive(Default)]
 pub struct Place {
     _held: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -266,5 +271,11 @@ impl Place {
         Place {
             _held: std::sync::Arc::clone(places).acquire_owned().await.ok(),
         }
+    }
+
+    /// A place of `places` when one is free now.
+    pub fn try_of(places: &std::sync::Arc<tokio::sync::Semaphore>) -> Option<Place> {
+        let held = std::sync::Arc::clone(places).try_acquire_owned().ok()?;
+        Some(Place { _held: Some(held) })
     }
 }

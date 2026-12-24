@@ -368,7 +368,7 @@ impl GitProvider {
         let maps = mirror_maps(&text(row.get("refPattern")).unwrap_or_default()).map_err(Error::new)?;
         let delete = text(row.get("deleteRefs")).as_deref() == Some("Y");
         let username = text(row.get("username"));
-        let credential = text(row.get("credential"));
+        let credential = row.secret_text("credential")?;
         if self.entity()?.sim_active() {
             return Err(Error::new("push mirror denied because sim mode is active"));
         }

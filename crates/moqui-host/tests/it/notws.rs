@@ -136,6 +136,7 @@ fn notws_push_and_one_cluster_invalidation() {
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(&runtime, &framework, &cluster_dir, &demo_flags);

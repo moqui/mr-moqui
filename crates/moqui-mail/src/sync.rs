@@ -620,6 +620,8 @@ fn sign_in(client: imap::Client<Net>, server: &ServerInfo) -> Result<imap::Sessi
             .authenticate("XOAUTH2", &authenticator)
             .map_err(|(err, _)| classify_login(&err, &server.host));
     }
+    // not a refused sign-in: the account is tried again as after any other failure to connect
+    super::inbound::password_opened(&server.password, &server.host).map_err(SyncFailure::Connect)?;
     client
         .login(&server.user, &server.password)
         .map_err(|(err, _)| classify_login(&err, &server.host))
@@ -3271,19 +3273,24 @@ pub(super) fn after_new_mail(account_id: &str, ids: &[String]) {
 // ---- POP3 ----
 
 /// How many new POP3 messages in a row, newest first, that arrived before the sync window end the scan for one session.
-/// Arrival times are in order but for a few out of place (a relay's clock, a message delivered again, one with no
-/// Received whose Date is the sender's), so one or two older messages are skipped and the scan goes on; ten in a row is
-/// the mail before the window, and stopping there keeps the TOPs of a session to the new mail and ten more.
+/// Arrival times are in order but for a few out of place (a relay's clock, a message delivered again), so one or two older
+/// messages are skipped and the scan goes on; ten in a row is the mail before the window, and stopping there keeps the
+/// TOPs of a session to the new mail and ten more.
 const POP_OLDER_RUN: usize = 10;
 
+/// As [`POP_OLDER_RUN`], with those whose only date is the sender's: a sender dates a message as they like, so more of
+/// them are looked past before what follows is taken for the mail before the window.
+const POP_OLDER_SENT_RUN: usize = 200;
+
 /// When a POP3 message arrived, from its header (`TOP n 0`): the date of its topmost dated `Received:` (the receiving
-/// server's, as IMAP's INTERNALDATE), else its `Date:` (the sender's); None with neither.
-fn pop_arrival(head: &[u8]) -> Option<i64> {
+/// server's, as IMAP's INTERNALDATE), else its `Date:` (the sender's), and whether it is the server's; None with neither.
+fn pop_arrival(head: &[u8]) -> Option<(i64, bool)> {
     let message = mail_parser::MessageParser::default().parse_headers(head)?;
     let received = message.all_received().find_map(|received| received.date());
+    let by_server = received.is_some();
     received
         .or_else(|| message.date())
-        .map(|date| date.to_timestamp().saturating_mul(1000))
+        .map(|date| (date.to_timestamp().saturating_mul(1000), by_server))
 }
 
 /// What [`pop_select`] chose of the new POP3 mail.
@@ -3300,8 +3307,8 @@ struct PopSelection {
 /// (so the fetch does not ask again), and how much new mail there is. With the account's sync window (`window`, its
 /// start; POP3 has no server-side date, so the IMAP sync's `SEARCH SINCE` is done here) each message's size comes
 /// first, so one over the largest size is left to the fetch to skip with no TOP, then its arrival by `TOP n 0`
-/// ([`pop_arrival`]): one that arrived before the window is skipped, and [`POP_OLDER_RUN`] of them in a row end the
-/// scan. A message with no date it can read is taken as inside the window. A server that answers TOP with -ERR (TOP is
+/// ([`pop_arrival`]): one that arrived before the window is skipped, and [`POP_OLDER_RUN`] of them in a row (or
+/// [`POP_OLDER_SENT_RUN`] with those only their sender dated) end the scan. A message with no date it can read is taken as inside the window. A server that answers TOP with -ERR (TOP is
 /// optional in RFC 1939) gets no window: what is new is fetched, as before. A connection that fails ends the sync.
 fn pop_select(
     pop: &mut Pop3,
@@ -3320,7 +3327,7 @@ fn pop_select(
     };
     let max_message = super::inbound::max_message();
     let mut picked = Vec::new();
-    let mut older_run = 0;
+    let (mut older_run, mut older_sent_run) = (0, 0);
     let mut rest = unknown.into_iter();
     while picked.len() < batch {
         let Some((number, uidl)) = rest.next() else {
@@ -3347,16 +3354,17 @@ fn pop_select(
             picked.extend(rest.by_ref().take(room));
             break;
         };
-        if pop_arrival(&head).is_some_and(|millis| millis < start) {
-            older_run += 1;
-            if older_run >= POP_OLDER_RUN {
+        if let Some((_, by_server)) = pop_arrival(&head).filter(|(millis, _)| *millis < start) {
+            older_run += usize::from(by_server);
+            older_sent_run += 1;
+            if older_run >= POP_OLDER_RUN || older_sent_run >= POP_OLDER_SENT_RUN {
                 tracing::debug!(account = %account_id, "POP3 message {uidl} and older are before the sync window");
                 let pending = picked.len();
                 return Ok(PopSelection { picked, sizes, pending });
             }
             continue;
         }
-        older_run = 0;
+        (older_run, older_sent_run) = (0, 0);
         picked.push((number, uidl));
     }
     let pending = picked.len() + rest.len();

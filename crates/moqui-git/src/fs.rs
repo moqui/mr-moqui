@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use gix::objs::{Find as _, Kind, Write as _};
 use gix::refs::transaction::{PreviousValue, RefEdit as GixRefEdit};
@@ -457,8 +458,13 @@ fn fetched_from(remote: &RemoteUrl) -> Result<String, Error> {
 /// never to a link-local or cloud metadata address, and with `public` only to public ones ([`DenyInternal`]). Its client
 /// resolves through [`moqui_lib::http::NotLinkLocal`], or with `public` through [`moqui_lib::http::PublicOnly`] and with
 /// no proxy (which would resolve the name itself), and refuses a request to such an address written out. With these
-/// options gitoxide follows no redirect. None for another scheme.
-fn guarded_options(repo: &gix::Repository, url: &str, public: bool) -> Result<Option<Box<dyn std::any::Any>>, Error> {
+/// options gitoxide follows no redirect. The requests for the refs end by `until`. None for another scheme.
+fn guarded_options(
+    repo: &gix::Repository,
+    url: &str,
+    public: bool,
+    until: Option<Instant>,
+) -> Result<Option<Box<dyn std::any::Any>>, Error> {
     use gix::error::ErrorExt as _;
     use gix::protocol::transport::client::blocking_io::http;
     let options = repo.transport_options(url, None).map_err(|err| {
@@ -473,6 +479,7 @@ fn guarded_options(repo: &gix::Repository, url: &str, public: bool) -> Result<Op
     let Ok(mut options) = options.downcast::<http::Options>() else {
         return Ok(None);
     };
+    let mut asked = 0_u32;
     let backend = http::reqwest::Options {
         configure_client: Some(Box::new(move |builder| {
             Ok(if public {
@@ -494,6 +501,12 @@ fn guarded_options(repo: &gix::Repository, url: &str, public: bool) -> Result<Op
             }
             if let Some(refusal) = moqui_lib::http::outbound_refusal(request.url()) {
                 return Err(gix::error::message!("{refusal}").raise());
+            }
+            // what comes before the pack (the refs) has no look at the flag of `within_limits`, so its requests end by
+            // the limit of the whole; the pack's keeps the client's own timeout, which is for each read
+            asked += 1;
+            if let Some(until) = until.filter(|_| asked <= 2) {
+                *request.timeout_mut() = Some(until.saturating_duration_since(Instant::now()));
             }
             Ok(())
         })),
@@ -611,12 +624,85 @@ fn redirect_of(remote: &RemoteUrl, public: bool) -> Option<String> {
     remote.redirected(location)
 }
 
+/// How long a fetch from another server may take and how much it may bring: `git-server` `remote-fetch-max-seconds` and
+/// `remote-fetch-max-bytes`, 0 for no limit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FetchLimits {
+    pub time: Option<Duration>,
+    pub bytes: Option<u64>,
+}
+
+/// The limits when `git-server` does not say: room for the first fetch of a very large repository over a slow line.
+const DEFAULT_FETCH_SECONDS: u64 = 2 * 60 * 60;
+const DEFAULT_FETCH_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+impl FetchLimits {
+    pub(crate) fn of_conf() -> Self {
+        let limit = |name: &str, default: u64| {
+            let limit = crate::setting(name).trim().parse::<u64>().unwrap_or(default);
+            (limit > 0).then_some(limit)
+        };
+        Self {
+            time: limit("remote-fetch-max-seconds", DEFAULT_FETCH_SECONDS).map(Duration::from_secs),
+            bytes: limit("remote-fetch-max-bytes", DEFAULT_FETCH_BYTES),
+        }
+    }
+}
+
+/// The bytes of the packs of the repository at `path`, one that is still being received included.
+fn pack_bytes(path: &Path) -> u64 {
+    std::fs::read_dir(path.join("objects").join("pack"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .fold(0, |total, file| total.saturating_add(file.len()))
+}
+
+/// Run `receive`, which brings a pack into the repository at `path`, with a flag that is set once it passes `limits`:
+/// gitoxide looks at it at each read, ends with an error and removes the pack it had begun. What it answered, and which
+/// limit it passed.
+fn within_limits<T>(
+    path: &Path,
+    until: Option<Instant>,
+    limits: FetchLimits,
+    receive: impl FnOnce(&AtomicBool) -> T,
+) -> (T, Option<String>) {
+    let interrupt = AtomicBool::new(false);
+    let had = pack_bytes(path);
+    let (done, ended) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let interrupt = &interrupt;
+        let watch = scope.spawn(move || loop {
+            match ended.recv_timeout(Duration::from_millis(500)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                _ => return None,
+            }
+            let passed = if until.is_some_and(|until| Instant::now() >= until) {
+                "remote-fetch-max-seconds"
+            } else if limits
+                .bytes
+                .is_some_and(|most| pack_bytes(path).saturating_sub(had) > most)
+            {
+                "remote-fetch-max-bytes"
+            } else {
+                continue;
+            };
+            interrupt.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Some(format!("it passed git-server {passed}"));
+        });
+        let out = receive(interrupt);
+        drop(done);
+        (out, watch.join().ok().flatten())
+    })
+}
+
 /// Fetch `url` into the bare repository at `path` (created when it is not there), replacing local refs with the
 /// remote's: a remote repository is a mirror. With `mirror` every branch and tag is fetched and a local one the remote
 /// no longer has is deleted (gix does not prune); without it only `branch`, for an import. A mirror's refs are fetched
 /// under [`INCOMING`] first, and a local branch or tag changes only when the `gate`, if any, passes that change, and
 /// once `fence` passes right before the refs are written: the fetch itself is a long network read, and a cluster
-/// member whose lease lapsed during it writes nothing (`Lease::check`).
+/// member whose lease lapsed during it writes nothing (`Lease::check`). It ends with an error past [`FetchLimits`].
 pub(crate) fn fetch(
     path: &Path,
     url: &str,
@@ -628,6 +714,8 @@ pub(crate) fn fetch(
 ) -> Result<FetchOutcome, Error> {
     let store = FsStore::init(path, branch)?;
     let before = mirrored_refs(&store)?;
+    let limits = FetchLimits::of_conf();
+    let until = limits.time.map(|time| Instant::now() + time);
     let deny_internal = DENY_INTERNAL.with(std::cell::Cell::get);
     let remote = remote_of(url)?;
     if deny_internal && !network_scheme(remote.as_ref()) {
@@ -649,7 +737,7 @@ pub(crate) fn fetch(
                 // the client refuses such an address too, with no more than that the fetch failed
                 addresses_of(remote, deny_internal).map_err(|err| Error::new(format!("the fetch's host: {err}")))?;
             }
-            guarded = guarded_options(&repo, remote.as_str(), deny_internal)?;
+            guarded = guarded_options(&repo, remote.as_str(), deny_internal, until)?;
             fetched_from(remote)?
         }
         None => url.to_string(),
@@ -671,6 +759,12 @@ pub(crate) fn fetch(
         .and_then(|remote| remote.with_refspecs(specs.iter().map(String::as_str), gix::remote::Direction::Fetch))
         .map_err(|err| Error::new(format!("bad git remote {}: {err}", moqui_core::outbound::redacted(url))))?;
     let secret = credentials.token.clone();
+    if secret.as_deref().is_some_and(moqui_core::entity::field_rw::is_decrypt_failed) {
+        return Err(Error::new(format!(
+            "{} is not fetched: the repository's access token could not be decrypted; the server's log says why",
+            moqui_core::outbound::redacted(url)
+        )));
+    }
     let connection = remote.connect(gix::remote::Direction::Fetch).map_err(|err| {
         Error::of_kind(
             fetch_error_kind(&err),
@@ -719,22 +813,29 @@ pub(crate) fn fetch(
         }
         _ => Ok(None),
     });
-    let interrupt = AtomicBool::new(false);
-    let outcome = connection
-        .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
-        .and_then(|prepare| prepare.receive(gix::progress::Discard, &interrupt))
-        .map_err(|err| {
-            let shown = moqui_core::outbound::redacted(url);
-            // gitoxide says of a redirect it refused only that the handshake failed, as of a repository that is not there
-            let text = match web.as_ref().and_then(|remote| redirect_of(remote, deny_internal)) {
-                Some(to) => format!(
-                    "{shown} redirects to {to}, and a fetch follows no redirect: give that address for the repository if \
+    let (outcome, passed) = within_limits(path, until, limits, |interrupt| {
+        connection
+            .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
+            .and_then(|prepare| prepare.receive(gix::progress::Discard, interrupt))
+    });
+    let outcome = outcome.map_err(|err| {
+        let shown = moqui_core::outbound::redacted(url);
+        if let Some(passed) = &passed {
+            return Error::new(format!("fetching {shown} was ended: {passed}"));
+        }
+        // gitoxide says of a redirect it refused only that the handshake failed, as of a repository that is not there
+        let text = match web.as_ref().and_then(|remote| redirect_of(remote, deny_internal)) {
+            Some(to) => format!(
+                "{shown} redirects to {to}, and a fetch follows no redirect: give that address for the repository if \
                      it is right"
-                ),
-                None => format!("fetching {shown}: {}", redact_error(&err.to_string(), secret.as_deref())),
-            };
-            Error::of_kind(fetch_error_kind(&err), text)
-        })?;
+            ),
+            None => format!(
+                "fetching {shown}: {}",
+                redact_error(&err.to_string(), secret.as_deref())
+            ),
+        };
+        Error::of_kind(fetch_error_kind(&err), text)
+    })?;
     let mut refused = Vec::new();
     if mirror {
         let remote_names: HashSet<String> = outcome

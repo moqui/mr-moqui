@@ -1215,7 +1215,7 @@ fn backup_database_instance(params: &Params, facade: &EntityFacade) -> Out {
     let (code, lines) = crate::provision::run_one_shot(
         &host_row,
         &field(&row, "networkName"),
-        &field(&image, "imageName"),
+        &crate::plan::server_image(&row, &image).reference,
         &id,
         shot,
     )?;

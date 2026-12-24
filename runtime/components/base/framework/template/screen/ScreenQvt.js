@@ -549,7 +549,7 @@
                 let ic = ctx(name + "_ic");
                 if (blank(ic) && (!at(widget, "ignore-case") || at(widget, "ignore-case") === "true")) ic = "Y";
                 out[name + "_ic"] = ic || "N";
-            } else if (kind !== "submit" && kind !== "reset" && kind !== "label" && kind !== "image") {
+            } else if (kind !== "submit" && kind !== "reset" && kind !== "label" && kind !== "image" && kind !== "visible-when" && kind !== "require-when") {
                 out[name] = plain;
             }
         };
@@ -1720,8 +1720,9 @@
             const headerId = cfg.headerFormId;
             if (!cfg.headerDialog) return;
             const headerFields = cfg.headerFields || [];
-            // a field its hide condition hides is not offered to order by either
-            const orderable = headerFields.filter((f) => f.orderBy && !(f.hide && f.hide()));
+            // a field its hide condition hides is not offered to order by either, nor to find by
+            const shownFields = headerFields.filter((f) => !(f.hide && f.hide()));
+            const orderable = shownFields.filter((f) => f.orderBy);
             const orderOptions = [];
             orderable.forEach((f) => {
                 const ci = f.orderBy === "case-insensitive" ? "^" : "";
@@ -1737,13 +1738,13 @@
             }) + '><div class="m-find-fields">');
             sri.pushSingleFormMapContext("");
             try {
-                headerFields.forEach((f) => { if (f.dialogField && !f.dialogAction) f.dialogField(); });
+                shownFields.forEach((f) => { if (f.dialogField && !f.dialogAction) f.dialogField(); });
                 w('</div><div class="m-find-sort"><m-drop-down' + A({
                     name: "orderByField", id: headerId + "_orderByField", label: L("Order By"), multiple: true,
                     "allow-empty": true, ":options": js_(orderOptions), "v-model": "formProps.fields.orderByField"
                 }) + '></m-drop-down></div><div class="m-dialog-actions">');
                 w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm" label="' + e(L("Clear Parameters")) + '"></q-btn>');
-                headerFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
+                shownFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
                 // find fields and no header-field submit: a Find submit of its own, styled as a declared one, or the dialog
                 // could not be applied (Java writes none; plans/Parity-Diffs.md)
                 if (!headerFields.some((f) => f.dialogAction) && headerFields.some((f) => f.findField)) {

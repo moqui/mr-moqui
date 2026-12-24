@@ -31,6 +31,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:enumeration value="view-create"/>
         </xs:restriction>
     </xs:simpleType>
+    <xs:simpleType name="generic-access-options">
+        <xs:restriction base="xs:token">
+            <xs:enumeration value="any"/>
+            <xs:enumeration value="read"/>
+            <xs:enumeration value="none"/>
+        </xs:restriction>
+    </xs:simpleType>
     <xs:simpleType name="audit-log-options">
         <xs:restriction base="xs:token">
             <xs:enumeration value="true"/>
@@ -182,6 +189,16 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="cache" type="cache-options" default="false"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
+            <xs:attribute name="generic-access" type="generic-access-options">
+                <xs:annotation><xs:documentation>
+                    What the generic tools may do with the entity's rows: entity REST, the entity resources of Service
+                    REST, the data pages, the data load and entity sync of a request, ETL, and generic or nested
+                    entity-auto calls. any (what an entity that does not say is): read and write. read: read only, its
+                    own services write it. none: neither. For an entity whose row signs someone in, grants something,
+                    or has something done as a user. Its own services and screens, component and command line loads and
+                    a full backup are not held to it. The entity lint wants it on an entity with a credential field.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="create-only" type="boolean" default="false">
                 <xs:annotation><xs:documentation>If true values are immutable, can only be created and not updated
                     or deleted.</xs:documentation></xs:annotation>
@@ -243,6 +260,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="custom-fields" type="boolean" default="false"/>
             <xs:attribute name="cache" default="false" type="cache-options"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
+            <xs:attribute name="generic-access" type="generic-access-options">
+                <xs:annotation><xs:documentation>Closes the entity to the generic tools further than its definition
+                    does; one that would open it is ignored, with an error in the log.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="enable-audit-log" type="audit-log-options"/>
         </xs:complexType>
     </xs:element>

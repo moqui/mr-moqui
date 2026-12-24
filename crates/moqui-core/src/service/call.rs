@@ -60,11 +60,16 @@ pub struct CallOptions {
     /// `rollback` (plans/archive/Monitoring.md, Later: Business operations).
     pub operation_retry: bool,
     /// `generic()`: a call of a service a request or a stored row names, not one the framework's own code makes: Tools ›
-    /// Service Run and a `ServiceJob`'s run. Its entity-auto write refuses an entity no
+    /// Service Run, a `ServiceJob`'s run and an agent's service tool. Its entity-auto write refuses an entity no
     /// generic write takes and an account's password or identity change, as Service REST and the other generic tools do
     /// and as a record nested in any call does (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a
     /// defined service, which checks its own permissions, runs as any call does, and so do the entity-auto calls it makes.
     pub generic: bool,
+    /// The parameters are of another than the code that makes the call, as an agent's of a tool: its entity-auto write, and
+    /// each record nested in it, takes only the custom fields the user may change, as a request's own call does
+    /// ([`custom_field_refusal`]). The entity itself is not refused, as `generic` does it: whoever offered the service
+    /// chose it.
+    pub on_behalf: bool,
 }
 
 impl CallOptions {
@@ -440,11 +445,16 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
         }
         Err(err) => return Err(err),
     };
-    // queued from a request, an entity-auto call goes without a stamp it was given, as it would run here: the worker has
-    // no request to tell it so
+    // queued from a request, an entity-auto call goes without a stamp it was given, and is refused a custom field the user
+    // may not change, as it would run here: the worker has no request to tell it so
     if def.kind == ServiceKind::EntityAuto && from_request() {
         if let Some(facade) = &facade {
             drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
+            if !ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false) {
+                if let Some(refusal) = custom_field_refusal(facade, &def.verb, &def.noun, &cleaned) {
+                    return Err(Error::new(refusal));
+                }
+            }
         }
     }
     reject_queued_credentials(&cleaned)?;
@@ -797,6 +807,12 @@ fn sync_input(
     let Some(def) = def else {
         return Err(Error::new(format!("Service {name} not found")));
     };
+    if def.internal && !command {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            format!("Service {} is internal: only another service calls it", def.name),
+        ));
+    }
     let _profile = crate::telemetry::profile::operation(&def.name);
     super::coverage::record(&def.name);
     // Java's `currentParameters`: what a pre-validate rule sets is what is validated.
@@ -930,7 +946,14 @@ fn sync_input(
             note_skipped_call();
             return Ok(());
         }
-        let ran = execute(&def, &cleaned, &facade, options.generic, command);
+        let call = AutoCall {
+            generic: options.generic,
+            on_behalf: options.on_behalf,
+            command,
+            trusted_load: false,
+            from_request: from_request(),
+        };
+        let ran = execute(&def, &cleaned, &facade, call);
         // As Java's `finally` after the runner: tx-rollback rules are registered once the service ran, with its results,
         // empty when it failed. tx-commit is last so a post-service entity write can still register the feed schedule
         // hook.
@@ -1650,6 +1673,24 @@ pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamD
     validate::declared_in(&def, facade.as_ref()).ok()
 }
 
+/// Which of `names` the service `name` declares as results and not as in-parameters, and did not give (`given`).
+pub(crate) fn left_out(name: &str, names: &[String], given: impl Fn(&str) -> bool) -> Vec<String> {
+    let Ok(def) = resolve(&canonical(name), current_facade().as_ref()) else {
+        return Vec::new();
+    };
+    let declares =
+        |params: &[super::define::ParamDef], name: &str| params.iter().any(|param| param.name.as_str() == name);
+    let (takes, gives) = (
+        super::define::merged_in_params(&def),
+        super::define::merged_out_params(&def),
+    );
+    names
+        .iter()
+        .filter(|name| declares(&gives, name) && !declares(&takes, name) && !given(name))
+        .cloned()
+        .collect()
+}
+
 /// Whether a call of `name` with the whole context leaves out the maps in it: an entity-auto service that a screen calls
 /// (a transition, or an action of one). Its call takes the context as it is, and what a screen's context holds came with
 /// the request; a screen that writes nested records passes them in its in-map.
@@ -1739,12 +1780,18 @@ impl ToolService {
     ///
     /// # Errors
     ///
-    /// Returns an error when no service has that name, or it is an interface.
+    /// Returns an error when no service has that name, or it is an interface or internal.
     pub fn of(name: &str) -> Result<Self, Error> {
         let def = resolve(&canonical(name), current_facade().as_ref())?;
         if def.kind == ServiceKind::Interface {
             return Err(Error::new(format!(
                 "{} is an interface service, which cannot run",
+                def.name
+            )));
+        }
+        if def.internal {
+            return Err(Error::new(format!(
+                "{} is internal: only another service calls it",
                 def.name
             )));
         }
@@ -1886,14 +1933,12 @@ fn verb_action(verb: &str) -> &'static str {
     }
 }
 
-/// Run the service's body. `generic`: the call is a generic one ([`CallOptions::generic`]), which an entity-auto body
-/// checks.
+/// Run the service's body. `call` is for an entity-auto one.
 fn execute(
     def: &ServiceDef,
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
-    generic: bool,
-    command: bool,
+    call: AutoCall,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     // what it does outside the database is refused whole, before a part of it is done
     if let Some(effect) = def.outside_effect {
@@ -1954,15 +1999,7 @@ fn execute(
                 .map_err(|err| LibError::new(err.message()).with_source(err))
             })
         }
-        ServiceKind::EntityAuto => {
-            let call = AutoCall {
-                generic,
-                command,
-                trusted_load: false,
-                from_request: from_request(),
-            };
-            run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
-        }
+        ServiceKind::EntityAuto => run_entity(facade, &def.verb, &def.noun, parameters, 0, call),
         ServiceKind::Inline => run_inline(def, parameters),
     }
 }
@@ -2056,7 +2093,7 @@ pub fn generic_entity_refusal(
     let full_name = facade
         .with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))
         .unwrap_or_else(|_| entity_name.to_string());
-    let refused = (sensitive::is_generic_write_refused(&full_name) || sensitive::is_generic_write_refused(entity_name))
+    let refused = sensitive::is_write_refused(facade, entity_name)
         && !(sensitive::is_secret_config_entity(&full_name) && crate::user::is_in_group("ADMIN")?);
     if refused || sensitive::account_owned_email_server(facade, &full_name, parameters)? {
         return Ok(Some(format!(
@@ -2141,9 +2178,75 @@ struct AutoCall {
     /// framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not; a record nested in
     /// one is, whoever calls ([`run_entity`]).
     generic: bool,
+    /// [`CallOptions::on_behalf`].
+    on_behalf: bool,
     /// An entity-auto call made from a request ([`from_request`]): a `lastUpdatedStamp` it was given is not written
     /// ([`posted_stamp_kept`]).
     from_request: bool,
+}
+
+impl AutoCall {
+    /// Whether what is written is whatever someone outside gave: a generic call, one made for another, or one a request
+    /// makes with no service between them. A service's own body decided what it writes, and a load is trusted.
+    fn direct(self) -> bool {
+        self.generic || self.on_behalf || (self.from_request && !self.command && !self.trusted_load)
+    }
+}
+
+/// Why an entity-auto `verb` of `noun` with `parameters` is refused to the current user for its custom fields, or None: it
+/// sets one they may not change, in the record or one nested in it, or picks the records to delete by one they do not see
+/// (docs/data/Custom-Fields.md). For a call whose parameters are not its caller's own.
+#[must_use]
+pub fn custom_field_refusal(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<String> {
+    nested_field_refusal(facade, verb, noun, parameters, 0)
+}
+
+fn nested_field_refusal(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+    depth: u32,
+) -> Option<String> {
+    if depth > 8 {
+        return None;
+    }
+    if let Some(refusal) = field_refusal(facade, verb, noun, parameters) {
+        return Some(refusal);
+    }
+    if verb == "delete" {
+        return None;
+    }
+    parameters
+        .iter()
+        .filter(|(key, value)| !reserved(key) && matches!(value, Value::Map(_) | Value::List(_)))
+        .find_map(|(key, value)| {
+            // the links that a call writes through ([`nest`]), which is never a load
+            let link = link_for(facade, noun, key, false).ok().flatten()?;
+            nested_maps(value)
+                .iter()
+                .find_map(|child| nested_field_refusal(facade, "store", &link.entity, child, depth + 1))
+        })
+}
+
+/// [`custom_field_refusal`] of one record.
+fn field_refusal(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<String> {
+    use crate::entity::custom_fields;
+    if verb == "delete" {
+        custom_fields::condition_refusal(facade, noun, parameters.keys().map(String::as_str))
+    } else {
+        custom_fields::write_refusal(facade, noun, parameters)
+    }
 }
 
 /// Whether the current call comes from outside: a web request runs, or a screen render does (a transition or an action
@@ -2273,6 +2376,11 @@ fn run_entity(
         };
         if let Some(refusal) = refusal {
             tracing::warn!(entity = %noun, nested = depth > 0, "{refusal}");
+            return Err(LibError::new(refusal));
+        }
+    }
+    if call.direct() {
+        if let Some(refusal) = field_refusal(facade, verb, noun, parameters) {
             return Err(LibError::new(refusal));
         }
     }

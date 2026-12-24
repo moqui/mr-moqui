@@ -118,14 +118,20 @@ pub const DEFAULT_MAX_UNPACK_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// The most entries an archive unpacks: what `ec.resource.extractArchive` takes by default.
 pub const MAX_UNPACK_ENTRIES: usize = 1_000_000;
 
-/// Unpack the tar.gz `archive` into `workspace`, at most [`DEFAULT_MAX_UNPACK_BYTES`] and [`MAX_UNPACK_ENTRIES`]
-/// ([`unpack_within`]). The count of entries written.
+/// Unpack the tar.gz `archive` into `workspace`, at most [`DEFAULT_MAX_UNPACK_BYTES`] and [`MAX_UNPACK_ENTRIES`], whatever
+/// paths it has there ([`unpack_within`]). The count of entries written.
 ///
 /// # Errors
 ///
 /// When the archive does not read, an entry cannot be written, or the archive passes a limit.
 pub fn unpack(archive: &Path, workspace: &Path) -> Result<usize, String> {
-    unpack_within(archive, workspace, DEFAULT_MAX_UNPACK_BYTES, MAX_UNPACK_ENTRIES)
+    unpack_within(
+        archive,
+        workspace,
+        Path::new(""),
+        DEFAULT_MAX_UNPACK_BYTES,
+        MAX_UNPACK_ENTRIES,
+    )
 }
 
 /// Where `path` resolves on the file system now: its longest prefix that exists, canonicalized (through every link in
@@ -241,13 +247,27 @@ fn check_limits<R: std::io::Read>(mut tar: tar::Archive<R>, max_bytes: u64, max_
 /// [`unpack`] with the limits: the entries' bytes (`entry.size()`) and their count, of the whole archive, read through
 /// once before the first of them is written.
 /// An entry that is not a regular file, a directory or a link that stays inside the workspace (a device, a FIFO, a
-/// sparse file, a link out) is skipped, and one whose path would leave the workspace too, as `tar` refuses it.
+/// sparse file, a link out) is skipped, and one whose path would leave the workspace too, as `tar` refuses it. So is one
+/// that is not `under` the path in the workspace the archive is for (a cache's own directory; empty for any).
 /// Past a limit nothing is written, and the error is what the runner logs as a cache not restored.
 ///
 /// # Errors
 ///
 /// When the archive does not read, an entry cannot be written, or the archive passes a limit (SEC-GIT-95).
-pub fn unpack_within(archive: &Path, workspace: &Path, max_bytes: u64, max_entries: usize) -> Result<usize, String> {
+pub fn unpack_within(
+    archive: &Path,
+    workspace: &Path,
+    under: &Path,
+    max_bytes: u64,
+    max_entries: usize,
+) -> Result<usize, String> {
+    // `./deps` and `deps` are one path
+    let plain = |path: &Path| -> PathBuf {
+        path.components()
+            .filter(|part| *part != std::path::Component::CurDir)
+            .collect()
+    };
+    let under = plain(under);
     let open = || {
         File::open(archive)
             .map(|file| tar::Archive::new(GzDecoder::new(file)))
@@ -285,7 +305,7 @@ pub fn unpack_within(archive: &Path, workspace: &Path, max_bytes: u64, max_entri
             }
             _ => false,
         };
-        if !wanted {
+        if !wanted || !entry.path().is_ok_and(|path| plain(&path).starts_with(&under)) {
             continue;
         }
         // unpack_in answers false for a path that would leave the directory

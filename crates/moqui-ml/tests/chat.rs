@@ -1143,6 +1143,17 @@ fn untrusted_text_carries_no_added_token() {
         tools("pays"),
     );
     assert_eq!(count(&own, &[tool_call]), count(&none, &[tool_call]) + 1);
+    // where it writes about a turn's token, or its calls are apart from its text, a token's text is text
+    for reply in [
+        json!({"role": "assistant", "content": "A turn ends with <|im_end|>, a result with </tool_response>."}),
+        json!({"role": "assistant", "content": "A call starts with <tool_call>.", "neutral_assistant": true}),
+    ] {
+        let mut said = reply.clone();
+        said["content"] = json!("A turn ends.");
+        let (text, about) = prompt(json!([user("how"), reply, user("again")]), tools("pays"));
+        let (_, plain) = prompt(json!([user("how"), said, user("again")]), tools("pays"));
+        assert_eq!(count(&about, &added), count(&plain, &added), "{text}");
+    }
     // with `neutral_assistant` (the LLM gateway's, whose caller wrote the assistant's text too) it is ordinary text
     let (_, result) = generate(
         &session,
@@ -1595,7 +1606,7 @@ fn glimmer_places_images_and_keeps_a_text_only_prompt_without_a_projector() {
             encode: t => t.split("<|patch|>").flatMap((_, i) => i ? [0, 8] : [8])}
         const template = "{# <atem:invoke <|message|> #}{% for p in messages[0].content %}{% if p.type == 'image' %}<|patch|>{% else %}{{ p.text }}{% endif %}{% endfor %}"
         function load() {
-            const q = {vision:false, encode:n => ({shape:[n,6656]})}
+            const q = {vision:false, image_tokens:n => n, encode:n => ({shape:[n,6656]})}
             return C.chat_model(tok, template, {}, {q, media: V.media})
         }
         function generate(m, messages, options, onToken) {
@@ -1610,6 +1621,13 @@ fn glimmer_places_images_and_keeps_a_text_only_prompt_without_a_projector() {
             const p = read()
             if (p.ids.join() !== "8,1,0,0,2,8,1,0,2,8" || p.images.map(i => i.start).join() !== "2,7")
                 throw Error("incorrect image positions")
+            // what does not fit is told from the images' sizes, before one is encoded
+            m.context = 10
+            refused = false
+            try { read() } catch (e) { refused = String(e).includes("exceed the model context") }
+            if (!refused || p.images.some(i => i.embeds)) throw Error("an image was encoded with the prompt")
+            for (const image of p.images) V.encode(m, image)
+            if (p.images.map(i => i.embeds.shape[0]).join() !== "2,1") throw Error("rows")
             onToken("ok")
             return {text:"ok",finish:"stop",usage:{input:p.ids.length,output:1}}
         }
@@ -2008,15 +2026,17 @@ fn glimmer_pipelines_only_plain_text_and_stops_at_cache_and_interrupt_boundaries
                     return {}
                 },
                 forward(ids, embeds) {
-                    if (this.position === 2053 && embeds !== image.embeds) throw Error("lost the image")
+                    if (this.position === 2053 && embeds !== rows) throw Error("lost the image")
                     this.position += ids.length
                 },
                 dispose() { disposed = true }
             }
-            const image = {start:2053, embeds:{shape:[3,6656]}}
+            const rows = {shape:[3,6656]}
+            m.q.encode = () => rows
+            const image = {start:2053, count:3, bytes:"image", embeds:null}
             const job = {ctx, ids:Array(4200).fill(1), stop:1029, cached:5, images:[],
                 started:Date.now(), drafts:3, stats:{steps:0},
-                r:{generated:[], end:()=>({output:0,text:""})}, onToken:()=>++polls < 8}
+                r:{generated:[], end:()=>({output:0,text:""})}, onToken:()=>++polls < 9}
             const step = () => glimmer.step(m,[job])[0]
             if (step() !== null || ctx.position !== 1029) throw Error("snapshot boundary")
             job.images = [image]

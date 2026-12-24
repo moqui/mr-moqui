@@ -543,6 +543,25 @@ fn an_instance_pairs_once_links_sealed_then_unsealed_and_a_revoke_cuts_it() {
         "a refused revoke cut the link"
     );
 
+    // another member's notice of the key it has pinned leaves its link, and one of another key ends it: the instance,
+    // whose key is still pinned, links again
+    let tell = |key: &str| {
+        let message = moqui_core::cluster::prepare_message(serde_json::json!({
+            "appInstanceId": "ML_APP", "linkKeyHash": key }))
+        .unwrap();
+        moqui_core::notify::publish(moqui_core::notify::INSTANCE_LINK, &message).unwrap();
+    };
+    let link_now = || call(&gate, "get#InstanceLink", &[("appInstanceId", "ML_APP")]).unwrap();
+    let generation = text(&link_now(), "generation");
+    tell(&text(&link_now(), "linkKeyHash"));
+    assert_eq!(text(&link_now(), "generation"), generation);
+    tell("another key");
+    wait_until("the instance links again", || {
+        let now = link_now();
+        text(&now, "linked") == "true" && text(&now, "generation") != generation
+    });
+    wait_status(&dialer, "linked again", |status| status.phase == LinkPhase::Linked);
+
     // a revoke cuts the link, and the key is refused after
     call(&gate, "revoke#InstanceLink", &[("appInstanceId", "ML_APP")]).unwrap();
     let status = wait_status(&dialer, "refused after the revoke", |status| {

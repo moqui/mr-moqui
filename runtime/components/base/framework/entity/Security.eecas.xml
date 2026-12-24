@@ -131,6 +131,12 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
     </eeca>
+    <!-- an account closed, or given another email address, takes no reset password, code or link made for it before, and one
+        enabled or disabled is no longer a registration waiting for its first verification (IssuedAccess.js) -->
+    <eeca id="UserAccountIssuedAccess" entity="moqui.security.UserAccount" on-update="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .accountChanged(entityValue, originalValue)</script></actions>
+    </eeca>
     <!-- a DataDocument field expression is script run as whoever reads the document: writing one needs DATABASE_ADMIN -->
     <eeca id="DataDocumentFieldExpression" entity="moqui.entity.document.DataDocumentField"
             on-create="true" on-update="true" run-before="true">
@@ -358,6 +364,32 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>
             if (eecaOperation != "update" || menuTitle != originalValue?.menuTitle)
                 UserSecurityChecks.assertStoredTemplate(menuTitle, "SubscreensItem.menuTitle")
+        </script></actions>
+    </eeca>
+    <!-- which subscreen opens by default is decided by script run for whoever opens the screen, before a sign-in too -->
+    <eeca id="SubscreensDefaultCondition" entity="moqui.screen.SubscreensDefault"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            if (eecaOperation != "update" || conditionExpression != originalValue?.conditionExpression)
+                UserSecurityChecks.assertStoredExpression(conditionExpression, "SubscreensDefault.conditionExpression")
+        </script></actions>
+    </eeca>
+    <!-- a topic's title and link are templates run where a message of it is sent, and its services run as whoever decides
+        on one -->
+    <eeca id="NotificationTopicScript" entity="moqui.security.user.NotificationTopic"
+            on-create="true" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>
+            const updating = eecaOperation == "update"
+            if (!updating || titleTemplate != originalValue?.titleTemplate)
+                UserSecurityChecks.assertStoredTemplate(titleTemplate, "NotificationTopic.titleTemplate")
+            if (!updating || errorTitleTemplate != originalValue?.errorTitleTemplate)
+                UserSecurityChecks.assertStoredTemplate(errorTitleTemplate, "NotificationTopic.errorTitleTemplate")
+            if (!updating || linkTemplate != originalValue?.linkTemplate)
+                UserSecurityChecks.assertStoredTemplate(linkTemplate, "NotificationTopic.linkTemplate")
+            if (!updating || approveServiceName != originalValue?.approveServiceName)
+                UserSecurityChecks.assertStoredExpression(approveServiceName, "NotificationTopic.approveServiceName")
+            if (!updating || refuseServiceName != originalValue?.refuseServiceName)
+                UserSecurityChecks.assertStoredExpression(refuseServiceName, "NotificationTopic.refuseServiceName")
         </script></actions>
     </eeca>
     <!-- a text block's ${name} placeholders are values put in as text where it is used (a queue's acknowledgement,

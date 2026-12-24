@@ -304,12 +304,16 @@ fn hold_slots(to: std::net::SocketAddr, from: &[&str], each: usize) -> Vec<std::
     held
 }
 
-/// Whether the listener closed `stream` (rather than keeping it, waiting for its handshake), within a second.
+/// Whether the listener closed `stream` (rather than keeping it, waiting for its handshake), soon.
 #[cfg(feature = "grpc")]
 fn closed(stream: &std::net::TcpStream) -> bool {
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_millis(300)))
-        .unwrap();
+    closed_within(stream, std::time::Duration::from_millis(300))
+}
+
+/// Whether the listener closed `stream` within `wait`.
+#[cfg(feature = "grpc")]
+fn closed_within(stream: &std::net::TcpStream, wait: std::time::Duration) -> bool {
+    stream.set_read_timeout(Some(wait)).unwrap();
     let mut byte = [0_u8; 1];
     match std::io::Read::read(&mut &*stream, &mut byte) {
         Ok(0) => true,
@@ -324,13 +328,14 @@ fn closed(stream: &std::net::TcpStream) -> bool {
 #[cfg(feature = "grpc")]
 mod shares {
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use moqui_core::cluster::{PostOutcome, Sender};
     use moqui_lib::sync::lock;
 
     use super::super::listen::{listen_with, Members, MAX_CONNECTIONS, PER_SOURCE};
     use super::super::{client_config, server_config, PeerSender, Protocol};
-    use super::{closed, hold_slots};
+    use super::{closed, closed_within, hold_slots};
 
     /// One address holding every slot it can does not keep a peer's post out; when the shared slots are all held, a
     /// member's address still gets in by the members' own slots (HL-032).
@@ -379,16 +384,27 @@ mod shares {
             PostOutcome::Accepted
         );
         drop(one);
-        // the closed connections give their slots back
-        std::thread::sleep(std::time::Duration::from_millis(300));
         // enough sources to hold every shared slot: a post from elsewhere is closed, a member's gets in
         let sources: Vec<String> = (0..MAX_CONNECTIONS / PER_SOURCE)
             .map(|n| format!("127.0.1.{}", n + 1))
             .collect();
         let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
-        let all = hold_slots(edge.address(), &sources, PER_SOURCE);
-        let past = hold_slots(edge.address(), &["127.0.2.1"], 1);
-        assert!(closed(&past[0]), "every shared slot is held");
+        // the closed connections give their slots back when the listener comes to it: until then not all of these get one
+        let all = (1..=8)
+            .find_map(|attempt| {
+                let all = hold_slots(edge.address(), &sources, PER_SOURCE);
+                let past = hold_slots(edge.address(), &["127.0.2.1"], 1);
+                // it answers in order: once it closed the last, it has closed each of the others that got no slot
+                let full = closed_within(&past[0], Duration::from_secs(2))
+                    && !all.iter().any(|stream| closed_within(stream, Duration::from_millis(1)));
+                if full {
+                    return Some(all);
+                }
+                drop(all);
+                std::thread::sleep(Duration::from_millis(200 * attempt));
+                None
+            })
+            .expect("every shared slot is held");
         assert!(!closed(&all[0]), "held, waiting for its handshake");
         assert!(peer().post(&base, "collab-update", b"out").is_err());
         moqui_lib::sync::write(&members).insert("127.0.0.1".parse().unwrap());

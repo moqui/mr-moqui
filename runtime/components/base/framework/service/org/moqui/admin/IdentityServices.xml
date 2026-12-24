@@ -121,7 +121,9 @@ along with this software (see the LICENSE.md file). If not, see
             sign-in too), sshKeys, sipDevices (each live SIP engine drops the phone), meshRadios (the radios linked to the
             account, with their command keys and a link code not used yet), fastTokens (XMPP FAST), deviceCredentials (the
             shared devices that open as the account), passDelegations (PASS), ingestKeys (Monitor), shareLinks (the file share
-            links and chat invite links it made), callLinks (its call links, with their guests) and agents (the triggers that
+            links and chat invite links it made), callLinks (its call links, with their guests), issuedAccess (what was mailed
+            or handed out for the account and lets its holder in later, org.moqui.impl.UserServices.end#IssuedAccess: reset
+            passwords, codes, verification links, and an application's invitations) and agents (the triggers that
             run as the user paused with their cron jobs, the user's open agent runs asked to cancel); kindList narrows them,
             or one credential by credentialKind (accessToken, deviceKey, loginKey, appPassword, sshKey, sipDevice, meshRadio)
             and credentialId. What the account set that others may use goes on and is named in leftList, for the
@@ -179,17 +181,23 @@ along with this software (see the LICENSE.md file). If not, see
             other visits too, the one asking kept; SSH connections signed in by a password, the caller's too), loginKeys (MCP clients' OAuth grants too), appPasswords, sshKeys, sipDevices, meshRadios (the radios
             linked to accounts, their command keys and the link codes not used yet), fastTokens (XMPP FAST), deviceCredentials (shared
             devices), passDelegations (PASS), ciTokens (CI runners, runner pool registrations, job tokens), ingestKeys
-            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), agents (every
+            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), issuedAccess (what was
+            mailed or handed out and lets its holder in later: reset passwords, codes, verification links, invitations), portalLinks (links to one record of an application, with the codes, downloads and payment return keys of one),
+            otherLinks (guest location links, file addresses over XMPP, published calendars, public request forms, reply addresses
+            of a forum), mcpTokens (turn tokens of outside chat members, addresses for the updates of an A2A task), agents (every
             trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
-            resume after). Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
+            resume after). Of issuedAccess to mcpTokens the components end their own by a rule on end#ComponentLinks. With countOnly
+            nothing is written or paused: revokedCounts is what a run would end. Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
             fails (named in failedKinds) is rolled back alone and the counts are what was committed; called inside a
             caller's transaction, every kind runs in it and the caller owns the outcome. A row that cannot be written is
-            logged. One audit row with the counts, never a credential, and a security event
+            logged and its kind named in failedKinds, and the rest go on. One audit row with the counts, never a credential, and a security event
             for the alert outside the server. Needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the
             caller's sign-in in the last five minutes (require#RecentAuth: reasonCode reauthRequired). The account
-            passwords and second factors stay: rotate the keys and the external credentials after it (the runbook).</description>
+            passwords and second factors stay, and so do unsubscribe links and ticket codes: rotate the keys and the external
+            credentials after it (the runbook). On the server `moqui operator end-links` does the same.</description>
         <in-parameters>
             <parameter name="kindList" type="List"/>
+            <parameter name="countOnly" type="Boolean"/>
             <parameter name="reason"/>
         </in-parameters>
         <out-parameters>
@@ -199,6 +207,23 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAllAccess', context))</script></actions>
+    </service>
+    <service verb="end" noun="ComponentLinks" allow-remote="false">
+        <description>Internal, called by revoke#AllAccess and `moqui operator end-links` for each of the kinds issuedAccess,
+            portalLinks, otherLinks and mcpTokens, in a transaction of its own: what the components gave out of that kind. It
+            ends nothing itself; a component that gives links or codes adds a post-service rule (SECA) that ends its own of the kind and
+            adds to results.endedCount, and to results.failedCount for each it could not end (which it logs), with
+            org/moqui/admin/GivenLinks.js endGiven. With countOnly the rule counts what it would end and writes nothing.
+            Who may do it is the caller's to check.</description>
+        <in-parameters>
+            <parameter name="kind" required="true"/>
+            <parameter name="countOnly" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="endedCount" type="Integer"/>
+            <parameter name="failedCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>endedCount = 0; failedCount = 0</script></actions>
     </service>
     <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="OwnAccess" allow-remote="false" transaction="ignore">

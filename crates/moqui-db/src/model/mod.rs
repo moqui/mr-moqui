@@ -42,6 +42,53 @@ pub struct DictionaryType {
     pub default_sql_type: String,
 }
 
+/// The attribute of [`GenericUse`].
+const GENERIC_ACCESS: &str = "generic-access";
+
+/// What the generic tools (entity REST, Service REST entity resources, the data pages and grid, data loads and entity
+/// sync of a request, ETL, generic and nested entity-auto calls) may do with an entity: its `generic-access`. The
+/// entity's own services and screens, and component, command line and full backup loads, are not held to it. Ordered
+/// from open to closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GenericUse {
+    /// Read and written: `any`, the default.
+    #[default]
+    Any,
+    /// Read, and written only by its own services: `read`.
+    Read,
+    /// Neither: `none`.
+    Closed,
+}
+
+impl GenericUse {
+    /// The attribute's value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Read => "read",
+            Self::Closed => "none",
+        }
+    }
+
+    /// What `node` says, `None` when it does not. A value that is none of the three is logged and closes the entity.
+    fn said(node: &MNode) -> Option<Self> {
+        let text = optional_attr(node, GENERIC_ACCESS)?;
+        Some(match text.as_str() {
+            "any" => Self::Any,
+            "read" => Self::Read,
+            "none" => Self::Closed,
+            _ => {
+                tracing::error!(
+                    "Entity {} has {GENERIC_ACCESS} {text}, which is not any, read or none: taken as none",
+                    optional_attr(node, "entity-name").unwrap_or_default()
+                );
+                Self::Closed
+            }
+        })
+    }
+}
+
 /// How a decrypt of an encrypted field is logged (`audit` on the field, plans/archive/Sealed-Secrets.md §3.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FieldAudit {
@@ -315,6 +362,8 @@ pub struct EntityDefinition {
     pub entity_use_said: bool,
     pub cache: String,
     pub authorize_skip: String,
+    /// `generic-access`, `None` when the definition does not say.
+    pub generic_access: Option<GenericUse>,
     pub create_only: bool,
     pub enable_audit_log: Option<String>,
     pub sequence_bank_size: u64,
@@ -1071,7 +1120,17 @@ fn extended_copy(node: &MNode, full_name: &str, extends: &[MNode]) -> MNode {
 
 /// Apply an `extend-entity` to the entity node it names, a copy of the one its document holds.
 fn extend_into(entity_node: &MNode, extend_node: &MNode) -> Result<(), Error> {
+    let own_access = GenericUse::said(entity_node);
     entity_node.copy_attributes_from(extend_node);
+    // an extension may keep more from the generic tools than the entity says, never less
+    if let Some(own) = own_access.filter(|own| GenericUse::said(extend_node).is_some_and(|said| said < *own)) {
+        tracing::error!(
+            "extend-entity {} opens generic-access further than the entity does: it stays {}",
+            optional_attr(entity_node, "entity-name").unwrap_or_default(),
+            own.as_str()
+        );
+        entity_node.set_attribute(GENERIC_ACCESS, own.as_str());
+    }
     for field in extend_node.children_named("field") {
         let name = require_attr(&field, "name")?;
         if let Some(existing) = entity_node.first_named_attrs("field", &[("name", name.as_str())]) {
@@ -1297,6 +1356,7 @@ fn parse_entity(
         entity_use_said: optional_attr(node, "use").is_some(),
         cache: optional_attr(node, "cache").unwrap_or_else(|| "false".to_string()),
         authorize_skip: optional_attr(node, "authorize-skip").unwrap_or_else(|| "false".to_string()),
+        generic_access: GenericUse::said(node),
         create_only,
         enable_audit_log,
         sequence_bank_size: parse_u64(node, "sequence-bank-size", 50)?,

@@ -85,6 +85,10 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
                     message.raw.as_deref().unwrap_or(&text)
                 };
                 let mut item = json!({"role": "assistant", "content": content});
+                // only a reply sent back as the model wrote it holds marks of its own (`ml/lib/chat_text.js`)
+                if structured || message.raw.is_none() {
+                    item["neutral_assistant"] = json!(true);
+                }
                 if let Some(bag) = replays.as_ref().and_then(|bags| bags[index]) {
                     for entry in &bag.items {
                         if let ReplayItem::ReasoningContent { text } = entry {

@@ -79,6 +79,8 @@ pub struct FieldNode {
     pub member_alias: String,
     pub fields: Vec<DocField>,
     pub relationships: Vec<RelNode>,
+    /// Whether it reads the audit log of one field that is no custom field, as an order's changes of status.
+    pub audits_column: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -704,6 +706,7 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
         member_alias: PRIMARY_ALIAS.to_string(),
         fields: Vec::new(),
         relationships: Vec::new(),
+        audits_column: false,
     };
     let mut member_count = 0usize;
     let mut has_expression = false;
@@ -751,6 +754,15 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
                         ))
                     })
             })?;
+            // a custom field limited to groups is not put in a document, as every reader of the document sees all of it
+            if !node.audits_column && super::custom_fields::is_limited(facade, &entity_name, last)? {
+                omitted.push(format!("{alias} ({entity_name})"));
+                tracing::warn!(
+                    "DataDocument {data_document_id} field {path} is a custom field limited to groups and is left out of the \
+                     document, which any reader of it would see"
+                );
+                continue;
+            }
             // an encrypted field or a password field is not put in a document, whose rows are read with
             // authorization off, decrypted, and indexed (plans/archive/Security-Review-Medium.md SEC-DAT-02)
             if encrypted || super::sensitive::USER_ACCOUNT_SECRET_FIELDS.contains(&last.as_str()) {
@@ -824,7 +836,7 @@ fn child_node<'a>(
         return Ok(&mut node.relationships[index].node);
     }
     let parent = node.entity.clone();
-    let (related, type_one, short_alias) = facade.with_entity(&parent, |entity, _, _| {
+    let (related, type_one, short_alias, key_values) = facade.with_entity(&parent, |entity, _, _| {
         let rel = entity.relationship(rel_name).ok_or_else(|| {
             Error::new(format!(
                 "Could not find relationship [{rel_name}] for entity [{parent}] in DataDocument [{data_document_id}]"
@@ -834,6 +846,7 @@ fn child_node<'a>(
             rel.related.clone(),
             rel.relationship_type.starts_with("one"),
             rel.short_alias.clone(),
+            rel.key_values.clone(),
         ))
     })?;
     let related = facade.with_entity(&related, |entity, _, _| Ok(entity.full_name.clone()))?;
@@ -849,6 +862,7 @@ fn child_node<'a>(
         document_alias,
         type_one,
         node: FieldNode {
+            audits_column: super::custom_fields::audits_a_column(&related, &key_values),
             entity: related,
             member_alias,
             fields: Vec::new(),

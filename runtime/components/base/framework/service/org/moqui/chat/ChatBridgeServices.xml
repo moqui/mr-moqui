@@ -1416,7 +1416,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Make or change a chat bridge (ChatBridgeAdmin): name, typeEnumId, adapterName (empty: the network's code),
             configJson (JSON; its secrets are kept encrypted; empty keeps the old; its publicKey is also kept as
             webhookPublicKey, its webhookToleranceSeconds as webhookToleranceSeconds), inboundToken (its hash is kept; empty keeps the
-            old), sendsPerMinute, disabled (Y stops its deliveries and input; N lets the worker start it). The worker is woken.
+            old), sendsPerMinute, disabled (Y stops its deliveries and input, until an administrator enables it again: a person's own
+            connect does not; N lets the worker start it). The worker is woken.
             The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...; CbtIMessage: bluebubbles, checked by
             IMessageServices.check#Bridge, which asks the Mac when the configuration is new or changed), and an RCS bridge's home number
             (fallbackFrom or smsSender) is one of its numbers when it has any, never the system's (plans/archive/Comms-Messaging.md
@@ -1468,8 +1469,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (sendsPerMinute != null) row.set('sendsPerMinute', sendsPerMinute > 0 ? sendsPerMinute : null)
             if (inboundToken) row.set('inboundTokenHash', ec.service.sync().name('org.moqui.chat.ChatBridgeServices.check#BridgeToken')
                     .parameters({token: inboundToken, hashOnly: true}).call().tokenHash)
-            if (disabled === 'Y') row.set('statusId', 'CbsDisabled')
-            else if (disabled === 'N' && row.statusId === 'CbsDisabled') row.set('statusId', 'CbsNotConnected')
+            // the reason of an administrator's stop, which a bridge's own person does not undo (PersonalBridge.js)
+            if (disabled === 'Y') row.setFields({statusId: 'CbsDisabled', lastError: 'disabled: Disabled by an administrator'}, true, null, null)
+            else if (disabled === 'N' && row.statusId === 'CbsDisabled') row.setFields({statusId: 'CbsNotConnected', lastError: null}, true, null, null)
             // a network and its adapter agree: an RCS bridge's adapter is rcs-..., an SMS bridge's sms or sms-...
             const adapter = String(row.adapterName || '')
             if (row.typeEnumId === 'CbtRcs' && !/^rcs-/.test(adapter)) {

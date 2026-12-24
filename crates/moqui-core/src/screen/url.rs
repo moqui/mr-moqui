@@ -494,13 +494,18 @@ impl Walk<'_> {
         let Some(entity) = self.factory.entity() else {
             return Ok(None);
         };
-        let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::disable_authz);
-        let rows = match entity.find("moqui.screen.SubscreensDefault").and_then(|find| {
-            find.eq("screenLocation", moqui_lib::object::Value::string(&screen.location))
-                .order_by("defaultSeqId", false)
-                .use_cache(true)
-                .list()
-        }) {
+        // only the read is the framework's: a row's condition below runs with the rights of who opens the screen
+        let found = {
+            let _authz =
+                crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::disable_authz);
+            entity.find("moqui.screen.SubscreensDefault").and_then(|find| {
+                find.eq("screenLocation", moqui_lib::object::Value::string(&screen.location))
+                    .order_by("defaultSeqId", false)
+                    .use_cache(true)
+                    .list()
+            })
+        };
+        let rows = match found {
             Ok(rows) => rows,
             // A database without the screen tables has no rows.
             Err(_) if super::definition::screen_entity_absent(&entity, "moqui.screen.SubscreensDefault") => {

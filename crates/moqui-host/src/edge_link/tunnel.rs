@@ -801,7 +801,13 @@ pub(crate) fn serve_port(
                 tracing::debug!("Edge {kind} tunnel: web protection refused {remote}");
                 continue;
             };
-            let slot = match slots.take(remote.ip()) {
+            // a trusted proxy (a TCP load balancer) in front stands for all of its clients
+            let slot = if guard.trusts(remote.ip()) {
+                slots.take_proxied(remote.ip())
+            } else {
+                slots.take(remote.ip())
+            };
+            let slot = match slot {
                 Ok(slot) => slot,
                 Err(SlotRefused::Full) => {
                     tracing::warn!("Edge {kind} tunnel: its most at once are open already; {remote} is closed");
@@ -938,7 +944,9 @@ impl Port<'_> {
 
 /// On an all-in-one node, a connection to its own XMPP port that names a pairing's XMPP domain (plans/archive/Edge-Node2.md
 /// §4.1, E16): down that pairing's link, with what was read for the domain first. One pair of ports then serves every
-/// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. The pipe
+/// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. Web
+/// protection admits the client for as long as it is piped, and a client the node banned is refused, as at a tunnel
+/// port ([`serve_port`]). The pipe
 /// ends when the listeners stop or `stop` turns true: the XMPP server's node stopping, which waits for it
 /// (plans/archive/Runtime-Config.md RC8).
 pub(crate) async fn xmpp_to_pairing(
@@ -960,14 +968,34 @@ pub(crate) async fn xmpp_to_pairing(
     let Some(mut client) = stream.take() else {
         return false;
     };
+    let refused = |why: &str| {
+        server.count("moqui.edgelink.refused", kind);
+        tracing::info!("XMPP connection from {remote} for local node {node} refused: {why}");
+    };
+    let guard = factory.upgrade().and_then(|strong| {
+        let guard = crate::guard::of(&strong);
+        crate::worker::release(strong);
+        guard
+    });
+    let Some(guard) = guard else {
+        refused("the server is stopping");
+        return true;
+    };
+    let Some(_admitted) = guard.admit(remote.ip()) else {
+        refused("web protection does not admit the client");
+        return true;
+    };
+    if let Some(why) = banned_by_node(&guard, &node, remote.ip()) {
+        refused(&why);
+        return true;
+    }
     let Some(_active) = server.opened(&node, kind) else {
         return true;
     };
     let mut tunnel = match open(&server, &node, None, kind, remote).await {
         Ok(tunnel) => tunnel,
         Err(err) => {
-            server.count("moqui.edgelink.refused", kind);
-            tracing::info!("XMPP connection from {remote} for local node {node} refused: {err}");
+            refused(&err.to_string());
             return true;
         }
     };

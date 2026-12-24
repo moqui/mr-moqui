@@ -240,6 +240,9 @@ test("a status bar draws the stages and the transitions get#StatusBar answers", 
     assert.deepEqual(view.stages[0].chip, { icon: "sym_o_check", class: "q-ma-none m-tonal text-grey-8 m-status-done" });
     assert.deepEqual(view.stages[1].chip, { color: "primary", "text-color": "white", class: "q-ma-none text-weight-medium m-status-current" });
     assert.equal(view.stages[2].chip.outline, true);
+    // dark text on the light colors, where white cannot be read
+    const textOn = (color) => moqui.statusBarView({ stages: [{ statusId: "A", color, state: "current" }] }).stages[0].chip["text-color"];
+    assert.deepEqual(["warning", "positive", "negative", "info", "", null].map(textOn), ["dark", "dark", "white", "white", "white", "white"]);
     assert.deepEqual(view.buttons.map((item) => [item.toStatusId, item.button.color || item.button.class, item.confirm]), [
         ["WeComplete", "primary", "Complete: Fix the roof?"], ["WeOnHold", "m-btn-tonal text-primary", "Hold: Fix the roof?"],
         ["WeCancelled", "m-btn-tonal text-negative", "Cancel: Fix the roof?"]]);

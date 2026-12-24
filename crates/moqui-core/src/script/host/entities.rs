@@ -66,6 +66,15 @@ pub(super) static PATHS: &[Path] = &[
     Path::function("ec.entity.vectorBacklog", &super::vectors::VECTOR_BACKLOG),
     Path::function("ec.entity.addJsonKeyIndex", &ADD_JSON_KEY_INDEX),
     Path::function("ec.entity.dropJsonKeyIndex", &DROP_JSON_KEY_INDEX),
+    Path::function("ec.entity.getCustomFields", &super::custom_fields::GET_CUSTOM_FIELDS),
+    Path::function(
+        "ec.entity.getCustomFieldEntityNames",
+        &super::custom_fields::ENTITY_NAMES,
+    ),
+    Path::function(
+        "ec.entity.customFieldAuditCondition",
+        &super::custom_fields::AUDIT_CONDITION,
+    ),
     Path::object("ec.entity.conditionFactory", &super::conditions::CONDITION_FACTORY),
 ];
 
@@ -501,6 +510,7 @@ pub(crate) static ENTITY_VALUE: HostClass = HostClass {
             value_is_field_modified
         ),
         method!("EntityValue", "isModified", [], None, leaf, value_is_modified),
+        method!("EntityValue", "isUnreadable", [Text], None, leaf, value_is_unreadable),
         method!(
             "EntityValue",
             "getOriginalDbValue",
@@ -875,8 +885,13 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn add_map(call: &mut Call<'_>, given: &Value, add: AddCondition) -> Result<Ret, HostError> {
     let entries = match given {
         Value::Null => None,
-        // a list has no names
-        Value::List(_) => return chain(call, |find| find.read_input(None)),
+        // a list has no names, so nothing of it would be a condition, and the find would be of every row
+        Value::List(_) => {
+            return Err(HostError::message(
+                "an entity find's condition takes a map or a condition, not a list: make one of the list with \
+                 ec.entity.conditionFactory.makeCondition(list)",
+            ))
+        }
         other => Some(
             crate::script::value_map(other)
                 .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?,
@@ -2231,6 +2246,14 @@ fn value_is_field_modified(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let field = call.text_or_empty(0);
     let modified = val(&cell).is_field_modified(&field);
     Ok(modified.into())
+}
+
+/// `value.isUnreadable(field)`: whether the field is encrypted and could not be decrypted ([`EntityValue::is_unreadable`]).
+fn value_is_unreadable(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let cell = this_cell(call)?;
+    let field = call.text_or_empty(0);
+    let unreadable = val(&cell).is_unreadable(&field);
+    Ok(unreadable.into())
 }
 
 fn value_is_modified(call: &mut Call<'_>) -> Result<Ret, HostError> {

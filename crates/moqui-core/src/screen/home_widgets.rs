@@ -33,13 +33,14 @@ use crate::context::Error;
 /// The elements this module writes as other widgets.
 pub const HOME_WIDGETS: [&str; 2] = ["saved-find-pins", "recent-records"];
 
-/// Replace every `saved-find-pins` and `recent-records` under `node` with the widgets it stands for. `location` names
-/// the screen in an error.
+/// Replace every `saved-find-pins`, `recent-records` and `custom-fields` under `node` with the widgets it stands for.
+/// `location` names the screen in an error.
 ///
 /// # Errors
 ///
 /// An element with an attribute that is not of its form (an id that is no name, a link base with `${`, a limit that
-/// is no number, a `saved-find-pins` with no `screen-root` or a `recent-records` with no `app` or `screen-root`).
+/// is no number, a `saved-find-pins` with no `screen-root`, a `recent-records` with no `app` or `screen-root`, or a
+/// `custom-fields` with no `entity-name` or `record`).
 pub fn expand(node: &MNode, location: &str) -> Result<(), Error> {
     let children = node.children();
     for (index, child) in children.iter().enumerate() {
@@ -47,6 +48,7 @@ pub fn expand(node: &MNode, location: &str) -> Result<(), Error> {
         let made = match name.as_str() {
             "saved-find-pins" => Some(saved_find_pins(child, location)?),
             "recent-records" => Some(recent_records(child, location)?),
+            super::custom_fields_widget::ELEMENT => Some(super::custom_fields_widget::section(child, location)?),
             _ => None,
         };
         match made {
@@ -57,18 +59,20 @@ pub fn expand(node: &MNode, location: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether `node` holds one of the [`HOME_WIDGETS`], so a caller can skip the walk's copy.
+/// Whether `node` holds one of the [`HOME_WIDGETS`] or a `custom-fields`, so a caller can skip the walk's copy.
 pub fn has_home_widgets(node: &MNode) -> bool {
-    node.child_iter()
-        .any(|child| HOME_WIDGETS.contains(&child.name().as_str()) || has_home_widgets(&child))
+    node.child_iter().any(|child| {
+        let name = child.name_rc();
+        HOME_WIDGETS.contains(&&*name) || *name == *super::custom_fields_widget::ELEMENT || has_home_widgets(&child)
+    })
 }
 
-fn problem(element: &MNode, location: &str, text: &str) -> Error {
+pub(super) fn problem(element: &MNode, location: &str, text: &str) -> Error {
     Error::new(format!("<{}> at {location}:{}: {text}", element.name(), element.line()))
 }
 
 /// An attribute that is a name (`[A-Za-z][A-Za-z0-9_]*`), else `default`.
-fn name_attr(element: &MNode, attr: &str, default: &str, location: &str) -> Result<String, Error> {
+pub(super) fn name_attr(element: &MNode, attr: &str, default: &str, location: &str) -> Result<String, Error> {
     let value = element.attribute(attr).unwrap_or_default();
     let value = if value.trim().is_empty() {
         default.to_string()
@@ -132,7 +136,7 @@ fn number_attr(element: &MNode, attr: &str, default: u32, location: &str) -> Res
 }
 
 /// A text attribute as a JavaScript string literal (JSON), never code.
-fn literal(element: &MNode, attr: &str) -> String {
+pub(super) fn literal(element: &MNode, attr: &str) -> String {
     serde_json::Value::String(element.attribute(attr).unwrap_or_default().trim().to_string()).to_string()
 }
 

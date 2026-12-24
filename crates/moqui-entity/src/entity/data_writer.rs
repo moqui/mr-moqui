@@ -661,7 +661,12 @@ impl EntityDataWriter {
                     if index > 0 {
                         out.push(',');
                     }
-                    csv_cell(&mut out, row.get(*field), iso);
+                    // of the custom fields, the ones the user sees
+                    let limited = match (&hidden, row.get(*field)) {
+                        (Some(hidden), Some(value @ Value::Map(_))) => Some(hidden.limit(field, value.clone())),
+                        _ => None,
+                    };
+                    csv_cell(&mut out, limited.as_ref().or_else(|| row.get(*field)), iso);
                 }
                 out.push('\n');
             }

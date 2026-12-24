@@ -1579,7 +1579,15 @@ fn deliver_one(
     payload["pushId"] = subscription.clone().into();
     payload["ackId"] = id.clone().into();
     let plain = payload.to_string();
-    let keys = text_of(&device, "p256dhKey").zip(text_of(&device, "authSecret"));
+    let secret = match device.secret_text("authSecret") {
+        Ok(secret) => secret,
+        // no fault of the device's: it is not counted against it
+        Err(err) => {
+            finish(facade, &id, attempt, FAILED, Some("encrypt"), Some(err.message()), now)?;
+            return Ok(Step::Failed);
+        }
+    };
+    let keys = text_of(&device, "p256dhKey").zip(secret);
     let sealed = match &keys {
         Some((p256dh, auth)) => match push_crypto::encrypt(plain.as_bytes(), p256dh, auth) {
             Ok(sealed) => Some(sealed),

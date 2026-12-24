@@ -119,6 +119,7 @@ fn node(entity: &str, fields: Vec<DocField>, relationships: Vec<RelNode>) -> Fie
         member_alias: entity.into(),
         fields,
         relationships,
+        audits_column: false,
     }
 }
 

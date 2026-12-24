@@ -349,7 +349,7 @@ macro_rules! tools_js {
         const l = {};
         for (const name of ["xmlText", "csvText", "jsonText", "dummyFks", "useTryInsert", "onlyCreate",
                 "disableEntityEca", "disableAuditLog", "disableFkCreate", "disableDataFeed", "transactionTimeout",
-                "messageNoActionFiles", "restrictSensitiveEntities", "protectUserAccounts", "csvEntityName",
+                "messageNoActionFiles", "restrictSensitiveEntities", "protectUserAccounts", "confirmDemoData", "csvEntityName",
                 "csvDelimiter", "csvCommentStart", "csvQuoteChar"])
             l[name] = (value) => { options[name] = value; return l; };
         // Java adds each location to a list; defaultValues adds to the map.
@@ -360,6 +360,8 @@ macro_rules! tools_js {
         // the fields of a CSV text with no header line
         l.csvFieldNames = (names) => { options.csvFieldNames = Array.from(names || []); return l; };
         l.dataTypes = (types) => { options.dataTypes.push(...Array.from(types || [])); return l; };
+        // the warning a load gives without confirmDemoData(true), null when there is nothing to confirm
+        l.demoDataWarning = () => host.loadData(Object.assign({}, options, { demoDataWarning: true })).demoDataWarning;
         l.componentNameList = (names) => { options.componentNames.push(...Array.from(names || [])); return l; };
         // A file or location that failed is in failures, with an array given, as {location, reason} (TOOL-UI-006).
         l.load = (messages, failures) => {
@@ -1192,6 +1194,8 @@ macro_rules! tools_js {
     // ... and the entities their writes refuse besides: those only their own services write; with a field name, also a
     // password field of the entity and an identity field of UserAccount
     wu.isGenericWriteRefused = host.isGenericWriteRefused;
+    // a record's getPlainValueMap as those tools show it
+    wu.genericRecord = host.genericRecord;
 })"#
     };
 }
@@ -1346,6 +1350,7 @@ static METHODS: &[Method] = &[
         [OptValue, OptValue],
         is_generic_write_refused
     ),
+    method!("tools", "genericRecord", [OptValue], generic_record),
     method!(
         "tools",
         "getAvailableTimeZones",
@@ -2060,11 +2065,11 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .ok()
             .map(std::time::Duration::from_secs),
         restrict_sensitive_entities: flag("restrictSensitiveEntities"),
-        // Tools' Data Load sets protectUserAccounts: a load from a request does not set an account's password, nor change
-        // an existing account's identity fields (SEC-TLS-81)
-        refuse_password_fields: flag("protectUserAccounts"),
-        refuse_account_identity: flag("protectUserAccounts"),
-        refused_packages: Vec::new(),
+        // a restricted load leaves the identity fields of an existing account as they are (SEC-TLS-81), unless the
+        // script says protectUserAccounts(false)
+        take_account_identity: matches!(options.get("protectUserAccounts"), Some(Value::Bool(false))),
+        keep_account_identity: false,
+        from_sync_partner: false,
         csv_entity_name: Some(text("csvEntityName")).filter(|name| !name.is_empty()),
         csv_field_names: list("csvFieldNames"),
         csv_delimiter: text("csvDelimiter").chars().next(),
@@ -2074,6 +2079,11 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         hide_no_action_files: text("messageNoActionFiles") == "false",
         // set for the texts in `load_source`
         wait_each_write: false,
+        demo_data: if flag("confirmDemoData") {
+            crate::entity::load_feed::DemoData::Confirmed
+        } else {
+            crate::entity::load_feed::DemoData::Ask
+        },
         default_values: match options.get("defaultValues") {
             Some(Value::Map(entries)) => entries
                 .iter()
@@ -2095,6 +2105,26 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let factory = factory()?;
     let check = flag("check");
     let listing = flag("list");
+    // demo data on a production instance: whoever asked for the load is told of its accounts before anything loads
+    if !check && !listing {
+        let source = || load_source(&facade, &factory, &text, &locations, &load_options);
+        let warning = crate::entity::load_feed::demo_data_to_confirm(&load_options, source)
+            .map_err(HostError::Lib)?
+            .map(|survey| survey.warning());
+        if flag("demoDataWarning") {
+            let mut out = indexmap::IndexMap::default();
+            out.insert(
+                "demoDataWarning".to_string(),
+                warning.map_or(Value::Null, Value::String),
+            );
+            return Ok(Ret::Value(Value::Map(out)));
+        }
+        if let Some(warning) = warning {
+            return Err(HostError::message(format!(
+                "{warning} It loads only when that is confirmed."
+            )));
+        }
+    }
     let mut fields_checked = 0_u64;
     let mut diff_info = Vec::new();
     let mut values = Vec::new();
@@ -3606,6 +3636,44 @@ fn is_generic_write_refused(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 || identity(&name)
         }
     }))
+}
+
+/// `WebUtilities.genericRecord(plainValueMap)`: what `getPlainValueMap` gives, each record in it as generic access answers
+/// one ([`crate::entity::sensitive::GenericAccess::conceal`]), by the entity its `_entity` names; the records of an entity
+/// generic access does not read left out. Null for null.
+fn generic_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let facade = entity_facade()?;
+    Ok(Ret::Value(
+        concealed(&facade, call.value_or_null(0)).unwrap_or(Value::Null),
+    ))
+}
+
+fn concealed(facade: &crate::entity::EntityFacade, value: Value) -> Option<Value> {
+    match value {
+        Value::Map(entries) => {
+            let entity = entries.get("_entity").map(moqui_lib::object::to_plain_string);
+            let fields: Vec<(String, Value)> = match entity {
+                Some(entity) => {
+                    let access = crate::entity::sensitive::generic_access(facade, &entity);
+                    if !access.read {
+                        return None;
+                    }
+                    access.conceal(entries.into_iter().collect())
+                }
+                None => entries.into_iter().collect(),
+            };
+            Some(Value::Map(
+                fields
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, concealed(facade, value)?)))
+                    .collect(),
+            ))
+        }
+        Value::List(items) => Some(Value::List(
+            items.into_iter().filter_map(|item| concealed(facade, item)).collect(),
+        )),
+        other => Some(other),
+    }
 }
 
 fn camel_case_to_pretty(call: &mut Call<'_>) -> Result<Ret, HostError> {

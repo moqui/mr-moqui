@@ -39,6 +39,7 @@ use crate::screen::PendingWrite;
 use moqui_core::context::framework_thread;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::cache::{self, SimChange};
+use moqui_core::entity::custom_fields::CustomFieldLimits;
 use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::screen::{RenderOrigin, TransitionGate};
 use moqui_core::user::withhold::Withheld;
@@ -328,13 +329,9 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
                 Value::Map(map) => map.into_iter().collect(),
                 _ => BTreeMap::new(),
             };
-            moqui_core::service::call::sync_checked(
-                target.name,
-                &parameters,
-                &moqui_core::service::call::CallOptions::default(),
-            )
-            .map(|_| ())
-            .map_err(|error| Error::new(error.to_string()))
+            moqui_core::service::call::sync_checked(target.name, &parameters, &crate::tools::lazy::of_a_tool())
+                .map(|_| ())
+                .map_err(|error| Error::new(error.to_string()))
         }
         TargetKind::ScreenTool => {
             crate::tools::screen_tool::run_held(factory, target.args, target.agent_id, target.run_id)
@@ -410,7 +407,9 @@ pub(super) fn compared_to(
                 .collect())
         })
         .unwrap_or_default();
+    let custom = CustomFieldLimits::of(facade, &change.entity);
     let is_hidden = |field: &str| match JsonKey::split(field) {
+        Some(_) if custom.hides(field) => true,
         Some((field, key)) => hidden.iter().any(|name| name == field) || crate::tools::data::secret_name(key),
         None => hidden.iter().any(|name| name == field),
     };
@@ -551,6 +550,41 @@ mod tests {
         assert!(!shown.to_string().contains("private-name"));
         assert!(shown.get("fields").is_none());
         moqui_core::user::session::reset_session();
+    }
+
+    /// A custom field the user does not see is shown changed, and neither value.
+    #[test]
+    fn a_previewed_custom_field_limited_to_others_is_shown_without_its_values() {
+        use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
+        let context = moqui_core::context::ExecutionContextFactory::test_context();
+        let facade = moqui_core::testing::open();
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        limited_record(&facade);
+        let after = [("open", "new-for-all"), ("shut", "new-for-few")];
+        let after = after.map(|(key, value)| (key.into(), Value::string(value)));
+        let change = SimChange {
+            entity: "moqui.test.TestCustom".into(),
+            key: vec![("testId".into(), "LIMITED".into())],
+            values: Some(BTreeMap::from([(
+                "customFields".into(),
+                Value::Map(after.into_iter().collect()),
+            )])),
+        };
+        let check = |who: &str, sees: bool| {
+            let shown = compared(&facade, &change).to_string();
+            assert!(shown.contains(OPEN_VALUE) && shown.contains("new-for-all"), "{shown}");
+            for value in [SHUT_VALUE, "new-for-few"] {
+                assert_eq!(shown.contains(value), sees, "{who}: {shown}");
+            }
+            assert!(shown.contains("customFields.shut"), "{shown}");
+        };
+        check("nobody", false);
+        for (user, sees, _) in VIEWERS {
+            moqui_core::user::session::set_user(user, user);
+            check(user, sees);
+        }
     }
 
     /// An encrypted or secret-named field of a previewed row is shown changed, never its value.

@@ -1914,9 +1914,13 @@
             const fields = columnOf(n, headerFields);
             fields.forEach((f) => {
                 if (!f.find || f.submit) return;
+                // nor to find by
+                const hide = at(f.field, "hide");
+                if (hide) w('<template v-if="!' + e(X(hide, f.field, "hide")) + '">');
                 w('<div class="q-ma-sm">');
                 f.find();
                 w("</div>");
+                if (hide) w("</template>");
             });
             w('</div><div class="m-find-sort"><m-drop-down' + A({ name: "orderByField", id: name + "_header_orderByField", ":label": loc("Order By"), multiple: true, "allow-empty": true, ":options": "[" + orderOptions.join(",") + "]", "v-model": "formProps.fields.orderByField" }) + '></m-drop-down></div><div class="m-dialog-actions">');
             w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm"' + A({ ":label": loc("Clear Parameters") }) + "></q-btn>");
@@ -2878,7 +2882,7 @@
         "render-mode": renderModeMacro,
         "text": textMacro,
         "render-dynamic-form": noteMacro("dynamic-form", "form"),
-        "form-list-user-columns": stmt((node, children) => children),
+        "form-for-user": stmt((node, children) => children),
 
         "container": containerMacro,
         "container-box": containerBoxMacro,

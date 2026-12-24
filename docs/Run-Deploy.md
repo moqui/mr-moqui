@@ -51,9 +51,10 @@ Open `https://localhost:8443` and log in as `john.doe` with the password `moqui`
   so a plain `./moq run` gets the same data. `./moq load` is for loading again later.
 - **On this machine only.** The dev conf serves HTTPS on `127.0.0.1`, as it does SSH: the demo data's users have known
   passwords, and Dev AIDE runs code as the server. The Android emulator and a phone over USB reach it with
-  `adb reverse tcp:8443 tcp:8443`, as `https://localhost:8443`. For a phone or another machine on the network, or a dev
-  server in a container whose port is published, set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0`
-  (every address, or one address of this machine) in `runtime/.env`; an empty value is not applied. Change the demo
+  `adb reverse tcp:8443 tcp:8443`, as `https://localhost:8443`. For a phone or another machine on the network, a dev
+  server in a container whose port is published, or, on Linux, a container on this machine that calls the dev server
+  (it does not come in by loopback), set `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` (every address,
+  or one address of this machine) in `runtime/.env`; an empty value is not applied. Change the demo
   users' passwords or disable them first: the server warns at each start while a dev instance is reachable from other
   machines.
 - **To update**, `./moq git-pull` pulls every repository, and `./moq run` builds before it starts.
@@ -533,9 +534,11 @@ runs. What changed from the defaults before:
   refused at SSH's accept, unless `web-protection@enabled` is written `false`; unlike the web's per-client checks these
   do not wait for `trusted-proxies`, and a trusted proxy's address is never limited or banned.
 - **A dev instance serves on this machine only**: the dev conf sets `webapp-list/webapp[webroot]@http-bind` to `127.0.0.1`. One that a
-  phone, another machine or a container's published port reaches, a shared dev-aide server among them, sets
+  phone, another machine, a container's published port or, on Linux, a container on the same machine reaches, a shared
+  dev-aide server among them, sets
   `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` or an address of its own; a dev instance kept local is
-  not announced by DNS-SD (`client-lan@discovery` `dev`).
+  not announced by DNS-SD (`client-lan@discovery` `dev`). The load test conf (`MoquiLoadTestConf.xml`) serves on this
+  machine only as well, and the same setting opens it to a load from another machine or a container.
 - **Generated URLs follow the listeners** while `https-enabled` is false: https on the HTTPS listener's port while plain
   HTTP is off ([listen ports and URL ports](#listen-ports-and-url-ports)).
 
@@ -818,6 +821,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | Setting | Default | What it does |
 |---|---|---|
 | `instance@purpose` | `production` (`dev` in the dev conf) | `production`, `dev` or `test`. Only `dev` loads the dev components (Dev AIDE, the example component); the Desktop app's tray item Developer tools sets it for its node. A start on a database made with another purpose finds their seed data missing (the first record of each one's first seed file): a `dev` start loads their seed, seed-initial and install data then; any other start only names them, for System › Components › Load Data |
+| `entity-facade@sync-account-identity` | `false` | Whether an entity sync may change who an account here is (its username, email address, external id, end date, disabled flag and the rest), for a replica that follows its source's accounts: whoever controls the source then decides who signs in here. Off, an account here keeps its own (the log names it) and the rest of the sync is stored; a new account is taken either way, and a password never is. Turned on later, it does not send again what changed before: turn it on before the first sync, or clear the sync's `lastSuccessfulSyncTime` |
 | `instance@default-locale`, `instance@default-time-zone`, `entity-facade@database-time-zone` | `en_US`, `UTC`, `UTC` | The system's defaults, set only here (System › Configuration; a restart applies them): the locale of a person who has chosen none and whose browser names none, and of a job, phone prompt or other work with no person; the zone of a person who has chosen none, and of the server's own work, ServiceJob crons included (never the machine's zone). Times are stored in the database zone |
 | `webapp-list/webapp[webroot]@http-host` | empty: the request's host | The host in generated URLs |
 | `webapp-list/webapp[webroot]@http-bind` | empty: every address (`127.0.0.1` in the dev conf) | The address the HTTP and HTTPS listeners bind; `127.0.0.1` keeps them on the machine, `0.0.0.0` opens them over a conf that does |
@@ -1081,6 +1085,7 @@ given `--nobuild`.
 | `timeout=SECONDS` | Transaction timeout of each file (default 600; each file is one transaction) |
 | `raw=true` | For an empty database: no entity ECA rules, audit log, foreign keys or data feed |
 | `disableEntityEca`, `disableAuditLog`, `disableFkCreate`, `disableDataFeed` | Each of those alone (`=true`) |
+| `confirmDemoData=true` | On an instance whose purpose is production: load demo data after all. Without it a load that has demo data (`all` has) names the demo accounts, whose passwords are published, and loads nothing |
 
 ## Data and the first start
 
@@ -1092,6 +1097,12 @@ and the log has:
 Found 0 Enumeration records, loading empty-db-load data types (seed,seed-initial,install)
 Data loaded into empty DB, re-initializing ExecutionContextFactory
 ```
+
+Demo data has accounts whose passwords are published with the program (`john.doe` with `moqui`). On an instance whose
+`instance@purpose` is production it loads only when that is confirmed, after a warning that names those accounts: with the
+box on Tools › Data › Load and on System › Components, `confirmDemoData` of the services and of the scripts' data loader, and
+`confirmDemoData=true` of `moqui load`. A first start has nobody to ask: it leaves the demo data out and says so in the
+log. A server made to be a demo sets `tools@demo-data-confirmed` to `true`, as `conf/MoquiDemoConf.xml` does.
 
 Every start checks the tables. A datasource's `startup-add-missing` (default `true`) creates missing tables and adds
 missing columns and indexes. Columns are never dropped or changed.
@@ -1113,7 +1124,7 @@ Two requests at once make one account: the create takes a row lock and asks agai
 | `seed` | What the code needs: enumerations, status flows, security groups, jobs |
 | `seed-initial` | Starting rows a deployment may change |
 | `install` | Setup for a new instance |
-| `demo` | Demo data and users (`john.doe`); never in production |
+| `demo` | Demo data and users (`john.doe`); not for production, which [asks first](#data-and-the-first-start) |
 | others | Components add their own, such as `test` |
 
 To load more on a server that already has data, stop it and run `moqui load types=...` (or `./moq load-production
@@ -1458,8 +1469,11 @@ screen does not edit this seed job's schedule.
   parent in `moqui-backup.txt`). An encrypted archive is decrypted first: `age -d -i key.txt <name>.age > <name>`, or for a directory
   `mkdir <name> && age -d -i key.txt <name>.tar.gz.age | tar xz -C <name>` (`tar xz` alone for a plain `.tar.gz`).
   A restore brings back what was revoked since the backup (sessions, keys, app passwords, links, disabled accounts): after
-  one, run `revoke#AllAccess` before the server is opened, with a `kindList` without `jobs` and `agents` when there was no
-  incident ([Incident-Response](security/Incident-Response.md#during-an-incident)), and disable again the accounts closed since.
+  one, before the server is opened, run `moqui operator end-links --keys --apps --phones --reason TEXT` and disable again
+  the accounts closed since. With no option it ends sessions, links, codes and invitations only, and a key, app password
+  or phone that was ended since the backup goes on working. The options cost people new keys, app passwords and phone
+  registrations ([ending what was given out](#ending-what-was-given-out) says which). On a copy made for a test server
+  add `--agents --jobs` too, which pauses both.
 - **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
@@ -1570,7 +1584,8 @@ The HTTPS listener speaks TLS 1.3 and TLS 1.2, and in TLS 1.3 prefers the hybrid
 X25519MLKEM768 (rustls's `prefer-post-quantum`), as the framework's own TLS clients and other listeners do: a
 recorded session then needs both X25519 and ML-KEM-768 broken to be read later. TLS 1.2 has no hybrid key exchange;
 `moqui_conf__webapp_list__webapp__WEBROOT__tls12=false` refuses it, on TURN's and XMPP's TLS too, once no client
-needs it.
+needs it. It does not change the SMTP listener's STARTTLS, which other mail servers use, nor the edge and manager links,
+whose two ends are this program and settle on TLS 1.3.
 
 ### HTTP/2
 
@@ -1766,9 +1781,13 @@ with the binary in it.
 
 - **What goes in**: the package's binary; `runtime/conf/MoquiProductionConf.xml` as `MoquiConf.xml` (`--conf FILE` puts
   in another, such as `conf/edge/MoquiEdgeConf.xml`); `README.txt`; and all of `runtime/` except `log/`, `tmp/`, `save/` and `install/`.
-- **`--no-data`** leaves out the database, the OpenSearch data, `.env`, `cert/`, the local models (`models/`) and the
-  instance's other files (`sftp/`, the exports, the Dev AIDE's worktrees), for a fresh instance or an upgrade.
-  Without it the embedded database goes in as files, so stop the server first.
+- **`--no-data`** is for a fresh instance or an upgrade: of `runtime/` only `components/`, `conf/` and the downloaded
+  programs (OpenSearch without its data, Chromium) go in. Every other entry is the instance's data and stays out: the
+  database, `.env`, `cert/`, the hosted repositories (`git/`), the terminal recordings (`terminal/`), `models/`, `sftp/`,
+  `import/`, `export/`, and any directory a setting names there. It names what it left out, and `--with-dir NAME` puts
+  one of them in, such as a directory of the site's own. A `.env` or `.env.*` file deeper in is left out too, and the
+  files of `conf/` that the repository does not have go in and are named. Without `--no-data` the embedded database goes
+  in as files, so stop the server first.
 - **`--no-downloads`** leaves out what was downloaded into the runtime: OpenSearch, Chromium and the local models.
 - **The seal** (`db/seal.json`) goes in only with the embedded database whose keys it keeps, whatever its method: with
   no database in the archive (an external one, none made yet, or `--no-data`) it is left out, and the archive's first
@@ -1820,7 +1839,8 @@ another user when that one is not there, or `--socket PATH`; it reads no conf fo
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
 ...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
-the listeners) act on a running server and say that they need one. When a server answers, the command goes to it,
+the listeners) act on a running server and say that they need one, but `end-links`, which works on the stopped
+server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
 refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
@@ -1846,7 +1866,7 @@ moqui operator unseal --recovery         # one recovery share, which opens any m
 moqui operator seal                      # drop every key from memory now and close the listeners
 moqui operator rekey --method shamir     # wrap the root key under another method, with the recovery shares
 moqui operator rekey --method passphrase # off the dev seal: a new root key and the recovery shares (no server needed)
-moqui operator rotate-root               # a new root key, every wrap rewritten in one rename, with the recovery shares
+moqui operator rotate-root               # a new root key, and new keys under it, in one rename, with the recovery shares
 moqui operator export-seal FILE          # the recovery bundle: seal.json and the database identity, mode 0600
 moqui operator init --from FILE          # restore a bundle on a clean runtime, then unseal --recovery
 moqui operator secret put NAME           # keep a secret (echo off, stdin, or --file PATH); never printed
@@ -1856,6 +1876,7 @@ moqui operator listeners                 # each listener: state, address, since 
 moqui operator surface                   # the role report: build, listeners, integrations, key files, privileged accounts
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
+moqui operator end-links --reason TEXT   # end every session, link, code and invitation (--dry-run counts them)
 ```
 
 **The role report** (`moqui operator surface`, Sealed-Secrets §3.9): for the serving node, the build's package and
@@ -1929,7 +1950,9 @@ passphrase's Argon2 cost among them), its generation, zone, `v2_only` list and k
 server makes sets `mac`, an HMAC-SHA256 of the rest of the file under a key derived from the root key, and each unseal
 checks it once the root key is unwrapped: a file edited by anything but the server is refused ("changed outside the
 keeper"), by the method and by the recovery shares alike; put back the file the server wrote, or restore the recovery
-bundle. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
+bundle. A running server checks it too each time it reads the file again before a write, so an edit made while it runs
+is refused then, with an alert in the log, and the server goes on with the keys it holds; `rotate-root` refuses such a
+file, and one with no MAC. A change of the method is `moqui operator rekey`, never an edit of the file. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
 only when its recovery shares open it (`moqui operator unseal --recovery`), since its own method is refused while it
 has none. A recovery bundle carries the MAC. The MAC does not cover a whole `seal.json` put back from before (its own
 MAC is valid, so an older file undoes a `rekey` or lowers the keyring generations), nor a whole file replaced by one
@@ -1959,18 +1982,27 @@ socket (Windows) does not start in production without its `seal.json`.
 passphrase is lost, and they authorize `rekey` and `rotate-root`; a `passphrase` seal's current passphrase authorizes
 `rekey` too (`moqui operator rekey --method M` asks for it; `--recovery` asks for the shares instead), a wrong one counted
 as at `unseal`. `rekey` keeps the root key and the recovery shares;
-`rotate-root` makes a new root key, writes the new wraps beside the old ones and switches `seal.json` in one rename (a
-crash before it leaves the old root in use), and keeps the recovery shares. Run `rotate-root` first after a process
-compromise. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
+`rotate-root` makes a new root key and, under it, a new key for the keyring's rows and one for the stored secrets,
+seals the bootstrap secrets again, and switches `seal.json` in one rename (a crash before it leaves the old root in
+use); it keeps the recovery shares. The server then writes those rows under the new keys and moves the ones it has, each
+in a transaction of its own; `seal.json` keeps the keys before beside the new ones for ten minutes after the server
+began to write under the new ones, and until it finds no row left to move and every live member of a cluster writes
+under them too, so a stop at any point leaves a seal and a database that open, and the next start goes on. With no
+server running the next start does all of it. The recovery bundle from before opens no row that was moved: export the
+new one at once (`export-seal`), as until then `seal.json` is the only copy of the keys. Every member of a cluster runs
+a build that knows these keys before a `rotate-root`: an earlier one takes a `seal.json` that holds the keys before for
+a changed file and refuses it. The keyring's own keys stay the same until `rotate`: after a process compromise
+run `rotate-root` first, then `rotate all --emergency`, whose new keys nothing the old root key opened can open. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
 
 **Off the `dev` seal.** A runtime first started as a dev or test instance has the `dev` seal, whose file holds its root
 key, and no recovery shares. Started as production, the server does not open it: it waits sealed, saying "a dev seal on
 a production instance", and `moqui operator rekey --method passphrase` (or another method, or `init --method M`, which
 over the dev seal is the same rekey) makes its production seal, with nothing to enter but the new method's input: a new
-root key, the bootstrap secrets, the `SecretValue` data key and the keyring's key moved onto it, and the recovery shares
-made and printed once. It needs no server: with none running it works on the files. The data keys themselves predate
-it, as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
+root key with new keys under it as `rotate-root` makes them, the bootstrap secrets moved onto it, and the recovery
+shares made and printed once; a bundle from before opens the database no longer, so export the new one at once. It needs no server: with none running it works on the files. The keyring's own keys and
+the stored secrets predate it, as whoever read the dev seal's file could have opened them: once the server serves,
+`moqui operator rotate all --emergency` makes new keys (every session ends). `moqui
 load` and the other commands refuse such a runtime until then, unless run at a terminal, where they offer to make it.
 An archive of a development runtime (`./moq archive`) carries its `dev` seal only with its embedded database; on a
 production host its first `moqui load` or `moqui` at a terminal then asks for the production seal's passphrase. On a cluster, rekey one member off the dev seal,
@@ -1983,9 +2015,17 @@ so `rotate-root` is refused on a member while the cluster has other live members
 cannot tell: while the server does not serve yet, or when the members cannot be read (`--force` goes on). To rotate a
 cluster's root: run `rotate-root` on one member with the others stopped (or `rotate-root --force` on it, which rotates
 its root alone), export its recovery bundle, and on each other member restore that bundle on a clean runtime
-(`init --from`), `unseal --recovery` and `rekey` to that member's own method. A coordinated rotation across live
-members, each rewrapping the new root under its own method and acknowledging before every member switches, is not
-built (plans/archive/Sealed-Secrets.md §3.3).
+(`init --from`), `unseal --recovery` and `rekey` to that member's own method. While a live member has not been restored,
+the keyring's rows and the stored secrets stay under the keys before, which every member opens, and the log names it
+every ten minutes; `rotate --emergency` is refused until then, as what it made would still open with the old root's
+keys, and with `--force` too it does not wait: the members not restored read no key until they are. A server that still has
+the seal from before, live or started later, does not take the rows it cannot open for lost ones: the database names the
+root key its rows are under, and that server refuses to use the keyring, to make a key and to write a stored secret,
+naming the recovery bundle. It does not start where the cluster's certificate is a stored secret, as by default, and names
+the same cause. With a member table that cannot be read a rotation leaves the rows under the keys before, and an
+emergency one is refused, with `--force` too: repair the table first, as no server starts without it. A coordinated
+rotation across live members, each rewrapping the new root under its own method and acknowledging before every member
+switches, is not built (plans/archive/Sealed-Secrets.md §3.3).
 
 **Unseal attempts.** One runs at a time. After a wrong passphrase or share the next attempt waits one second, then
 twice as long after each one more, up to `seal@unseal-max-delay-seconds` (300), and an alert is logged. A wrong share
@@ -2005,6 +2045,38 @@ the process. The unit takes the socket from `moqui-operator.socket` and sets `Li
 dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
 read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
 server logs an error when it runs as root, since every child of it would be root too.
+
+#### Ending what was given out
+
+A restored or copied database takes the links, codes and sessions it held when the backup was made. `moqui operator
+end-links` ends them for every account at once. What it ends by default, what each option adds and what it leaves is in
+[Credentials](security/Credentials.md#ending-access), and it prints the last itself. Count first, then run it:
+
+```sh
+moqui operator end-links --dry-run --reason "restored the backup of Monday"
+moqui operator end-links --keys --apps --phones --reason "restored the backup of Monday"
+```
+
+After a restore give the three options: the backup brings back every key, app password and device that was ended since it
+was made. Each ends them for everybody, also those that were never revoked, so tell people before:
+
+| Option | Ends | What it costs |
+|---|---|---|
+| none | Sessions, sign-ins on PASS sites, links, codes, invitations | Everybody signs in again in the browser; links that were sent are sent again |
+| `--keys` | Login and device keys with MCP connections, SSH keys, ingest keys, CI tokens | The desktop and mobile apps sign in again, scripts and agents need new keys, SSH and git users add their key again, a monitored server is silent until it has a new ingest key, and CI runners are registered again |
+| `--apps` | App passwords, XMPP sign-in tokens | Mail, calendar, contacts and chat programs need a new app password |
+| `--phones` | SIP phones, mesh radios, shared devices | Desk phones are set up again and ring nobody until then, radios are linked again, and shared screens and kiosks are registered again |
+| `--agents`, `--jobs` | Pauses agents, and every service job | Nothing runs on its own until it is resumed: for a copy or an incident, not for a restored server that goes on working |
+
+- **On a running server** it goes over the operator socket and runs there.
+- **With the server stopped**, as after `moqui load-save`, run it in the runtime's directory as the user who owns
+  `runtime/db`. It starts what it needs in its own process: no listener, no job, no search, and nothing is sent out. The
+  seal must open: by itself, or with the passphrase or shares given at the terminal. On the embedded database a server
+  that is started meanwhile refuses to start and says why; start it again when the command has ended.
+- **It never opens a database that is in use.** The embedded database must be stopped with its server. A database of its own
+  server (Postgres or MySQL) is refused while anything else is connected to it as the same user, or while a server has
+  said within the last three minutes that it lives.
+- **A kind that fails** is named, the others go on, and the exit status is 1: the log names each row. Run it again.
 
 #### Memory encryption
 
@@ -2108,10 +2180,20 @@ for a week or so, for mail signed before the switch.
 
 `seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
 to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,
-which keeps the seal) has its keys made again, with a warning. One that lost its key rows but holds encrypted values is
+which keeps the seal) has its keys made again, with a warning; no key row above the generation `seal.json` names is ever
+replaced so, as it says that this `seal.json` is an older one. One that lost its key rows but holds encrypted values is
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
-the values under the lost key read as `_DECRYPT_FAILED_`.
+the values under the lost key read as `_DECRYPT_FAILED_` and a random part. It replaces no key row that does not open, so
+the seal those rows are of, restored from its recovery bundle, still reads the values under them. A database copied from
+another server, to be used under this one's seal, is taken so, one purpose at a time as the log names them. That too is refused where the rows are
+under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest
+recovery bundle, so make the bundle again after each `rotate-root`. With no seal and no bundle of that root key left, no
+command makes the rows readable or gives them up: restore the database's backup from before the `rotate-root`, which the
+seal from before opens. A secret that reads so is not used: the
+message, connection, mail server or payment file that needs it stops with an error naming the record, until the secret
+is set again. An identification, card or account number is shown as not readable, and a tax form, a wage statement or a
+person's pay calculation that needs one, or a tax profile, that does not open is refused until it is entered again.
 
 The embedded Postgres password is handed to the cluster's tools in their environment (`PGPASSWORD`) only while they run
 (`moqui save-db` and `load-save` read it from the runtime's seal too), and initdb reads it from a new owner-only file
@@ -2143,7 +2225,9 @@ later starts answer from the wallet, and the person is asked only when it cannot
 
 **Backup and restore.** A database backup is useless without the matching `seal.json`. Write the recovery bundle at
 init and after each `rekey`, `rotate-root` and bootstrap-secret change, and keep it with the offline backups, apart
-from the shares. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
+from the shares. After a `rotate-root` (or the rekey off the `dev` seal) the earlier bundle no longer opens the
+database, only a backup made before it, which in turn opens with no later bundle (the recovery shares are the same):
+keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
 bundle.json`, `moqui operator unseal --recovery` with the threshold of shares, then `moqui operator rekey --method tpm`
 for the new host's TPM. The old host's TPM is not needed.
 
@@ -2171,6 +2255,34 @@ first. On a shared dev server it is used once an administrator sets `dev-aide@ag
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
 organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels
 ([Constitution](ai/Constitution.md#which-document-applies)).
+
+**Demo data on a production instance** loads only when it is confirmed ([Data and the first
+start](#data-and-the-first-start)). A demo server with a conf of its own sets `tools@demo-data-confirmed="true"`: without it a
+first start on an empty database leaves the demo data out, and `moqui load types=all` loads nothing. A script that loads
+all types there adds `confirmDemoData=true`. Development and test instances load it as before.
+
+**Accounts, approvals and generic writes** ask more since December 2026:
+
+- On their own account a user changes their name, locale, time zone, currency, username and email address. The end date, the
+  allowed addresses, a password change asked for and any other field take `ADMIN_IDENTITY_MANAGE`, on one's own account too.
+- A mailed reset password, a code sent for a sign-in and a registration's link end when an administrator disables the account
+  or it passes to another email address; whoever still needs one asks again. An account that was enabled or disabled by hand
+  is no longer opened or closed by a registration for its address.
+- An approval of a merge request names the commit its reviewer read: `expectedHeadCommitId`, the `headCommitId` that
+  `get#MergeRequest` answered, by service and REST. One without it is refused (`GitHeadRequired`), so a client or script that
+  approves has to send it.
+- More tables that carry a sign-in or a right (sessions, keys, tokens, shares, invitations, members, approvals, work done as a
+  user; `generic-access` on the entity) are written by their own services only: Tools › Data › Load, the generic REST, the
+  entity tools and an ETL refuse their rows. `moqui load`, the loads at a start and those of a component take them as
+  before. An entity sync leaves such entities out, also those that a name pattern includes, and its log names them; an
+  account that the replica has keeps its own sign-in fields (username, address, end date, flags) while the rest is
+  stored. A replica that has to follow the changes of its source's accounts sets
+  `entity-facade@sync-account-identity="true"`. Update both servers of a sync together: an older source still sends such
+  rows, and the replica then refuses that sync. A row that names one of a left-out entity which is not on the replica (an
+  order its `SystemMessageRemote`, a message its `EmailServer`) still fails the sync: make those there first, or leave
+  the entity that names them out of the sync.
+- A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
+  no longer changes or removes them: edit those in Tools › Data Document.
 
 1. Back up. For embedded Postgres, the backup job's latest archive, or a dump taken with the server stopped:
 
@@ -2205,7 +2317,8 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, `entity_filter.empty_means`, `VARCHAR(40)`,
    `EntityFilter.emptyMeans`, `entity_filter.empty_permission_id`, `VARCHAR(63)`, `EntityFilter.emptyPermissionId`, and
    `entity_filter_set.include_filter_set_id`, `VARCHAR(40)`, `EntityFilterSet.includeFilterSetId`, without any one of which
-   every find of a user with entity filters fails). New seed data is not
+   every find of a user with entity filters fails, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`,
+   without which no managed credential is rotated). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
@@ -3366,9 +3479,13 @@ are in its seal, so keep the recovery bundle (`moqui operator export-seal FILE`,
 beside the backups. On a real server, by hand: put the bundle on the second machine's clean runtime (`moqui operator
 init --from FILE`, then `moqui operator unseal --recovery`), with the dumps (and the age identity, for sealed ones),
 stop its server, `moqui load-save runtime/db/embedded <moqui-...dump>` (`--identity <file>` for a sealed one; the
-content dump of the same name beside it is restored too), start it, and open the repositories, an issue, the forum and a
-pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
-index the data again on the second instance. Another component's drill names its own specs:
+content dump of the same name beside it is restored too), run
+`moqui operator end-links --keys --apps --phones --agents --jobs --reason "restore drill"`, start it, and open the
+repositories, an issue, the forum and a pipeline's log. Search on Postgres, the default, is in the dumps; an OpenSearch index ([Search](#search)) is not, so
+index the data again on the second instance. The options cost nobody anything in a drill, as the second instance is a
+copy; after a real restore take the first three, which end the keys, app passwords and phones that work again and make
+people set theirs up anew ([Ending what was given out](#ending-what-was-given-out)). Another component's drill names its
+own specs:
 `scripts/restore-drill.sh <component> <source-spec> <check-spec>`.
 
 **Not built**: code search, and a file system or S3-like store behind the content blobs (F12 and F11 of
@@ -3462,8 +3579,10 @@ follow its binding's by-hand steps on the instance page.
 
 1. The page previews what will be made: containers, volumes, networks, the databases and users, the items deposited,
    host names, and the lease it needs, with where each login goes: a host's client key (`to docker host
-   host:2376`), a registry login (`to registry.example.com`), a database host's admin login (`to db.example.com:5432`),
-   or the admin login of a database instance made before.
+   host:2376`), a registry login (`to registry.example.com`, by the Docker host that pulls), a database host's admin
+   login (`to db.example.com:5432`),
+   or the admin login of a database instance made before (with the image and the Docker host of the client container
+   that uses it).
 2. A provision that opens items runs only under a lease of them that an approver opened, or under its environment's
    machine access; without either it is refused, and the refusal is an action row. Provision asks for the lease and the
    page goes to the lease dialog (System › Vaults › Lease); once an approver opens it, the provision runs on the server
@@ -3472,11 +3591,21 @@ follow its binding's by-hand steps on the instance page.
    that opens no item (a local socket, public images, its database made with it) needs no lease. One action runs under
    a lease at a time. An environment that names an approver group takes its actions only from that group's members.
 3. **A login goes only where its item says.** The operation the lease names, which the server signs and the approver
-   reads, lists each item with its destination. At its use the item's own destination is checked against the row: a
+   reads, lists each item with its destination; a value that goes into a container (a one-shot database client, an
+   instance's secret file) with the image and the Docker host too, by the host's row and address, and so is each other
+   container the operation makes. A client container runs the image the server's own container runs, by its digest as
+   the Docker host tells it (while the host has not told it, by the image's name). A list longer than a lease's 255
+   characters ends with `and N more (sha256 …)`, the digest of the whole list. At its use the item's own destination is
+   checked against the row: a
    database host's admin login (`database-credential`) must name the row's host and port, a registry login
    (`registry-login`) the image's `registryLocation`, and the image's own name must pull from that registry (the login
    goes to the registry `imageName` names). A row changed after the approval, or an item of another server, is refused
-   (`destinationMismatch`, `registryMismatch`) before the login is sent.
+   (`destinationMismatch`, `registryMismatch`) before the login is sent. Under machine access nobody reads the
+   operation, so the environment keeps where each such value went: when it would go to another Docker host (row or
+   address; a registry login goes to the one that pulls) or into a container of another image repository, that operation
+   asks a lease, once, as in an environment without machine access, and the log names what changed. Of the credentials
+   due for a [rotation](#rotation) only those that use that login wait for it. A new tag or digest of the same repository
+   goes on by itself. Giving machine access again does the same as that lease.
 4. Dependencies are made first. For each instance, the credentials its kind makes (a database's admin password, an
    MR Moqui instance's database password and ingest key) are made by the server and deposited into the environment's
    vault, wrapped to its deposit key: the server writes them and cannot read them back, and a member takes them in
@@ -3622,8 +3751,10 @@ every package; the manager's end needs `instances` too). The instance opens no p
   `ssh-key` item `AppInstance:<id>:sshKey`, used under a lease (`leaseId`) or the environment's machine access and
   written for the one call to a file of mode 0600 that is removed after. The other commands are the link's.
 - **Revoke** (`revoke#InstanceLink`, the page's Revoke) unpins the instance's link key, clears a pairing token or code not
-  yet used, and closes its link; it pairs again only with a new code. A link whose key was revoked or replaced between
-  its connection and its Hello is refused at the Hello, and pairing again closes the old key's link.
+  yet used, and closes its link on whichever cluster member of the manager holds it, once the revoke commits; it pairs
+  again only with a new code. Pairing again closes the old key's link the same way. A member that missed the notice reads
+  the pinned key at the link's Hello, at each heartbeat and other call of the instance, and before each command to it,
+  and closes a link of any other key.
 - **What the bundle keeps.** Only bootstrap secrets, and never a crypt pass other than the one the instance keeps
   already; each refused one is logged as an error and named, and the first start goes on without it. On an instance
   with no seal (its root key in memory only) the bundle cannot be kept, said as an error.
@@ -3656,7 +3787,7 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   it pinned: the first is pinned at the instance's first start (its first unseal within the pairing window, which the
   instance makes right after init, on that link), or, later, with a member's approval; after it, an unseal whose root
   key gives another proof key is refused, recorded (`IasRefused`) and told to the administrators (topic
-  `InstanceUnsealRefused`), and the pinned key stays. A rotate-root's new key reaches the manager signed by the old one
+  `InstanceUnsealRefused`; asked again and again, at most once an hour), and the pinned key stays. A rotate-root's new key reaches the manager signed by the old one
   (`RotateProof`, with the new transit wrap, which must open to it); when the instance restarted between and lost the
   old key, an operator forgets the pinned one (`forget#InstanceUnsealProofKey`) and the next unseal pins the new one with
   a member's approval. Re-pairing clears the pinned key, the link's signing key and the share set.
@@ -3785,9 +3916,16 @@ their change signs in with the admin login the lease holds.
   their age counts from it, and the job does not find every older item due at once. The job
   `rotate_DueInstanceCredentials` (daily, `rotate#DueCredentials`) rotates each environment's due items that the
   manager rotates and a member has taken in: at once under its machine access, else it asks one lease of them, and not
-  again while a rotation waits for its lease. An item whose last rotation failed within `manage@rotate-retry-days` (7)
-  is held back and told to the administrators (topic `InstanceRotationFailed`) instead of being tried each night. Run
-  by a person (authorization on), it rotates only the environments whose approver group they are in. The fleet
+  again while a rotation waits for its lease. Under machine access, when the Docker host or image repository of a login
+  changed since the last use ([above](#provisioning)), only the credentials that use that login (a database server's
+  admin login and its users) wait, and the others are rotated: the job asks a lease for them and tells the
+  administrators (topic `InstanceRotationWaiting`). While they wait the log has a warning each night, and after
+  `manage@rotate-retry-days` the job asks and tells again. Approve that lease, or, when
+  it has ended by its time limit, press Rotate for one of them on System › Instances › Rotation and approve that one;
+  the login's new place is kept then and the rest go on at the next run. An item whose last rotation failed within
+  `manage@rotate-retry-days` (7) is held back and told to the administrators (topic `InstanceRotationFailed`), once for
+  each failure, with a warning in the log each night, instead of being tried each night. The `ADMIN` group is told of both unless a member turns the topic off. Run by a person (authorization on), it rotates only the environments whose approver group
+  they are in. The fleet
   screen's *Items past rotation* column and the gauge `moqui.instance.items_past_rotation` (the shipped alert rule
   `instance-item-past-rotation`) count the due items.
 - **By hand from a page.** An instance's page has Rotate on each secret binding, and System › Instances › Rotation

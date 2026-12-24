@@ -667,6 +667,13 @@ const plainKeyed = provider =>
     !!text(provider.apiKey) &&
     !/^https:\/\//i.test(text(provider.endpointUrl)) &&
     provider.allowPrivateNetwork !== "Y"
+// Whether a proxied provider's key could not be decrypted: it is not asked (logged by its id, never the key)
+const keyUnreadable = provider => {
+    if (!proxied(provider) || !provider.isUnreadable?.("apiKey")) return false
+    ec.logger.error("Map provider " + provider.providerId + ": its apiKey could not be decrypted, so it is not asked")
+    return true
+}
+const keyUnreadableRow = () => ({check: "Key", ok: false, text: L("The provider's key could not be decrypted: set it again")})
 // The origin a proxied provider is asked at: its endpoint's (the first tile subdomain)
 const proxyOrigin = provider => mapConfig.originOf(templateUrls(provider.endpointUrl)[0])
 // A URL with the key added as the provider takes it: {url, headers}
@@ -827,6 +834,7 @@ function collectRules(provider, url, json, context) {
 function proxiedTest(provider, url, kind, context) {
     if (plainKeyed(provider))
         return [{check: "Proxy", ok: false, text: L("A provider reached through this server with a key needs an https URL")}]
+    if (keyUnreadable(provider)) return [keyUnreadableRow()]
     const asked = Object.assign({}, context, {provider, rules: []})
     const results = kind === "MPK_VECTOR_STYLE" ? styleTest(url, asked) : rasterTest(url, asked)
     const layers = rows(LAYER, {providerId: provider.providerId})
@@ -865,6 +873,7 @@ function proxiedTest(provider, url, kind, context) {
 function ogcTest(provider, context) {
     if (plainKeyed(provider))
         return [{check: "Proxy", ok: false, text: L("A provider reached through this server with a key needs an https URL")}]
+    if (keyUnreadable(provider)) return [keyUnreadableRow()]
     let found
     try {
         found = ogc().test(provider, Object.assign({}, context, {proxied: proxied(provider)}), {
@@ -1024,6 +1033,7 @@ function providerAsset(p) {
         return refused(404, "PROVIDER_MISSING")
     if (offline()) return refused(403, "EXTERNAL_REQUESTS_OFF")
     if (plainKeyed(provider)) return refused(404, "PROVIDER_MISSING")
+    if (keyUnreadable(provider)) return refused(502, "PROVIDER_FAILED")
     const decided = proxyDecision(provider)
     if (decided !== "OK") return refused(404, decided)
     // only a path a recorded rule names, with the query that rule names: the browser's own query is not passed on

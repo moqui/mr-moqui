@@ -126,11 +126,13 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 feature("an image the page loaded is kept as the page's file, and the markdown points at it; others stay links", {
     when() {
         const kept = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", sourceTitle: "Pictures",
-            markdown: "![a dot](https://example.com/dot.png) and ![a script](https://example.com/x.svg) and ![gone](https://example.com/gone.png)",
+            markdown: "![a dot](https://example.com/dot.png) and ![a script](https://example.com/x.svg) and ![gone](https://example.com/gone.png) and ![second](https://example.com/dot%282%29.png)",
             images: [
                 {url: "https://example.com/dot.png", contentType: "image/png", data: PNG},
                 {url: "https://example.com/x.svg", contentType: "image/svg+xml", data: StringUtilities.base64Encode("<svg/>")},
-                {url: "https://example.com/elsewhere.png", contentType: "image/png", data: PNG}
+                {url: "https://example.com/elsewhere.png", contentType: "image/png", data: PNG},
+                // the page's own address, which the markdown has percent-encoded
+                {url: "https://example.com/dot(2).png", contentType: "image/png", data: PNG}
             ]})
         const text = pageText(kept.wikiPageId)
         const name = (/_attachments\/(capture-[0-9a-f]+\.png)/.exec(text) || [])[1]
@@ -139,12 +141,13 @@ feature("an image the page loaded is kept as the page's file, and the markdown p
     },
     then({kept, text, name, exists}) {
         kept.error == ""
-        kept.imagesKept == 1
+        kept.imagesKept == 2
         name != null
         exists
         text.includes("![a dot](_attachments/" + name + ")")
         text.includes("![a script](https://example.com/x.svg)")
         text.includes("![gone](https://example.com/gone.png)")
+        /!\[second\]\(_attachments\/capture-[0-9a-f]+\.png\)/.test(text)
     }
 })
 

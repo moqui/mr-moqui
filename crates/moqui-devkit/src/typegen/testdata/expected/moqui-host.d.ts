@@ -166,6 +166,8 @@ interface EntityValueMethods<N extends string = string> {
     /** Whether the field changed since the value was read or last written, so an update writes it. */
     isFieldModified(field: string): boolean;
     isModified(): boolean;
+    /** Whether the field is encrypted and could not be decrypted, so it reads as a placeholder: not a value to compare with, sign with or send. */
+    isUnreadable(field: string): boolean;
     /** What the field held when the value was read or last written. */
     getOriginalDbValue(field: string): unknown;
     /** Whether every primary key field has a value. */
@@ -631,6 +633,10 @@ interface EntityDataLoader {
     messageNoActionFiles(flag: boolean): EntityDataLoader;
     restrictSensitiveEntities(flag: boolean): EntityDataLoader;
     protectUserAccounts(flag: boolean): EntityDataLoader;
+    /** On an instance whose purpose is production: load demo data, whose accounts have published passwords, after all. */
+    confirmDemoData(flag: boolean): EntityDataLoader;
+    /** The warning that names those accounts, for a load that needs `confirmDemoData(true)`; null when nothing has to be confirmed. */
+    demoDataWarning(): string | null;
     /** The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws. */
     load(messages?: string[], failures?: DataLoadFailure[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */
@@ -644,6 +650,37 @@ interface EntityDataLoader {
 }
 
 // ---- server ec: the facade surface ----
+
+/** A custom field defined for an entity (docs/data/Custom-Fields.md), as `ec.entity.getCustomFields` answers it. */
+interface MoquiCustomField {
+    customFieldId: string;
+    /** `customFields.weight`: its name in forms, finds and rows. */
+    name: string;
+    key: string;
+    /** `weight:number-decimal`: the key as a write names it. */
+    typedKey: string;
+    label: string;
+    help: string | null;
+    /** An enumeration of CustomFieldType, such as `CftDecimal`. */
+    type: string;
+    required: boolean;
+    defaultValue: string | null;
+    minValue: string | null;
+    maxValue: string | null;
+    maxLength: number | null;
+    showInList: boolean;
+    isFilter: boolean;
+    isIndexed: boolean;
+    typeFieldName: string | null;
+    recordTypes: string[];
+    screens: string[];
+    options: { value: string; label: string; ended: boolean }[];
+    /** False only for one that `all` adds. */
+    maySee: boolean;
+    mayChange: boolean;
+    ended: boolean;
+    record: { entityName: string; text: string } | null;
+}
 
 interface MoquiEntityFacade {
     find<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityFind<N>;
@@ -682,6 +719,15 @@ interface MoquiEntityFacade {
      * service with `transaction="ignore"` registered on commit.
      */
     addJsonKeyIndex(entityName: string, fieldName: string): boolean;
+    /** MR Moqui: the custom fields defined for an entity that the user sees, in the order they are shown. */
+    getCustomFields(entityName: string, all?: boolean): MoquiCustomField[];
+    /** MR Moqui: the entities that have `customFields`, no views: what a custom field may be of. */
+    getCustomFieldEntityNames(): string[];
+    /**
+     * MR Moqui: a condition for a find of EntityAuditLog that leaves out the changes of the custom fields the user does
+     * not see; null when they see them all.
+     */
+    customFieldAuditCondition(entityName: string | string[]): EntityCondition | null;
     /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. An error with a transaction open. */
     dropJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** The time zone of the database timestamps: UTC. Accepted and ignored as the fourth argument of `ec.l10n.format`. */
@@ -875,7 +921,10 @@ interface MoquiResourceFacade {
     getChildChanges(location: string): (MoquiResourceChange & { name: string })[];
     /** The versions under a location, newest first; on git:// each commit under the path with the paths it changed. */
     getChangeLog(location: string, limit?: number | null): { versionName: string; previousVersionName: string | null; versionDate: unknown; userId: string | null; note: string | null; paths: string[] }[];
+    /** The bytes of every file under a location; more files than are counted (a million) throw. */
     getTreeSize(location: string): number;
+    /** The same for a page that shows it: null when they were not counted in maxMillis, or are too many. */
+    getTreeSize(location: string, maxMillis: number | null): number | null;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
      * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest"; id: string; size: number; tag: string } | null;
@@ -2074,6 +2123,13 @@ interface MoquiScreenRenderer {
     getFieldValueClass(field: MoquiElement): string;
     getNamedValuePlain(name: string, form: MoquiElement): string;
     getFieldEntityValue(widget: MoquiElement): string;
+    /** The value of a custom list or yes/no field as people read it: the labels of its options. */
+    customFieldText(entityName: string, key: string, value: unknown): string;
+    /**
+     * Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at
+     * `screenPath`; with `mayChange`, whether they may change one.
+     */
+    hasCustomFields(entityName: string, record: string, screenPath?: string | null, mayChange?: boolean): boolean;
     getFieldOptions(widget: MoquiElement): Map<string, string>;
     getFieldValidation(subNode: MoquiElement): { classes: string; regexp?: string; message?: string };
     getFormNode(name: string): MoquiElement;
@@ -2248,6 +2304,9 @@ interface MoquiWebUtilities {
     /** isRestrictedGenericEntity, or an entity only its own services write: a generic tool's write refuses it. With a
      * field name, also a field no generic write takes: a password field, or an identity field of UserAccount. */
     isGenericWriteRefused(entityName: string, fieldName?: string): boolean;
+    /** What EntityValue.getPlainValueMap gives, as a generic tool shows it: no password field, `<field>IsSet` for an
+     * encrypted one, the custom fields the user sees, and no record of an entity those tools do not read. */
+    genericRecord(plainValueMap: MoquiMap | null): MoquiMap | null;
     /** The response text of a POST of the body, or of a GET with none. */
     simpleHttpStringRequest(location: string, requestBody?: string | null, contentType?: string | null): string | null;
     /** The response text of a POST of the parameters as a form. */
@@ -2630,6 +2689,7 @@ interface MoquiMlGlimmer {
     readonly pipeline: boolean;
     readonly plan: string;
     readonly vision: boolean;
+    image_tokens(bytes: Uint8Array): number;
     encode(bytes: Uint8Array): MoquiTensor;
     readonly contexts: number;
     tokenizer(): MoquiMlTokenizer;

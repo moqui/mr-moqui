@@ -131,6 +131,26 @@ pub fn guarded_xml_element(
     Ok(out)
 }
 
+/// One record for a sync partner's replica ([`RecordGuard::Replica`]). The related entities it is written without are
+/// added to `left_out`, whether or not the record has any of them.
+pub fn replica_xml_element(
+    facade: &EntityFacade,
+    entity_name: &str,
+    fields: &crate::entity::FieldMap,
+    levels: i64,
+    left_out: &mut std::collections::BTreeSet<String>,
+) -> Result<String, Error> {
+    let guard = GuardCache::new(RecordGuard::Replica);
+    let node = render_record(facade, entity_name, fields, levels, None, guard.as_ref())?;
+    if let Some(guard) = guard {
+        left_out.extend(guard.left_out.into_inner().into_keys());
+    }
+    let element = node.entity_key.replace('#', "-");
+    let mut out = String::new();
+    write_xml_node(&mut out, &node, &element, 1, "", false);
+    Ok(out)
+}
+
 /// One record as Java's `EntityValue.writeXmlText(writer, prefix, dependentLevels)` writes it, or with the `master`
 /// definition (`writeXmlTextMaster`), and how many records that is (each dependent counts).
 pub fn xml_text(
@@ -229,7 +249,7 @@ pub fn rest(
     } else if sensitive::is_user_account_entity(&full_name)
         // the restricted entities, and those only their own services write (the entity audit log, Monitor's recovery
         // and ingest rows); a secret-config entity by ADMIN only
-        || (sensitive::is_generic_write_refused(&full_name)
+        || (sensitive::is_write_refused(facade, &full_name)
             && !(sensitive::is_secret_config_entity(&full_name) && (crate::hooks::get().in_group)("ADMIN")?))
     {
         return Err(kinded(
@@ -242,6 +262,10 @@ pub fn rest(
             ErrorKind::Unauthorized,
             "This mail server belongs to a mail account: it is changed in the account's own settings",
         ));
+    } else if verb != Verb::Delete {
+        if let Some(refusal) = super::custom_fields::write_refusal(facade, &full_name, &parameters) {
+            return Err(kinded(ErrorKind::Validation, refusal));
+        }
     }
     // Java's generic entity REST never reads without a limit: with `pageNoLimit` it still takes 100.
     parameters.remove("pageNoLimit");
@@ -408,7 +432,8 @@ pub enum RecordGuard {
     /// A file of records (an export): a restricted related entity, the password fields and the encrypted fields are
     /// left out, so the file still loads (SEC-TLS-05).
     File,
-    /// A replica for a sync partner: a restricted related entity and the password fields are left out; the encrypted
+    /// A replica for a sync partner: a related entity the partner's load refuses ([`sensitive::is_replica_refused`]) and
+    /// the password fields are left out; the encrypted
     /// fields stay, as the partner's copy of the records needs them (plans/archive/Security-Review-Low.md SEC-DAT-08),
     /// carried as their stored ciphertext, which only the same keyring opens (plans/archive/Sealed-Secrets.md §3.10).
     Replica,
@@ -466,13 +491,41 @@ pub fn answer_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) 
     unopened_fields(facade, value, true, &mut |_| {})
 }
 
+/// `value`'s fields as a script reads them, the localized ones in the user's locale, for an answer that leaves the
+/// server with no more than entity REST answers of a record ([`sensitive::GenericAccess::conceal`]): `access` is the
+/// [`sensitive::generic_access`] of its entity. Nothing is decrypted to build it. An encrypted field that the caller's
+/// code emptied in its copy, so as not to answer it, is left out, whether it had a value or not: the copy does not say
+/// whether the record has one.
+#[must_use]
+pub fn concealed_fields(
+    facade: &EntityFacade,
+    value: &crate::entity::EntityValue,
+    access: &sensitive::GenericAccess,
+) -> Vec<(String, Value)> {
+    let mut fields = answer_fields(facade, value);
+    fields.retain(|name, field| {
+        let encrypted = || access.encrypted.iter().any(|encrypted| **encrypted == **name);
+        !(moqui_lib::object::is_empty(field) && encrypted() && value.is_field_given(name))
+    });
+    for (name, key) in value.custom_field_keys() {
+        fields.insert(std::sync::Arc::clone(name), key.clone());
+    }
+    let fields = value.localize(facade, fields, &|name| access.hidden(name));
+    access.conceal(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+    )
+}
+
 fn unopened_fields(
     facade: &EntityFacade,
     value: &crate::entity::EntityValue,
     keep_opened: bool,
     left_out: &mut dyn FnMut(&str),
 ) -> crate::entity::FieldMap {
-    let encrypted = sensitive::generic_access(facade, value.entity_name()).encrypted;
+    let encrypted = sensitive::encrypted_fields(facade, value.entity_name());
     if encrypted.is_empty() {
         return value.fields().clone();
     }
@@ -510,7 +563,7 @@ fn unopened_fields(
 /// The guard of one render, with the [`sensitive::GenericAccess`] of each entity met.
 struct GuardCache {
     kind: RecordGuard,
-    /// What the related records were rendered without, for a data file's writer.
+    /// What the related records were rendered without, for a data file's writer; for a replica the entities.
     left_out: std::cell::RefCell<LeftOut>,
     access: std::cell::RefCell<std::collections::HashMap<String, Rc<sensitive::GenericAccess>>>,
 }
@@ -1128,6 +1181,13 @@ fn push_related(
         .is_some_and(|guard| guard.kind != RecordGuard::Backup && !guard.access(facade, &relationship.related).read)
     {
         return Ok(());
+    }
+    // nor one that the replica would refuse, and with it the whole of the sync
+    if let Some(guard) = ctx.guard.filter(|guard| guard.kind == RecordGuard::Replica) {
+        if sensitive::is_replica_refused(facade, &relationship.related) {
+            guard.left_out.borrow_mut().insert(relationship.related.clone(), 1);
+            return Ok(());
+        }
     }
     let stored = ctx.guard.is_some_and(|guard| guard.kind.carries_ciphertext());
     let rows = related_rows(facade, relationship, fields, one, stored)?;

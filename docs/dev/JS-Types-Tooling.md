@@ -140,7 +140,7 @@ It exits 1 when there is an error, so it runs as a git or agent hook. A referenc
 
 The lints, by the first argument (`moqui lint --entities` is in [Build-Test](../Build-Test.md#entity-compatibility)).
 
-**`moqui lint [file]`** registers the service files (one file, or with no file those the framework conf names) without changing the registered services, and prints each registration failure, such as an expression or a generated action script that does not parse. It boots a factory with no database so that the `type="rust"` locations of linked components resolve. Any failure exits 1.
+**`moqui lint [file]`** registers the service files (one file, or with no file those the framework conf names) without changing the registered services, and prints each registration failure, such as an expression or a generated action script that does not parse. It boots a factory with no database so that the `type="rust"` locations of linked components resolve. Any failure exits 1. A `note:` line fails nothing: a service whose Rust function was not found in a crate that is linked, or a crate that is not linked, with the number of its services.
 
 **`moqui lint --screens [report-file]`** scans the screen, form and widget-template XML under the runtime's components. Every expression site must parse as JavaScript, and so must the script generated from each `actions` block. The argument is the file the report is written to, not a screen to check; with none the report goes to stdout. The report has the files and expression sites scanned, the parse failures, idiom totals by sites and files, and a TUI worklist (browser-only parts with no `tui` text). Parse failures exit 1; idioms do not.
 

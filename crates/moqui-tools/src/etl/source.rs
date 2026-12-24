@@ -229,9 +229,9 @@ struct EntityExtractor {
     conditions: BTreeMap<String, Value>,
     start_row: usize,
     max_rows: Option<usize>,
-    /// The password fields by name or by origin (a view's renamed alias) and the encrypted ones
+    /// The password fields by name or by origin (a view's renamed alias), the encrypted ones and the limited custom ones
     /// ([`super::access::hidden_fields_of`]), left out of each row.
-    hidden: Vec<String>,
+    hidden: super::access::HiddenFields,
 }
 
 impl Extractor for EntityExtractor {
@@ -239,10 +239,14 @@ impl Extractor for EntityExtractor {
         let pk: Vec<String> = self.facade.with_entity(&self.entity_name, |entity, _, _| {
             Ok(entity.pk_field_names().iter().map(|name| (*name).to_string()).collect())
         })?;
+        let unseen = self.hidden.condition();
         let mut offset = self.start_row.saturating_sub(1) as i64;
         let mut taken = 0usize;
         loop {
             let mut find = self.facade.find(&self.entity_name)?;
+            if let Some(condition) = &unseen {
+                find = find.condition(condition.clone());
+            }
             for (field, value) in &self.conditions {
                 find = find.eq(field, value.clone());
             }
@@ -262,8 +266,7 @@ impl Extractor for EntityExtractor {
                 let mut values: BTreeMap<String, Value> = value
                     .fields()
                     .iter()
-                    .filter(|(name, _)| !self.hidden.iter().any(|hidden| **hidden == ***name))
-                    .map(|(name, field)| (name.to_string(), field.clone()))
+                    .filter_map(|(name, field)| Some((name.to_string(), self.hidden.shown(name, field)?)))
                     .collect();
                 values.insert(ROW_NUMBER_KEY.to_string(), Value::I64(offset));
                 if etl.process_entry(SimpleEntry::new(String::new(), values)).is_err() {

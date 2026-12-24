@@ -204,6 +204,38 @@ feature("a reset password is not taken as the new password, only to set one of t
     }
 })
 
+feature("another email address ends the reset passwords mailed before it, and a new one goes to the new address", {
+    when() {
+        const update = (emailAddress) => sys(() => run("update#UserAccount", {userId: LATE, emailAddress}))
+        sys(() => {
+            const row = ec.entity.find("moqui.security.UserAccount").condition("userId", LATE).one()
+            row.setFields({resetPassword: ec.user.hashPassword("Earlier-reset-word-1"), resetPasswordSetDate: ec.user.nowTimestamp}, true, null, null)
+            row.update()
+            const earlier = ec.entity.makeValue("moqui.security.UserResetPassword")
+            earlier.setFields({userId: LATE, resetPassword: ec.user.hashPassword("Earlier-reset-word-2"), fromDate: ec.user.nowTimestamp}, true, null, null)
+            earlier.setSequencedIdPrimary()
+            earlier.create()
+        })
+        const moved = update("moved." + email(LATE))
+        const stored = account(LATE)
+        const left = sys(() => ec.entity.find("moqui.security.UserResetPassword").condition("userId", LATE).count())
+        const asked = run("reset#Password", {username: username(LATE)})
+        const after = account(LATE)
+        const back = update(email(LATE))
+        return {moved, stored, left, asked, after, back}
+    },
+    then({moved, stored, left, asked, after, back}) {
+        moved.thrown == null
+        stored.emailAddress.startsWith("moved.")
+        stored.resetPassword == null
+        stored.resetPasswordSetDate == null
+        left == 0
+        asked.thrown == null
+        after.resetPassword != null
+        back.thrown == null
+    }
+})
+
 feature("each reset password mailed stays good for its own time, three are in date at most, and a change clears them", {
     when() {
         ec.user.logoutUser()

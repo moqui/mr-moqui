@@ -109,6 +109,7 @@ fn the_listener_commands_are_the_operators_and_need_a_serving_server() {
         for line in [
             r#"{"command":"listeners"}"#,
             r#"{"command":"surface"}"#,
+            r#"{"command":"end-links","kinds":["sessions"],"dry_run":true,"reason":"a restore"}"#,
             r#"{"command":"listener","name":"HTTP","enabled":true,"reason":"setup"}"#,
         ] {
             let own_user = run(&keeper, Access::Status, 1000, line);

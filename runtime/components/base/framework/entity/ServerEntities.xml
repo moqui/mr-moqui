@@ -83,7 +83,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="visitorId" type="id" is-pk="true"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional">
+    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional"
+            generic-access="none">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="visitId" type="id"/>
@@ -550,8 +551,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="linkMember" type="id"><description>While linked, the manager's cluster member that holds the link
             (ClusterMember.instanceId): once that one is gone the link is taken as down since its last
             heartbeat</description></field>
-        <!-- the version: the image's digest (a SHA-256, as the registry gives it) and the component commits (JSON, M3),
-            and the schema hash its link last reported (a rollback across a change of it is refused) -->
+        <!-- the version: the image's digest (a SHA-256, as the registry gives it; the image's id for one from no
+            registry; empty while its host has not told it) and the component commits (JSON, M3), and the schema hash
+            its link last reported (a rollback across a change of it is refused) -->
         <field name="imageHash" type="text-medium"/>
         <field name="componentCommits" type="text-long"/>
         <field name="schemaHash" type="text-medium"/>
@@ -678,7 +680,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostConfigValue" type="text-medium"/>
         <relationship type="one" related="moqui.server.instance.AppInstance"/>
     </entity>
-    <entity entity-name="InstanceRecoveryShare" package="moqui.server.instance" use="nontransactional" cache="never">
+    <entity entity-name="InstanceRecoveryShare" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
         <description>One recovery share of a managed instance's share set (plans/archive/Vault-Instances.md §4.5, M6): which
             holder it was sealed to, its delivery, and the holder's confirmation (their signature, which the instance
             checks). The share itself is never here: the delivery holds it sealed to the holder.</description>
@@ -700,7 +703,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.VaultDelivery"/>
         <index name="INST_RSHARE_DELIVERY"><index-field name="vaultDeliveryId"/></index>
     </entity>
-    <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never">
+    <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A recovery holder's share sealed to the key a sealed managed instance made for one unseal
             (plans/archive/Vault-Instances.md §4.5, M6): ciphertext that only that unseal opens, relayed to the instance and
             removed when it takes it, unseals or its link ends.</description>
@@ -715,7 +719,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>One operational item's rotation (plans/archive/Vault-Instances.md §4.7): while one runs or waits for its lease,
             its claim (claimToken, the lease's id or the run's own, until claimedUntil), which a second rotation of the
             same binding is refused by, on any cluster member (the row's key is the binding); and how the last one
-            ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days).</description>
+            ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days). waitsFor is
+            the login that would go elsewhere than before, in words, for which the job asked an approver and told the
+            administrators, again after manage@rotate-retry-days, or the failed action (lastActionId) they were told of,
+            once; a rotation that ran clears it.</description>
         <field name="vaultId" type="id" is-pk="true"/>
         <field name="bindingKey" type="text-medium" is-pk="true"/>
         <field name="claimToken" type="id"/>
@@ -724,6 +731,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastStatusId" type="id"><description>IasDone or IasFailed</description></field>
         <field name="lastEndDate" type="date-time"/>
         <field name="lastActionId" type="id"/>
+        <field name="waitsFor" type="text-long"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.server.instance.InstanceAction"/>
         <relationship type="one-nofk" title="Last" related="moqui.basic.StatusItem">

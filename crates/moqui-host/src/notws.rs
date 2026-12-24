@@ -121,6 +121,8 @@ const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// Topics one socket may follow; a subscribe past it is ignored, so one socket cannot grow its set without end.
 const MAX_TOPICS: usize = 256;
+/// The bytes of one topic command, room for every topic a socket may follow; a longer one is ignored.
+const MAX_TOPIC_COMMAND: usize = 64 * 1024;
 
 /// Send `message` on `socket` within [`SEND_STALL`]. False when the socket is gone or the client took nothing.
 pub(crate) async fn send_within(socket: &mut WebSocket, message: Message) -> bool {
@@ -171,7 +173,7 @@ struct Slot {
     id: u64,
     user_id: String,
     session_id: String,
-    topics: Mutex<HashSet<String>>,
+    topics: Mutex<Topics>,
     tx: tokio::sync::mpsc::Sender<Push>,
     /// Set when the queue overflowed, so the socket loop closes the socket.
     overflow: tokio::sync::Notify,
@@ -182,9 +184,18 @@ struct Push {
     message_id: String,
 }
 
+/// The topics a socket follows.
+#[derive(Default)]
+struct Topics {
+    names: HashSet<String>,
+    /// Whether the log was told that the socket asked for more than it may follow: once a socket.
+    warned: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TopicCommand {
-    Subscribe(Vec<String>),
-    Unsubscribe(Vec<String>),
+    Subscribe,
+    Unsubscribe,
 }
 
 /// What one socket may hold of presence (SEC-TLS-113), from the webroot webapp: the clients it keeps in one CalcGrid
@@ -564,7 +575,7 @@ async fn run_socket(
         id,
         user_id,
         session_id,
-        topics: Mutex::new(HashSet::new()),
+        topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
     });
@@ -689,8 +700,8 @@ async fn handle_incoming(
                 return true;
             }
             // A topic change is a set update on this socket; it needs no execution context or worker.
-            if let Some(command) = parse_command(&text) {
-                apply_command(slot, command);
+            if let Some((command, names)) = parse_command(&text) {
+                apply_command(slot, command, names);
             }
             true
         }
@@ -700,42 +711,40 @@ async fn handle_incoming(
     }
 }
 
-fn parse_command(text: &str) -> Option<TopicCommand> {
+/// A topic command, `subscribe:` or `unsubscribe:`, and its comma separated names.
+fn parse_command(text: &str) -> Option<(TopicCommand, &str)> {
     let text = text.trim();
-    let (subscribe, names) = if let Some(rest) = text.strip_prefix("subscribe:") {
-        (true, rest)
-    } else {
-        (false, text.strip_prefix("unsubscribe:")?)
-    };
-    let names = names
-        .split(',')
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect();
-    if subscribe {
-        Some(TopicCommand::Subscribe(names))
-    } else {
-        Some(TopicCommand::Unsubscribe(names))
+    if let Some(names) = text.strip_prefix("subscribe:") {
+        return Some((TopicCommand::Subscribe, names));
     }
+    text.strip_prefix("unsubscribe:")
+        .map(|names| (TopicCommand::Unsubscribe, names))
 }
 
-fn apply_command(slot: &Slot, command: TopicCommand) {
+/// Change the topics `slot` follows by the comma separated `names`. What is past [`MAX_TOPICS`] or
+/// [`MAX_TOPIC_COMMAND`] is left out, and the log says so once a socket, with no name: a client writes those.
+fn apply_command(slot: &Slot, command: TopicCommand, names: &str) {
     let mut topics = lock(&slot.topics);
-    match command {
-        TopicCommand::Subscribe(names) => {
-            for name in names {
-                if topics.len() >= MAX_TOPICS && !topics.contains(&name) {
-                    tracing::warn!(session_id = %slot.session_id, "notification socket over {MAX_TOPICS} topics; {name} not followed");
-                    continue;
-                }
-                topics.insert(name);
+    let mut left_out = names.len() > MAX_TOPIC_COMMAND;
+    if !left_out {
+        let mut names = names.split(',').map(str::trim).filter(|name| !name.is_empty());
+        for name in names.by_ref().take(MAX_TOPICS) {
+            if command == TopicCommand::Unsubscribe {
+                topics.names.remove(name);
+            } else if topics.names.len() < MAX_TOPICS {
+                topics.names.insert(name.to_string());
+            } else {
+                left_out |= !topics.names.contains(name);
             }
         }
-        TopicCommand::Unsubscribe(names) => {
-            for name in names {
-                topics.remove(&name);
-            }
-        }
+        left_out |= names.next().is_some();
+    }
+    if left_out && !topics.warned {
+        topics.warned = true;
+        tracing::warn!(
+            session_id = %slot.session_id,
+            "a notification socket asked for more topics than the {MAX_TOPICS} it may follow; the rest are not followed"
+        );
     }
 }
 
@@ -865,7 +874,7 @@ fn fan_out_notice(message: &TopicMessage) -> usize {
     let visited = slots.len();
     for slot in slots {
         let wanted = {
-            let topics = lock(&slot.topics);
+            let topics = &lock(&slot.topics).names;
             topics.contains("ALL") || (!topic.is_empty() && topics.contains(&topic))
         };
         if !wanted {

@@ -794,6 +794,151 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     );
 }
 
+/// A run made again for a protected branch that still has its commit is a protected run as the first was, the branch's
+/// head or an older commit of it; one of a branch no rule protects is trusted and not protected, as its first was.
+#[test]
+fn a_run_made_again_is_protected_while_its_protected_ref_has_the_commit() {
+    if !git_available() {
+        return;
+    }
+    let fixture = ci_fixture("ci-rerun", "success", "");
+    let base = http_server(fixture.context.factory());
+    define(&fixture, "app", "db");
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("repositoryId", s("app")),
+            ("refPattern", s("main")),
+            ("pushUserGroupId", s("GIT_WRITERS")),
+        ],
+    );
+    let work = Work::new(&fixture, &base, WRITER, "app");
+    let first = work.push(&fixture, &[("ci.xml", &pipeline_file()), ("lock.txt", "v1")], "main");
+    let marks = |run: &EntityValue| {
+        let again = ok(
+            &fixture,
+            WRITER,
+            &format!("{SERVICES}.rerun#PipelineRun"),
+            &[("pipelineRunId", s(&text(run, "pipelineRunId")))],
+        );
+        let made = rows(
+            &fixture,
+            "moqui.resource.GitPipelineRun",
+            &[("pipelineRunId", &to_plain_string(&again["pipelineRunId"]))],
+        )
+        .remove(0);
+        assert_eq!(text(&made, "retryOfRunId"), text(run, "pipelineRunId"));
+        ["trusted", "protectedRef", "outsideRef"].map(|name| text(&made, name))
+    };
+    let run = only_run(&fixture, "app", &first);
+    assert_eq!(marks(&run), ["Y", "Y", "N"], "the head of the protected branch");
+    work.push(&fixture, &[("marker.txt", "next")], "main");
+    assert_eq!(marks(&run), ["Y", "Y", "N"], "an older commit of it");
+    // and one job of it, once it ended
+    let run_id = text(&run, "pipelineRunId");
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.cancel#PipelineRun"),
+        &[("pipelineRunId", s(&run_id))],
+    );
+    let job = rows(&fixture, "moqui.resource.GitJobRun", &[("pipelineRunId", &run_id)]).remove(0);
+    let retried = ok(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.retry#JobRun"),
+        &[("jobRunId", s(&text(&job, "gitJobRunId")))],
+    );
+    assert_ne!(to_plain_string(&retried["jobRunId"]), text(&job, "gitJobRunId"));
+
+    let feature = work.push(&fixture, &[("feature.txt", "new")], "feature");
+    assert_eq!(
+        marks(&only_run(&fixture, "app", &feature)),
+        ["Y", "N", "N"],
+        "a branch no rule protects"
+    );
+}
+
+/// The repository a drive was made with runs no pipelines until an operator of the pools turns them on; any other's run
+/// unless they are turned off.
+#[test]
+fn a_drives_repository_runs_pipelines_once_an_operator_turns_them_on() {
+    if !git_available() {
+        return;
+    }
+    let fixture = ci_fixture("ci-drive", "success", "");
+    let base = http_server(fixture.context.factory());
+    define(&fixture, "DRIVE_D1", "db");
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        create(
+            &fixture.entity,
+            "moqui.resource.ResourceDrive",
+            &[
+                ("driveId", "D1"),
+                ("driveName", "Specs"),
+                ("driveKindEnumId", "RdkShared"),
+                ("rootLocation", "git://DRIVE_D1/"),
+                ("repositoryId", "DRIVE_D1"),
+            ],
+        );
+    }
+    let work = Work::new(&fixture, &base, WRITER, "DRIVE_D1");
+    let commit = work.push(&fixture, &[("ci.xml", &pipeline_file())], "main");
+    assert!(rows(
+        &fixture,
+        "moqui.resource.GitPipelineRun",
+        &[("repositoryId", "DRIVE_D1")]
+    )
+    .is_empty());
+    let run = [
+        ("repositoryId", s("DRIVE_D1")),
+        ("pipelineName", s("check")),
+        ("refName", s("main")),
+    ];
+    let (_, errors) = call(&fixture, WRITER, &format!("{SERVICES}.run#Pipeline"), &run);
+    assert!(errors.contains("pipelines are off in repository DRIVE_D1"), "{errors}");
+    let switch = |value: &str| [("repositoryId", s("DRIVE_D1")), ("pipelinesEnabled", s(value))];
+    let update = "org.moqui.git.GitServices.update#GitRepository";
+    // the right to delete the repository is not enough to turn them on
+    developer(&fixture);
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        create(
+            &fixture.entity,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "DEV_DELETE"),
+                ("userGroupId", "GIT_DEVELOPERS"),
+                ("artifactGroupId", "GIT_ALL"),
+                ("authzTypeEnumId", "AUTHZT_ALWAYS"),
+                ("authzActionEnumId", "AUTHZA_DELETE"),
+            ],
+        );
+    }
+    let (_, errors) = call(&fixture, DEVELOPER, update, &switch("Y"));
+    assert!(errors.contains("GIT_CI_ADMIN"), "{errors}");
+    ok(&fixture, WRITER, update, &switch("Y"));
+    let manual = ok(&fixture, WRITER, &format!("{SERVICES}.run#Pipeline"), &run);
+    assert_eq!(to_plain_string(&manual["statusCode"]), "queued");
+    assert_eq!(text(&only_run(&fixture, "DRIVE_D1", &commit), "trusted"), "Y");
+    // off again by whoever may delete it
+    ok(&fixture, DEVELOPER, update, &switch("N"));
+    let (_, errors) = call(&fixture, WRITER, &format!("{SERVICES}.run#Pipeline"), &run);
+    assert!(errors.contains("pipelines are off"), "{errors}");
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.approve#PipelineRun"),
+        &[("pipelineRunId", manual["pipelineRunId"].clone())],
+    );
+    assert!(errors.contains("pipelines are off"), "{errors}");
+}
+
 #[test]
 fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     if !git_available() {

@@ -34,7 +34,7 @@ use crate::context::{Error, ExecutionContext};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::script;
 
-fn facade() -> Result<EntityFacade, Error> {
+pub(super) fn facade() -> Result<EntityFacade, Error> {
     ExecutionContext::with_current(|ec| ec.factory().entity())
         .flatten()
         .ok_or_else(|| Error::new("no entity facade is installed"))
@@ -543,7 +543,7 @@ fn assembled_form(screen_location: &str, form_name: &str) -> Result<MNode, Error
     } else {
         super::form::assemble(&screens, &factory, &def, form_name)?
     };
-    form.node()
+    super::form::with_custom_fields(&def, form, None)?.node()
 }
 
 /// Whether the user saved the find (`FormListFindUser`).

@@ -189,7 +189,8 @@ pub fn refuse_restricted(entity_name: &str, what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// [`refuse_restricted`], and a view any of whose members is restricted (`UserGroupMemberUser`).
+/// [`refuse_restricted`] by the entity's definition: a view any of whose members is restricted (`UserGroupMemberUser`),
+/// an entity its definition closes to generic access, and as a target one it leaves to its own services.
 ///
 /// # Errors
 ///
@@ -199,7 +200,10 @@ pub fn refuse_restricted_view(
     entity_name: &str,
     what: &str,
 ) -> Result<(), Error> {
-    if moqui_core::entity::sensitive::is_restricted_entity_or_view(facade, entity_name) {
+    use moqui_core::entity::sensitive;
+    if sensitive::is_restricted_entity_or_view(facade, entity_name)
+        || (what == "target" && sensitive::is_write_refused(facade, entity_name))
+    {
         return Err(Error::new(format!("{entity_name} is not available as an ETL {what}")));
     }
     Ok(())
@@ -232,20 +236,56 @@ pub fn secret_fields_of(facade: &moqui_core::entity::EntityFacade, entity_name: 
 /// The fields of `entity_name` an ETL mapping never reads: no source row holds one, and no lookup, nor a source
 /// condition, matches on one or answers it. They are the password fields, by name or by origin ([`secret_fields_of`]),
 /// and the encrypted fields, which the entity facade decrypts as it reads them, unless the user holds the sealed
-/// `ADMIN_BACKUP_DOWNLOAD`, as an export (plans/archive/Security-Review-Medium.md SEC-TLS-89).
+/// `ADMIN_BACKUP_DOWNLOAD`, as an export (plans/archive/Security-Review-Medium.md SEC-TLS-89), and the custom fields the
+/// user may not see, of which a source row's `customFields` has only the others.
 #[must_use]
-pub fn hidden_fields_of(facade: &moqui_core::entity::EntityFacade, entity_name: &str) -> Vec<String> {
+pub fn hidden_fields_of(facade: &moqui_core::entity::EntityFacade, entity_name: &str) -> HiddenFields {
     use moqui_core::entity::sensitive;
     let access = sensitive::generic_access(facade, entity_name);
-    let mut hidden: Vec<String> = sensitive::USER_ACCOUNT_SECRET_FIELDS
+    let mut names: Vec<String> = sensitive::USER_ACCOUNT_SECRET_FIELDS
         .iter()
         .map(|name| (*name).to_string())
         .chain(access.secret)
         .collect();
     if !may_read_encrypted() {
-        hidden.extend(access.encrypted);
+        names.extend(access.encrypted);
     }
-    hidden
+    HiddenFields {
+        names,
+        custom: access.custom,
+    }
+}
+
+/// The fields of an entity no mapping reads ([`hidden_fields_of`]).
+pub struct HiddenFields {
+    names: Vec<String>,
+    custom: moqui_core::entity::custom_fields::CustomFieldLimits,
+}
+
+impl HiddenFields {
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.names.iter().any(|hidden| hidden == name) || self.custom.hides(name)
+    }
+
+    /// Whether `name` holds all of a record's custom fields, a view's alias of them among them.
+    #[must_use]
+    pub fn is_custom_fields(&self, name: &str) -> bool {
+        self.custom.document(name).is_some()
+    }
+
+    /// The condition on a source's or a lookup's find that leaves out what the user does not see: the audit log's changes
+    /// of custom fields limited to others.
+    #[must_use]
+    pub fn condition(&self) -> Option<moqui_core::entity::Condition> {
+        self.custom.audit_condition()
+    }
+
+    /// The value of `name` for a source row, or `None` for a field left out.
+    #[must_use]
+    pub fn shown(&self, name: &str, value: &Value) -> Option<Value> {
+        (!self.contains(name)).then(|| self.custom.limit(name, value.clone()))
+    }
 }
 
 /// Whether the current user holds the sealed `ADMIN_BACKUP_DOWNLOAD`, which a full export needs too: an ETL source or

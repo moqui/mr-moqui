@@ -572,7 +572,7 @@ impl EntityValue {
             let stored = self.fields.get(field).and_then(Value::as_str).unwrap_or_default();
             match sealed.facade.upgrade() {
                 Some(inner) => field_rw::open_sealed(&EntityFacade { inner }, &sealed.entity, field, stored, pk),
-                None => Value::string(field_rw::DECRYPT_FAILED),
+                None => Value::string(field_rw::decrypt_failed()),
             }
         };
         match slots.get(field) {
@@ -609,6 +609,39 @@ impl EntityValue {
             Some(pk) => Some(self.open(sealed, field, pk)),
             None => Some(value),
         }
+    }
+
+    /// Whether `field` is encrypted and its stored value did not open, so [`Self::get`] answers the placeholder
+    /// ([`field_rw::is_decrypt_failed`]): not a value to check anything against, sign with, or send.
+    pub fn is_unreadable(&self, field: &str) -> bool {
+        self.get(field)
+            .and_then(Value::as_str)
+            .is_some_and(field_rw::is_decrypt_failed)
+    }
+
+    /// The text of `field`, a secret about to be used (compared with, signed with, sent to another system); `None` when
+    /// the row has none, or an empty one. Every use of a secret reads it here, so one that did not open is never used
+    /// in its place.
+    ///
+    /// # Errors
+    ///
+    /// The stored value did not open ([`Self::is_unreadable`]). The error names the field, the entity and the row (by
+    /// the primary key a `v2` value is bound to), never the value.
+    pub fn secret_text(&self, field: &str) -> Result<Option<String>, Error> {
+        let text = self.get(field).map(to_plain_string).unwrap_or_default();
+        if !field_rw::is_decrypt_failed(&text) {
+            return Ok((!text.is_empty()).then_some(text));
+        }
+        let pk = self
+            .sealed
+            .as_deref()
+            .and_then(|sealed| sealed.fields.get(field))
+            .map(|pk| format!(" {}", pk.join("::")))
+            .unwrap_or_default();
+        Err(Error::new(format!(
+            "the {field} of {}{pk} could not be decrypted, so it is not used; the server's log says why",
+            self.entity_name
+        )))
     }
 
     /// Java's `get`: `field` in the user's locale when it is a localized field, the value of its expression when it is a
@@ -696,11 +729,21 @@ impl EntityValue {
 
     /// Java's `getMap`: every field held, the localized ones in the user's locale, and a view's `pq-expression` aliases.
     pub fn localized_fields(&self, facade: &EntityFacade) -> FieldMap {
-        let mut out = self.fields().clone();
+        self.localize(facade, self.fields().clone(), &|_| false)
+    }
+
+    /// `out`, fields of this value, with its localized fields and `pq-expression` aliases as [`Self::localized_fields`]
+    /// has them, but those `without` names.
+    pub(crate) fn localize(
+        &self,
+        facade: &EntityFacade,
+        mut out: FieldMap,
+        without: &dyn Fn(&str) -> bool,
+    ) -> FieldMap {
         let Some(l10n) = self.l10n.as_deref() else {
             return out;
         };
-        for column in l10n.columns().chain(l10n.pq_names()) {
+        for column in l10n.columns().chain(l10n.pq_names()).filter(|name| !without(name)) {
             if let Some(value) = self.get_localized(facade, column) {
                 out.insert(Arc::from(column), value);
             }
@@ -787,6 +830,14 @@ impl EntityValue {
             Some(None) => true,
             Some(Some(old)) => is_changed(old, value),
         }
+    }
+
+    /// The keys of `customFields` a find selected by name (`customFields.weight`), each a field of its own.
+    pub fn custom_field_keys(&self) -> impl Iterator<Item = (&Arc<str>, &Value)> {
+        const KEYS: &str = "customFields.";
+        self.fields
+            .range::<str, _>((std::ops::Bound::Included(KEYS), std::ops::Bound::Unbounded))
+            .take_while(|(name, _)| name.starts_with(KEYS))
     }
 
     /// Whether the code that holds the value set `field`, to what it held or to something else: on a value not read from
@@ -2577,8 +2628,12 @@ fn pk_key(entity: &EntityDefinition, values: &FieldMap) -> u64 {
     hasher.finish()
 }
 
+/// The key's values as [`pk_condition`]'s statement binds them.
 fn pk_params(entity: &EntityDefinition, values: &FieldMap) -> Result<Vec<Value>, Error> {
-    Ok(pk_values(entity, values)?.into_values().collect())
+    Ok(pk_values(entity, values)?
+        .into_iter()
+        .map(|(field, value)| moqui_db::sql::typed_value(entity.java_type_of(&field), value))
+        .collect())
 }
 
 fn pk_condition(entity: &EntityDefinition, values: &FieldMap) -> Result<Condition, Error> {

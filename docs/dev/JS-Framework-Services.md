@@ -239,6 +239,20 @@ Form responses, database forms and scheduled screen renders.
 
 The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
 
+### CustomFieldServices
+
+Custom field definitions and the values of a record ([Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)).
+
+| Service | |
+|---|---|
+| `find#CustomField` | `customFieldId`, `entityName`, `screenPath`, `appPath`, `text`, `includeEnded` → `fieldList`, `entityList`, `typeFieldList`, `screenList`, `groupList`, `mayShare`: what the user may define, with `mayEdit` and `mayLimit` of each field, and what a new field may be made of |
+| `store#CustomField` | `customFieldId`, `revision`, the fields of `CustomField`, `options`, `screens`, `recordTypes`, `userGroups` → `customFieldId` |
+| `end#CustomField` | `customFieldId*`, `restore` |
+| `get#CustomFieldValues` | `entityName*`, `primaryKey`, `recordType`, `screenPath`, `includeEnded` → `fieldList`: a record's custom fields that the user sees, or a new record's with their defaults. Only for services: it does not check the record |
+| `store#CustomFieldValues` | `entityName*`, `primaryKey*`, `values` (what a form posted; null is an error), `screenPath`, `isCreate`, `lastUpdatedStamp` (for a caller without a form) → `changedNames`: checks the values against the definitions and stores those that the user changed. Only for services: it does not check the record |
+
+Interface to implement: `get#ManagedScreens` (→ `screenList`, `groupList`, `recordLabels`), a `custom-field-screens` provider of an app: the screens whose custom fields the user manages, the groups a field may be limited to, and what the app calls its records.
+
 ### PrintServices, ImageServices
 
 | Service | |
@@ -595,6 +609,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ConfigurationServices.find#Connections`, `store#Connection`, `test#Connection` | `adapterKey*`, `connectionKey`, `values`, `enabled` → `connectionList`; `passed`, `checkList` |
 | `IdentityServices.find#Sessions`, `revoke#Sessions` | `userId`, `userIdList` or `allUsers` (with `text`, a name), `activeOnly`; `sessionKeyList`, `allOthers` → `sessionList`; `sessionCount` |
 | `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts`, `failedKinds`, `leftList` |
+| `IdentityServices.revoke#AllAccess` | `kindList`, `countOnly`, `reason` → `revokedCounts`, `failedKinds`, `pausedJobNames`. Every account's; `ADMIN_IDENTITY_MANAGE`, `ADMIN_IDENTITY_GLOBAL` and a recent sign-in |
 | `OperationServices.find#Jobs`, `store#Job`, `find#JobRuns` | `jobName*`, `expectedRevision*`, `cronExpression`, `paused` → `jobList`; `applied`, `nextRun` |
 | `OperationServices.find#Messages`, `apply#MessageRecovery` | System messages by `state`, `systemMessageTypeId`, `direction` → `messageList` |
 | `OperationServices.find#MailOutcomes`, `retry#MailOutcome` | `state`, `emailMessageId`; `emailMessageId*`, `expectedRevision*` → `outcomeList`; `sent` |
@@ -613,7 +628,7 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ReadinessServices.find#Settings` | The settings index: `text`, `ownerApp`, `settingsGroupEnumId` → `entries` (the registered `SettingsEntry` rows whose screen opens to the caller's own groups, each with `destinationRoute` and `providerKey`), `appOptions`, `groupOptions`. A signed-in user |
 | `ReadinessServices.check#InstanceSetup` | One of the framework's own checks, by its provider's key: `providerKey*` → `checks`. `ADMIN_OVERVIEW_VIEW` |
 
-`IdentityServices` and `OperationServices` also define the interfaces an application implements so its records show in administration: `define#OwnedResourceLookup`, `define#OwnedResourceTransfer`, `define#OwnedResourcePause`. `DataTransferServices` defines those of a transfer target's owner (`define#ImportStep`, `validate#TargetRow`, `apply#TargetRow`, `find#TargetScopes`, `find#TargetRuns`, `run#TargetExport`); a target's `ownerRoute` is a key the screen showing it resolves by its mount's routes ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)), never a URL. A readiness provider, a refresh operation and a settings entry are seed rows too, with a service answering the readiness contract: [Practices-App-Dev](Practices-App-Dev.md#readiness-refresh-and-settings-registrations).
+`IdentityServices` and `OperationServices` also define the interfaces an application implements so its records show in administration: `define#OwnedResourceLookup`, `define#OwnedResourceTransfer`, `define#OwnedResourcePause`. `DataTransferServices` defines those of a transfer target's owner (`define#ImportStep`, `validate#TargetRow`, `apply#TargetRow`, `find#TargetScopes`, `find#TargetRuns`, `run#TargetExport`); a target's `ownerRoute` is a key the screen showing it resolves by its mount's routes ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)), never a URL. A component that gives out links, codes or invitations ends its own when every one is ended by a post-service rule on `IdentityServices.end#ComponentLinks` (`kind`, `countOnly` → `endedCount`, `failedCount`), with `org/moqui/admin/GivenLinks.js` ([Credentials](../security/Credentials.md#ending-access)). A readiness provider, a refresh operation and a settings entry are seed rows too, with a service answering the readiness contract: [Practices-App-Dev](Practices-App-Dev.md#readiness-refresh-and-settings-registrations).
 
 ## Git: `org.moqui.git`
 
@@ -648,7 +663,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitReviewServices.propose#MergeRequest` | `repositoryId*`, `targetRef*`, `headCommitId*`, `topic`, `title`, `description`, `draft`, `mergeRequestId` → `mergeRequestId`, `mergeRequestNum`, `created`: what a push to `refs/for/<branch>` calls; authorization disabled only |
 | `GitReviewServices.detach#MergeRequestSource` | `mergeRequestId*` → `sourceDetachedDate`: a merge request from a fork stops following the fork's branch; the delete right on the fork, its author, or authorization disabled |
 | `GitReviewServices.set#MergeRequestHidden` | `mergeRequestId*`, `hidden` → `hiddenDate`: its head is not fetched or read by id while hidden; authorization disabled, else the delete right |
-| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note`, `expectedHeadCommitId` (an approval when another is the head now: `GitStaleRef`) → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
+| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note`, `expectedHeadCommitId` (an approval needs it: `GitHeadRequired`; when another is the head now: `GitStaleRef`) → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
 | `GitServices.queue#GitWebhookEvent`, `GitReviewServices.queue#MergeRequestEvent` | `repositoryId*`, `event*`, `action`, `payload`; `mergeRequestId*`, `action*`: an event to the repository's webhooks. The update right on the repository, or authorization disabled |
 | `GitCiServices.find#PipelineRuns` | `repositoryId*`, `refName`, `event`, `statusId`, `mergeRequestId`, `commitId`, `pipelineName`, `pageIndex`, `pageSize`, `includeHidden` → `runList`, `runCount`: pipeline runs ([Pipelines](../interfaces/Pipelines.md#services)) |
 | `GitCiServices.get#PipelineRun`, `get#JobRun` | `pipelineRunId` (or `repositoryId`, `runNum`); `jobRunId*` → `run`, `jobList`, `canUpdate`; `job`, `stepList`, `failedTestList`, `artifactList` |
@@ -662,7 +677,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitCiServices.find#CiEnvironments`, `store#CiEnvironment`, `delete#CiEnvironment` | `repositoryId` or `ownerId`; `environmentId`, `name`, `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approvalRequired`, `approverGroupId`, `allowedRefs`, `dataTypes` → `environmentList` (`hasToken`, never the token; `targetUrl` and `cloneUrl` to a maintainer only), `environmentId`, `deleted` |
 | `GitCiServices.request#GitDeployment` | `repositoryId*`, `environment` (or `environmentId`), `refName`, `commitId` → `deploymentId`, `statusId`, `pipelineRunId`, `message`. Needs update ([Pipelines](../interfaces/Pipelines.md#deployments)) |
 | `GitCiServices.decide#GitDeployment`, `cancel#GitDeployment` | `deploymentId*`, `decision` (approve, refuse), `reason` → `statusId`. Decide: an approver, never the requester; cancel: update or the requester |
-| `GitCiServices.find#GitDeployments`, `get#GitDeployment` | `repositoryId*`, `environment`, `statusId`, `commitId`, `pageIndex`, `pageSize` → `deploymentList`, `deploymentCount`; `deploymentId*` → `deployment`, `canDecide`, `canCancel`. Need view; `errorText` to a maintainer only |
+| `GitCiServices.find#GitDeployments`, `get#GitDeployment` | `repositoryId*`, `environment`, `statusId`, `commitId`, `pageIndex`, `pageSize` → `deploymentList`, `deploymentCount`; `deploymentId*` → `deployment`, `canDecide`, `canCancel`. Need view; `errorText` and all of `deployResult` to a maintainer only (others: its `status`, `component` and `commitId`), `leaseId` also to who may approve it |
 | `GitCiServices.find#RunnerPools`, `store#RunnerPool`, `delete#RunnerPool`, `create#RunnerPoolToken` | `runnerPoolId`, `poolName`, `instanceHostId`, `poolKind`, `trusted`, `enabled`, `maxConcurrent`, `allowedImages`, limits → `poolList`, `runnerPoolId`, `token` |
 | `GitCiServices.get#RunnerUsage`, `delete#RepositoryRuns` | `repositoryId` or `ownerId`, `periodKey` → `minutesUsed`, `secondsUsed`, `untrustedMinutesUsed`, `jobCount`, `runningCount`; `repositoryId*` → `runCount` (a repository's runs, secrets, environments and schedules removed; `delete#GitRepository` does this itself) |
 | `GitCiServices.check#PipelineRun`, `get#PipelineRunUrl` | Interfaces: what the conf's `git-ci` `run-check-service` and `run-url-service` receive and answer |
