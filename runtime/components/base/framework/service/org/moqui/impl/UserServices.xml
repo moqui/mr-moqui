@@ -244,7 +244,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- Every refusal of the old password answers passwordUpdatePublicMsg and takes as long as a wrong password:
                 checkOldPassword with no user burns the same argon2 verify (SEC-WEB-02). It asks the account's ipAllowed too,
                 as a sign-in does. -->
-            <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword)</script>
+            <if condition="userAccount == null"><script>ec.user.checkOldPassword(null, oldPassword, userId || username)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             <set field="userId" from="userAccount.get('userId')"/>
             <set field="username" from="userAccount.get('username')"/>
@@ -267,7 +267,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!adminPath &amp;&amp; ((userAccount.get('disabled') == 'Y' &amp;&amp; !userAccount.get('disabledDateTime')) ||
                     (userAccount.get('terminateDate') &amp;&amp; ec.user.timestampMillis(userAccount.get('terminateDate')) &lt; ec.user.timestampMillis(ec.user.nowTimestamp)))">
                 <log level="warn" message="Password change refused for closed account ${userId}"/>
-                <script>ec.user.checkOldPassword(null, oldPassword)</script>
+                <script>ec.user.checkOldPassword(null, oldPassword, username)</script>
                 <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 
             <if condition="!adminPath">
@@ -317,7 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
                         is given, one check of the user runs at a time, a wrong password counts as a failed login and
                         every refusal is noted for the web protection (SEC-WEB-02, SEC-ADM-02). So the second factor's
                         message below answers only a caller who passed the gate with the right password. -->
-                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword)"/>
+                    <set field="proof" from="ec.user.checkOldPassword(userId, oldPassword, username)"/>
                     <if condition="!proof">
                         <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
 

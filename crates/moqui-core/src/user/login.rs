@@ -26,6 +26,7 @@ use super::policy::{self, password_acceptable};
 use super::pre_authc::{self, Proof, AUTHC_FACTOR_REQUIRED, EXPIRED_CREDENTIALS, PASSWORD_CHANGE_REQUIRED};
 use super::session;
 use super::signin_core::{self, Credential};
+use super::unknown_names::UnknownNames;
 use crate::context::{Error, ExecutionContext};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{EntityFacade, EntityValue};
@@ -310,16 +311,18 @@ fn check_password_login(username: &str, password: &str) -> Result<Renew, Error> 
     let _authz = without_authz();
     let facade = entity_facade()?;
     let now = now_millis();
-    let (account, _checking) = gate_password(&facade, password, now, || find_username(&facade, username))?;
+    let (account, checking) = gate_password(&facade, username, password, now, || find_username(&facade, username))?;
     // a display account has no sign-in of its own, whatever password someone gave it (user/device.rs)
     if is_display_account(&account) {
-        password::burn_verify(password);
+        drop(checking);
+        refuse_unchecked(username, password, now);
         return Err(Error::new(INVALID_LOGIN));
     }
     // an address outside the account's or its groups' ipAllowed is refused before the password is compared, with the
     // invalid login error, so a client there cannot tell a right password from a wrong one (SEC-WEB-90)
     if let Err(err) = check_ip_allowed(&account, &client_ip(), Address::Required) {
-        password::burn_verify(password);
+        drop(checking);
+        refuse_unchecked(username, password, now);
         save_history(&text_field(&account, "userId"), false);
         return Err(err);
     }
@@ -343,27 +346,56 @@ fn check_password_login(username: &str, password: &str) -> Result<Renew, Error> 
 /// verify, so the time does not tell it from a wrong password; a refusal during a lock window counts as a failed login.
 /// No more of the user's checks run at once than the failures the account has left, so concurrent guesses cannot all
 /// pass the gate before the first failure is counted. Another waits for one to end and reads the account again. One at
-/// a time, the checks are Java's.
+/// a time, the checks are Java's. The guesses of a `name` with no account, or of a closed one, wait for each other as
+/// well ([`refuse_unchecked`]).
 fn gate_password(
     facade: &EntityFacade,
+    name: &str,
     password: &str,
     now: i64,
     find: impl Fn() -> Result<Option<EntityValue>, Error>,
 ) -> Result<(EntityValue, LoginCheck), Error> {
     loop {
         let Some(account) = find()? else {
-            password::burn_verify(password);
+            refuse_unchecked(name, password, now);
             return Err(Error::new(INVALID_LOGIN));
         };
         match gate_once(facade, &account, now) {
             Err(err) => {
-                password::burn_verify(password);
+                if signin_core::in_lock_window(&account, now, policy::disable_minutes()) {
+                    password::burn_verify(password);
+                } else {
+                    refuse_unchecked(name, password, now);
+                }
                 return Err(err);
             }
             Ok(Some(checking)) => return Ok((account, checking)),
             Ok(None) => LoginCheck::wait(&text_field(&account, "userId")),
         }
     }
+}
+
+/// The work of a wrong password for a sign-in as `name` that is refused with nothing compared: there is no such account,
+/// or it is closed or not allowed from here. Guesses sent at once then answer as those of an account do, one waiting for
+/// another until its failures lock it, which is kept in memory for a bounded number of names ([`UnknownNames`]; ASVS
+/// 6.3.8). It locks nobody out: nothing here is read for an account that is checked.
+fn refuse_unchecked(name: &str, password: &str, now: i64) {
+    let logins = LoginCheck::checking();
+    let key = logins.unknown.key(name);
+    // no user id is one: a user id of this form would have to be this process's hash of a name
+    let place = format!("?{key:016x}");
+    while let Some(left) = logins.unknown.left(key, now) {
+        let Some(checking) = LoginCheck::enter(&place, left) else {
+            LoginCheck::wait(&place);
+            continue;
+        };
+        password::burn_verify(password);
+        std::thread::sleep(logins.unknown.count_time());
+        logins.unknown.count(key, now);
+        drop(checking);
+        return;
+    }
+    password::burn_verify(password);
 }
 
 /// One pass of the gate in front of a credential that counts as a login when wrong (a password, a second factor's
@@ -380,13 +412,14 @@ fn gate_once(facade: &EntityFacade, account: &EntityValue, now: i64) -> Result<O
 /// password while that is in date (`password/@email-expire-hours`). Every refusal is the same `None`, whether the account
 /// is unknown (`user_id` empty or not found), locked, terminated, not allowed from this address (`ipAllowed`) or the
 /// password wrong, and takes as long; a wrong password counts as a failed login, and each refusal is noted for the web
-/// protection (SEC-WEB-02, SEC-ADM-02).
+/// protection (SEC-WEB-02, SEC-ADM-02). `given` is what the caller named the user by, for a refusal whose `user_id` is
+/// empty: guesses for one name wait for each other also when it has no account ([`refuse_unchecked`]).
 ///
 /// # Errors
 ///
 /// Returns a storage error when the account cannot be read or the failure cannot be counted.
-pub fn check_old_password(user_id: &str, old_password: &str) -> Result<Option<Proof>, Error> {
-    let checked = match old_password_proof(user_id, old_password) {
+pub fn check_old_password(user_id: &str, old_password: &str, given: &str) -> Result<Option<Proof>, Error> {
+    let checked = match old_password_proof(user_id, old_password, given) {
         Err(err) if err.message() == INVALID_LOGIN => Ok(None),
         other => other,
     };
@@ -397,14 +430,15 @@ pub fn check_old_password(user_id: &str, old_password: &str) -> Result<Option<Pr
     checked
 }
 
-fn old_password_proof(user_id: &str, old_password: &str) -> Result<Option<Proof>, Error> {
+fn old_password_proof(user_id: &str, old_password: &str, given: &str) -> Result<Option<Proof>, Error> {
     if old_password.is_empty() {
         return Ok(None);
     }
     let _authz = without_authz();
     let facade = entity_facade()?;
     let now = now_millis();
-    let (account, _checking) = gate_password(&facade, old_password, now, || {
+    let name = if given.is_empty() { user_id } else { given };
+    let (account, checking) = gate_password(&facade, name, old_password, now, || {
         if user_id.is_empty() {
             return Ok(None);
         }
@@ -412,7 +446,8 @@ fn old_password_proof(user_id: &str, old_password: &str) -> Result<Option<Proof>
     })?;
     // refused before the compare, as a sign-in from this address is ([`check_password_login`])
     if let Err(err) = check_ip_allowed(&account, &client_ip(), Address::Required) {
-        password::burn_verify(old_password);
+        drop(checking);
+        refuse_unchecked(name, old_password, now);
         save_history(&text_field(&account, "userId"), false);
         return Err(err);
     }
@@ -947,6 +982,8 @@ fn create_history(fields: &BTreeMap<String, Value>) -> Result<(), Error> {
 struct LoginsChecking {
     running: Mutex<HashMap<String, i64>>,
     ended: Condvar,
+    /// What is counted for the names no password is compared for ([`refuse_unchecked`]).
+    unknown: UnknownNames,
 }
 
 /// One password check of a user in [`LoginsChecking`], until it is dropped.
@@ -1421,12 +1458,11 @@ pub fn credential_user(
     if !account_password {
         return Ok(None);
     }
-    let Some(account) = find_username(&facade, username.trim())? else {
-        return Ok(None);
-    };
-    let user_id = text_field(&account, "userId");
+    let username = username.trim();
+    // a name with no account does the work of a wrong password and is noted as one (ASVS 6.3.8)
+    let user_id = find_username(&facade, username)?.map_or_else(String::new, |account| text_field(&account, "userId"));
     // as a sign-in, which takes no reset password
-    Ok((check_old_password(&user_id, &secret)? == Some(Proof::Password)).then_some(user_id))
+    Ok((check_old_password(&user_id, &secret, username)? == Some(Proof::Password)).then_some(user_id))
 }
 
 /// The kind of `UserLoginKey` a login by key used (`ec.user.loginKeyKind`), read from its row: what an application
@@ -3584,7 +3620,9 @@ fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     })?;
     let tx = facade.transactions_for(USER_ACCOUNT)?;
     let user_id = user_id.to_string();
+    let started = std::time::Instant::now();
     tx.with_reserve(|conn| apply_failed_increment(conn, &statements, &user_id))?;
+    LoginCheck::checking().unknown.note_count_time(started.elapsed());
     // failed sign-ins of one account, across every path that counts one, for an alert outside the server (§3.12)
     crate::security_events::note_signin_failure(&user_id);
     Ok(())
