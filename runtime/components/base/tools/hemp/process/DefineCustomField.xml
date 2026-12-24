@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Define a custom field" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>For a general administrator, and for a manager of an app's screens, who defines the fields that are on those
+        screens alone. A field may be limited to groups; a manager limits one to those the app offers. General administrators
+        always see it.</description>
+    <link type="designs" ref="story/ConfigureInstance#ak3vx"/>
+    <link type="designs" ref="story/ConfigureInstance#ah8cy"/>
+    <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.find#CustomField"/>
+    <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.store#CustomField"/>
+    <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.end#CustomField"/>
+    <trigger>Someone makes, changes, ends or brings back a field.</trigger>
+    <step id="te6g3"><text>Check that they manage every screen the field has and every one it is given; a field they do not
+        manage is not found.</text></step>
+    <step id="ts4u6"><text>Refuse a change made on an older state of the field.</text></step>
+    <step id="tm3rk"><text>Refuse a manager's change of a limit that is not marked as a manager's, or to a group the app does not
+        offer, and an administrator's of a limit to a field they do not see now, as by a key made for one
+        purpose.</text></step>
+    <step id="t2s2x"><text>Check each part, and name each that is wrong; the record and the key never change, nor the type
+        once a record has a value.</text></step>
+    <step id="t9xqp"><text>Store it. An option that a record has is ended, not deleted, and so is a field.</text></step>
+    <step id="tb6ps"><text>Make or drop its index once the change is committed.</text></step>
+</process-outline>

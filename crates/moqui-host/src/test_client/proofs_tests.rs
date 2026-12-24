@@ -336,8 +336,8 @@ fn the_index_counts_the_rows_of_the_chapter_files() {
 }
 
 /// The framework proof a row names is there: each Rust test (a name of five words or more in backquotes in the Proof
-/// column) and each feature of `test/proofs` (by its id and the words before an ellipsis). Tests of the applications'
-/// repositories, which this one may be without, are not looked for.
+/// column) and each feature of the framework's specs that is named by its id (and the words before an ellipsis). Tests of
+/// the applications' repositories, which this one may be without, are not looked for.
 #[test]
 fn the_tests_the_matrix_names_as_proofs_exist() {
     fn gather(dir: &Path, end: &str, out: &mut String) {
@@ -370,7 +370,7 @@ fn the_tests_the_matrix_names_as_proofs_exist() {
         .collect();
     let mut specs = String::new();
     gather(
-        &root.join("runtime/components/base/framework/test/proofs"),
+        &root.join("runtime/components/base/framework/test"),
         ".spec.js",
         &mut specs,
     );

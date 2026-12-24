@@ -800,6 +800,12 @@ fn merge_screen_facade(base: &MNode, over: &MNode) {
     );
     if let (Some(base_node), Some(over_node)) = (base.first_named("screen-facade"), over.first_named("screen-facade")) {
         base_node.merge_single_child(&over_node, "pdf");
+        base_node.merge_children_by_keys(
+            &over_node,
+            "custom-field-record",
+            keys(&[SCREEN, "custom-field-record"]),
+            None,
+        );
         // a component's providers of the conf-answerable hooks, merged by hook and name
         for over_providers in over_node.children_named("shell-providers") {
             let base_providers = base_node.first_named("shell-providers").unwrap_or_else(|| {

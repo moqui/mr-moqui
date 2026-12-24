@@ -1822,10 +1822,10 @@ ${focusListCode}${specialRows}${actionDialogs ? "        " + ifSelOn(actionDialo
         "widgets": pass,
         "fail-widgets": pass,
         "dynamic-form": pass,
-        // The user's columns form is a nested unit, so it and the form's own code both sit in one fragment's "c".
-        "form-list-user-columns": stmt((node, children) =>
+        // The form with the user's columns or custom fields is a nested unit, so it and the form's own code both sit in one fragment's "c".
+        "form-for-user": stmt((node, children) =>
             `$openRender({t:"fragment",id:$uid(${jsString((attr(node, "name") || "list") + ".columns")})});
-if (!sri.renderUserColumnsForm(${jsString(attr(node, "name") || "list")})) {
+if (!sri.renderFormForUser(${jsString(attr(node, "name") || "list")})) {
     $w("[");
     $stack.push($comma);
     $comma = false;
@@ -2049,7 +2049,7 @@ ${items}$closeChildren();
         "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
         "text-area", "text-find", "text-line", "scan-input", "entity-options", "list-options", "option", "depends-on", "field-layout",
-        "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",
+        "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
         "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"

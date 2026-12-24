@@ -61,6 +61,7 @@ fn check_all(facade: &EntityFacade, driver: &Arc<dyn DbDriver>, ready: &str) {
     checks::check_cached_lists(facade);
     checks::check_concurrent_writes(facade);
     checks::check_same_key(facade);
+    checks::check_numbers_for_text(facade);
 }
 
 #[cfg(all(unix, feature = "embedded-postgres"))]
@@ -83,6 +84,7 @@ fn json_fields_on_postgres() {
     plans_use_the_indexes(&facade, &driver);
     checks::check_index_wait(&facade, Duration::from_millis(700));
     scripts_services_and_data_files(&facade, &driver, &dir);
+    an_etl_lookup_answers_one_key(&facade);
     drop(facade);
     drop(cluster);
 }
@@ -103,6 +105,15 @@ fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDri
         "moqui.entity.feed.DataFeedPending",
     ];
     facade.check_tables(&others).unwrap();
+    // what a request reads and writes, and an export has, are the defined keys
+    let keys = [
+        ("severity", "CftText"),
+        ("weight", "CftDecimal"),
+        ("tags", "CftChoices"),
+        ("note", "CftText"),
+        ("size", "CftDecimal"),
+    ];
+    checks::define(facade, checks::CUSTOM, &keys);
     let runtime = dir.join("runtime");
     let component = runtime.join("components/addon/jsonfields");
     std::fs::create_dir_all(component.join("service/jsonfields")).unwrap();
@@ -191,6 +202,8 @@ fn scripts_services_and_data_files(facade: &EntityFacade, driver: &Arc<dyn DbDri
     let rest = |verb: &str, fields: &str| facade.rest(verb, checks::CUSTOM, &parameters(fields));
     rest("update", r#"{"severity": "low", "note": null}"#).unwrap();
     assert!(rest("update", r#"{"a.b": "low"}"#).is_err());
+    let undefined = rest("update", r#"{"severity": "high", "other": "x"}"#).unwrap_err();
+    assert!(undefined.to_string().contains("no custom field other"), "{undefined}");
     let stored = facade
         .find(checks::CUSTOM)
         .unwrap()
@@ -277,7 +290,11 @@ const BULK: &str = r#"(() => {
         if (error.split("testMedum").length !== 2) throw new Error(`${change} names a field once: ${error}`);
     }
     eachChange({"a view's map": () => ec.entity.find("moqui.test.TestCustomView").condition({testMedum: "bulk"})}, "testMedum");
-    eachChange({"a list": () => find().condition([{testMedium: "bulk"}])}, ENTITY, "every row");
+    // a list names no field: no find takes one, a read neither
+    const list = [{testMedium: "bulk"}];
+    eachChange({"a list": () => find().condition(list)}, "makeCondition(list)");
+    refused("a read by a list", () => find().condition(list).list(), "makeCondition(list)");
+    refused("a having list", () => ec.entity.find("moqui.test.TestCustomCount").havingCondition(list), "makeCondition(list)");
     if (find().condition(mistyped).count() !== 3 || find().condition(mistyped).list().length !== 3 || !find().condition(mistyped).one()) {
         throw new Error("a read drops the names");
     }
@@ -473,6 +490,40 @@ const SCRIPT: &str = r#"(() => {
     equal(ec.entity.dropJsonKeyIndex(ENTITY, "customFields.note"), true, "index dropped");
 })()"#;
 
+/// The lookup of an ETL mapping by a key of a json field, and one whose result is a key, with a type or none.
+#[cfg(all(unix, feature = "embedded-postgres"))]
+fn an_etl_lookup_answers_one_key(facade: &EntityFacade) {
+    use moqui_lib::object::{to_plain_string, Value};
+    use moqui_tools::etl::{Mapping, MappingTransformer};
+    let mut record = facade.make_value(checks::CUSTOM).unwrap();
+    record.set("testId", Value::string("LOOKED"));
+    let values = serde_json::json!({"note": "looked up", "weight": "2.5"});
+    record.set("customFields", moqui_lib::json::from_json(&values));
+    record.create(facade).unwrap();
+    for (by, value, result, found) in [
+        ("testId", "LOOKED", "customFields.note", "looked up"),
+        ("testId", "LOOKED", "customFields.weight:number-decimal", "2.5"),
+        ("customFields.note", "looked up", "testId", "LOOKED"),
+    ] {
+        let field = serde_json::json!({"targetField": "testMedium", "sourceColumn": "from",
+            "lookupEntityName": checks::CUSTOM, "lookupMatchField": by, "lookupResultField": result});
+        let mapping = serde_json::json!({"sourceTypeEnumId": "EtlsFile", "sourceLocation": "runtime://import/x.csv",
+            "targetTypeEnumId": "EtltEntity", "targetName": checks::CUSTOM, "fields": [field]});
+        let Value::Map(mapping) = moqui_lib::json::from_json(&mapping) else {
+            unreachable!()
+        };
+        let mapping = Mapping::from_map(&mapping).unwrap();
+        let transformer = MappingTransformer::new(facade, &mapping, Default::default(), Default::default());
+        let row = [("from".to_string(), Value::string(value))].into_iter().collect();
+        let row = transformer.transform_row(&row).unwrap();
+        assert_eq!(
+            row.get("testMedium").map(to_plain_string).as_deref(),
+            Some(found),
+            "{result} by {by}"
+        );
+    }
+}
+
 /// The index of a key that a failed build left invalid is made again by the next add.
 #[cfg(all(unix, feature = "embedded-postgres"))]
 fn an_invalid_index_is_made_again(facade: &EntityFacade, cluster: &moqui_host::db::embedded::EmbeddedCluster) {
@@ -596,6 +647,11 @@ fn json_fields_on_mysql() {
         "TEST_CUSTOM_LOCKED",
         "ENTITY_AUDIT_LOG",
         "SEQUENCE_VALUE_ITEM",
+        "CUSTOM_FIELD_OPTION",
+        "CUSTOM_FIELD_SCREEN",
+        "CUSTOM_FIELD_RECORD_TYPE",
+        "CUSTOM_FIELD_USER_GROUP",
+        "CUSTOM_FIELD",
     ] {
         moqui_core::driver::DbConnection::execute(&mut conn, &format!("DROP TABLE IF EXISTS `{table}`"), &[]).unwrap();
     }

@@ -79,6 +79,7 @@ fn table() -> Vec<(&'static str, Does)> {
             "container",
             Does::None("it reads, and its files come back as propose_edit's: spec_runs.rs"),
         ),
+        ("test_held", Does::None("a test's, a call that lasts: dev_implement.rs")),
         ("test_keeps", Does::None("a test's, for container: spec_runs.rs")),
         (
             "run_specs",

@@ -738,9 +738,12 @@ impl FormChain {
     /// The names of the `field` elements of every level; None when they are not known.
     fn fields(&self) -> Option<BTreeSet<String>> {
         let assembles = |node: &MNode| {
-            node.children()
-                .iter()
-                .any(|child| child.has_name("auto-fields-service") || child.has_name("auto-fields-entity"))
+            node.children().iter().any(|child| {
+                matches!(
+                    &*child.name_rc(),
+                    "auto-fields-service" | "auto-fields-entity" | super::custom_fields::ELEMENT
+                )
+            })
         };
         if self.open || self.levels.iter().flatten().any(assembles) {
             return None;
@@ -1395,8 +1398,8 @@ impl ScreenDef {
             return Err(Error::new(format!("{location} root is {} and not screen", node.name())));
         }
         let extended = apply_screen_extends(factory, &node, location, &mut sources)?;
-        // an app home's widgets (saved-find-pins, recent-records) are written as the sections they stand for, so every
-        // render mode draws them (home_widgets)
+        // an app home's widgets (saved-find-pins, recent-records) and custom-fields are written as the sections they
+        // stand for, so every render mode draws them (home_widgets)
         if super::home_widgets::has_home_widgets(&node) {
             super::home_widgets::expand(&node, location)?;
         }

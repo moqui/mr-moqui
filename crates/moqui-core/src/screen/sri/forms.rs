@@ -19,8 +19,9 @@ use std::sync::Arc;
 use moqui_lib::object::Value;
 
 use super::sections::guarded;
-use super::{active_def, FormRows, Runner};
+use super::{active_def, active_screen_path, FormRows, Runner};
 use crate::context::{Error, ExecutionContext};
+use crate::screen::custom_fields::{self, path_under_apps};
 use crate::screen::definition::ScreenDef;
 use crate::screen::form::{self, FormInstance};
 use crate::screen::generate::{Unit, UnitRequest};
@@ -33,7 +34,33 @@ fn form_of(state: &RenderState, name: &str) -> Result<Arc<FormInstance>, Error> 
         return Ok(Arc::clone(found));
     }
     let def = active_def(state);
-    form::assemble(&state.facade, &state.factory, &def, name)
+    let form = form::assemble(&state.facade, &state.factory, &def, name)?;
+    for_render(state, &def, form)
+}
+
+/// The form with the custom fields the user sees on the active screen.
+fn for_render(state: &RenderState, def: &ScreenDef, form: Arc<FormInstance>) -> Result<Arc<FormInstance>, Error> {
+    if form.custom_fields.is_empty() {
+        return Ok(form);
+    }
+    form::with_custom_fields(def, form, Some(&path_under_apps(&active_screen_path(state))))
+}
+
+/// `sri.hasCustomFields(entityName, record, screenPath, mayChange)`: whether the user sees a custom field of the record that
+/// the expression `record` gives (or may change one, for `may_change`) on the active screen or the one at `screen_path`.
+///
+/// # Errors
+///
+/// Returns an error when the entity or its definitions cannot be read.
+pub fn has_custom_fields(
+    state: &RenderState,
+    entity_name: &str,
+    record: &str,
+    screen_path: &str,
+    may_change: bool,
+) -> Result<bool, Error> {
+    let active = path_under_apps(&active_screen_path(state));
+    custom_fields::has_custom_fields(entity_name, record, screen_path, &active, may_change)
 }
 
 /// `sri.renderDynamicForm(name)`: assemble a `dynamic="true"` form from the context as it is now, then
@@ -47,6 +74,7 @@ pub fn render_dynamic_form(state: &RenderState, runner: &dyn Runner, name: &str)
     let label = format!("form [{name}] in screen [{}]", def.location);
     guarded(state, &label, || {
         let form = form::assemble_dynamic(&state.facade, &state.factory, &def, name)?;
+        let form = for_render(state, &def, form)?;
         let unit = runner.generate_dynamic(&form_unit_request(state, &def), &form)?;
         run_form_unit(state, runner, name, form, &unit)
     })
@@ -138,22 +166,25 @@ pub fn user_default_form_list_find_id(state: &RenderState) -> Result<Option<Stri
     crate::screen::saved_finds::user_default_find_id(&active_def(state).location)
 }
 
-/// `sri.renderUserColumnsForm(name)`: a form-list whose columns the user chose (`FormConfig`, through the column dialog
-/// or the active saved find) is assembled with those columns, then generated and run as a dynamic form is. Returns
-/// false, rendering nothing, when the user has no columns for it, so the form's own code runs.
+/// `sri.renderFormForUser(name)`: a form with custom fields the user sees (its `auto-fields-custom`), or a form-list whose
+/// columns the user chose (`FormConfig`, through the column dialog or the active saved find), is assembled with those
+/// fields and columns, then generated and run as a dynamic form is. Returns false, rendering nothing, when the user has
+/// neither for it, so the form's own code runs.
 ///
 /// # Errors
 ///
 /// Returns a security error. Any other error is written as text.
-pub fn render_user_columns_form(state: &RenderState, runner: &dyn Runner, name: &str) -> Result<bool, Error> {
+pub fn render_form_for_user(state: &RenderState, runner: &dyn Runner, name: &str) -> Result<bool, Error> {
     let def = active_def(state);
     let Some(form_def) = def.forms.get(name) else {
         return Ok(false);
     };
-    let location = crate::screen::saved_finds::form_location(&def.location, form_def.list, name);
-    let saved = crate::screen::saved_finds::saved_find_location(&location, form_def.dynamic, &form_def.find_key);
-    let Some(columns) = crate::screen::saved_finds::user_columns(&location, &saved)? else {
-        return Ok(false);
+    let columns = if form_def.list {
+        let location = crate::screen::saved_finds::form_location(&def.location, true, name);
+        let saved = crate::screen::saved_finds::saved_find_location(&location, form_def.dynamic, &form_def.find_key);
+        crate::screen::saved_finds::user_columns(&location, &saved)?
+    } else {
+        None
     };
     let label = format!("form [{name}] in screen [{}]", def.location);
     let mut rendered = false;
@@ -163,7 +194,16 @@ pub fn render_user_columns_form(state: &RenderState, runner: &dyn Runner, name: 
         } else {
             form::assemble(&state.facade, &state.factory, &def, name)?
         };
-        let node = base.node()?;
+        let form = for_render(state, &def, Arc::clone(&base))?;
+        let Some(columns) = &columns else {
+            if Arc::ptr_eq(&form, &base) {
+                return Ok(());
+            }
+            let unit = runner.generate_dynamic(&form_unit_request(state, &def), &form)?;
+            rendered = true;
+            return run_form_unit(state, runner, name, form, &unit);
+        };
+        let node = form.node()?;
         let fields: Vec<String> = node
             .children_named("field")
             .iter()
@@ -174,7 +214,7 @@ pub fn render_user_columns_form(state: &RenderState, runner: &dyn Runner, name: 
                 || (child.has_name("columns") && child.attribute("type").is_none_or(|kind| kind.is_empty()))
         });
         let config = moqui_lib::node::MNode::new("columns");
-        for column in &columns {
+        for column in columns {
             let column_node = config.append("column");
             for field in column.iter().filter(|field| fields.contains(field)) {
                 column_node.append("field-ref").set_attribute("name", field.clone());
@@ -424,8 +464,9 @@ fn form_row(
         }
         Ok(())
     })();
-    let row = frame.take();
+    let mut row = frame.take();
     ran?;
+    custom_fields::fill_row(&form.custom_keys, &mut row);
     Ok(row)
 }
 
@@ -469,7 +510,7 @@ fn plain_name(text: &str) -> bool {
 
 /// The fields of a form-list Java's `getListObject` passes as `includeFields`: the columns of the request's `_uiType`
 /// less those whose `hide` holds, evaluated once in the screen context, and for an `entity-find` list the hidden
-/// fields with a `default-field`. The node already holds the user's column choice (`render_user_columns_form`).
+/// fields with a `default-field`. The node already holds the user's column choice (`render_form_for_user`).
 fn shown_list_fields(form: &FormInstance) -> Result<std::collections::HashSet<String>, Error> {
     let parsed;
     let columns = match &form.list_columns {
