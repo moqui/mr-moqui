@@ -612,6 +612,40 @@ feature("telemetry readiness summarizes each configured exporter without publish
     },
 })
 
+feature("the mails of the account notices are checked: a From address and a relay, unless the notices are off", {
+    when() {
+        const set = fields => {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_NOTICE"}).one()
+            template.setFields(fields, true, null, null)
+            template.update()
+        }
+        const state = () => {
+            const [row] = Array.from(as(users.reader, () => invoke(CHECK, {providerKey: "admin.accountNoticeMail"})).checks || [])
+            return row.reasonCode || row.state
+        }
+        ec.artifactExecution.disableAuthz()
+        const loaded = state()
+        const off = withConf("user-facade/account-notices@enabled", "false", state)
+        make("moqui.basic.email.EmailServer", {emailServerId: "SPEC_NOTICE_RELAY", smtpHost: "relay.example.com"})
+        set({fromAddress: "accounts@example.com", emailServerId: "SPEC_NOTICE_RELAY"})
+        const whole = state()
+        set({fromAddress: ""})
+        return {loaded, off, whole, noFrom: state(), registered: keysOf(readiness(users.reader, {})).includes("admin.accountNoticeMail")}
+    },
+    then({loaded, off, whole, noFrom, registered}) {
+        loaded == "ACCOUNT_NOTICE_MAIL"
+        off == "ready"
+        whole == "ready"
+        noFrom == "ACCOUNT_NOTICE_MAIL"
+        registered == true
+    },
+    cleanup() {
+        const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_NOTICE"}).one()
+        template.setAll({fromAddress: "", emailServerId: "SYSTEM"})
+        template.update()
+    }
+})
+
 feature("the mails of a second factor's recovery are checked: a From address and a relay for each, and an address for the Cancel link", {
     when() {
         const set = fields => ["LINK", "NOTICE", "CODE", "DONE"].forEach(kind => {

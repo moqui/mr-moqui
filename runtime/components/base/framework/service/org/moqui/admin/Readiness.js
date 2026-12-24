@@ -287,6 +287,23 @@ const instanceChecks = {
             )
         return [ready("admin.recoveryMail", title, ec.l10n.localize("The mails of a second factor's recovery can be sent"))]
     },
+    // the mails about an account's own sign-in (AccountNotice.js): without them the notice in the application is the only one
+    "admin.accountNoticeMail": () => {
+        const title = "Account notice mail"
+        const {enabled, tellsByMail} = ec.resource.script("component://framework/service/org/moqui/impl/AccountNotice.js")
+        if (!enabled()) return [ready("admin.accountNoticeMail", title, ec.l10n.localize("Account notices are turned off"))]
+        return [
+            tellsByMail()
+                ? ready("admin.accountNoticeMail", title, ec.l10n.localize("The mails about an account's sign-in can be sent"))
+                : check(
+                      "admin.accountNoticeMail",
+                      title,
+                      "warning",
+                      "ACCOUNT_NOTICE_MAIL",
+                      ec.l10n.localize("The ACCOUNT_NOTICE email template needs a From address and a mail server with an SMTP host. Until then nobody is told by mail of a locked account, a changed password or address, or a new key to their account.")
+                  )
+        ]
+    },
     "admin.reportAlertTopic": () => {
         const topic = one("moqui.security.user.NotificationTopic", {topic: "ReportAlert"})
         if (!topic)
