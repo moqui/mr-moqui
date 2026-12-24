@@ -488,6 +488,8 @@
             if (!what) {
                 if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
                 else { if (now) watch.takeHidden(part, was, now); Object.assign(part, { text: result.text, textAt: madeAt }); }
+                // a dialog of a card is made of the rows as it opens, and would send the stamp they had
+                if (part.vm.watchRows && JSON.stringify(was.hidden) !== JSON.stringify(now.hidden)) part.vm.watchTake();
                 return;
             }
             // the user's own save in this tab: what it answered with is what they saw
@@ -732,7 +734,9 @@
         },
         formsIn(part) {
             const owner = watch.ownerOf(part);
-            return watch.forms().filter((form) => watch.within(form, owner));
+            // the rows of a view are the cells its answer wrote: the list, its pane and its other views stay as they are
+            const inRows = (vm) => { for (let at = vm; at; at = at.$parent) if (at.$options && at.$options.name === "mListViewSlot") return true; return false; };
+            return watch.forms().filter((form) => watch.within(form, owner) && (!part.vm.watchRows || inRows(form)));
         },
         // The fields of a form the user changed: not those a control filled in itself as it was drawn, nor those saved since.
         typedNames(form) {
@@ -803,7 +807,7 @@
                 const row = !multi && /_\d+$/.test(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
-                    out.push({ form, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
+                    out.push({ form, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
                         inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
@@ -947,9 +951,7 @@
         },
         // What was typed and has no field any more is shown, to be copied.
         settle() {
-            // a form that was not made anew has it still
-            const stays = (item) => watch.forms().includes(item.form) && same(item.form.fields[item.field], item.mine);
-            const lost = watch.kept.filter((item) => !stays(item));
+            const lost = watch.kept;
             watch.kept = [];
             if (!lost.length) return;
             watch.state.lost = lost.map((item) => ({ label: item.label, text: item.mineText }));

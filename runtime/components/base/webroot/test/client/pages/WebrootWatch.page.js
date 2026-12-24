@@ -241,18 +241,6 @@ test("a row's text goes with its record, and one whose record is gone is shown",
     await press("resolve");
 });
 
-test("what was typed in a form that was not made anew is not shown as lost", async () => {
-    const form = moqui.screenForms.find((one) => one.$attrs.name === "EditOrder");
-    form.fields.note = "still here";
-    const item = (mine) => ({ form, field: "note", mine, label: "Note", mineText: mine });
-    watch.kept = [item("still here"), item("gone")];
-    watch.settle();
-    assert.deepEqual(watch.state.lost.map((one) => one.text), ["gone"]);
-    await press("resolve");
-    form.fields.note = form.fieldsOriginal.note;
-    await settle();
-});
-
 test("text outside the forms is not lost without a word", async () => {
     const loose = $("#loose");
     loose.value = "half a comment";

@@ -8465,7 +8465,9 @@
             // one the user picked since the page was asked for is in the page's parameters now (viewUrlParam)
             const asked = params[this.rowsForm + "_view"] || params.view;
             const chosen = this.chosen && views.includes(asked) ? asked : this.chosen;
-            const picked = (this.rowsUrl ? [chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
+            // in a container the address stays as it was: what the user picked in it since is kept with it (keepView)
+            const there = this.mScreen && this.mScreen.containerId ? (this.mScreen.picked || {})[this.rowsForm + " " + this.mScreen.url] : null;
+            const picked = (this.rowsUrl ? [there, chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
                 .find((name) => name && views.includes(name)) || views[0];
             this.current = this.hasRows(picked) ? picked : this.shown;
             this.picked = picked;
@@ -8556,6 +8558,8 @@
             },
             keepView(name) {
                 try { root.sessionStorage.setItem("moqui." + this.prefKey, name); } catch (err) { /* no storage */ }
+                const screen = this.mScreen;
+                if (screen && screen.containerId) screen.picked = Object.assign({}, screen.picked, { [this.rowsForm + " " + screen.url]: name });
                 const config = qvt.config || moqui.config;
                 if (config) config.preferences = Object.assign({}, config.preferences, { [this.prefKey]: name });
                 if (this.$root && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.prefKey, name);

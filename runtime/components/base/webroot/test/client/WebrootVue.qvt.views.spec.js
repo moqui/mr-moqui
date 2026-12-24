@@ -30,6 +30,8 @@ const viewsPage = () => {
                 <m-checkbox-set :key="reloads" :checkbox-count="2" :checkbox-values="['I1','I2']" checkbox-parameter="ids" v-slot="set">
                     <q-checkbox v-for="n in 2" :key="n" v-model="set.checkboxStates[n - 1]" :label="'Row ' + n" :class="'pick-' + n"></q-checkbox></m-checkbox-set>
                 <m-editable id="Edit" url="/apps/x/edit" parameter-name="name" widget-type="text-line" label-value="One"></m-editable>
+                <m-form v-if="pane" name="Pane" action="/x" :fields-initial="{note:''}" v-slot="formProps">
+                    <m-text-line name="note" label="Note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-line></m-form>
             </m-list-views>
             <m-list-views v-if="two" id="Others_views" form-name="Others" form-location="/Items#Others" :views="['list','board']" :rows="[]" :board="{groupField:'stage',columns:[]}"
                 shown="board" chosen="board" rows-url="/apps/x/Items" rows-form="Others"></m-list-views>
@@ -54,7 +56,7 @@ const viewsPage = () => {
             said:views.querySelector('.m-list-views-said').textContent,chip:(/[0-9]+ selected in the list/.exec(views.textContent)||[''])[0],
             focus:(document.activeElement.closest('button')||{}).id};};
         history.replaceState=(state,title,url)=>{links.push(url);};
-        const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,here:true,two:false,currentParameters:{view:'list',stage:'open'}};},
+        const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,here:true,two:false,pane:false,currentParameters:{view:'list',stage:'open'}};},
             computed:{currentLinkUrl(){return '/qapps/x/Items?'+new URLSearchParams(this.currentParameters);}},methods:{getCsrfToken(){},addNotify(){}}});
         app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
         window.vm=moqui.webrootVue=app.mount('#app');
@@ -163,9 +165,36 @@ feature("the rows of a view read on their own are read again when Entity Watch t
         assert.equal(page.evaluate(() => parts().length), 1)
         run(() => parts()[0].vm.watchTake())
 
-        // gone with the list
+        // a card with a form, and one below the list as its pane has: only the card's is made anew with the rows, and only its text
+        // is kept; a stamp a form would send is read again without a word
+        const dialog = (stamp) => `<m-list-view-rows view="board" :rows="[{id:'I1',name:'One',stage:'todo'}]" :board="{groupField:'stage',titleField:'name',keyFields:['id'],` +
+            `columns:[{value:'todo',label:'To do'}]}"><template v-slot:card_0><b>One cell</b><m-form name="Card" action="/x" :fields-initial="{note:'',stamp:'${stamp}'}" v-slot="formProps">` +
+            `<m-text-line name="note" label="Note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-line></m-form></template></m-list-view-rows>`
         run(() => { answers[3](cards(["Two"])) })
-        page.waitFor(() => look().cards.length === 1 && parts().length === 1)
+        page.waitFor(() => look().cards.length === 1 && parts().length === 1 && parts()[0].live)
+        run(() => told())
+        page.waitFor(() => answers.length === 5)
+        page.evaluate((text) => { answers[4](text); return true }, dialog("1"))
+        page.waitFor(() => moqui.watch.state.lists === 1)
+        run(() => moqui.watch.apply({ lists: true }))
+        page.waitFor(() => answers.length === 6)
+        page.evaluate((text) => { answers[5](text); return true }, dialog("1"))
+        page.waitFor(() => !!document.querySelector(".m-board-card input[name=note]") && parts()[0].live)
+        run(() => { vm.pane = true })
+        run(() => { window.write = (text) => moqui.watch.forms().forEach((form) => { form.watchTouched_ = true; form.fields.note = text }) })
+        page.waitFor(() => moqui.watch.forms().length === 2)
+        run(() => { write("typed") })
+        assert.deepEqual(page.evaluate(() => moqui.watch.keepOf(parts()[0]).map((item) => item.formName)), ["Card"])
+        run(() => { write("") })
+        run(() => told())
+        page.waitFor(() => answers.length === 7)
+        page.evaluate((text) => { answers[6](text); return true }, dialog("2"))
+        page.waitFor(() => answers.length === 8)
+        assert.equal(page.evaluate(() => moqui.watch.state.lists), 0)
+        run(() => { answers[7](cards(["Two"])) })
+
+        // gone with the list
+        page.waitFor(() => look().cards.join() === "Two cell" && parts().length === 1)
         run(() => { vm.here = false })
         page.waitFor(() => parts().length === 0)
     },
