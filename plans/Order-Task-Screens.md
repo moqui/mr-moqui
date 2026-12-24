@@ -109,7 +109,7 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - T11. Workflow by type and role (2026-12-24, recommended in the design; the user may change them): a project's manager passes the role limits
   of a move, nobody passes the flow; the roles on a field rule are those it leaves out; new statuses are open ones only; flows are shared by
   all organizations; a person makes an item in a first status of its flow, an import in any; the Default flow gets no roles or field rules.
-- T12. Commands (2026-12-24, recommended in the design; the user may change them): one refused line of a mail refuses all its commands and keeps
+- T12. Commands (2026-12-24, recommended in the design; the user may change them; what is said of mail is for after 0.1.0): one refused line of a mail refuses all its commands and keeps
   the comment; no answer when all went well; each organization has its reply account; commits log time only where an organization turns it
   on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; a private note is answered
   on the page and not by mail, and no mail is deleted; a word may name several items.
@@ -390,7 +390,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
 | 9 | Tasks | merged 2026-12-24: each item's own flow, flows for each type, moves by role, field rules, and their settings |
-| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail built, in review |
+| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail are past 0.1.0 (the user, 2026-12-24; [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail)) |
 | 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import and orders built, not reviewed; demo fields last ([handoff](Order-Task-Handoff.md)) |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
