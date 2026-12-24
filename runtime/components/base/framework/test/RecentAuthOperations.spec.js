@@ -184,3 +184,46 @@ feature("a component is loaded, given its data again and removed only after the 
         assert(Object.values(recent).every(found => found.told !== ""), JSON.stringify(recent))
     }
 })
+
+// ==== grants
+feature("who gives access is asked, whatever writes it, and who ends it is not", {
+    when() {
+        const A = ADMIN + "AccessServices."
+        const fromDate = 1000
+        const found = both({
+            membership: () => service(A + "store#Membership", {userGroupId: GROUP, userId: USER, reason: "Spec"}),
+            memberRow: () => service("create#" + MEMBER, {userGroupId: GROUP, userId: "EX_JOHN_DOE", fromDate}),
+            permission: () => service("create#" + GRANT, {userGroupId: GROUP, userPermissionId: PERMISSION, fromDate}),
+            authorization: () =>
+                service("create#moqui.security.ArtifactAuthz", {
+                    artifactAuthzId: GROUP,
+                    userGroupId: GROUP,
+                    artifactGroupId: "TOOLS_APP",
+                    authzTypeEnumId: "AUTHZT_ALLOW",
+                    authzActionEnumId: "AUTHZA_VIEW"
+                })
+        })
+        signIn(6)
+        const member = sys(() => ec.entity.find(MEMBER).condition({userGroupId: GROUP, userId: "EX_JOHN_DOE"}).one())
+        const update = thruDate =>
+            service("update#" + MEMBER, {userGroupMemberId: member.userGroupMemberId, thruDate})
+        const ended = update(ec.user.nowTimestamp)
+        const reopened = update(null)
+        const removed = service("delete#moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP})
+        // a rule's own write, and work with authorization off
+        const byRule = sys(() => {
+            const row = ec.entity.makeValue(GRANT)
+            row.setFields({userGroupId: GROUP, userPermissionId: "AgentUse", fromDate: 2000, thruDate: 3000}, true, null, null)
+            row.create()
+            return row.isMutable()
+        })
+        return Object.assign(found, {ended, reopened, removed, byRule, given: rows(GRANT, {userGroupId: GROUP})})
+    },
+    then({stale, recent, ended, reopened, removed, byRule, given}) {
+        assert(named(stale, true) === "", named(stale, true))
+        assert(Object.values(recent).every(found => found.told === ""), JSON.stringify(recent))
+        assert(ended.told === "" && removed.told === "", ended.told + removed.told)
+        assert(reopened.asked, "an ended membership was given again: " + reopened.told)
+        assert(byRule && given === 2)
+    }
+})

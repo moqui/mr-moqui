@@ -41,6 +41,8 @@ const rows = (entityName, conditions) => Array.from(find(entityName, conditions)
 // Run action signed in as username with artifact authorization on, then as john.doe again.
 function as(username, action) {
     ec.user.internalLoginUser(username)
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     ec.artifactExecution.enableAuthz()
     try {
         return action()
@@ -616,6 +618,7 @@ feature("ending a permission keeps its scheduled successor", {
         const grant = {userGroupId: sealedGroupId, userPermissionId: viewPermission}
         const entity = "moqui.security.UserGroupPermission"
         const next = ec.user.timestampMillis(ec.user.nowTimestamp) + 86400000
+        signedInAgo()
         ec.artifactExecution.disableAuthz()
         try {
             make(entity, {...grant, fromDate: 0, thruDate: next})
