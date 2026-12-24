@@ -939,12 +939,18 @@ pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `sweep#ContainerRuns`: the job that removes what runs left behind ([`sweep`]).
+/// `sweep#ContainerRuns`: the job that removes what runs left behind ([`sweep`]). A test run (`moqui test --serve` too) sweeps
+/// nothing: the machine's engine is not a scratch one.
 fn sweep_container_runs(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
     _parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
+    if moqui_core::seal::test_run() {
+        let mut out = Parameters::new();
+        out.insert("removedCount".into(), Value::I64(0));
+        return Ok(out);
+    }
     let runtime = ec.factory().runtime_dir().to_path_buf();
     let engines = engines(&runtime);
     let removed = sweep(&engines, &runtime);

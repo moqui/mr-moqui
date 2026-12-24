@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use moqui_git::ci::driver::docker::DockerHost;
 use moqui_lib::sync::lock;
 
-use super::{slots, LocalEngine, LABEL_RUNTIME};
+use super::{slots, LocalEngine};
 
 /// A clean build's volume's name starts so.
 pub const NAME_PREFIX: &str = "moqui-clean-build-";
@@ -83,10 +83,9 @@ impl Drop for CleanVolume {
     }
 }
 
-/// Remove the clean builds' volumes on `engines` that the server of `runtime` has no build in now, and those of a server whose
-/// runtime was deleted. One that does not go is logged.
+/// Remove the clean builds' volumes on `engines` that are of the server of `runtime` and that it has no build in now. One that
+/// does not go is logged. Another server's stay.
 pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path) {
-    let (key, server) = (super::runtime_key(runtime), moqui_git::ci::driver::server_id());
     for engine in engines {
         let found = match engine.host.list_volumes(&[LABEL_CLEAN.to_string()]) {
             Ok(found) => found,
@@ -101,16 +100,9 @@ pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path) {
         // an engine that reads no filter lists every volume
         let all = found
             .into_iter()
-            .filter(|volume| volume.labels.contains_key(LABEL_CLEAN));
+            .filter(|volume| volume.labels.contains_key(LABEL_CLEAN) && slots::is_own(volume, runtime));
         for volume in all {
-            let own = volume.labels.get(LABEL_RUNTIME) == Some(&key)
-                && volume.labels.get(moqui_git::ci::driver::LABEL_SERVER) == Some(&server);
-            let left = if own {
-                !lock(&HELD).contains(&volume.name)
-            } else {
-                slots::left_behind(&volume)
-            };
-            if !left {
+            if lock(&HELD).contains(&volume.name) {
                 continue;
             }
             if let Err(err) = engine.host.remove_volume(&volume.name) {
