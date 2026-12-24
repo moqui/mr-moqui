@@ -537,7 +537,8 @@ runs. What changed from the defaults before:
   phone, another machine, a container's published port or, on Linux, a container on the same machine reaches, a shared
   dev-aide server among them, sets
   `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` or an address of its own; a dev instance kept local is
-  not announced by DNS-SD (`client-lan@discovery` `dev`).
+  not announced by DNS-SD (`client-lan@discovery` `dev`). The load test conf (`MoquiLoadTestConf.xml`) serves on this
+  machine only as well, and the same setting opens it to a load from another machine or a container.
 - **Generated URLs follow the listeners** while `https-enabled` is false: https on the HTTPS listener's port while plain
   HTTP is off ([listen ports and URL ports](#listen-ports-and-url-ports)).
 
