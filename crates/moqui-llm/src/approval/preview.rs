@@ -331,7 +331,11 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
             moqui_core::service::call::sync_checked(
                 target.name,
                 &parameters,
-                &moqui_core::service::call::CallOptions::default(),
+                &moqui_core::service::call::CallOptions {
+                    // the tool names the service: a stored row or a proposal, as a generic tool does
+                    generic: true,
+                    ..Default::default()
+                },
             )
             .map(|_| ())
             .map_err(|error| Error::new(error.to_string()))

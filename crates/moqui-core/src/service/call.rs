@@ -60,7 +60,7 @@ pub struct CallOptions {
     /// `rollback` (plans/archive/Monitoring.md, Later: Business operations).
     pub operation_retry: bool,
     /// `generic()`: a call of a service a request or a stored row names, not one the framework's own code makes: Tools ›
-    /// Service Run and a `ServiceJob`'s run. Its entity-auto write refuses an entity no
+    /// Service Run, a `ServiceJob`'s run and an agent's service tool. Its entity-auto write refuses an entity no
     /// generic write takes and an account's password or identity change, as Service REST and the other generic tools do
     /// and as a record nested in any call does (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a
     /// defined service, which checks its own permissions, runs as any call does, and so do the entity-auto calls it makes.
