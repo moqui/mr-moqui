@@ -161,6 +161,12 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that knows nothing else, unless `sip-server@md5-digest` is false, and in a Postgres role's own `md5` sign-in, only over TLS or a Unix socket | Anything new |
 | Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
 
+**Below 128 bits.** What the server makes has 128 bits of strength or more. What has less is the other end's choice, and is
+kept knowingly: the 80-bit tag of AES-128-CM with HMAC-SHA1-80, the one SRTP suite that phones and trunks offer (a forged
+packet passes once in 2^80 tries, and is one packet of sound), MD5 in SIP digest as the table says, and keys that others
+make, which are taken as they come: a sign-in provider's RSA-2048 (112 bits), an operator's certificate, a DKIM key set by
+hand.
+
 **Import only.** These are in data that comes from Moqui Java. The server writes none of them, and refuses the two of
 encrypted fields unless a migration turns `entity-facade@crypt-read-java` on:
 
