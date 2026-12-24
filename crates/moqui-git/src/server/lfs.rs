@@ -43,7 +43,8 @@ use crate::{GitProvider, Repo, RepositoryKind};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::EntityValue;
 use moqui_core::resource::blob::{is_blob_id, BlobStore, Expected};
-use moqui_core::resource::source::READ_WINDOW;
+use moqui_core::resource::malware;
+use moqui_core::resource::source::{SourceReader, READ_WINDOW};
 
 pub const GIT_LFS_OBJECT: &str = "moqui.resource.GitLfsObject";
 pub const GIT_LFS_LOCK: &str = "moqui.resource.GitLfsLock";
@@ -798,6 +799,18 @@ impl Lfs {
             size: request.content_length,
         };
         let info = writer.finish(&expected).map_err(|err| message(422, err.message()))?;
+        // the content is in its blob, which nobody can read until a repository's row names it: one the malware scan
+        // refuses gets none, and gc#ContentBlobs lets the blob go
+        if malware::is_on() {
+            let place = format!("git LFS {}", self.repository);
+            let file = malware::Incoming {
+                name: oid,
+                place: &place,
+                giver: malware::Giver::Caller,
+            };
+            malware::take(&file, info.size, &mut SourceReader::new(blobs.source(&info)))
+                .map_err(|err| message(if err.retry_after().is_some() { 503 } else { 422 }, err.message()))?;
+        }
         self.writing(|| self.keep_object(oid, info.size))
     }
 

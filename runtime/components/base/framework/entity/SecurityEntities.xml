@@ -146,6 +146,28 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
     </entity>
+    <entity entity-name="MalwareFinding" package="moqui.security" use="logging" cache="never">
+        <description>A file given to the server that the malware scanner found something in and the server refused
+            (resource-facade/malware-scan): what, whose, where and under what name. The file itself is not kept. One who gives
+            file after file has 20 rows a day, and all who are no users 200: further findings are counted on the last. Written by the
+            framework only; read by org.moqui.admin.AuditServices.find#MalwareFindings with ADMIN_ACCESS_VIEW, as the names are
+            of people's own files.</description>
+        <field name="findingId" type="id" is-pk="true"/>
+        <field name="foundDate" type="date-time"/>
+        <field name="foundName" type="text-medium"><description>The scanner's name of what it found</description></field>
+        <field name="fileName" type="text-medium"/>
+        <field name="place" type="text-medium"><description>The way in and what the file was for, such as a request's path, an SFTP
+            path or the mail account it was sent to</description></field>
+        <field name="userId" type="id"><description>Who gave it; empty when no user did.</description></field>
+        <field name="sender" type="text-medium"><description>Who gave it when no user did, by the name they gave: a mail's From
+            address, a chat bridge</description></field>
+        <field name="clientIpAddress" type="text-short"/>
+        <field name="findingCount" type="number-integer"><description>The findings the row stands for: this one, and those of the
+            same giver counted on it</description></field>
+        <field name="lastFoundDate" type="date-time"><description>When the last one was counted on it</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="MALWARE_FIND_DATE"><index-field name="foundDate"/></index>
+    </entity>
     <view-entity entity-name="ArtifactAuthzCheckView" package="moqui.security">
         <member-entity entity-alias="AAZ" entity-name="moqui.security.ArtifactAuthz"/>
         <member-relationship entity-alias="AGM" join-from-alias="AAZ" relationship="groupMembers"/>

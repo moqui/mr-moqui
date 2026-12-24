@@ -32,7 +32,8 @@
 //!    them on a first sync, a flag scan, or an expunge found by count). The bodies are fetched by count and by bytes,
 //!    from the sizes the header fetch read, a large message alone; a message whose store keeps failing is read again
 //!    in at most [`STORE_TRIES`] sessions, counted on the folder row (`storeFailUid`, `storeFailCount`), then skipped,
-//!    logged and reported in the account's `lastSyncError`.
+//!    logged and reported in the account's `lastSyncError`; one with a file the malware scanner is not done with in its
+//!    time is counted there too, and stored in the third session with a note for the file ([`super::scan`]).
 //! 4. A message is stored once: one already kept under its folder and UID is not fetched again; one whose
 //!    Message-ID is a row that left another folder in this session is that row, moved (its links and labels kept);
 //!    one whose Message-ID is a local copy waiting for its UID (a sent copy, a move made without UIDPLUS) is that
@@ -67,6 +68,7 @@ use super::inbound::{
     connect_tcp, folder_kind, is_loopback, name_attribute, plain_allowed, plain_refused, run_stored_ecas, stamp_millis,
     use_tls, wrap_tls, Net, Pop3, StoreSettings, StoredMessage,
 };
+use super::scan::NotYet;
 use super::store::{self, parse_message, update_fields, Placement, MESSAGE, MESSAGE_REMOTE, REMOTE};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
@@ -1622,6 +1624,11 @@ fn imap_date(millis: i64) -> String {
 }
 
 impl<'a> Session<'a> {
+    /// A message without the files the malware scan refuses ([`super::scan::in_session`]).
+    fn scanned<'r>(&self, raw: &'r [u8], before: u32) -> Result<std::borrow::Cow<'r, [u8]>, NotYet> {
+        super::scan::in_session(raw, &self.account.id, before)
+    }
+
     fn new(facade: &'a EntityFacade, account: &'a AccountInfo, lease: &'a Lease) -> Self {
         let window = account.window_days.map(|days| {
             let start = now_millis() - days * 86_400_000;
@@ -2540,7 +2547,7 @@ fn sync_folder(
     // a message larger than this, by the size the server gives, is skipped: its answer would pass the connection's
     // limit (`inbound::Net`) and fail every session
     let max_message = super::inbound::max_message();
-    // the first UID not fetched because the account reached its quota (SEC-MAIL-93)
+    // the first UID not taken because the account reached its quota (SEC-MAIL-93) or the malware scanner does not answer
     let mut stopped: Option<u32> = None;
     for chunk in wanted.chunks(HEADER_CHUNK) {
         if stopped.is_some() {
@@ -2602,7 +2609,7 @@ fn sync_folder(
             }
         }
         let sizes: Vec<Option<i64>> = to_fetch.iter().map(|item| item.3).collect();
-        for range in fetch_batches(&sizes, FETCH_CHUNK, FETCH_BYTES) {
+        'batches: for range in fetch_batches(&sizes, FETCH_CHUNK, FETCH_BYTES) {
             let batch = &to_fetch[range];
             // the server stopping ends the session here, before it writes more (SEC-MAIL-93)
             stop_if_stopping(&session.account.id)?;
@@ -2631,7 +2638,34 @@ fn sync_folder(
                     report.skipped_messages += 1;
                     continue;
                 };
-                match store_new(session, folder, *uid, raw, flags, *internal, *size, keywords) {
+                let tries = match known_failure {
+                    Some((known, count)) if known == *uid => count.saturating_add(1),
+                    _ => 1,
+                };
+                let scanned = session.scanned(raw, tries - 1);
+                session.lease.keep(session.facade)?;
+                let raw = match scanned {
+                    Ok(raw) => raw,
+                    // not a failure of this message, so not counted as one: the next session starts from it
+                    Err(NotYet::NoScanner(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        stopped = Some(*uid);
+                        break 'batches;
+                    }
+                    // one of this message alone, and the next ones are read
+                    Err(NotYet::Outlasted(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        report.skipped_messages += 1;
+                        if failed.as_ref().is_none_or(|(lowest, _, _)| *uid < *lowest) {
+                            // counted now: a session with many of them may not come to its end
+                            let fields = store_failure_fields(*uid, tries, &text);
+                            force_new(session.facade, || update_folder(session.facade, &folder.id, &fields))?;
+                            failed = Some((*uid, tries, text));
+                        }
+                        continue;
+                    }
+                };
+                match store_new(session, folder, *uid, &raw, flags, *internal, *size, keywords) {
                     Ok(id) => {
                         report.new_count += 1;
                         progress.fetched_one();
@@ -2641,7 +2675,7 @@ fn sync_folder(
                                 run_stored_ecas(
                                     session.facade,
                                     &StoredMessage {
-                                        raw,
+                                        raw: &raw,
                                         server_id: session
                                             .account
                                             .server
@@ -2672,10 +2706,6 @@ fn sync_folder(
                     }
                     Err(StoreFailure::Write(text)) => {
                         report.skipped_messages += 1;
-                        let tries = match known_failure {
-                            Some((known, count)) if known == *uid => count.saturating_add(1),
-                            _ => 1,
-                        };
                         if tries >= STORE_TRIES {
                             tracing::error!(
                                 account = %session.account.id,
@@ -2748,20 +2778,31 @@ fn sync_folder(
     }
     // the failure counted from now on: the lowest that failed (a new UIDVALIDITY or a skip starts its count again)
     match failed {
-        Some((uid, tries, text)) => fields.extend([
-            ("storeFailUid", Value::I64(i64::from(uid))),
-            ("storeFailCount", Value::I64(i64::from(tries))),
-            ("storeFailError", Value::string(clip(&text, 4000))),
-        ]),
-        None if folder.store_failure.is_some() => fields.extend([
-            ("storeFailUid", Value::Null),
-            ("storeFailCount", Value::Null),
-            ("storeFailError", Value::Null),
-        ]),
+        Some((uid, tries, text)) => fields.extend(store_failure_fields(uid, tries, &text)),
+        // one that this session did not come to keeps its count
+        None if folder
+            .store_failure
+            .is_some_and(|(uid, _)| stopped.is_none_or(|at| at > uid)) =>
+        {
+            fields.extend([
+                ("storeFailUid", Value::Null),
+                ("storeFailCount", Value::Null),
+                ("storeFailError", Value::Null),
+            ])
+        }
         None => {}
     }
     force_new(session.facade, || update_folder(session.facade, &folder.id, &fields))?;
     Ok(())
+}
+
+/// The failure of a message on its folder's row: its UID, in how many sessions, and why the last time.
+fn store_failure_fields(uid: u32, tries: u32, text: &str) -> [(&'static str, Value); 3] {
+    [
+        ("storeFailUid", Value::I64(i64::from(uid))),
+        ("storeFailCount", Value::I64(i64::from(tries))),
+        ("storeFailError", Value::string(clip(text, 4000))),
+    ]
 }
 
 /// A sync of account `account_id` stops before its next batch once the server's shutdown began, so it writes nothing
@@ -3038,6 +3079,19 @@ fn store_new(
     .map_err(|err| StoreFailure::Write(err.to_string()))
 }
 
+/// Have the next session of a folder read its mail from `uid` on again, when this one went past it.
+fn start_again_at(facade: &EntityFacade, folder_id: &str, uid: u32) -> Result<(), LibError> {
+    force_new(facade, || {
+        let next = find_one(facade, FOLDER, "emailFolderId", folder_id)?
+            .map(|row| field_text(&row, "remoteUidNext"))
+            .and_then(|next| next.parse::<u32>().ok());
+        if next.is_some_and(|next| next > uid) {
+            update_folder(facade, folder_id, &[("remoteUidNext", Value::I64(i64::from(uid)))])?;
+        }
+        Ok(())
+    })
+}
+
 /// The new UIDs whose Message-ID was a row of another folder: that row, when it left its folder in this session (a
 /// move), else a copy of its own.
 fn resolve_pending(conn: &mut ImapConn, session: &mut Session<'_>, report: &mut SyncReport) -> Result<(), SyncFailure> {
@@ -3104,6 +3158,18 @@ fn resolve_pending(conn: &mut ImapConn, session: &mut Session<'_>, report: &mut 
                 let item = &copies[*position];
                 let Some(raw) = raw_by_uid.remove(&item.uid) else {
                     continue;
+                };
+                // a copy of a message the account has: no session of its own is counted, so a file that outlasts the
+                // scanner is a note at once
+                let raw = match session.scanned(&raw, super::scan::SESSIONS) {
+                    Ok(raw) => raw,
+                    // the folder's next session starts from it
+                    Err(NotYet::NoScanner(text) | NotYet::Outlasted(text)) => {
+                        report.folder_errors.push(format!("{}: {text}", folder.path));
+                        start_again_at(session.facade, &folder.id, item.uid)
+                            .map_err(|err| SyncFailure::Connect(err.to_string()))?;
+                        break;
+                    }
                 };
                 match store_new(
                     session,
@@ -3461,7 +3527,21 @@ fn pop_sync(
                 )))
             }
         };
+        let scanned = super::scan::in_counted_session(&raw, &account.id);
         lease.keep(facade)?;
+        let raw = match scanned {
+            Ok(raw) => raw,
+            // the scanner does not answer: this one and the older ones stay unknown, for the next session
+            Err(NotYet::NoScanner(text)) => {
+                report.folder_errors.push(format!("INBOX: {text}"));
+                break;
+            }
+            Err(NotYet::Outlasted(text)) => {
+                report.folder_errors.push(format!("INBOX: {text}"));
+                report.skipped_messages += 1;
+                continue;
+            }
+        };
         let parsed = match parse_message(&raw) {
             Ok(parsed) => parsed,
             Err(text) => {

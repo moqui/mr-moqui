@@ -1421,7 +1421,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
-    <service verb="capture" noun="WikiPage">
+    <service verb="capture" noun="WikiPage" transaction="ignore">
         <description>Something read on the web kept in a page (plans/archive/Autofill-Tools.md §3.10): the markdown of a selection,
             an article or a link, made by the desktop app from the page (never its HTML), appended as a section under a
             heading with its source's title, its link and the time, to the page named (wikiPageId, or a path in a space),
@@ -1431,7 +1431,9 @@ along with this software (see the LICENSE.md file). If not, see
             it as a new version (update#WikiPage, which checks the right to change it and cleans the markdown of raw
             HTML). The source's link is kept only for an http or https URL. The page's images the app read from what the
             tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
-            at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links).</description>
+            at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links). With a malware scanner set
+            (resource-facade/malware-scan) the images are scanned before the transaction that keeps the section begins, and one
+            that is refused, or that the scanner has no answer on in its time, stays a link.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="wikiPageId"/>
@@ -1466,9 +1468,10 @@ along with this software (see the LICENSE.md file). If not, see
                 const TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}
                 const ONE_MAX = 2 * 1024 * 1024, ALL_MAX = 10 * 1024 * 1024, COUNT_MAX = 20
                 keptImages = []
+                const found = []
                 let total = 0
                 for (const image of Array.from(images || [])) {
-                    if (keptImages.length >= COUNT_MAX) break
+                    if (found.length >= COUNT_MAX) break
                     const url = String(image?.url || '')
                     const extension = TYPES[String(image?.contentType || '').toLowerCase()]
                     if (!/^https?:\/\//i.test(url) || !extension || !String(markdown).includes('](' + url)) continue
@@ -1477,10 +1480,52 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!bytes.length || bytes.length > ONE_MAX || total + bytes.length > ALL_MAX) continue
                     total += bytes.length
                     const filename = 'capture-' + ec.resource.digestText(url).slice(0, 16) + '.' + extension
+                    found.push({url, filename, bytes})
+                }
+                // one the malware scan refuses, when the server has a scanner, stays a link; once the scanner does not answer,
+                // so do those after it
+                const scans = found.length && ec.factory.getConfValue('resource-facade/malware-scan@address')
+                const scanned = scans ? Array.from(ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({
+                    fileList: found.map(({filename, bytes}) => ({content: bytes, fileName: filename})), place: 'an image of a page kept in the wiki'
+                }).call()?.resultList || []) : []
+                found.forEach(({url, filename, bytes}, index) => {
+                    if (scans && (!scanned[index] || scanned[index].message)) return
                     if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes})
                     markdown = String(markdown).split('](' + url + ')').join('](_attachments/' + filename + ')')
-                }
+                })
             ]]></script>
+            <service-call name="org.moqui.resource.WikiServices.keep#WikiPageCapture" out-map="context" in-map="{wikiSpaceId:wikiSpaceId,
+                    wikiPageId:wikiPageId, pagePath:pagePath, parentPath:parentPath, pageName:pageName, markdown:markdown,
+                    keptImages:keptImages, sourceUrl:sourceUrl, sourceTitle:sourceTitle}"/>
+        </actions>
+    </service>
+    <service verb="keep" noun="WikiPageCapture" allow-remote="false">
+        <description>Internal, for capture#WikiPage, which has the rules: keep the section, and the images that passed, in one
+            transaction.</description>
+        <in-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="parentPath"/>
+            <parameter name="pageName"/>
+            <parameter name="markdown" required="true" allow-html="any"/>
+            <parameter name="keptImages" type="List"><description>Of {filename, bytes}</description></parameter>
+            <parameter name="sourceUrl"/>
+            <parameter name="sourceTitle" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="versionName"/>
+            <parameter name="coEdited" type="Boolean"/>
+            <parameter name="createdRecord" type="Boolean"/>
+            <parameter name="imagesKept" type="Integer"/>
+        </out-parameters>
+        <actions>
+            <set field="coEdited" from="false"/>
+            <set field="createdRecord" from="false"/>
+            <set field="imagesKept" from="0"/>
             <!-- no page named: today's note in the user's notes space -->
             <if condition="!wikiSpaceId &amp;&amp; !wikiPageId">
                 <service-call name="org.moqui.resource.WikiServices.ensure#UserNotesSpace" out-map="notes"/>

@@ -13,7 +13,7 @@ function invoke(verb, parameters) {
         const result =
             ec.service
                 .sync()
-                .name(W + verb)
+                .name(verb.includes(".") ? verb : W + verb)
                 .parameters(parameters)
                 .call() || {}
         const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
@@ -119,6 +119,9 @@ feature("nothing is kept for an empty capture, nor in another user's notes", {
         !text.includes("Not yours.")
     }
 })
+
+// The EICAR test string, in two halves so that no scanner takes the repository for infected
+const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join("")
 
 // a 1×1 PNG
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -292,5 +295,66 @@ feature("a user outside ADMIN keeps a page, finds its recent places and keeps a 
         Array.from(recent.json.pageList || []).some((page) => page.wikiPageId == kept.json.wikiPageId)
         shot.status == 200
         String(shot.json.path || "").startsWith("Captures/Over REST ")
+    }
+})
+
+// Images and captures come as Base64 in a request, which the scan of uploaded files does not see
+// (docs/security/Attack-Surface-Files.md, "The malware scan").
+feature("with a malware scanner set, an image it refuses stays a link and a file it refuses is not kept", {
+    when() {
+        const scanner = ec.factory.getTool("MalwareScanner")
+        const withTail = tail =>
+            StringUtilities.base64Encode(
+                Uint8Array.from([...StringUtilities.base64Decode(PNG), ...Array.from(tail, c => c.charCodeAt(0))])
+            )
+        const captures = (page, tail) => {
+            const data = withTail(tail)
+            const kept = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", sourceTitle: page,
+                markdown: `![${page}](https://example.com/${page}.png)`,
+                images: [{url: `https://example.com/${page}.png`, contentType: "image/png", data}]})
+            const file = invoke("org.moqui.resource.FileServices.capture#File", {contentType: "image/png", data, title: page})
+            return {kept, text: pageText(kept.wikiPageId), path: file.path, error: file.error}
+        }
+        const scanned = withConf("resource-facade/malware-scan@address", scanner.start(), () => {
+            const good = captures("scan-good", "1")
+            const bad = captures("scan-bad", EICAR)
+            scanner.stop()
+            const down = captures("scan-down", "2")
+            // of several images one is sent, and the rest stay links too
+            const at = scanner.connections()
+            const url = index => `https://example.com/scan-several-${index}.png`
+            const several = invoke("capture#WikiPage", {wikiSpaceId: "SPWKCAP", pagePath: "Reading", sourceTitle: "scan-several",
+                markdown: [3, 4, 5].map(index => `![several](${url(index)})`).join("\n"),
+                images: [3, 4, 5].map(index => ({url: url(index), contentType: "image/png", data: withTail(String(index))}))})
+            const asked = scanner.connections() - at
+            scanner.start()
+            // the time they take together is not the transaction's that keeps the section
+            scanner.slow(400)
+            const slow = ec.service.sync().name(W + "capture#WikiPage").transactionTimeout(1).parameters({
+                wikiSpaceId: "SPWKCAP", pagePath: "Reading", sourceTitle: "scan-slow",
+                markdown: [6, 7].map(index => `![slow](${url(index)})`).join("\n"),
+                images: [6, 7].map(index => ({url: url(index), contentType: "image/png", data: withTail(String(index))}))}).call()
+            const slowError = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            scanner.slow(0)
+            return {good, bad, down, several, asked, slow: Object.assign({}, slow, {error: slowError})}
+        })
+        const before = scanner.connections()
+        const off = captures("scan-off", EICAR)
+        return Object.assign(scanned, {off, contacted: scanner.connections() - before})
+    },
+    then({good, bad, down, several, asked, slow, off, contacted}) {
+        /!\[scan-good\]\([^)]*_attachments\/capture-/.test(good.text)
+        good.error == "" && good.path
+        bad.kept.error == "" && bad.text.includes("![scan-bad](https://example.com/scan-bad.png)")
+        bad.error.includes("the check for malware found something in it") && !bad.path
+        down.text.includes("![scan-down](https://example.com/scan-down.png)")
+        down.error.includes("could not be checked for malware just now") && !down.path
+        several.error == "" && several.imagesKept == 0
+        asked == 1
+        slow.error == "" && slow.imagesKept == 2
+        // with no scanner set none is contacted and the same file is kept: the scan is what refused it
+        contacted == 0
+        off.error == "" && off.path
     }
 })

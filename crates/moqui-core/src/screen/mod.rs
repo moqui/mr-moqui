@@ -610,6 +610,9 @@ fn run_request(
         user::session::decline_session();
         return Ok(web::json_error(404, "Not found"));
     }
+    if let Some(refused) = refused_file(factory, request, root, parameters) {
+        return Ok(refused);
+    }
     scripts.run_actions("before-request", parameters)?;
     let Some(found) = scripts.match_servlet(&request.path) else {
         return Ok(web::json_error(404, "Not found"));
@@ -990,6 +993,39 @@ fn device_page(status: u16, text: &str) -> WebResponse {
         .headers
         .push(("Cache-Control".to_string(), "private, no-store".to_string()));
     response
+}
+
+/// The answer to a request with a file the malware scan refused ([`web::multipart::UploadedFile::scan`]): nothing of the request
+/// runs, so nothing of it is kept. Each such file is logged, a finding with its record.
+fn refused_file(
+    factory: &Arc<ExecutionContextFactory>,
+    request: &WebRequest,
+    root: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<WebResponse> {
+    use crate::resource::malware;
+    let files = &request.multipart.as_ref()?.files;
+    let mut refused = None;
+    for file in files {
+        let Some(refusal) = file.refusal() else { continue };
+        let place = format!("{} {}", request.method, token_route::redact(factory, &request.path));
+        let err = malware::refuse(
+            &malware::Incoming {
+                name: &file.file_name,
+                place: &place,
+                giver: malware::Giver::Caller,
+            },
+            refusal,
+        );
+        refused.get_or_insert(err);
+    }
+    let err = refused?;
+    let status = web::status_for(&err);
+    let message = web::error_text(status, &err);
+    let mut response = error_page(factory, request, root, parameters, status, &err, &message)
+        .unwrap_or_else(|| web::json_error(status, &message));
+    web::add_retry_after(&mut response.headers, &err);
+    Some(response)
 }
 
 /// The html page for a failure, when the client takes html and the path is not an API path: the `error/*`

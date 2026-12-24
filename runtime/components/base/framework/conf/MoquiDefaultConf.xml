@@ -510,6 +510,9 @@
         <!-- The notification capture for specs: ec.factory.getTool('NotificationCapture').enable() listens on the
              notification topic as the host's socket does, so the shell counts are sent, and keeps the messages -->
         <tool-factory class="moqui_core::notify::capture::NotificationCaptureToolFactory" init-priority="5"/>
+        <!-- A malware scanner for specs: ec.factory.getTool('MalwareScanner').start() is the address of a stand-in for clamd
+             that finds the EICAR test string, for resource-facade/malware-scan@address (docs/dev/JS-Testkit.md) -->
+        <tool-factory class="moqui_core::resource::malware::stand_in::MalwareScannerToolFactory" init-priority="5"/>
     </tools>
 
     <cache-list warm-on-start="true" local-factory="MCache" distributed-factory="MCache">
@@ -1094,6 +1097,15 @@
             or some dozens of phone photos, the larger cost, so the bytes are the limit a heavy user meets first. -->
         <document-reader max-bytes="16777216" result-chars="12000" max-concurrent="4" max-per-user="2" timeout-seconds="30"/>
         <rich-text-images max-per-user="1000" max-bytes-per-user="209715200"/>
+        <!-- The scan for malware of files that people and other systems give the server, by a clamd the deployer runs
+            (docs/Run-Deploy.md, "Malware scan"). address: its host:port, or the path of its Unix socket; empty scans nothing.
+            While it is set, a file is refused when something is found in it, and when the scanner gives no answer within
+            timeout-seconds. max-bytes: the largest file sent to it, no more than its own StreamMaxLength (100 MB as clamd
+            ships). over-size: what becomes of a larger one, refuse or allow (let through, named in the log); refuse, as
+            a file made large would else pass the scan. max-scans: how many files are with the scanner at a time, over all
+            requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
+            them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
+        <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>

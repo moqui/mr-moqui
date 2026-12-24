@@ -139,7 +139,7 @@ pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
-    agent_room, caps, check_serve_caps, spare_connections, transfer_readers, transfer_workers, RequestPool,
+    agent_room, caps, check_serve_caps, outside, spare_connections, transfer_readers, transfer_workers, RequestPool,
     RequestPoolStatus,
 };
 #[cfg(test)]

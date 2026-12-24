@@ -197,6 +197,8 @@ pub mod types;
 pub mod usage;
 // The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine and
 // the notification socket.
+#[cfg(any(feature = "axum", feature = "ssh", feature = "xmpp", feature = "edge"))]
+mod scan;
 #[cfg(any(
     feature = "axum",
     feature = "ssh",

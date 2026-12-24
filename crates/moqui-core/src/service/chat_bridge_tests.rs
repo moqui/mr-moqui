@@ -174,6 +174,11 @@ impl ChatBridgeAdapter for TestAdapter {
                 bytes: b"notes".to_vec(),
                 content_type: Some("text/plain".to_string()),
             })
+        } else if url == "https://files.example.test/tool.bin" {
+            Ok(FetchedMedia {
+                bytes: crate::resource::malware::stand_in::eicar().into_bytes(),
+                content_type: Some("application/octet-stream".to_string()),
+            })
         } else {
             Err("no such file".to_string())
         }
@@ -1758,4 +1763,30 @@ fn a_message_comes_with_its_files_at_once_or_once_they_are_fetched() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(posted(2));
+}
+
+/// A file from a bridge is scanned for malware before it is kept: one with something in it is named in the message as not
+/// received, and the finding names the bridge, not a user.
+#[test]
+fn a_bridge_file_that_the_malware_scan_refuses_is_not_kept() {
+    let _alone = moqui_lib::sync::lock(&crate::resource::malware::ALONE);
+    let bed = bed("scanned", false);
+    let _entered = bed.ctx.enter();
+    let scanner = crate::resource::malware::stand_in::StandIn::start().unwrap();
+    current_factory()
+        .unwrap()
+        .set_conf_value("resource-facade/malware-scan@address", Some(&scanner.address()), false)
+        .unwrap();
+    let message = json!([{"itemId": "s1", "type": "message", "externalRoomId": "+1555000A", "externalEventId": "s1",
+        "externalUserId": "dora@files.example.test", "displayName": "Dora", "text": "See these",
+        "media": [{"url": "https://files.example.test/notes.txt", "contentType": "text/plain"},
+            {"url": "https://files.example.test/tool.bin", "contentType": "application/octet-stream"}]}]);
+    let out = bed.ingest("BA", "token-a", "scanned-1", message);
+    assert_eq!(outcomes(&out)[0].1, "accepted", "{out:?}");
+    let files = bed.count("moqui.chat.ChatAttachment", &[("chatRoomId", text(&bed.room))]);
+    assert_eq!(files, 1, "the ordinary file alone is kept");
+    assert_eq!(
+        bed.count("moqui.security.MalwareFinding", &[("sender", text("chat bridge BA"))]),
+        1
+    );
 }

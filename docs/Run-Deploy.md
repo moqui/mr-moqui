@@ -293,6 +293,8 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
 - **Listeners**: plain HTTP, the dedicated gRPC port, inbound SMTP, XMPP, SIP, call media, TURN, A2A, MCP and the LLM
   gateway are off by default; SSH is on, with `access="open"`. Turn on only the ones that are used, and SSH off where
   no one uses it ([optional services](#optional-services)).
+- **Malware scan**: off until `resource-facade/malware-scan@address` names a clamd you run. Turn it on where files come from
+  people outside, by public shares, PASS or mail ([malware scan](#malware-scan)).
 - **CORS**: leave `webapp-list/webapp[webroot]@allow-origins` empty. The dev conf names `localhost,127.0.0.1` (this machine on any port);
   `*` is never sent with credentials.
 - **Lock-down**: the full list is in [Attack-Surface.md, Heavy lock-down](security/Attack-Surface.md#heavy-lock-down).
@@ -938,6 +940,10 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
 | `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
 | `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
+| `resource-facade/malware-scan@address` | empty | The clamd that scans the files people and other systems give the server, `host:port` or the path of its Unix socket; empty scans nothing ([Malware scan](#malware-scan)). This and the next three are read at each file |
+| `resource-facade/malware-scan@timeout-seconds` | `60` | The longest the scan of one file takes; with no answer by then the file is refused |
+| `resource-facade/malware-scan@max-bytes` | `104857600` | The largest file sent to the scanner (100 MiB), no more than clamd's own `StreamMaxLength` |
+| `resource-facade/malware-scan@over-size` | `refuse` | What becomes of a file over `max-bytes`: `refuse`, or `allow`, which lets it through unscanned and names it in the log |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
 | `resource-facade@script-recheck` | `false` | `true` has a production server check its script files' modified times as a development one does, so a deploy of script files only needs no restart |
@@ -2429,6 +2435,7 @@ A deploy marker for the dashboards can be posted from the upgrade script ([Monit
 |---|---|
 | PDF | Chromium: `./moq chromium-download` into `runtime/chromium`, or `screen-facade/pdf@chromium-path`. The server starts without it, and PDF is unavailable |
 | OpenSearch | [Search](#search) |
+| A malware scan of uploads and mail | A clamd of ClamAV that you install and run ([Malware scan](#malware-scan)); the server ships and downloads none |
 | Outbound mail | SMTP through a `moqui.basic.email.EmailServer` record; every package has it |
 | Local models on a GPU | The built-in engine's default helper, `moqui-ml-helper`, comes beside `moqui` in every package with the engine (archives, `--binary`'s `-ml-helper.gz`, the images, the desktop app): the CPU, Metal on a Mac, and a GPU through candle's Vulkan (AMD, Intel, NVIDIA) where it was built with `glslc`, which `./moq build` warns of when it is missing. The CUDA helper is optional and installed beside it: `moqui-ml-helper-cuda` (NVIDIA, candle's CUDA), built with `./moq build --ml-helper cuda` where the GPU and its toolkit are ([Build-Test, The ML helpers](Build-Test.md#the-ml-helpers)), or taken from its download; a server built without `glslc` takes the `vulkan` download's helper in place of its own, and a GPU in another machine serves it through the helper's download there ([Run the ML helper on a GPU machine](#run-the-ml-helper-on-a-gpu-machine)); what each needs installed to run is in [Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process). `ml@helper` `auto` takes the CUDA helper when its GPU works, else the default helper, whose `ml@device` `auto` takes a discrete Vulkan GPU, else an integrated one that beat the CPU in its probe, else the CPU |
 | Inbound mail | IMAP polling, or the SMTP listener behind a gateway ([Mail-Inbound](interfaces/Mail-Inbound.md)); Maximal and Enterprise |
@@ -2437,6 +2444,61 @@ A deploy marker for the dashboards can be posted from the upgrade script ([Monit
 | SSH | On by default, on every address at `ssh-server@port` (2222) with `ssh-server@access` `open` ([TUI](ui/TUI.md), [Sync](interfaces/Sync.md), [Git-Hosting](interfaces/Git-Hosting.md)); `moqui_conf__ssh_server__enabled=false` turns it off, `moqui_conf__ssh_server__host=127.0.0.1` keeps it on the machine |
 | Plain HTTP | Off by default: `moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=true` (on `http-listen-port`, 8080) behind a proxy or load balancer that speaks plain HTTP to the server, with `webapp-list/webapp[webroot]@trusted-proxies` naming it ([behind a proxy](#behind-a-proxy-or-load-balancer)) |
 | The dedicated gRPC port | Off by default: the OTLP receiver and the PASS authority answer gRPC over HTTP/2 on the HTTPS port; `moqui_conf__webapp_list__webapp__WEBROOT__grpc_listen_enabled=true` opens 4317 too |
+
+### Malware scan
+
+The server has no scanner of its own. It asks a [ClamAV](https://docs.clamav.net/) `clamd` that you install, run and keep up to
+date, and sends it each file by clamd's `INSTREAM` command; nothing of ClamAV comes with the server. With
+`resource-facade/malware-scan@address` empty, as shipped, no file is scanned. With an address:
+
+- A file is scanned as it comes in, before it is stored: uploads of every application and of public shares, WebDAV, SFTP,
+  chat files and the media of bridged numbers, PASS, git pushes, git LFS and mirrors, CI artifacts, and mail. The list, and what is not
+  scanned, is in [Attack-Surface-Files](security/Attack-Surface-Files.md#the-malware-scan).
+- A file in which something is found is refused; its sender is told that and no more. What was found, with the file's name, the
+  way it came, who gave it and their address, is a line of the log and a row of `moqui.security.MalwareFinding`, which holders
+  of `ADMIN_ACCESS_VIEW` read ([Logs](security/Logs.md)).
+- While the scanner does not answer, every file is refused ("Try again later", HTTP 503; for a text saved as a file it is the
+  form's error, HTTP 400), and mail waits on its server. The System home lists it under Needs attention.
+- `max-scans` (8) files are scanned at a time, and one user or address has at most half of them; the others wait. The files of one
+  request have `timeout-seconds` (60) together, the wait included, and are refused as above when it is over. A mail with a file
+  that outlasts the scanner is taken in the third sync, with a text in the file's place.
+- Mail with a bad attachment is delivered with a short text in the attachment's place
+  ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)).
+
+End-to-end encrypted files (the vault, encrypted chats and mail) are unreadable to the server, so to a scanner too: scan on the
+devices.
+
+In a container beside the server, with the port on this machine only (about 4 GB of memory for the signatures; the first
+start downloads them):
+
+```sh
+podman volume create clamav-db
+podman run -d --name clamav -p 127.0.0.1:3310:3310 -v clamav-db:/var/lib/clamav docker.io/clamav/clamav:1.4
+```
+
+```xml
+<resource-facade><malware-scan address="127.0.0.1:3310"/></resource-facade>
+```
+
+From a package (`clamav-daemon` on Debian and Ubuntu, `clamd` on Fedora) clamd listens on a Unix socket named by
+`LocalSocket` in its `clamd.conf`, `/run/clamav/clamd.ctl` on Debian: put that path in `address`, and the server's user in the
+group that `LocalSocketGroup` names.
+
+- clamd asks for no password and its TCP is not encrypted: use the Unix socket, loopback or a private network of the containers,
+  never an address others reach.
+- In `clamd.conf`, set `MaxScanTime` (milliseconds) under `timeout-seconds`, and `AlertExceedsMax yes`, whatever `max-bytes` is.
+  clamd stops a scan itself after `MaxScanTime`, which as shipped may be longer than the 60 seconds the server waits: a file
+  that takes it longer, which can be made on purpose, is then refused as one that could not be checked, and a mail with it is
+  read again ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)). Without `AlertExceedsMax` a file past that time or
+  clamd's other limits (`MaxFileSize`, `MaxScanSize`) is called clean, unread or read in part. `AlertEncrypted yes` refuses
+  archives with a password, which no scanner reads.
+- `max-bytes` stays at or under clamd's `StreamMaxLength` (both are 100 MB as shipped): clamd hangs up on a larger file, which
+  may then be refused as one that could not be checked, even with `over-size="allow"`. For larger files raise clamd's
+  `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` together with it. `over-size="allow"` lets larger files through unscanned: anyone
+  can make a bad file larger.
+- `max-scans` stays under clamd's `MaxThreads` (10 as shipped), which all servers that use the clamd share: raise both together,
+  for each server its part. A larger `max-bytes` may need a larger `timeout-seconds` and `MaxScanTime`.
+- To try it, upload the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/): it is refused.
 
 ## Several sites by host name
 

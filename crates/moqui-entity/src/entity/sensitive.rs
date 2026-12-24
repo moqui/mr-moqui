@@ -106,6 +106,8 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "factorrecovery",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",
+    // the files the malware scan refused, named as their people named them: find#MalwareFindings reads it
+    "malwarefinding",
     // A result belongs to the authorized caller. A generic write could repeat an action or reset backup limits.
     "operationreceipt",
     "backuprequestledger",
@@ -770,6 +772,7 @@ mod tests {
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
         assert!(is_audit_entity("moqui.security.AuthzHistory"));
+        assert!(is_audit_entity("moqui.security.MalwareFinding"));
         for name in [
             "moqui.service.OperationReceipt",
             "moqui.server.BackupRequestLedger",

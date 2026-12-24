@@ -672,6 +672,65 @@ feature("uploads are limited: a small chunk other than the last, and more open u
     }
 })
 
+// The scan of the joined file (docs/security/Attack-Surface-Files.md, "The malware scan"): the EICAR test string is split over
+// two chunks, so neither has it. In two halves here too, so that no scanner takes the repository for infected.
+feature("with a malware scanner set, an upload is complete only once its joined file passed", {
+    when() {
+        ec.user.internalLoginUser(OWNER)
+        const scanner = ec.factory.getTool("MalwareScanner")
+        const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"]
+        const send = (uploadId, parts, only) => {
+            const total = parts.join("").length
+            let offset = 0
+            let out = null
+            parts.forEach((text, i) => {
+                if (only == null || only === i)
+                    out = request(
+                        "Inbox/Compose/uploadChunk",
+                        {
+                            uploadId,
+                            offset: String(offset),
+                            total: String(total),
+                            fileName: "x.bin",
+                            chunk: uploadedFile("x.bin", text)
+                        },
+                        "post"
+                    )
+                offset += text.length
+            })
+            return out
+        }
+        const complete = uploadId => request("Inbox/Compose/uploadStatus", {uploadId}, null).json
+        return withConf("client-sync@upload-min-chunk-bytes", "4", () => {
+            const scanned = withConf("resource-facade/malware-scan@address", scanner.start(), () => {
+                const bad = send("sync-scan-bad", EICAR)
+                const badLeft = complete("sync-scan-bad")
+                scanner.stop()
+                const down = send("sync-scan-ok", ["Hello", "World"])
+                const waiting = complete("sync-scan-ok")
+                scanner.start()
+                // the last chunk again, all of it held
+                const again = send("sync-scan-ok", ["Hello", "World"], 1)
+                return {bad, badLeft, down, waiting, again}
+            })
+            const before = scanner.connections()
+            const off = send("sync-scan-off", EICAR)
+            return Object.assign(scanned, {off, contacted: scanner.connections() - before})
+        })
+    },
+    then({bad, badLeft, down, waiting, again, off, contacted}) {
+        bad.errors.includes("the check for malware found something in it")
+        !bad.json.complete
+        badLeft.found == false
+        down.status == 503
+        JSON.stringify(down.json).includes("could not be checked for malware just now")
+        waiting.found == true && waiting.received == 10 && waiting.complete == false
+        again.json.complete == true
+        contacted == 0
+        off.json.complete == true
+    }
+})
+
 feature("chat edits and reactions by clientRef happen once; a file in chunks goes to a room", {
     when() {
         ec.user.internalLoginUser(OWNER)

@@ -729,6 +729,18 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org.moqui.media.MediaServices.check#MediaReadiness"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MediaReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MediaReadiness"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- The malware scanner (resource-facade/malware-scan), org.moqui.resource.MalwareServices.check#ScannerReadiness
+        (crates/moqui-core/src/resource/malware/services.rs), which checks ADMIN_OVERVIEW_VIEW itself: failed when a scanner
+        is set and does not answer, as every file given to the server is then refused -->
+    <moqui.server.ReadinessProvider providerKey="admin.malwareScan" version="1" ownerApp="System" title="Malware scanner"
+            description="With a malware scanner set, it answers"
+            healthGroupEnumId="AdmHgStorage" scopeEnumId="AdmScInstance" serviceName="org.moqui.resource.MalwareServices.check#ScannerReadiness"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" sequenceNum="25"/>
+    <moqui.security.ArtifactGroup artifactGroupId="MalwareScanReadiness" description="Malware scanner: its readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="MalwareScanReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.resource.MalwareServices.check#ScannerReadiness"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MalwareScanReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MalwareScanReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminTopic" fixId="ReportAlert" sequenceNum="40"/>

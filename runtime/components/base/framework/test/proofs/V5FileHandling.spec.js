@@ -54,3 +54,35 @@ feature("v5.0.0-5.2.1: a form's text field past its limit is refused with 413, o
         within.status != 413 && within.status < 500
     },
 })
+
+// Configuration in the matrix: resource-facade/malware-scan@address names the clamd that each file is sent to as it comes
+// in, before it is stored (docs/Run-Deploy.md, "Malware scan"); none is set as shipped. The project's server has a
+// stand-in for one (scanner in this suite's server), and a deployment is asked with the EICAR test file, which scanners
+// flag by agreement: it fails where no scanner is set. The string is in two halves, so that no scanner on a developer's
+// machine takes the repository for infected.
+// Does not prove: that a scanner finds real malware (its vendor's claim); the ways in that are not a form's file: WebDAV,
+// SFTP and a file sent in chunks, each with the scanner down and off too, are in crates/moqui-host/tests/it/malware_scan.rs,
+// and mail in crates/moqui-mail/src/scan_tests.rs.
+feature("v5.0.0-5.4.3: an uploaded file that the malware scanner flags is refused, one it passes is taken", {
+    when() {
+        const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join("")
+        // a 1x1 PNG, which the server keeps for good: in a deployment a text in its place, which passes the scan and is then
+        // refused as no image
+        const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        const plain = profile == "fixtures" ? { base64: PNG } : { text: "an ordinary text" }
+        const { username, password } = account()
+        const s = formSession(username, password)
+        const upload = (file) => s.post("/richTextImage", {
+            multipart: { contentFile: Object.assign({ fileName: "picture.png", contentType: "image/png" }, file) }, accept: "json" })
+        const flagged = upload({ text: EICAR })
+        const passed = upload(plain)
+        return { flagged, passed }
+    },
+    then({ flagged, passed }) {
+        flagged.status == 422
+        flagged.text.includes("the check for malware found something in it")
+        // the name of what was found is the operators', in the log and moqui.security.MalwareFinding
+        !/eicar/i.test(flagged.text)
+        profile == "fixtures" ? passed.status == 200 && passed.json().url.includes("/richTextImage/") : passed.status == 400
+    },
+})
