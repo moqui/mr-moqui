@@ -66,6 +66,10 @@ fn only_the_types_a_page_loads_and_those_the_conf_adds_are_served_and_never_a_so
         "a/font.woff2",
         "a/app.webmanifest",
         "a/Island.qvue",
+        // the libraries' licence notices, and a web application's own manifest
+        "a/libs/NOTICES.md",
+        "a/manifest.json",
+        "a/libs/vue/manifest.json",
     ] {
         assert!(is_served_type(name, ""), "{name}");
     }
@@ -78,6 +82,9 @@ fn only_the_types_a_page_loads_and_those_the_conf_adds_are_served_and_never_a_so
         "a/server.pem",
         "a/VERSION",
         "a.js/VERSION",
+        // the list of the libraries' versions
+        "a/libs/MANIFEST.json",
+        "a/libs/manifest.JSON",
     ] {
         assert!(!is_served_type(name, ""), "{name}");
     }

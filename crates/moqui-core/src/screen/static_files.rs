@@ -242,9 +242,19 @@ pub fn is_text(location: &str) -> bool {
 }
 
 /// Whether the file at `location` is of a type that is sent: on the list ([`SERVED_EXTENSIONS`]) or one of `added` (the
-/// conf's `webapp@static-types-append`: extensions, comma separated), and no source.
+/// conf's `webapp@static-types-append`: extensions, comma separated), and no source. Two files `./moq build-js` writes
+/// beside a component's browser libraries go by their names: the libraries' licence notices, which their licences ask to
+/// give with them, are sent, and the list of their versions and hashes, which the build and the server read and no page
+/// does, is not (OWASP ASVS 13.4.6).
 fn is_served_type(location: &str, added: &str) -> bool {
-    let name = location.rsplit('/').next().unwrap_or(location);
+    let (dir, name) = location.rsplit_once('/').unwrap_or(("", location));
+    if name == "NOTICES.md" {
+        return true;
+    }
+    // in any case, as a disk may find it
+    if name.eq_ignore_ascii_case("MANIFEST.json") && dir.ends_with("/libs") {
+        return false;
+    }
     let Some((_, extension)) = name.rsplit_once('.') else {
         return false;
     };

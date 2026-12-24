@@ -147,7 +147,8 @@ feature("v5.0.0-13.4.2: a production instance serves none of the development app
 })
 
 // Each of these files is in the framework's own web directory: the version of a library, the notes of a directory and the
-// list of the libraries' licenses (Markdown, a type no page loads). The Rust test has the types and the setting that adds
+// list of the libraries with their versions and hashes. The libraries' licence notices are served, which their licences ask
+// for, though Markdown is a type no page loads. The Rust test has the types and the setting that adds
 // one (screen::tests::files a_file_of_a_type_no_page_loads_...).
 // Does not prove: a type the deployment added (webapp@static-types-append), nor what a proxy in front serves itself.
 feature("v5.0.0-13.4.7: a file of a type no page loads is not served from the web directory", {
@@ -155,9 +156,9 @@ feature("v5.0.0-13.4.7: a file of a type no page loads is not served from the we
         const s = session()
         const status = (paths) => paths.map((path) => `${path} ${s.get(path).status}`)
         return {
-            served: status(["/js/MoquiLib.js", "/css/WebrootVue.qvt.css", "/favicon.ico", "/manifest.webmanifest", "/libs/licenses/OFL-1.1.txt",
+            served: status(["/js/MoquiLib.js", "/css/WebrootVue.qvt.css", "/favicon.ico", "/manifest.webmanifest", "/libs/licenses/OFL-1.1.txt", "/libs/NOTICES.md",
                 "/libs/excalidraw/library/flowchart.excalidrawlib"]),
-            refused: status(["/libs/vue/VERSION", "/README.md", "/js/README.md", "/libs/NOTICES.md"]),
+            refused: status(["/libs/vue/VERSION", "/README.md", "/js/README.md", "/libs/MANIFEST.json"]),
         }
     },
     then({ served, refused }) {
@@ -168,7 +169,7 @@ feature("v5.0.0-13.4.7: a file of a type no page loads is not served from the we
 
 // What a server says of itself to anyone: the headers of its answers, and the MCP server's public card where that is on,
 // whose schema requires a version (the major number alone). The SSH greeting, Git's agent and the XMPP version query are
-// the Rust tests' (ssh_is_switched_off_and_on_..., push_tests, xmpp).
+// the Rust tests' (ssh_is_switched_off_and_on_..., push_tests, a_node_has_no_software_version_to_answer).
 // Does not prove: the version a signed-in user sees in the account menu, which webapp@show-version turns off.
 feature("v5.0.0-13.4.6: no answer to a stranger names the version of a server part", {
     when() {

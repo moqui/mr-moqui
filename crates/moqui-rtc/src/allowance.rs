@@ -13,7 +13,8 @@
  */
 
 //! What one leg may send in a second. A call's media goes through one thread, so without a limit a participant that floods
-//! takes the turns, and a recording's queue, of all the others (OWASP ASVS 17.2.5, 17.2.7).
+//! takes the turns, and a recording's queue, of all the others (OWASP ASVS 17.2.5, 17.2.7). A leg's packets are counted by
+//! their source address, before they are authenticated: that is the decryption, the work the allowance spares.
 
 use std::time::Instant;
 

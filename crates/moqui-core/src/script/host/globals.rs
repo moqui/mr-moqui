@@ -1238,7 +1238,8 @@ fn linear_cache() -> &'static std::sync::Mutex<std::collections::HashMap<(String
 /// `pattern` compiled by the Rust `regex` crate, whose matching takes time linear in the text: no back-references or
 /// look-around, so a pattern a user writes (a forum's content rule, SEC-PFS-90) cannot backtrack for as long as the
 /// request lasts. Kept compiled in a bounded cache ([`LINEAR_CACHE_MAX`]). An error for a pattern over
-/// [`LINEAR_PATTERN_MAX`] characters or one that does not compile.
+/// [`LINEAR_PATTERN_MAX`] characters or one that does not compile. `\<` and `\>` are the characters `<` and `>`, as in a
+/// script's `RegExp` ([`plain_angles`]).
 fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostError> {
     if pattern.chars().count() > LINEAR_PATTERN_MAX {
         return Err(HostError::message(format!(
@@ -1249,7 +1250,7 @@ fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostEr
     if let Some(found) = moqui_lib::sync::lock(linear_cache()).get(&key) {
         return Ok(found.clone());
     }
-    let compiled = regex::RegexBuilder::new(pattern)
+    let compiled = regex::RegexBuilder::new(&plain_angles(pattern))
         .case_insensitive(ignore_case)
         .size_limit(1 << 20)
         .build()
@@ -1260,6 +1261,24 @@ fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostEr
     }
     cache.insert(key, compiled.clone());
     Ok(compiled)
+}
+
+/// `pattern` with each `\<` and `\>` as the plain character. The `regex` crate reads the two as the start and the end of a
+/// word, so a pattern written for a `RegExp` (a mail rule's `List-Id: \<news`) would match other text with no error.
+fn plain_angles(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match (ch, chars.clone().next()) {
+            ('\\', Some('<' | '>')) => {}
+            ('\\', Some(escaped)) => {
+                out.extend([ch, escaped]);
+                chars.next();
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// `StringUtilities.regexTest(pattern, text, ignoreCase)`: whether `text` has a match of `pattern`, in linear time

@@ -47,7 +47,7 @@
         app.component('m-chart',chartComponent);
         app.config.errorHandler = error => { window.moquiReportError=String(error && error.stack || error); };
         app.component('m-markdown',{props:['text'],render(){return h('div',{class:'report-text',
-            innerHTML:DOMPurify.sanitize(marked.parse(this.text || ''))});}});
+            innerHTML:DOMPurify.sanitize(marked.parse(this.text || ''),{SANITIZE_NAMED_PROPS:true})});}});
         app.mount('#report');
         await Vue.nextTick();
         await document.fonts.ready;

@@ -110,6 +110,9 @@ fn a_file_under_the_screen_is_served_with_a_type_a_validator_and_a_cache_rule() 
     mismatched.query = vec![("v".to_string(), "0123456789abcdef".to_string())];
     let mismatched = serve_at(&world.factory, mismatched, &site.root);
     assert!(mismatched.header("ETag").is_some(), "a 304 needs the tag");
+    // a file whatever its caching, so what a signed-in user's answer is held to is not on it (ASVS 3.5.8); a page is none
+    assert!(mismatched.static_file);
+    assert!(!serve_at(&world.factory, request("GET", "/"), &site.root).static_file);
     // a minified file asked with another version is revalidated too
     let mut min = request("GET", "/js/app.min.js");
     min.query = vec![("v".to_string(), "0123456789abcdef".to_string())];

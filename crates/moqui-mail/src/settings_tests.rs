@@ -1343,6 +1343,8 @@ fn a_rule_is_tried_on_recent_mail_without_acting() {
     };
     assert_eq!(ids(&ok("test#EmailRule", &pattern(r"^INVOICE \d$"))), ["R3", "R1"]);
     assert_eq!(ids(&ok("test#EmailRule", &pattern("(e+)+$"))), Vec::<String>::new());
+    // an escaped angle bracket is the character, as it was, not the start of a word
+    assert_eq!(ids(&ok("test#EmailRule", &pattern(r"\<invoice"))), Vec::<String>::new());
     refused(
         "test#EmailRule",
         &pattern("invoice(?= 3)"),
