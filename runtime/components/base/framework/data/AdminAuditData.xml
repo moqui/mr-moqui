@@ -39,6 +39,15 @@ along with this software (see the LICENSE.md file). If not, see
         <parameters parameterName="authorizationDays" parameterValue="1095"/>
         <parameters parameterName="vaultDays" parameterValue="1095"/>
     </moqui.service.job.ServiceJob>
+    <!-- calls, incidents, runs of syncs and loads, looks at others' conversations, deployments: the same, paused -->
+    <moqui.service.job.ServiceJob jobName="purge_EventRecords_daily" description="Purge the calls, incidents, sync and load runs, looks at conversations and deployments past their days"
+            serviceName="org.moqui.admin.AuditServices.purge#EventRecords" cronExpression="0 20 3 * * ?" paused="Y">
+        <parameters parameterName="callDays" parameterValue="365"/>
+        <parameters parameterName="incidentDays" parameterValue="1095"/>
+        <parameters parameterName="syncDays" parameterValue="365"/>
+        <parameters parameterName="agentAuditDays" parameterValue="1095"/>
+        <parameters parameterName="deployDays" parameterValue="1095"/>
+    </moqui.service.job.ServiceJob>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAuditServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminAuditServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"
             authzServiceName="org.moqui.admin.AuthorizationServices.check#AdminService"/>

@@ -1270,8 +1270,8 @@ embeds it.
 
 ### Logs that grow
 
-Three jobs keep the largest logs in bounds. The first two keep everything until someone with `ADMIN_OPERATION_MANAGE` sets
-their parameters (System, Jobs), and the third runs once it is no longer paused:
+Four jobs keep the largest logs in bounds. The first two keep everything until someone with `ADMIN_OPERATION_MANAGE` sets
+their parameters (System, Jobs), and the others run once they are no longer paused:
 
 - `purge_Visit_daily` removes visits older than `daysToKeep` that no order, payment, login or other record refers to.
 - `purge_EntityAuditLog_daily` removes audit log rows older than `daysToKeep`, of the entities in `entityNames` only.
@@ -1280,6 +1280,9 @@ their parameters (System, Jobs), and the third runs once it is no longer paused:
   lines had, and once they are purged the discounts and charges under its lines are copied at 0.
 - `purge_AccessRecords_daily`, which ships paused, removes sign-ins and refused uses after 365 days and authorization changes
   and vault events after 1095. Each period is a parameter, and 0 keeps everything; each account's last own sign-in stays.
+- `purge_EventRecords_daily`, which ships paused too, removes calls and the runs of entity syncs and data loads after 365 days, and
+  resolved incidents, looks at others' conversations and deployments after 1095. A call with a recording, transcript or
+  voicemail stays until that is gone.
 
 On Postgres a DBA may instead partition a log table by time, with a key in the database wider than the model's
 (`PRIMARY KEY (audit_history_seq_id, changed_date)`), and drop old partitions: the table check, finds, updates and deletes by
