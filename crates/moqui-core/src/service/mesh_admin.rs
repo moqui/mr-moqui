@@ -94,6 +94,8 @@ pub const BACKOFF_FIRST_SECONDS: i64 = 30;
 pub const BACKOFF_MAX_SECONDS: i64 = 3600;
 /// How long a line's hash is kept to drop it when seen again.
 const SEEN_KEEP_MILLIS: i64 = 24 * 3_600_000;
+/// How long that of a line known by its packet's id is kept: no order of time drops it later.
+const PACKET_KEEP_MILLIS: i64 = 30 * 24 * 3_600_000;
 /// What the command MAC is over, before the counter and the text.
 pub const MAC_LABEL: &[u8] = b"moqui-mesh-cmd";
 
@@ -350,13 +352,50 @@ pub fn backoff_seconds(failures: i64) -> i64 {
         .min(BACKOFF_MAX_SECONDS)
 }
 
-/// The hash a line is seen once by: its address, its sender timestamp and its text as it came.
+/// What a line's own packet carries that tells it from its sender's other lines, never made from when it was heard but
+/// where it carries nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// The sender's own timestamp, in seconds, which gives the order of its lines too (MeshCore).
+    At(i64),
+    /// The sender's id for the packet, which says nothing of the order (Meshtastic).
+    Packet(i64),
+    /// Nothing: when it was heard, in seconds.
+    Heard(i64),
+}
+
+impl Sent {
+    /// From the parameters `senderStamp` and `packetId`, of which the adapter gives what the message carries.
+    fn of(parameters: &Parameters, now: i64) -> Self {
+        let number = |name: &str| param(parameters, name).and_then(|text| text.parse::<i64>().ok());
+        match (number("senderStamp"), number("packetId")) {
+            (Some(stamp), _) => Sent::At(stamp),
+            (None, Some(id)) => Sent::Packet(id),
+            (None, None) => Sent::Heard(now / 1000),
+        }
+    }
+
+    /// The sender's own time, when the line carries one.
+    fn stamp(self) -> Option<i64> {
+        match self {
+            Sent::At(stamp) => Some(stamp),
+            Sent::Packet(_) | Sent::Heard(_) => None,
+        }
+    }
+}
+
+/// The hash a line is seen once by: its address, its sender timestamp (else its packet's id) and its text as it came.
 #[must_use]
-pub fn line_hash(address_id: &str, sender_stamp: i64, raw: &str) -> String {
+pub fn line_hash(address_id: &str, sent: Sent, raw: &str) -> String {
+    let mark = match sent {
+        Sent::At(stamp) => stamp.to_string(),
+        Sent::Packet(id) => format!("p{id:08x}"),
+        Sent::Heard(at) => format!("h{at}"),
+    };
     let mut digest = sha2::Sha256::new();
     digest.update(address_id.as_bytes());
     digest.update(b"\n");
-    digest.update(sender_stamp.to_string().as_bytes());
+    digest.update(mark.as_bytes());
     digest.update(b"\n");
     digest.update(raw.as_bytes());
     digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
@@ -798,7 +837,18 @@ pub enum Accepted {
     /// The sender's timestamp is past the server's clock by more than [`CLOCK_SKEW_SECONDS`]: refused, never kept as
     /// the last (which would drop the radio's own later lines), and the radio told its clock is ahead.
     ClockAhead,
+    /// A command whose packet carried neither a time nor an id, from an address with no command key: nothing tells it
+    /// from the same one heard again, so it is not taken, and the radio told.
+    NoMark,
 }
+
+/// What the node answers a command it could not tell from one heard before ([`Accepted::NoMark`]).
+pub const NO_MARK: &str = "Your radio's message came without its id, so commands are not taken from it.";
+
+/// What the node answers `unlock` with no code where the messages carry no time of the sender's, and no command key
+/// gives their order.
+pub const UNLOCK_NEEDS_CODE: &str =
+    "Your radio's messages carry no time, so unlock needs a code (unlock 123456), or a command key for this radio.";
 
 /// How far past the server's clock a sender's timestamp may be: a radio set by hand, or one whose clock ran ahead.
 pub const CLOCK_SKEW_SECONDS: i64 = 600;
@@ -819,7 +869,9 @@ pub enum Mode {
 /// The replay checks of a line from `address` (§4.6 item 6) heard through `bridge_id`, and the app's MAC: from a radio
 /// whose link is trusted (§4.6 item 7, the bridge's `sender_verified`); not while it waits after failures; a line seen
 /// before (its hash) dropped; with a command key, the ` ~<counter>.<mac>` suffix good (a key that does not read refuses
-/// every line), and a counter not past the last dropped; a sender timestamp earlier than the last accepted dropped. A
+/// every line), and a counter not past the last dropped; a sender timestamp earlier than the last accepted dropped. On a
+/// network whose messages carry no time, the hash is over the packet's id and kept longer, and only the counter gives an
+/// order; a command to be posted with neither a time, an id nor a key is not taken ([`Accepted::NoMark`]). A
 /// bad or missing MAC is a failure ([`fail`]). An accepted line is kept (`MeshAdminLine`, with the bridge it came
 /// through) under `event_id`, the id it is posted as, when it is to be posted.
 ///
@@ -831,7 +883,7 @@ pub fn accept(
     facade: &EntityFacade,
     address: &Address,
     bridge_id: &str,
-    sender_stamp: i64,
+    sent: Sent,
     raw: &str,
     event_id: Option<&str>,
     mode: Mode,
@@ -851,7 +903,7 @@ pub fn accept(
         audit(facade, address, "mesh-command", "refused: waiting after failures", 2);
         return Ok(Accepted::Refused("waiting after failures"));
     }
-    let hash = line_hash(&address.chat_address_id, sender_stamp, raw);
+    let hash = line_hash(&address.chat_address_id, sent, raw);
     forget_seen(facade, address, now)?;
     let seen = facade
         .find(LINE)?
@@ -867,7 +919,9 @@ pub fn accept(
     }
     // a radio whose clock is ahead: its command refused and the radio told; a lock taken, since it only takes access
     // away; neither kept as the last timestamp
-    let ahead = sender_stamp > now / 1000 + CLOCK_SKEW_SECONDS;
+    let ahead = sent
+        .stamp()
+        .is_some_and(|stamp| stamp > now / 1000 + CLOCK_SKEW_SECONDS);
     if ahead && mode == Mode::Command {
         audit(
             facade,
@@ -877,6 +931,17 @@ pub fn accept(
             2,
         );
         return Ok(Accepted::ClockAhead);
+    }
+    let unmarked = matches!(sent, Sent::Heard(_)) && matches!(address.key, Key::None);
+    if unmarked && event_id.is_some() && mode == Mode::Command {
+        audit(
+            facade,
+            address,
+            "mesh-command",
+            "refused: a message with no time and no packet id",
+            2,
+        );
+        return Ok(Accepted::NoMark);
     }
     let (text, counter) = match (&address.key, mode) {
         (_, Mode::Lock) | (Key::None, _) => (split_mac(raw).0.trim().to_string(), None),
@@ -907,7 +972,7 @@ pub fn accept(
             }
         },
     };
-    if address.last_stamp.is_some_and(|last| sender_stamp < last) {
+    if matches!((sent.stamp(), address.last_stamp), (Some(stamp), Some(last)) if stamp < last) {
         return drop("an earlier sender timestamp");
     }
     let mut row = facade.make_value(LINE)?;
@@ -917,16 +982,22 @@ pub fn accept(
     if let Some(event_id) = event_id {
         row.set("externalEventId", Value::string(event_id));
     }
-    row.set("senderStamp", Value::I64(sender_stamp));
+    if let Some(stamp) = sent.stamp() {
+        row.set("senderStamp", Value::I64(stamp));
+    }
     if let Some(counter) = counter {
         row.set("commandCounter", Value::I64(i64::from(counter)));
     }
     row.set("acceptedDate", stamp(now));
-    row.set("expireDate", stamp(now + SEEN_KEEP_MILLIS));
+    let keep = match sent {
+        Sent::Packet(_) => PACKET_KEEP_MILLIS,
+        Sent::At(_) | Sent::Heard(_) => SEEN_KEEP_MILLIS,
+    };
+    row.set("expireDate", stamp(now + keep));
     row.create(facade)?;
     let mut fields = Vec::new();
-    if !ahead {
-        fields.push(("lastSenderStamp", Value::I64(sender_stamp)));
+    if let Some(stamp) = sent.stamp().filter(|_| !ahead) {
+        fields.push(("lastSenderStamp", Value::I64(stamp)));
     }
     if let Some(counter) = counter {
         fields.push(("lastCounter", Value::I64(i64::from(counter))));
@@ -947,7 +1018,7 @@ fn forget_seen(facade: &EntityFacade, address: &Address, now: i64) -> Result<(),
         .disable_authz()
         .list()?;
     for row in expired.values() {
-        if int_of(row, "senderStamp") == address.last_stamp {
+        if address.last_stamp.is_some() && int_of(row, "senderStamp") == address.last_stamp {
             continue;
         }
         facade
@@ -1298,13 +1369,15 @@ pub fn approval_requested(
 /// `unlock <code>` or `unlock` alone from `address`: a session of that address alone, for
 /// `chat/mesh@admin-session-minutes`, when the instance is `admin`, the user holds `MESH_ADMIN`, admin is on for the
 /// address, and the code is one of the user's second factor's (`validate#UserAuthcFactorCode`, which takes it: a
-/// single-use code ends, a TOTP step is used) or, with no code, the user has the trusted mark. A wrong code is a
+/// single-use code ends, a TOTP step is used) or, with no code, the user has the trusted mark and the line's order is
+/// known (`ordered`: the sender's own time, or a command key's counter). A wrong code is a
 /// failure. Told to the user's devices and the administrators. The answer to send.
 fn unlock(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
     address: &Address,
     code: Option<&str>,
+    ordered: bool,
     now: i64,
 ) -> String {
     let refuse = |why: &str| {
@@ -1345,6 +1418,12 @@ fn unlock(
                 return REFUSED.to_string();
             }
             "code"
+        }
+        // told to whoever may unlock at all, whether marked trusted or not
+        None if !ordered => {
+            end_sessions(facade, address, "refused", now);
+            let _ = refuse("unlock with no code, on a network whose messages carry no time");
+            return UNLOCK_NEEDS_CODE.to_string();
         }
         None => match trust_of(facade, &address.user_id, now) {
             Ok(Some(_)) => "trusted",
@@ -1426,9 +1505,9 @@ fn factory_now() -> Option<std::sync::Arc<ExecutionContextFactory>> {
 }
 
 /// `accept#Line` (the adapter): the replay checks of a line (`text`, as it came, with its sender timestamp
-/// `senderStamp` in seconds) from the registered address of key `externalKey`; with `externalEventId`, the accepted line
-/// is kept under the event id it is then posted as. Out: outcome (accepted with `text`, the suffix taken off;
-/// duplicate; refused), chatAddressId.
+/// `senderStamp` in seconds, else its packet's id `packetId`) from the registered address of key `externalKey`; with
+/// `externalEventId`, the accepted line is kept under the event id it is then posted as. Out: outcome (accepted with
+/// `text`, the suffix taken off; dropped; refused; clockAhead or noMark with the answer), chatAddressId.
 fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(raw)) = (
         param(parameters, "externalKey"),
@@ -1437,9 +1516,7 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("accept#Line needs externalKey and text");
         return Ok(BTreeMap::new());
     };
-    let sender_stamp = param(parameters, "senderStamp")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(0);
+    let now = now_millis();
     let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
         return Ok(out([("outcome", Value::string("refused"))]));
     };
@@ -1449,11 +1526,11 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         facade,
         &address,
         &bridge_id,
-        sender_stamp,
+        Sent::of(parameters, now),
         &raw,
         event_id.as_deref(),
         Mode::Command,
-        now_millis(),
+        now,
     )?;
     Ok(match accepted {
         Accepted::Line { line_hash, text } => out([
@@ -1468,11 +1545,12 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("outcome", Value::string("clockAhead")),
             ("text", Value::string(CLOCK_AHEAD)),
         ]),
+        Accepted::NoMark => out([("outcome", Value::string("noMark")), ("text", Value::string(NO_MARK))]),
     })
 }
 
-/// `unlock#Session` (the adapter): `unlock [code]` from the address of key `externalKey`, its line accepted first.
-/// Out: `text`, the answer.
+/// `unlock#Session` (the adapter): `unlock [code]` from the address of key `externalKey`, its line accepted first,
+/// with the sender timestamp `senderStamp` when its message carried one. Out: `text`, the answer.
 fn unlock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(factory)) = (param(parameters, "externalKey"), factory_now()) else {
         return Ok(out([("text", Value::string(REFUSED))]));
@@ -1492,7 +1570,9 @@ fn unlock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return Ok(out([("text", Value::string(REFUSED))]));
     }
     let code = param(parameters, "code");
-    let text = unlock(&factory, facade, &address, code.as_deref(), now_millis());
+    // the order of the address's lines: the sender's time, or the counter of the command key the line was accepted by
+    let ordered = param(parameters, "senderStamp").is_some() || matches!(address.key, Key::Good(_));
+    let text = unlock(&factory, facade, &address, code.as_deref(), ordered, now_millis());
     Ok(out([("text", Value::string(text))]))
 }
 
@@ -1510,13 +1590,13 @@ fn lock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // a trusted link, a line not seen before and not older than the last; else dropped with no answer, never counted
     let bridge_id = param(parameters, "chatBridgeId").unwrap_or_default();
     let raw = parameters.get("text").map(to_plain_string).unwrap_or_default();
-    let sender_stamp = param(parameters, "senderStamp")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(0);
-    match accept(facade, &address, &bridge_id, sender_stamp, &raw, None, Mode::Lock, now)? {
+    let sent = Sent::of(parameters, now);
+    match accept(facade, &address, &bridge_id, sent, &raw, None, Mode::Lock, now)? {
         Accepted::Line { .. } => {}
         Accepted::ClockAhead => return Ok(out([("text", Value::string(CLOCK_AHEAD))])),
-        Accepted::Dropped(_) | Accepted::Refused(_) => return Ok(out([("text", Value::string(""))])),
+        Accepted::Dropped(_) | Accepted::Refused(_) | Accepted::NoMark => {
+            return Ok(out([("text", Value::string(""))]))
+        }
     }
     let all =
         matches!(parameters.get("all"), Some(Value::Bool(true))) || param(parameters, "all").as_deref() == Some("true");

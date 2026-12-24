@@ -107,7 +107,7 @@ The helper to mr-moqui:
 | `status` | `id`, `connected`, `metrics`, `firmware`, `region`, `preset` | The radio's state |
 | `contacts` | `id`, `contacts`, `more` | A part of the node list |
 | `channels` | `id`, `channels` | The channels: `index`, `name`, `role` |
-| `message` | `from`, `channel`, `text`, `pkc`, `public_key`, `sent_at`, `received_at`, `hops`, `snr`, `rssi`, `packet_id` | A text received: on `channel`, or direct to us when it has none |
+| `message` | `from`, `channel`, `text`, `pkc`, `public_key`, `sent_at`, `received_at`, `hops`, `snr`, `rssi`, `packet_id` | A text received: on `channel`, or direct to us when it has none. `sent_at` is the sender's own time, only when its packet carries one; `packet_id` the sender's id for the packet, by which one heard again is known (left out, or 0: it has none, and a command in it is not taken without a command key) |
 | `delivery` | `id`, `outcome`, `reason` | What became of a `send_direct` with `want_ack`: `delivered`, `relayed` (a neighbour passed it on; the recipient's acknowledgement did not come), `failed` with the radio's reason |
 | `node` | a contact | A node was heard or changed |
 | `position` | `from`, `position` | A node's position |
