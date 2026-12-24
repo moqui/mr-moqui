@@ -22,7 +22,8 @@ read. An address is not a person: people behind one address share its limits, an
 that names only IPv4 addresses refuses the same person over IPv6.
 
 A change holds at once: a grant, membership or `ipAllowed` list written through the services from the next check, also
-for work under way, and in an open socket or stream within a minute.
+for work under way, and in an open socket or stream within a minute. A service call already let in finishes under the
+grant that let it in. A list that would shut its own writer out of their account is refused.
 
 ## Not used
 

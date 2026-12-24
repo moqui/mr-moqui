@@ -1175,9 +1175,10 @@ fn cached<T: Clone>(
 
 /// Read the memberships again when one was written since they were last read and the user's checks are kept: when the
 /// user's groups are not those the checks were read for any more, the checks go, so a membership ended or given takes
-/// effect in work already under way (ASVS 8.3.2); a start or end the write set for later takes effect then. A write of
-/// another user's membership costs this one read and leaves the checks. A failed read is logged and made again at the
-/// next check, which would have made none before the write.
+/// effect in work already under way (ASVS 8.3.2); a start or end the write set for later takes effect then. The groups
+/// are compared whoever read them: a service's, screen's or REST call's own look at them (its tarpit) comes before its
+/// check, and leaves nothing to read here. A write of another user's membership costs one read and leaves the checks. A
+/// failed read is logged and made again at the next check, which would have made none before the write.
 fn note_written_memberships(facade: &EntityFacade) {
     let stale = with_cache(|cache| {
         let kept = cache.checks.is_some() || cache.unnarrowed.is_some();
@@ -1185,17 +1186,25 @@ fn note_written_memberships(facade: &EntityFacade) {
         kept && cache.memberships_read.is_some_and(|read_at| read_at != writes)
     });
     if stale {
-        match load_user_groups(facade) {
-            Ok(groups) => with_session(|session| {
-                let cache = &mut session.authz;
-                if cache.checked_groups.as_ref() != Some(&groups) {
-                    cache.checks = None;
-                    cache.unnarrowed = None;
-                }
-            }),
-            Err(err) => tracing::warn!(error = %err, "could not read the user's group memberships again"),
+        if let Err(err) = load_user_groups(facade) {
+            tracing::warn!(error = %err, "could not read the user's group memberships again");
         }
     }
+    with_session(|session| {
+        let cache = &mut session.authz;
+        let (Some(checked), Some(read)) = (&cache.checked_groups, &cache.groups_read) else {
+            return;
+        };
+        if Arc::ptr_eq(checked, read) {
+            return;
+        }
+        if checked != read {
+            cache.checks = None;
+            cache.unnarrowed = None;
+        }
+        // compared once for each read
+        cache.checked_groups = Some(Arc::clone(read));
+    });
 }
 
 /// The current user's groups, `ALL_USERS` included, as `ec.user.userGroupIdSet`.
@@ -1249,11 +1258,13 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
     }
     // Noted even when the groups are not kept (a write overlapped the read), since checks read for them may be. An
     // earlier one noted before stays: checks kept across a write were read under it.
+    let groups = Arc::new(groups);
     with_session(|session| {
         session.authz.note_boundaries(dates);
         session.authz.memberships_read = Some(writes);
+        session.authz.groups_read = Some(Arc::clone(&groups));
     });
-    Ok(Arc::new(groups))
+    Ok(groups)
 }
 
 /// The user's checks as every decision reads them: narrowed by what the user turned off for agents, when a run set it

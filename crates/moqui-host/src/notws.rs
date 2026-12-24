@@ -114,7 +114,6 @@ const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 /// While the socket carries a call, this often instead: a mobile network's NAT that drops a quiet TCP mapping sooner
 /// keeps it, and a dead socket is noticed in time for the leg's reconnect (plans/archive/Comms-Messaging.md §8.3 item 13).
 const PING_IN_CALL: std::time::Duration = std::time::Duration::from_secs(10);
-const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 /// A send to a socket whose client takes nothing for this long fails, and the socket closes, so a blocked write does
 /// not hold up the loop's own timeouts (`plans/archive/High-Level-Review.md` HL-027). The connection's write timeout does the
 /// same under HTTP/1.1; this covers a socket over HTTP/2, where one stream's window does not block the connection.
@@ -599,7 +598,7 @@ async fn run_socket(
     let mut ping = tokio::time::interval(PING_IN_CALL);
     ping.tick().await;
     let mut pinged = tokio::time::Instant::now();
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     loop {
         tokio::select! {
             biased;

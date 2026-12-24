@@ -1445,6 +1445,7 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
     }
     use apps::{connect, read_until, send, text};
 
+    moqui_host::set_recheck_for_tests(std::time::Duration::from_millis(500));
     let seed = base64::engine::general_purpose::STANDARD.encode(HOST_SEED);
     let helper = crate::termws::helper_property();
     let gate = crate::common::start_with_conf_properties(
@@ -1475,6 +1476,23 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
         let mut after = seen.split_off(before);
         // raw: the title the prompt sets again is an OSC that text() does not read past
         read_until(&mut channel, &mut after, "moqui> ", true).await.unwrap();
+
+        // a program that runs goes on over several checks, and ends at the next one once its permission is taken away,
+        // with nothing typed (ASVS 8.3.2); the prompt, of another permission, is there again
+        send(&channel, b"sh plain\r").await;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        send(&channel, b"echo y-$((2*4))\r").await;
+        let mut running = Vec::new();
+        read_until(&mut channel, &mut running, "y-8", false).await.unwrap();
+        let grants = Arc::clone(&factory);
+        tokio::task::spawn_blocking(move || crate::common::end_grants(&grants, "TERMINAL_HOST"))
+            .await
+            .unwrap();
+        let mut ended = Vec::new();
+        read_until(&mut channel, &mut ended, "not available here", false)
+            .await
+            .unwrap();
+        read_until(&mut channel, &mut ended, "moqui> ", true).await.unwrap();
 
         let handle = connect(address, "shell.only", "moqui")
             .await

@@ -60,7 +60,9 @@ pub(crate) struct AuthzCache {
     pub(crate) boundaries_passed: u64,
     /// The count of membership writes when they were last read ([`super::authz`] `note_written_memberships`).
     pub(crate) memberships_read: Option<u64>,
-    /// The groups `unnarrowed` was read for.
+    /// The groups that read found, whoever made it and whether or not it was kept in `groups`.
+    pub(crate) groups_read: Option<Arc<std::collections::HashSet<String>>>,
+    /// The groups `unnarrowed` was read for: once they are not `groups_read`, the checks go.
     pub(crate) checked_groups: Option<Arc<std::collections::HashSet<String>>>,
     /// The count of writes to the checks' own rows that `checks` and `unnarrowed` are as of ([`super::authz`]
     /// `CHECK_WRITES`).

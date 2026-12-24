@@ -241,7 +241,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     let mut from_stream = [0u8; 4096];
     let mut from_program = [0u8; 16 * 1024];
     let mut sizing = true;
-    let mut check = tokio::time::interval(access::RECHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     loop {
         tokio::select! {

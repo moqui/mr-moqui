@@ -336,10 +336,7 @@ fn open_to(switches: Switches, kind: Kind, permitted: &dyn Fn(&str) -> bool) -> 
     Ok(())
 }
 
-/// How often an open terminal is asked about again: its sign-in, and [`still_open_to`].
-pub(crate) const RECHECK: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Whether `username` may go on with an open session of `kind`: the kind is still switched on, and the user still holds
+/// Whether `username` may go on with an open session of `kind`, asked at each [`crate::recheck`]: the kind is still switched on, and the user still holds
 /// its permission and an open account (ASVS 8.3.2). For a request worker, with nobody signed in.
 ///
 /// # Errors

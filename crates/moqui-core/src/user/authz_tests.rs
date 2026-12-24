@@ -933,6 +933,7 @@ fn an_end_date_written_after_the_checks_were_read_takes_effect_when_it_passes() 
 /// membership given and ended. A write to another user's membership leaves the kept checks as they are.
 #[test]
 fn a_change_of_access_is_seen_by_work_under_way() {
+    const SERVICE: &str = "org.moqui.impl.BasicServices.echo#Data";
     let world = world();
     let _entered = world.context.enter();
     session::set_user("nobody", "nobody");
@@ -991,6 +992,14 @@ fn a_change_of_access_is_seen_by_work_under_way() {
                 ][..],
             ),
             (
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", "BY_GROUP"),
+                    ("artifactName", SERVICE),
+                    ("artifactTypeEnumId", "AT_SERVICE"),
+                ],
+            ),
+            (
                 "moqui.security.ArtifactAuthz",
                 &[
                     ("artifactAuthzId", "BY_GROUP"),
@@ -1021,15 +1030,21 @@ fn a_change_of_access_is_seen_by_work_under_way() {
         left_alone,
         "another user's membership does not read this one's checks again"
     );
-    {
+    let mut until = |thru: Value| {
         let _guard = world.context.disable_authz();
-        row.set(
-            "thruDate",
-            super::super::stamp_value(super::super::now_millis() - 1_000),
-        );
+        row.set("thruDate", thru);
         row.update(&world.facade).unwrap();
-    }
+    };
+    let past = || super::super::stamp_value(super::super::now_millis() - 1_000);
+    until(past());
     assert!(!may(), "and ended");
+    // the same by a service, which reads the user's groups for its tarpit before its own check
+    let served = || crate::service::sync(SERVICE, &std::collections::BTreeMap::new()).is_ok();
+    until(Value::Null);
+    assert!(served() && may(), "given again");
+    until(past());
+    assert!(!served(), "a service after the membership ended");
+    assert!(!may(), "and a find after the service");
 }
 
 /// The check an upsert makes asks whether the user may create and update the entity without pushing a frame: a refusal

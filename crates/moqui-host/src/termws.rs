@@ -60,8 +60,6 @@ pub(crate) const ENDPOINT_PROPERTY: &str = "webapp_terminal_endpoint";
 
 /// A ping goes out this often, so a dead peer is noticed and proxies keep the connection.
 const PING_EVERY: Duration = Duration::from_secs(30);
-/// How often the HTTP session is checked for a logout.
-const SESSION_CHECK: Duration = access::RECHECK;
 /// How long the page has to send its first size.
 const FIRST_SIZE_WAIT: Duration = Duration::from_secs(30);
 /// The pipe between the socket and the session, each way. A paste larger than this waits for the session to read it.
@@ -609,7 +607,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     let mut out = attached.out;
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     let mut typed = false;
     let mut reason = String::new();
@@ -766,7 +764,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
     let mut buffer = vec![0u8; 64 * 1024];
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     let mut reason: Option<String> = None;
     // Until the page closes, input goes to the session; after, the session's output is still read to its end.
