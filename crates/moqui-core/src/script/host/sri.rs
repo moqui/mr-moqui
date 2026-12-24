@@ -129,7 +129,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "formListColumnCharWidths", "getFormNode", "getFormInstance", "getFormHiddenParameters",
         "getSavedFindFullLocation", "getUserFormListFinds", "getUserDefaultFormListFindId",
         "getFormListFindScreenScheduled", "appendToAfterScreenWriter", "appendToScriptWriter", "once",
-        "getAfterScreenWriterText", "getScriptWriterText", "getThemeIconClass", "getCurrentThemeId", "getThemeValues",
+        "getAfterScreenWriterText", "getScriptWriterText", "getListRows", "startListRows", "endListRows", "getThemeIconClass", "getCurrentThemeId", "getThemeValues",
         "getSectionIncludedNode", "getFieldValidation", "getFieldValidationJsRules", "getFieldValidationRules",
         "getFieldTransitionValue", "getMenuItems", "getMenuData", "getExtItems", "getShellData", "getShellProviders",
         "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticNote", "xlsxSheet", "xlsxHeader",
@@ -195,6 +195,9 @@ static SRI: &[Method] = &[
     method!("sri", "getRenderMode", [], Keep, leaf, get_render_mode),
     method!("sri", "isAgentRender", [], Keep, leaf, is_agent_render),
     method!("sri", "isOverlaid", [], Keep, leaf, is_overlaid),
+    method!("sri", "getListRows", [], Keep, leaf, get_list_rows),
+    method!("sri", "startListRows", [], None, leaf, start_list_rows),
+    method!("sri", "endListRows", [], None, leaf, end_list_rows),
     method!("sri", "encodeHtml", [OptValue], None, leaf, encode_html),
     method!("sri", "getActiveScreenDef", [], Keep, leaf, get_active_screen_def),
     method!("sri", "getScreenUrlInfo", [], Keep, leaf, get_screen_url_info),
@@ -612,6 +615,30 @@ fn is_agent_render(_: &mut Call<'_>) -> Result<Ret, HostError> {
 /// (plans/archive/Security-Review-Medium.md SEC-AI-82).
 fn is_overlaid(_: &mut Call<'_>) -> Result<Ret, HostError> {
     read_render(logic::active_overlaid).map(Ret::from)
+}
+
+/// `sri.getListRows()`: the form and the view a request asks the rows of ([`crate::screen::list_rows`]), null in any other
+/// render.
+fn get_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    let asked = read_render(|state| state.list_rows.asked().cloned())?;
+    Ok(Ret::Value(asked.map_or(Value::Null, |asked| {
+        map([
+            ("formId", Value::String(asked.form_id)),
+            ("view", Value::String(asked.view)),
+        ])
+    })))
+}
+
+/// `sri.startListRows()`: what is written from here to `endListRows` is the answer to a request for rows.
+fn start_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    read_render(crate::screen::list_rows::start)?;
+    Ok(done())
+}
+
+/// `sri.endListRows()`: the rows are written, and the render ends.
+fn end_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    read_render(crate::screen::list_rows::end)?;
+    Ok(done())
 }
 
 /// `sri.encodeHtml(text)`: null-safe as Java's `WebUtilities.encodeHtml`, so a null or undefined argument is empty

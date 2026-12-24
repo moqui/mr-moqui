@@ -562,8 +562,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="views" type="xs:string">
             <xs:annotation><xs:documentation>The views of the list the user may switch between (IronStone style-guide §8.2), a comma
                 list of list, board, calendar and tree, the first shown first: board needs a view-board element, calendar a
-                view-calendar and tree a view-tree. A view is a client switch over the same rows, so the filters, sort, saved finds
-                and page apply to each.
+                view-calendar and tree a view-tree. Each view shows the same rows, so the filters, sort, saved finds
+                and page apply to each. The page has the rows of the view it opens with; another view's are read when it is
+                first picked, by a request that runs the screen's actions again and refuses a write in them.
                 The switch is above the list; the choice is kept as the user's LIST_VIEW_ preference for the form, and a view
                 parameter in the URL picks one. Without it, list and the view elements there are.</xs:documentation></xs:annotation>
         </xs:attribute>
