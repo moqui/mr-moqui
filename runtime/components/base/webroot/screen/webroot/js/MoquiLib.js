@@ -948,7 +948,7 @@
             }
             const watched = moqui.watch ? moqui.watch.asks(target, method, opts, headers) : null;
             const load = opts.load || moqui.actLoad;
-            return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => {
+            return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => ({ response, text }))).then(({ response, text }) => {
                 let json;
                 if (text && /^\s*[[{]/.test(text)) {
                     try { json = JSON.parse(text); } catch (err) { json = undefined; }
@@ -971,7 +971,8 @@
                     return moqui.reauth.confirm().then(() => true, () => false)
                         .then((confirmed) => (confirmed ? moqui.request(url, Object.assign({}, opts, { reauth: false })) : settle()));
                 return settle();
-            }), (error) => {
+            }, (error) => {
+                // no answer, or one that was given up or broke off as it came
                 if (watched) moqui.watch.failed(watched);
                 if (error && error.name === "AbortError") throw { aborted: true, status: 0, error };
                 moqui.noteAnswer(0, null);

@@ -338,3 +338,18 @@ test("a form made again is still in the room, and one the user leaves keeps what
     assert.equal(form().fields.name, "Later");
     assert.ok(watch.typedNames(form()).includes("name"), "it is the user's own now");
 });
+
+test("a default text both got is there once, with what the other wrote after it", async () => {
+    const text = "Steps:\n1. open the box\n";
+    room.texts["900-0"] = text;
+    room.draft.note = [text, "900-0"];
+    form().fieldsOriginal.note = "";
+    form().watchAuto_ = Object.assign({}, form().watchAuto_, { note: "Steps:\n" });
+    form().fields.note = "Steps:\n";
+    await settle();
+    const before = sets().length;
+    await press("together");
+    await until("theirs", () => form().fields.note === text);
+    await sleep(260);
+    assert.ok(!sets().slice(before).some((one) => one.field === "note"), "nothing of it is sent as typed here");
+});

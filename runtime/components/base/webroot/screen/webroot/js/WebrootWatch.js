@@ -479,10 +479,12 @@
             const base = part.pending ? part.pending.text : text;
             const madeAt = watch.madeAt(result);
             const alike = (one, two) => watch.alike(one, part.pending ? part.pending.textAt : textAt, two, madeAt);
-            const was = part.kind === "screen" ? watch.read(base) : null;
-            const now = part.kind === "screen" ? watch.read(result.text) : null;
-            const what = part.kind !== "screen" ? (alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page")
-                : alike(was.all, now.all) ? "" : alike(was.page, now.page) ? "list" : "page";
+            // the rows of a view read on their own are a list, and a page's text as a screen is
+            const html = part.kind === "screen" || /^\s*</.test(result.text || "");
+            const was = html ? watch.read(base) : null;
+            const now = html ? watch.read(result.text) : null;
+            const what = html ? (alike(was.all, now.all) ? "" : part.kind === "list" || alike(was.page, now.page) ? "list" : "page")
+                : alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page";
             if (!what) {
                 if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
                 else { if (now) watch.takeHidden(part, was, now); Object.assign(part, { text: result.text, textAt: madeAt }); }
@@ -608,6 +610,11 @@
             doc.querySelectorAll('[data-volatile], .m-volatile, input[type="hidden"]').forEach((el) => el.remove());
             const all = watch.timeless(doc.body.innerHTML);
             doc.querySelectorAll(".q-table__container").forEach((el) => el.remove());
+            // the rows of a list are in its views too: their values, and a template for the cells of each
+            doc.querySelectorAll("m-list-views").forEach((el) => {
+                [":rows", ":board", ":calendar", ":tree"].forEach((name) => el.removeAttribute(name));
+                Array.from(el.children).filter((kid) => kid.localName === "m-template").forEach((kid) => kid.remove());
+            });
             return { all, page: watch.timeless(doc.body.innerHTML), hidden };
         },
         // Nothing the user sees changed, but a stamp or a key a form will send did.
@@ -796,7 +803,7 @@
                 const row = !multi && /_\d+$/.test(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
-                    out.push({ form, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
+                    out.push({ form, field: name, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
                         inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
@@ -813,6 +820,8 @@
                 const inside = parts.some((part) => {
                     if (part.follow && part.follow.changed) return false;
                     const vm = watch.ownerOf(part);
+                    // the rows of a view are made anew, not the list, its pane and its other views
+                    if (part.vm.watchRows) return !!(vm.$el && vm.$el.contains && vm.$el.contains(el)) && !!el.closest(part.vm.watchRows);
                     return (vm.$el && vm.$el.contains && vm.$el.contains(el)) || (el.closest(".q-popup-edit") && !watch.dialogOf(vm));
                 });
                 if (inside) out.push(text);
@@ -938,7 +947,9 @@
         },
         // What was typed and has no field any more is shown, to be copied.
         settle() {
-            const lost = watch.kept;
+            // a form that was not made anew has it still
+            const stays = (item) => watch.forms().includes(item.form) && same(item.form.fields[item.field], item.mine);
+            const lost = watch.kept.filter((item) => !stays(item));
             watch.kept = [];
             if (!lost.length) return;
             watch.state.lost = lost.map((item) => ({ label: item.label, text: item.mineText }));

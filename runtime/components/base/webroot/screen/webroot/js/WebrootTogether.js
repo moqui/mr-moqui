@@ -384,7 +384,9 @@
                     share.known[name] = began;
                     if (!own(values, name)) { if (mine !== began) together.typed(share, name); return; }
                     // a change on its way when the connection was lost is in the text there, or not
-                    const base = own(flew, name) ? (message.had >= flew[name].no ? flew[name].value : flew[name].base) : own(before, name) ? before[name] : began;
+                    // and a text a control put in (a default) is not the user's: each who has the form open got it
+                    const given = own(form.watchAuto_ || {}, name) ? kinds.long.out(form.watchAuto_[name]) : began;
+                    const base = own(flew, name) ? (message.had >= flew[name].no ? flew[name].value : flew[name].base) : own(before, name) ? before[name] : given;
                     together.now(share, name, base, values[name][0], values[name][1]);
                     return;
                 }

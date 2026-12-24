@@ -4708,12 +4708,14 @@
     });
 
     // The default-transition of a field: asked as the field is drawn (defaultLoadInit) and as a field it depends on changes. The
-    // component's takeDefault(text) says what the answer does; of two answers the one asked for last counts.
+    // component's takeDefault(text, others) says what the answer does; of two answers the one asked for last counts. With
+    // others it was someone who fills the form in too that set the other field: the one who set it gets the default for all,
+    // and the rest learn which text that is.
     const defaultValueMixin = {
         props: { fields: Object, defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
         data() { return { loading: false, defaultAsks: 0 }; },
         methods: {
-            populateFromUrl() {
+            populateFromUrl(others) {
                 if (!this.defaultUrl || !this.defaultUrl.length) return;
                 const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
                 if (!hasAllParms && !this.dependsOptional) return;
@@ -4722,15 +4724,14 @@
                 moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
                     if (ask !== this.defaultAsks) return;
                     this.loading = false;
-                    this.takeDefault(result.text || "");
+                    this.takeDefault(result.text || "", others === true);
                 }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
             }
         },
         mounted() {
             if (!this.defaultUrl || !this.defaultUrl.length) return;
-            // the one who set the other field, of those who fill the form in together, gets the default for all
             if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => {
-                this.$watch(() => this.fields[this.dependsOn[doParm]], () => { if (!othersValue(this.fields, this.dependsOn[doParm])) this.populateFromUrl(); });
+                this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl(othersValue(this.fields, this.dependsOn[doParm])));
             });
             if (this.defaultLoadInit) this.populateFromUrl();
         }
@@ -4758,7 +4759,7 @@
             }
         },
         methods: {
-            takeDefault(text) { if (text) this.onInput(text); }
+            takeDefault(text, others) { if (text && !others) this.onInput(text); }
         }
     });
 
@@ -5056,7 +5057,8 @@
                 .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
         },
         methods: {
-            takeDefault(text) {
+            takeDefault(text, others) {
+                if (others) { this.givenText = text; return; }
                 if (this.local && this.local !== this.givenText) return;
                 this.givenText = text;
                 if ((this.local || "") !== text) this.onInput(text);
@@ -8599,10 +8601,12 @@
                 const again = () => {
                     const read = this.reads[kind];
                     if (read) this.reads = Object.assign({}, this.reads, { [kind]: markRaw(Object.assign({}, read, { changes: -1 })) });
+                    // on their way already: the answer is watched as it comes
+                    if (this.ask && this.kindOf(this.ask.name) === kind) return;
                     if (this.kindOf(this.current) !== kind) moqui.watch.clear(parts[kind]);
                     else { this.old = true; this.freshen(); }
                 };
-                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchUnseen: () => this.kindOf(this.current) !== kind });
+                const part = parts[kind] || (parts[kind] = { watchPart_: null, watchTake: again, watchReload: again, watchRows: kind === "tree" ? ".m-list-tree" : ".m-board, .m-calendar", watchUnseen: () => this.kindOf(this.current) !== kind });
                 return moqui.watch.part(part, "list", this) || undefined;
             },
             dropRowParts() { Object.values(this.rowParts_ || {}).forEach((part) => moqui.watch.clear(part)); },

@@ -159,6 +159,9 @@ feature("the rows of a view read on their own are read again when Entity Watch t
         assert.equal(page.evaluate(() => answers.length), 3)
         page.locator("#Items_views_board").click()
         page.waitFor(() => answers.length === 4)
+        // told of a change while the list still shows and the rows are on their way: they are watched all the same
+        assert.equal(page.evaluate(() => parts().length), 1)
+        run(() => parts()[0].vm.watchTake())
 
         // gone with the list
         run(() => { answers[3](cards(["Two"])) })

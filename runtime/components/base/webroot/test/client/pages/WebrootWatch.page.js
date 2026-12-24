@@ -147,6 +147,14 @@ test("what is another at each load is not a change", () => {
     assert.notEqual(watch.timeless(data(1, "2026-12-01T00:00:00Z")), watch.timeless(data(1, "2026-12-02T00:00:00Z")));
 });
 
+test("the rows of a list are no part of the page around it, in its table and in its views", () => {
+    const list = (label, title) => watch.read(`<h1>${title}</h1><m-list-views id="V" :rows="[{label:'${label}'}]" :board="{columns:[{label:'${label}'}]}" shown="list">` +
+        `<div class="q-table__container">${label}</div><template v-slot:card_0><b>${label}</b></template></m-list-views>`);
+    assert.notEqual(list("one", "A").all, list("two", "A").all);
+    assert.equal(list("one", "A").page, list("two", "A").page);
+    assert.notEqual(list("one", "A").page, list("one", "B").page);
+});
+
 test("a check asks for the lists of the page at the views they were written at", () => {
     const list = (form, view) => `<m-list-views id="${form}_views" :rows="[{a:1&gt;0}]" shown="${view}" rows-url="/apps/x" rows-form="${form}">`;
     assert.equal(watch.viewsIn("<p>" + list("Items", "board") + "</m-list-views>" + list("Two_1", "tree")), "Items=board&Two_1=tree");
@@ -231,6 +239,18 @@ test("a row's text goes with its record, and one whose record is gone is shown",
     assert.deepEqual(watch.state.lost.map((item) => item.text), ["50"]);
     assert.deepEqual([0, 1].map((at) => input("count_" + at).value), ["1", "70"]);
     await press("resolve");
+});
+
+test("what was typed in a form that was not made anew is not shown as lost", async () => {
+    const form = moqui.screenForms.find((one) => one.$attrs.name === "EditOrder");
+    form.fields.note = "still here";
+    const item = (mine) => ({ form, field: "note", mine, label: "Note", mineText: mine });
+    watch.kept = [item("still here"), item("gone")];
+    watch.settle();
+    assert.deepEqual(watch.state.lost.map((one) => one.text), ["gone"]);
+    await press("resolve");
+    form.fields.note = form.fieldsOriginal.note;
+    await settle();
 });
 
 test("text outside the forms is not lost without a word", async () => {
@@ -459,6 +479,15 @@ test("the notice says who made the change", async () => {
     await until("the name", () => /Person B changed what this page shows/.test($(".m-watch-notice") ? $(".m-watch-notice").textContent : ""));
     await press("apply");
     assert.equal(watch.state.changer, "");
+});
+
+test("a load given up as its answer comes is on its way no more", async () => {
+    const answer = globalThis.fetch;
+    const broken = { ok: true, status: 200, headers: new Headers(), text: async () => { throw new DOMException("given up", "AbortError"); } };
+    globalThis.fetch = async () => broken;
+    try { await assert.rejects(moqui.request("/apps/Order.qvt", { watch: watch.part({ watchPart_: null }, "screen", vm) }), (err) => err.aborted === true && err.status === 0); }
+    finally { globalThis.fetch = answer; }
+    assert.equal(watch.flying.size, 0);
 });
 
 test("turned off, no request names the tab and nothing is said", async () => {
