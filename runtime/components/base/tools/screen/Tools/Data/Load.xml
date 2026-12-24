@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Load" default-menu-index="5">
 
-    <transition name="load" authz-action="all">
+    <transition name="load" method="post" authz-action="all">
         <actions><script><![CDATA[
             const edl = ec.entity.makeDataLoader()
             let source = ""
@@ -120,7 +120,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
 
             if (checkOnly) {
-                // do nothing, checkOnly handled in screen actions before render
+                // the check runs as the screen renders, a page of its rows at a time, and only for the mark that this POST leaves in
+                // the user's session: a link of another site has none
+                runCheck = ec.user.randomString(24)
+                ec.web.sessionAttributes['DataLoad.check'] = runCheck
             } else {
                 if (onlyCreate) edl.onlyCreate(true)
                 const messages = []
@@ -146,7 +149,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <conditional-response url="." save-parameters="true">
             <condition><expression>checkOnly</expression></condition>
-            <parameter name="runCheck" value="true"/>
+            <parameter name="runCheck"/>
         </conditional-response>
         <default-response url="."/>
         <error-response url="." save-parameters="true"/>
@@ -286,9 +289,9 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section-iterate>
 
         <!-- The check reads the stored records the data names, so it needs what load needs, all actions on this screen, though
-            it runs as the screen renders; the loader refuses the entities a load refuses, and the check does not compare a
+            it runs as the screen renders (for the mark of the user's last Check Data only); the loader refuses the entities a load refuses, and the check does not compare a
             password or encrypted field (plans/archive/Security-Review-Medium.md SEC-TLS-84). -->
-        <section name="CheckDiffSection" condition="runCheck == 'true'"><actions>
+        <section name="CheckDiffSection" condition="runCheck &amp;&amp; runCheck == ec.web?.sessionAttributes['DataLoad.check']"><actions>
             <script><![CDATA[
                 diffInfoList = []
                 if (!ec.artifactExecution.isPermitted(sri.getActiveScreenDef().getLocation(), 'AT_XML_SCREEN', 'all')) {

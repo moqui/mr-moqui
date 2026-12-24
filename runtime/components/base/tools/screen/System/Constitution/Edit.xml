@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="locale"/>
     <parameter name="ruleId"/>
 
-    <transition name="applyEdit">
+    <transition name="applyEdit" method="post">
         <actions>
             <if condition="!canEdit"><return error="true" message="Changing the Constitution needs the ADMIN_CONSTITUTION_GLOBAL permission"/></if>
             <service-call name="org.moqui.admin.ConstitutionServices.get#Constitution" out-map="current"

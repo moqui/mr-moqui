@@ -58,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
     <statement id="dctd6">
         <text>Refusal has who was refused what, and when.</text>
         <link type="implements" artifact="entity:moqui.security.ArtifactAuthzFailure"/>
+        <link type="implements" artifact="entity:moqui.security.MalwareFinding"/>
     </statement>
     <statement id="dg463">
         <text>Shared Device is for the screens of one Route Group.</text>

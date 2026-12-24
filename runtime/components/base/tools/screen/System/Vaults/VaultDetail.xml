@@ -23,14 +23,14 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Vault" default-menu-include="false">
     <parameter name="vaultId" required="true"/>
 
-    <transition name="lease"><default-response url="../Lease"/></transition>
-    <transition name="takeIn"><default-response url="../TakeIn"/></transition>
-    <transition name="revokeLease">
+    <transition name="lease" method="get"><default-response url="../Lease"/></transition>
+    <transition name="takeIn" method="get"><default-response url="../TakeIn"/></transition>
+    <transition name="revokeLease" method="post">
         <service-call name="org.moqui.security.VaultServices.revoke#VaultLease"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="revokeMachineAccess">
+    <transition name="revokeMachineAccess" method="post">
         <actions>
             <service-call name="org.moqui.security.VaultServices.revoke#VaultMachineAccess" out-map="revoked"
                     in-map="{environmentId:environmentId, vaultId:vaultId, vaultItemId:vaultItemId}"/>

@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="modelId"/>
     <parameter name="userId"/>
     <parameter name="samplePath"/>
-    <transition name="modelDetail"><default-response url="../Models/ModelDetail"/></transition>
+    <transition name="modelDetail" method="get"><default-response url="../Models/ModelDetail"/></transition>
 
     <actions>
         <service-call name="org.moqui.agent.AgentAdminServices.get#PromptPreview" out-map="preview"

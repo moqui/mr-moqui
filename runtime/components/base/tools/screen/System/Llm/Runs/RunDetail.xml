@@ -20,14 +20,14 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Run" default-menu-index="2" default-menu-include="false">
 
     <parameter name="runId" required="true"/>
-    <transition name="runList"><default-response url="../RunList"/></transition>
-    <transition name="conversationDetail"><default-response url="../../Conversations/ConversationDetail"/></transition>
-    <transition name="approvalDetail"><default-response url="../../Approvals/ApprovalDetail"/></transition>
-    <transition name="callList"><default-response url="../../Calls/CallList"/></transition>
-    <transition name="cancelRun"><service-call name="org.moqui.agent.AgentAdminServices.cancel#AgentRun"/>
+    <transition name="runList" method="get"><default-response url="../RunList"/></transition>
+    <transition name="conversationDetail" method="get"><default-response url="../../Conversations/ConversationDetail"/></transition>
+    <transition name="approvalDetail" method="get"><default-response url="../../Approvals/ApprovalDetail"/></transition>
+    <transition name="callList" method="get"><default-response url="../../Calls/CallList"/></transition>
+    <transition name="cancelRun" method="post"><service-call name="org.moqui.agent.AgentAdminServices.cancel#AgentRun"/>
         <default-response url="."/><error-response url="."/></transition>
     <!-- why the viewer opens another user's private conversation: kept in the session for the next view alone, in no URL -->
-    <transition name="openPrivate"><parameter name="reason" required="true"/>
+    <transition name="openPrivate" method="post"><parameter name="reason" required="true"/>
         <actions><script>ec.web.sessionAttributes.auditReason = JSON.stringify({id: runId, reason})</script></actions>
         <default-response url="."/></transition>
 

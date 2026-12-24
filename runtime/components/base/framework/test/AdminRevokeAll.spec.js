@@ -152,7 +152,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
         revoked.failedKinds.length == 0
         ["sessions", "loginKeys", "appPasswords", "sshKeys", "sipDevices", "meshRadios", "fastTokens", "deviceCredentials", "passDelegations",
             "ciTokens", "ingestKeys", "shareLinks", "callLinks", "issuedAccess", "portalLinks", "otherLinks", "mcpTokens",
-            "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
+            "factorRecoveries", "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
         counted.error == "" && countKept && counted.revokedCounts.loginKeys == revoked.revokedCounts.loginKeys
         counted.revokedCounts.jobs == revoked.revokedCounts.jobs && counted.pausedJobNames.length == 0
         revoked.revokedCounts.loginKeys >= 1 && revoked.revokedCounts.jobs >= 1

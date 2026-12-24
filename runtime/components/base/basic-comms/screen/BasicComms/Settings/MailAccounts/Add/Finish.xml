@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="emailAccountId"/>
 
-    <transition name="finishSetup">
+    <transition name="finishSetup" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.finish#AccountSetup" in-map="{emailAccountId:emailAccountId}" out-map="finishOut"/>
         <actions><set field="setup" value="done"/></actions>
         <default-response url="../../Account"><parameter name="emailAccountId"/><parameter name="setup"/></default-response>

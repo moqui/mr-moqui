@@ -29,12 +29,11 @@ mod overlay {
     use moqui_lib::error::Error;
     use moqui_lib::sync::lock;
 
-    use super::super::embedded::{ClusterRole, EmbeddedCluster, StartOptions};
+    use super::super::embedded::{ClusterPasswords, ClusterRole, EmbeddedCluster, StartOptions};
+    use super::super::entity_db::SUPERUSER_SLOTS;
 
     /// Overlay pool size. Sims are agent and test work, not request traffic.
     const POOL_MAX: u32 = 16;
-    /// Postgres keeps three slots for superusers past the pool.
-    const SUPERUSER_SLOTS: u32 = 3;
     const DIR_PREFIX: &str = "sim-";
 
     /// Owns the overlay cluster once it has started. Drop it after the facade.
@@ -103,8 +102,8 @@ mod overlay {
                 install_dir: self.install_dir.clone(),
                 pg_stat_statements: false,
                 settings: moqui_core::entity::datasource::EmbeddedSettings::default(),
-                // a throwaway cluster of this process, removed by the next: its own pgpass goes with it
-                password: None,
+                // a throwaway cluster of this process, removed by the next: its password files go with it
+                passwords: ClusterPasswords::default(),
             };
             let (cluster, driver) = EmbeddedCluster::start_with(&dir, &options)?;
             let pool = PoolConfig {

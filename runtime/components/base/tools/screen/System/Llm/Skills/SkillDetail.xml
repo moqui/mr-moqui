@@ -21,12 +21,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="skillId" required="true"/>
 
-    <transition name="skillList"><default-response url="../SkillList"/></transition>
-    <transition name="skillDetail"><default-response url="."/></transition>
-    <transition name="storeSkill"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentSkill"/>
+    <transition name="skillList" method="get"><default-response url="../SkillList"/></transition>
+    <transition name="skillDetail" method="get"><default-response url="."/></transition>
+    <transition name="storeSkill" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentSkill"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="runDetail"><default-response url="../../Runs/RunDetail"/></transition>
-    <transition name="retrievalTest"><default-response url="../RetrievalTest"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../../Runs/RunDetail"/></transition>
+    <transition name="retrievalTest" method="get"><default-response url="../RetrievalTest"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentSkill" value-field="skill"/>

@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="thread"/>
 
     <!-- a row's action on its thread: read, unread or archive -->
-    <transition name="state">
+    <transition name="state" method="post">
         <actions><script><![CDATA[
             if (!['read', 'unread', 'archive'].includes(action)) ec.message.addError(ec.l10n.localize('Unknown action') + ': ' + (action || ''))
             else ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'set#ThreadState', parameters: {targetList: [{store: store || '', threadId: threadId || ''}],

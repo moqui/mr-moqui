@@ -1,10 +1,10 @@
 // The links, codes and tokens that were given out, ended all at once (docs/security/Credentials.md, "Ending access"):
-// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds issuedAccess, otherLinks and mcpTokens and with countOnly, and the
+// org.moqui.admin.IdentityServices.revoke#AllAccess with the kinds factorRecoveries, issuedAccess, otherLinks and mcpTokens and with countOnly, and the
 // same for `moqui operator end-links`, which has no signed-in user and must say why. The runs are in transactions the spec
 // rolls back, so the other specs' codes and links are as they were.
 // Run: ./moq test framework --spec EndLinks
 const USER = "SPEC_ENL_USER"
-const LINK_KINDS = ["issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
+const LINK_KINDS = ["factorRecoveries", "issuedAccess", "portalLinks", "otherLinks", "mcpTokens"]
 const later = Date.now() + 86400000
 
 const make = (entityName, fields) => ec.entity.makeValue(entityName).setFields(fields, true, null, null).create()
@@ -27,7 +27,8 @@ const state = () => ({
     locationUser: one("moqui.maps.LocationShareAudience", {locationShareId: "SPEC_ENL_SHARE", audienceSeqId: "02"}).revokedDate != null,
     fileAddress: one("moqui.xmpp.XmppUpload", {xmppUploadId: "SPEC_ENL_UPLOAD"}).tokenHash === "spec-enl",
     turn: one("moqui.agent.AgentRemoteTurn", {turnId: "SPEC_ENL_TURN"}).closedDate != null,
-    callback: one("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}) != null
+    callback: one("moqui.agent.AgentPushConfig", {pushConfigId: "SPEC_ENL_PUSH"}) != null,
+    recovery: one("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY"}).statusId
 })
 const auditRows = () => ec.entity.find("moqui.entity.EntityAuditLog").condition({pkPrimaryValue: "_NA_", changedFieldName: "allAccess"}).disableAuthz().list()
 
@@ -62,6 +63,8 @@ spec({
             fromFactorId: "UserAccountEmail", fromDate: now, thruDate: later})
         make("moqui.security.UserAuthcFactor", {factorId: "SPEC_ENL_PRINTED", userId: USER, factorTypeEnumId: "UafSingleUse",
             fromDate: now, thruDate: later})
+        make("moqui.security.FactorRecovery", {factorRecoveryId: "SPEC_ENL_RECOVERY", userId: USER, statusId: "FrecRequested",
+            requestedDate: now, expireDate: later})
         make("moqui.security.UserAppCode", {codeHash: "spec-enl", userId: USER, expireDate: later})
         make("moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE", codeHash: "spec-enl", createdDate: now, expireDate: later})
         make("moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG", tokenHash: "spec-enl", expireDate: later})
@@ -87,6 +90,7 @@ spec({
             ["moqui.security.public.RegistrationChallenge", {registrationChallengeId: "SPEC_ENL_REG"}],
             ["moqui.edge.EdgePairingCode", {edgePairingCodeId: "SPEC_ENL_EDGE"}],
             ["moqui.security.UserAppCode", {codeHash: "spec-enl"}],
+            ["moqui.security.FactorRecovery", {userId: USER}],
             ["moqui.security.UserAuthcFactor", {userId: USER}],
             ["moqui.security.UserResetPassword", {userId: USER}],
             ["moqui.security.UserAccount", {userId: USER}]
@@ -113,6 +117,7 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
     then({before, counted, afterCount, auditedByCount, ended, now}) {
         counted.failedKinds.length == 0 && LINK_KINDS.every(kind => counted.revokedCounts[kind] >= 0)
         counted.revokedCounts.issuedAccess >= 6 && counted.revokedCounts.otherLinks >= 2 && counted.revokedCounts.mcpTokens >= 2
+        counted.revokedCounts.factorRecoveries >= 1 && before.recovery == "FrecRequested"
         JSON.stringify(afterCount) == JSON.stringify(before) && auditedByCount == 0
         ended.answer.failedKinds.length == 0
         LINK_KINDS.every(kind => ended.answer.revokedCounts[kind] == counted.revokedCounts[kind])
@@ -121,7 +126,7 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
         ended.state.sentCode <= now && ended.state.printedCode == later
         !ended.state.appCode && ended.state.edgeCode <= now && ended.state.registration <= now
         ended.state.locationLink && !ended.state.locationUser && !ended.state.fileAddress
-        ended.state.turn && !ended.state.callback
+        ended.state.turn && !ended.state.callback && ended.state.recovery == "FrecCancelled"
         ended.audit.length == 1 && ended.audit[0].by == null
         ended.audit[0].reason == "moqui operator (uid 0): Spec restore" && ended.audit[0].summary.includes("issuedAccess: ")
     }

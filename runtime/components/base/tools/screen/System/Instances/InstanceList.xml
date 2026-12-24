@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Instances" default-menu-index="1">
 
-    <transition name="instanceDetail"><default-response url="../InstanceDetail"/></transition>
+    <transition name="instanceDetail" method="get"><default-response url="../InstanceDetail"/></transition>
     <transition name="createAppInstance" method="post"><service-call name="org.moqui.dev.InstanceServices.create#AppInstance"/>
         <default-response url="../InstanceDetail"/></transition>
     <!-- the actions of an instance, as its page posts them: request#InstanceAction runs it, or asks for its lease -->

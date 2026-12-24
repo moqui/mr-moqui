@@ -22,18 +22,18 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Identities and signatures" default-menu-index="2" menu-image="sym_o_person" menu-image-type="icon">
 
-    <transition name="storeIdentity">
+    <transition name="storeIdentity" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.store#Identity" in-map="{emailIdentityId:emailIdentityId, emailAccountId:emailAccountId,
                 emailAddress:emailAddress, displayName:displayName, replyToAddress:replyToAddress, signatureHtml:signatureHtml,
                 signaturePlacementEnumId:signaturePlacementEnumId, useForReplies:(useForReplies == 'Y' ? 'Y' : 'N'), isDefault:isDefault}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Identity saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="makeDefault">
+    <transition name="makeDefault" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailIdentity" in-map="{emailIdentityId:emailIdentityId, isDefault:true}"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteIdentity">
+    <transition name="deleteIdentity" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.delete#EmailIdentity" in-map="{emailIdentityId:emailIdentityId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Identity deleted</message></if></actions>
         <default-response url="."/>

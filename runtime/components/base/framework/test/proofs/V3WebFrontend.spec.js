@@ -126,6 +126,30 @@ feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but fo
     },
 })
 
+// What a signed-in user is answered names the pages that may show it as an image, a script or a style: this site's, which
+// the owner's other subdomains are of. The controls are what any page may load: a static file, whoever asks and however it
+// may be kept, and an answer to no one signed in. The frame of an Assist canvas has an origin of its own and loads Vue and
+// its runtime with a version that is not the file's (no-cache), in the apps with the user's key on the request.
+// Does not prove: that a browser holds to it, which is its part; that an application marks its public files as public.
+feature("v5.0.0-3.5.8: what a signed-in user is answered loads in no other site's page", {
+    when() {
+        const { username, password } = account()
+        const policy = (res) => res.headers("Cross-Origin-Resource-Policy").join(",")
+        const signedIn = session({ user: username, password })
+        return {
+            page: policy(signedIn.get("/qapps")), data: policy(signedIn.get("/qapps/clientConfig")),
+            dav: policy(session().request("PROPFIND", "/dav/")),
+            files: ["/js/MoquiLib.js", "/js/WebrootAssistSandbox.js?v=1", "/libs/vue/vue.global.prod.js?v=1"].map((path) => signedIn.get(path))
+                .map((res) => `${res.status} ${policy(res)}`),
+            stranger: policy(session().get("/Login")),
+        }
+    },
+    then({ page, data, dav, files, stranger }) {
+        page == "same-site" && data == "same-site" && dav == "same-site"
+        files == ["200 ", "200 ", "200 "] && stranger == ""
+    },
+})
+
 // The policy of the shipped conf, in a browser. It opens the sign-in page and the signed-in shell's tools, which must break
 // none of it, then puts a script and a base element of another site in the page, which the browser must refuse and report.
 // The script's address answers nothing: the policy refuses it before any request.

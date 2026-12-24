@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{is_blocked, matches_tag, media_type, safe_segments};
+use super::{is_served_type, matches_tag, media_type, safe_segments};
 
 fn names(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_string()).collect()
@@ -47,7 +47,7 @@ fn traversal_hidden_and_odd_names_are_refused() {
 }
 
 #[test]
-fn sources_are_blocked_and_assets_are_not() {
+fn only_the_types_a_page_loads_and_those_the_conf_adds_are_served_and_never_a_source() {
     for name in [
         "a/Login.xml",
         "a/x.ftl",
@@ -56,11 +56,40 @@ fn sources_are_blocked_and_assets_are_not() {
         "a/CONF.XML",
         "a/b.properties",
     ] {
-        assert!(is_blocked(name), "{name}");
+        assert!(!is_served_type(name, ""), "{name}");
+        assert!(!is_served_type(name, "xml, .ftl,fancy,groovy,properties"), "{name}");
     }
-    for name in ["a/x.css", "a/x.min.js", "a/readme", "a/xml", "a/font.woff2"] {
-        assert!(!is_blocked(name), "{name}");
+    for name in [
+        "a/x.css",
+        "a/x.min.js",
+        "a/Logo.PNG",
+        "a/font.woff2",
+        "a/app.webmanifest",
+        "a/Island.qvue",
+        // the libraries' licence notices, and a web application's own manifest
+        "a/libs/NOTICES.md",
+        "a/manifest.json",
+        "a/libs/vue/manifest.json",
+    ] {
+        assert!(is_served_type(name, ""), "{name}");
     }
+    // anything else is not found: a note, an archive, a database dump, a key, a name with no extension
+    for name in [
+        "a/README.md",
+        "a/old.zip",
+        "a/data.csv",
+        "a/x.js.bak",
+        "a/server.pem",
+        "a/VERSION",
+        "a.js/VERSION",
+        // the list of the libraries' versions
+        "a/libs/MANIFEST.json",
+        "a/libs/manifest.JSON",
+    ] {
+        assert!(!is_served_type(name, ""), "{name}");
+    }
+    assert!(is_served_type("a/data.CSV", "zip, .csv"));
+    assert!(!is_served_type("a/README.md", "zip, .csv"));
 }
 
 #[test]

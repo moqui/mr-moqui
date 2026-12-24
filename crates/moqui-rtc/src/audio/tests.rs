@@ -17,6 +17,7 @@
 //! tested in moqui-audio.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::codec::by_name;
 use super::g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
@@ -378,11 +379,52 @@ fn a_room_decodes_and_mixes_three_legs() {
     assert_eq!(room.ignored(), 1);
 }
 
+/// OWASP ASVS 17.2.7: a leg that floods is left out of a recording's queue past what a leg may put there, so the others'
+/// frames all go in and none counts as dropped (a recorder that lost frames ends the recording); a second later the leg's
+/// are taken again.
+#[test]
+fn a_leg_that_floods_leaves_the_queue_to_the_others() {
+    let (mut tap, rx) = QueueTap::channel(1_500, Kinds::All);
+    let (flooding, other): (Arc<str>, Arc<str>) = ("A".into(), "B".into());
+    let start = Instant::now();
+    let frame = |leg, at| TapFrame {
+        at,
+        leg,
+        kind: Kind::Audio,
+        source: Source::Microphone,
+        rid: None,
+        codec: "opus",
+        rtp_time: 0,
+        clock_rate: 48_000,
+        data: b"frame",
+        keyframe: false,
+        audio_level: None,
+    };
+    for _ in 0..5_000 {
+        tap.on_frame(&frame(&flooding, start));
+    }
+    for _ in 0..50 {
+        tap.on_frame(&frame(&other, start));
+    }
+    let stats = || {
+        (
+            rx.stats().delivered(),
+            rx.stats().over_allowance(),
+            rx.stats().dropped(),
+        )
+    };
+    assert_eq!(stats(), (1_050, 4_000, 0));
+    tap.on_frame(&frame(&flooding, start + std::time::Duration::from_secs(1)));
+    assert_eq!(stats(), (1_051, 4_000, 0));
+}
+
 #[test]
 fn a_full_queue_drops_and_counts_rather_than_blocks() {
     let (mut tap, rx) = QueueTap::channel(4, Kinds::Audio);
     let leg: Arc<str> = "A".into();
+    let at = Instant::now();
     let frame = |kind| TapFrame {
+        at,
         leg: &leg,
         kind,
         source: Source::Microphone,

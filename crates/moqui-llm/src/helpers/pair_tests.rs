@@ -93,6 +93,8 @@ fn worker(listener: TcpListener) -> Json {
     let deadline = Instant::now() + Duration::from_secs(10);
     let accept = || loop {
         if let Ok((stream, _)) = listener.accept() {
+            // on macOS it takes the listener's mode, and a read before the request is there would fail
+            stream.set_nonblocking(false).unwrap();
             return stream;
         }
         assert!(Instant::now() < deadline, "the manager did not finish pairing");

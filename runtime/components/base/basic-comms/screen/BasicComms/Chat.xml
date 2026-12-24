@@ -202,8 +202,10 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the rooms a message may be forwarded to (mine, not archived): [{value (chatRoomId), label}] -->
-    <transition name="forwardRooms" read-only="true">
+    <!-- the rooms a message may be forwarded to (mine, not archived): [{value (chatRoomId), label}]. This search, searchUsers and
+        searchRecords take a POST: the drop-downs of Chat.qvue and ChatPanel.qvue send one, also in the copies that the
+        installed desktop and phone apps carry. -->
+    <transition name="forwardRooms" method="post" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.find#Rooms').parameters({searchText: term || null, limit: 30}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? [] : Array.from(out.roomList || []).filter((room) => room.isMember && !room.archivedDate)
@@ -257,7 +259,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the people pickers (new direct message, new room, add members): [{value (userId), label}]; with numbers=true (the
         new-chat pickers of a user with a number that texts) a term that is a phone number comes first as tel:<number> -->
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="post" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.CommsServices.search#Users').parameters({term: term || '', limit: 12}).call()
             const found = ec.message.hasError() ? [] : Array.from(out.userList || []).filter((user) => user.id !== ec.user.userId)
@@ -299,7 +301,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Messages ========== -->
 
-    <transition name="send">
+    <transition name="send" method="post">
         <actions><script><![CDATA[
             const number = (value) => value == null || value === '' ? null : Number(value)
             // an encrypted room's message (C7) is ciphertext: encryptedJson, with its mentions in the clear (mentionUserIds)
@@ -315,7 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="edit">
+    <transition name="edit" method="post">
         <actions><script><![CDATA[
             // an encrypted room's message (C7) is ciphertext: encryptedJson, with its mentions in the clear (mentionUserIds)
             let sealed = null
@@ -329,7 +331,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="redact">
+    <transition name="redact" method="post">
         <actions><script><![CDATA[
             const ran = ec.service.sync().name('org.moqui.edge.ClientSyncServices.call#ClientRequest').parameters({serviceName: 'org.moqui.chat.ChatServices.redact#Message',
                 clientRef: clientRef || null, parameters: {chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0), reason: reason || null}}).call()
@@ -338,7 +340,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="react">
+    <transition name="react" method="post">
         <actions><script><![CDATA[
             // an encrypted room's reaction (C7): its key is ciphertext (encryptedJson), taken back by its reactionEventSeq
             let sealed = null
@@ -353,7 +355,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a message's delivery to a bridge sent again (C1): its sender, a moderator, or ChatBridgeAdmin; a refusal answers
         reasonCode in its own transaction, so the answer still goes out -->
-    <transition name="retryDelivery">
+    <transition name="retryDelivery" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.retry#Delivery').parameter('chatBridgeDeliveryId',
                 chatBridgeDeliveryId || '').requireNewTransaction(true).call()
@@ -363,7 +365,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="pin">
+    <transition name="pin" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.pin#Message').parameters({chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0),
                 pinned: String(pinned) !== 'false'}).call()
@@ -372,7 +374,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a poll: the question, its options (optionsJson, a JSON list of texts), anonymous, multiple and when it closes -->
-    <transition name="createPoll">
+    <transition name="createPoll" method="post">
         <actions><script><![CDATA[
             let options = []
             try { options = JSON.parse(optionsJson || '[]') } catch (err) { options = [] }
@@ -387,7 +389,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- my vote: the options chosen (optionIds, comma separated; none takes the vote back) -->
-    <transition name="votePoll">
+    <transition name="votePoll" method="post">
         <actions><script><![CDATA[
             const ids = optionIds ? String(optionIds).split(',').map((id) => id.trim()).filter((id) => id).map(Number) : []
             const ran = ec.service.sync().name('org.moqui.edge.ClientSyncServices.call#ClientRequest').parameters({serviceName: 'org.moqui.chat.ChatServices.vote#Poll',
@@ -397,7 +399,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="closePoll">
+    <transition name="closePoll" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.close#Poll').parameters({chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0)}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {poll: out.poll})
@@ -406,7 +408,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a card or a text with buttons (Comms-Messaging §18.3 phase 13): richJson (send#Rich's rich), attachmentIds (the
         card's picture, comma separated) -->
-    <transition name="sendRich">
+    <transition name="sendRich" method="post">
         <actions><script><![CDATA[
             let rich = null
             try { rich = JSON.parse(richJson || 'null') } catch (err) { rich = null }
@@ -419,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a tap on a reply button of a message: index, of card cardIndex or of its chips -->
-    <transition name="replySuggestion">
+    <transition name="replySuggestion" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatRichServices.reply#Suggestion').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq || 0), index: Number(index || 0), cardIndex: cardIndex !== null && cardIndex !== undefined && cardIndex !== '' ? Number(cardIndex) : null,
@@ -446,7 +448,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a tap on a composer suggestion: its text goes in the composer; nothing is sent -->
-    <transition name="useComposerSuggestion">
+    <transition name="useComposerSuggestion" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatSuggestServices.use#ComposerSuggestion').parameters({chatRoomId: chatRoomId || '',
                 index: Number(index || 0), text: text || null}).call()
@@ -455,7 +457,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- × on the composer suggestions: they are hidden -->
-    <transition name="dismissComposerSuggestions">
+    <transition name="dismissComposerSuggestions" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatSuggestServices.dismiss#ComposerSuggestions').parameters({chatRoomId: chatRoomId || ''}).call()
             ec.web.sendJsonResponse({dismissed: !ec.message.hasError() && out.dismissed === true})
@@ -463,14 +465,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the sender takes the link previews off their message -->
-    <transition name="removePreviews">
+    <transition name="removePreviews" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.remove#LinkPreviews').parameters({chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0)}).call()
             ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="markRead">
+    <transition name="markRead" method="post">
         <actions><script><![CDATA[
             const ran = ec.service.sync().name('org.moqui.edge.ClientSyncServices.call#ClientRequest').parameters({serviceName: 'org.moqui.chat.ChatServices.mark#Read',
                 clientRef: clientRef || null, parameters: {chatRoomId: chatRoomId || '', eventSeq: eventSeq ? Number(eventSeq) : null,
@@ -480,7 +482,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="markAllRead">
+    <transition name="markAllRead" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.mark#AllRead').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {roomCount: out.roomCount})
@@ -542,7 +544,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="sendLiveFromHere" location="component://basic-comms/template/ChatStickerTransitions.xml"/>
     <transition-include name="stopLiveLocation" location="component://basic-comms/template/ChatStickerTransitions.xml"/>
     <!-- files for the next message: each stored on its own, or one sent in chunks (uploadId) -->
-    <transition name="upload">
+    <transition name="upload" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.upload#ChatFiles').parameters({chatRoomId: chatRoomId || '', file: file || null,
                 voiceNote: String(voiceNote) === 'true',
@@ -554,7 +556,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a record made from a message by an app's create-from provider (kind: an app's, such as task), which files it there; an
         app offers it with an ext-action on chat-message-actions -->
-    <transition name="createFrom">
+    <transition name="createFrom" method="post">
         <actions><script><![CDATA[
             // the server has no text of an encrypted room's message (C7): nothing is made from it
             // (only to one who may read the room: another learns nothing of it here, and gets the provider's "not found")
@@ -576,7 +578,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a message filed on a record by an app's record-link provider (the record's own history shows it) -->
-    <transition name="fileOnRecord">
+    <transition name="fileOnRecord" method="post">
         <actions><script><![CDATA[
             // the server has no text of an encrypted room's message (C7): it is not filed on a record
             // (only to one who may read the room: another learns nothing of it here, and gets the provider's "not found")
@@ -598,7 +600,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the records to file a message on: [{value (entity|id), label}] -->
-    <transition name="searchRecords" read-only="true">
+    <transition name="searchRecords" method="post" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.lookup#Records').parameters({operation: 'search', text: term || ''}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? [] : (out.optionList || []))
@@ -609,7 +611,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Rooms and members ========== -->
 
     <!-- a new room; encrypted true or false as the user chose, else the default (E2EE by default, plans/archive/Comms-Messaging.md §6.5) -->
-    <transition name="createRoom">
+    <transition name="createRoom" method="post">
         <actions><script><![CDATA[
             const flag = (value) => value === true || value === 'true' || value === 'Y' ? true : value === false || value === 'false' || value === 'N' ? false : null
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.create#ChatRoom').parameters({roomTypeEnumId: roomTypeEnumId || 'private',
@@ -621,7 +623,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a direct message with these users: the room there is (the encrypted one first), or a new one, encrypted when everyone
         in it has a crypto device; encrypted true: the encrypted direct room of these people, made when there is none (Start an
         encrypted chat in a plain direct room); false: the plain one (a page that cannot encrypt, a call's decline with a text) -->
-    <transition name="createDirect">
+    <transition name="createDirect" method="post">
         <actions><script><![CDATA[
             const sealed = encrypted === true || encrypted === 'true' || encrypted === 'Y' ? true : encrypted === false || encrypted === 'false' || encrypted === 'N' ? false : null
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.create#ChatRoom').parameters({roomTypeEnumId: 'direct',
@@ -632,7 +634,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the user's room with the node, found or made (org.moqui.chat.ChatCommandServices.open#NodeRoom; docs/tools/Chat-Commands.md):
         Server commands in the new-chat menu -->
-    <transition name="nodeRoom">
+    <transition name="nodeRoom" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatCommandServices.open#NodeRoom').call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {chatRoomId: out.chatRoomId, created: out.created})
@@ -642,7 +644,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- whether a new room of the user and these people (userIds, comma-separated) is encrypted by default: one bit
         (org.moqui.chat.ChatKeyServices.get#EncryptionDefault, which names no device), for the unsaved first message's label,
         New room's toggle and Start an encrypted chat -->
-    <transition name="encryptionDefault" read-only="true">
+    <transition name="encryptionDefault" method="get" read-only="true">
         <actions><script><![CDATA[
             const ids = String(userIds || '').split(',').map((id) => id.trim()).filter((id) => id)
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.get#EncryptionDefault').parameter('userIdList', ids).call() || {}
@@ -654,7 +656,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a text to a number (the new-chat pickers): the room of the user's number textFrom (their only one when empty) and
         textTo, found or made, as Calls History's Text a number (org.moqui.call.SmsServices open#PairRoom, which refuses a
         number the user may not text from); textTo and textFrom, as toNumber is a name the script runtime has already -->
-    <transition name="textRoom">
+    <transition name="textRoom" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.SmsServices.open#PairRoom').parameters({toNumber: textTo || '',
                 fromNumber: textFrom || null}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -683,7 +685,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="mergePeople">
+    <transition name="mergePeople" method="post">
         <actions><script><![CDATA[
             const list = (text) => String(text || '').split(',').map((part) => part.trim()).filter((part) => part)
             const out = ec.service.sync().name('org.moqui.chat.ChatPeopleServices.merge#ChatPeople').parameters({personKeyList: list(personKeys),
@@ -693,7 +695,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- hemp: basic-comms:outline/ChatRoom#ev9ny -->
-    <transition name="separatePerson">
+    <transition name="separatePerson" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatPeopleServices.separate#ChatPersonAddress').parameter('addressKey', addressKey || '').call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {personKey: out.personKey})
@@ -701,7 +703,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- hemp: basic-comms:outline/ChatRoom#ev9ny -->
-    <transition name="renamePerson">
+    <transition name="renamePerson" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatPeopleServices.rename#ChatPerson').parameters({personKey: personKey || '',
                 displayName: displayName || null}).call() || {}
@@ -709,7 +711,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="resetPerson">
+    <transition name="resetPerson" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatPeopleServices.reset#ChatPerson').parameter('personKey', personKey || '').call()
             ec.web.sendJsonResponse({})
@@ -717,7 +719,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a person's mesh way (plans/archive/Chat-Mesh.md §4.13, CM14): my direct room with them, followed by their radio -->
-    <transition name="meshWay">
+    <transition name="meshWay" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatPeopleServices.open#MeshWay').parameter('chatRoomId', chatRoomId || '').call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {chatRoomId: out.chatRoomId, followed: out.followed === true})
@@ -725,7 +727,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the room of a record, made on first use -->
-    <transition name="recordRoom">
+    <transition name="recordRoom" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.find#RecordRoom').parameters({recordEntityName: recordEntity || '',
                 recordId: recordId || ''}).call()
@@ -733,7 +735,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="join">
+    <transition name="join" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.comms.ChatScreenServices.join#ChatRoom').parameter('chatRoomId', chatRoomId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Joined')}]})
@@ -753,28 +755,28 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="blockRoom">
+    <transition name="blockRoom" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBlockServices.block#Room').parameter('chatRoomId', chatRoomId || '').call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {blocked: out.blocked, messageInfos: [{type: 'success', message: ec.l10n.localize('Blocked')}]})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="unblockRoom">
+    <transition name="unblockRoom" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatBlockServices.unblock#Room').parameter('chatRoomId', chatRoomId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Unblocked')}]})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="notSpam">
+    <transition name="notSpam" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.SmsSpamServices.mark#NotSpam').parameter('chatRoomId', chatRoomId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Moved out of Spam')}]})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="reportSpam">
+    <transition name="reportSpam" method="post">
         <actions><script><![CDATA[
             const numbers = phoneNumbers ? String(phoneNumbers).split(',').map((number) => number.trim()).filter((number) => number) : []
             ec.service.sync().name('org.moqui.call.SmsSpamServices.report#Spam').parameters({chatRoomId: chatRoomId || '', phoneNumberList: numbers}).call()
@@ -782,28 +784,28 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="blockUser">
+    <transition name="blockUser" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatBlockServices.block#ChatUser').parameter('blockedUserId', userId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Blocked')}]})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="unblockUser">
+    <transition name="unblockUser" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatBlockServices.unblock#ChatUser').parameter('blockedUserId', userId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Unblocked')}]})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="leave">
+    <transition name="leave" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.remove#Member').parameter('chatRoomId', chatRoomId || '').call()
             ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="addMembers">
+    <transition name="addMembers" method="post">
         <actions><script><![CDATA[
             const ids = userIds ? String(userIds).split(',').map((id) => id.trim()).filter((id) => id) : []
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.add#Member').parameters({chatRoomId: chatRoomId || '', userIdList: ids}).call()
@@ -812,14 +814,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- someone of another XMPP server who was taken out may join again; a moderator's or owner's, by the service -->
-    <transition name="inviteBack">
+    <transition name="inviteBack" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.XmppServices.invite#RemoteMember').parameters({chatRoomId: chatRoomId || '', remoteJid: remoteJid || ''}).call()
             ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="removeMember">
+    <transition name="removeMember" method="post">
         <actions><script><![CDATA[
             if (!userId && !chatActorId) ec.message.addError(ec.l10n.localize('Who to take out?'))
             else ec.service.sync().name('org.moqui.chat.ChatServices.remove#Member').parameters({chatRoomId: chatRoomId || '', userId: userId || null,
@@ -828,7 +830,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="setRole">
+    <transition name="setRole" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.set#MemberRole').parameters({chatRoomId: chatRoomId || '', userId: userId || '',
                 roleEnumId: roleEnumId || ''}).call()
@@ -837,7 +839,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- my own settings in a room: notification level, muted, pinned, archived; answers them as they are now -->
-    <transition name="setNotification">
+    <transition name="setNotification" method="post">
         <actions><script><![CDATA[
             const flag = (value) => value === 'true' ? true : (value === 'false' ? false : null)
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.set#Notification').parameters({chatRoomId: chatRoomId || '',
@@ -849,7 +851,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a room's name, topic (moderators), who may join and the archive (owners) -->
-    <transition name="updateRoom">
+    <transition name="updateRoom" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.update#Room').parameters({chatRoomId: chatRoomId || '',
                 roomName: roomName != null ? roomName : null, topic: topic != null ? topic : null, visibilityEnumId: visibilityEnumId || null,
@@ -872,7 +874,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeRoomBridge">
+    <transition name="storeRoomBridge" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#RoomBridge').parameters({chatRoomBridgeId: chatRoomBridgeId || null,
                 chatRoomId: chatRoomId || '', chatBridgeId: chatBridgeId || null, externalRoomId: externalRoomId || null,
@@ -887,7 +889,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="endRoomBridge">
+    <transition name="endRoomBridge" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatBridgeServices.end#RoomBridge').parameter('chatRoomBridgeId', chatRoomBridgeId || '')
                 .requireNewTransaction(true).disableAuthz().call()
@@ -900,7 +902,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- the room's calls end-to-end encrypted, or not (W8: owners and moderators; org.moqui.call.CallServices) -->
     <!-- whether the room's calls keep a transcript from their start (plans/archive/Machine-Learning.md §2.9): an owner or moderator -->
-    <transition name="setCallTranscript">
+    <transition name="setCallTranscript" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#RoomCallTranscript').parameters({chatRoomId: chatRoomId || '',
                 keep: String(keep) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -910,7 +912,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="setCallEncryption">
+    <transition name="setCallEncryption" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.set#RoomCallEncryption').parameters({chatRoomId: chatRoomId || '',
                 required: String(required) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -922,7 +924,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- an encrypted room's keys to verified or cross-signed devices only (C7 hardening: moderators; ChatKeyServices) -->
-    <transition name="setVerifiedDevicesOnly">
+    <transition name="setVerifiedDevicesOnly" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.set#RoomVerifiedDevicesOnly').parameters({chatRoomId: chatRoomId || '',
                 verifiedDevicesOnly: String(verifiedDevicesOnly) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -936,7 +938,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- disappearing messages and view-once media (plans/archive/Comms-Messaging.md §18.3 phase 16; ChatExpiryServices): the room's
         timer (seconds, 0 for off), a view-once message's open (its file, served by viewOnceFile in the open's window, kept in
         no cache) -->
-    <transition name="setRoomTimer">
+    <transition name="setRoomTimer" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatExpiryServices.set#RoomTimer').parameters({chatRoomId: chatRoomId || '',
                 seconds: seconds == null || seconds === '' ? 0 : Number(seconds)}).requireNewTransaction(true).call() || {}
@@ -947,7 +949,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- RCS only for the room (plans/archive/Comms-Messaging2.md §1; ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
-    <transition name="setRoomRcsOnly">
+    <transition name="setRoomRcsOnly" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly').parameters({chatRoomId: chatRoomId || '',
                 rcsOnly: rcsOnly || null}).requireNewTransaction(true).call() || {}
@@ -958,7 +960,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the text of a voice note (transcribe#VoiceNote): made once, then kept with the file -->
-    <transition name="voiceNoteText">
+    <transition name="voiceNoteText" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.transcribe#VoiceNote').parameters({chatAttachmentId: chatAttachmentId || ''})
                     .requireNewTransaction(true).call() || {}
@@ -968,7 +970,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="openViewOnce">
+    <transition name="openViewOnce" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatExpiryServices.open#ViewOnce').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq) || 0}).requireNewTransaction(true).call() || {}
@@ -981,7 +983,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a POST with the session token, never a GET: get#ViewOnceFile counts each download (3 at most), so a link or another
         site's page must not spend one (Big-Reviews1 A2-4 review) -->
-    <transition name="viewOnceFile">
+    <transition name="viewOnceFile" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatExpiryServices.get#ViewOnceFile').parameter('chatAttachmentId', chatAttachmentId || '')
                     .requireNewTransaction(true).call() || {}

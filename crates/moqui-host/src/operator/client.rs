@@ -300,6 +300,11 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["retire", key_id] => {
+            to.call(json!({"command": "retire", "name": key_id}))?;
+            println!("Destroyed: {key_id}. Backups from before still hold it.");
+            Ok(())
+        }
         ["keyring-reset", purpose, options @ ..] => {
             let accept = options.contains(&"--accept");
             if options.iter().any(|option| *option != "--accept") {
@@ -311,6 +316,38 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                  replaced: the seal they are of, restored from its recovery bundle, still reads them.",
                 answer["keyId"].as_str().unwrap_or_default()
             );
+            Ok(())
+        }
+        ["factor-recovery"] => {
+            let answer = to.call(json!({"command": "factor-recovery"}))?;
+            for line in recovery_lines(&answer["recoveries"]) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        ["factor-recovery", "approve", id] => {
+            to.call(json!({"command": "factor-recovery", "name": id}))?;
+            println!("Approved: the administrator who asked for it can show its code now.");
+            Ok(())
+        }
+        ["factor-recovery", "start", username, "--verified", method, "--note", note] => {
+            let request =
+                json!({"command": "factor-recovery-start", "name": username, "method": method, "reason": note});
+            let mut answer = to.call(request)?;
+            println!(
+                "Recovery code for {}: {}",
+                text_of(&answer["username"]),
+                text_of(&answer["code"])
+            );
+            println!(
+                "Shown this once, good until {}. Hand it over in the conversation in which you verified the person: \
+                 they sign in with their password, choose that they lost their second factor and enter it.",
+                text_of(&answer["expires"])
+            );
+            if answer["told"] != Value::Bool(true) {
+                eprintln!("Warning: the server cannot mail the account's owner about it: tell them yourself.");
+            }
+            scrub(&mut answer);
             Ok(())
         }
         ["surface"] => {
@@ -418,6 +455,7 @@ const LINK_KINDS: &[&str] = &[
     "passDelegations",
     "shareLinks",
     "callLinks",
+    "factorRecoveries",
     "issuedAccess",
     "portalLinks",
     "otherLinks",
@@ -439,6 +477,7 @@ const KIND_NAMES: &[(&str, &str)] = &[
     ("passDelegations", "Sign-ins on PASS sites"),
     ("shareLinks", "File share links and chat invitations"),
     ("callLinks", "Call links and guests"),
+    ("factorRecoveries", "Replacements of a lost second factor"),
     ("issuedAccess", "Mailed passwords, codes and invitations"),
     ("portalLinks", "Links to one record (orders, invoices, quotes, cases)"),
     (
@@ -566,6 +605,36 @@ fn text_of(value: &Value) -> String {
         other => other.to_string(),
     };
     text.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
+/// The recoveries `moqui operator factor-recovery` prints: a line each with its id, whose it is and who asked, then how the
+/// person was verified, and who approves it.
+fn recovery_lines(rows: &Value) -> Vec<String> {
+    let rows = rows.as_array().map_or(&[][..], Vec::as_slice);
+    if rows.is_empty() {
+        return vec!["No recovery waits for an approval".to_string()];
+    }
+    let mut lines = Vec::new();
+    for row in rows {
+        let field = |name: &str| text_of(&row[name]);
+        lines.push(format!(
+            "{}: {}, asked for by {}",
+            field("factorRecoveryId"),
+            field("username"),
+            field("requestedBy")
+        ));
+        lines.push(format!("    verified: {}: {}", field("verified"), field("note")));
+        let approvers: Vec<String> = row["approvers"].as_array().into_iter().flatten().map(text_of).collect();
+        lines.push(if approvers.is_empty() {
+            "    no second administrator can approve it: factor-recovery approve ID does".to_string()
+        } else {
+            format!(
+                "    a second administrator approves it in Admin: {}",
+                approvers.join(", ")
+            )
+        });
+    }
+    lines
 }
 
 /// The listeners as `moqui operator listeners` prints them: a line each with its name, state and address, then what

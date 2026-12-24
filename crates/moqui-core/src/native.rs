@@ -345,10 +345,11 @@ impl NativeRegistry {
         crate::telemetry::register(&mut registry)?;
         // the framework's own tool factories (MailCapture; VCard and ICalendar are moqui-dav's), which
         // MoquiDefaultConf.xml selects
-        // and the mail and notification captures for specs (MailCapture, NotificationCapture)
+        // and those for specs (MailCapture, HttpFixtures, NotificationCapture, MalwareScanner)
         crate::service::mail_capture::register(&mut registry)?;
         crate::service::http_fixtures::register(&mut registry)?;
         crate::notify::capture::register(&mut registry)?;
+        crate::resource::malware::stand_in::register(&mut registry)?;
         for extension in crate::extension::linked() {
             (extension.register_native)(&mut registry)?;
         }

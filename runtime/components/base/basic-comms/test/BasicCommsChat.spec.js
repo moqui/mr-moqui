@@ -86,7 +86,7 @@ spec({
 feature("a user with no party makes a room with john.doe and they talk in it", {
     when() {
         ec.user.internalLoginUser("basic.comms.chat")
-        // m-drop-down options use POST; direct/TUI readers retain GET. These are data requests, not screen renders.
+        // the drop-downs of Chat.qvue ask with a POST, the one method the search takes. These are data requests, not screen renders.
         const people = post("searchUsers", {term: "john.doe"})
         const peopleGet = request(root, "Chat/searchUsers", {term: "john.doe"}, "get")
         const selfSearch = post("searchUsers", {term: "basic.comms.chat"})
@@ -106,9 +106,7 @@ feature("a user with no party makes a room with john.doe and they talk in it", {
         people.status == 200
         people.errors == ""
         Array.isArray(people.json) && people.json.some(person => person.value === "EX_JOHN_DOE" && person.label)
-        peopleGet.status == 200
-        peopleGet.errors == ""
-        JSON.stringify(peopleGet.json) == JSON.stringify(people.json)
+        peopleGet.status == 405
         selfSearch.status == 200
         selfSearch.errors == ""
         Array.isArray(selfSearch.json) && !selfSearch.json.some(person => person.value === USER)

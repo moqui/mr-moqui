@@ -2491,6 +2491,17 @@ mod tests {
         assert!(refused.contains("not an https URL"), "{refused}");
     }
 
+    /// Many receivers take their token in the address's query: no message shows it (this one stops at the internal
+    /// address).
+    #[test]
+    fn a_refused_webhook_does_not_show_its_query() {
+        let refused = deliver("https://127.0.0.1:9/hook?token=t0ken", "push", "1", None, "{}").unwrap_err();
+        assert!(
+            refused.contains("internal address") && !refused.contains("t0ken"),
+            "{refused}"
+        );
+    }
+
     /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.
     #[test]
     fn a_visitors_comparison_takes_a_slot_that_another_gives_back() {

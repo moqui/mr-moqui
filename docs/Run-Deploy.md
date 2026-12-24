@@ -301,6 +301,8 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
 - **Listeners**: plain HTTP, the dedicated gRPC port, inbound SMTP, XMPP, SIP, call media, TURN, A2A, MCP and the LLM
   gateway are off by default; SSH is on, with `access="open"`. Turn on only the ones that are used, and SSH off where
   no one uses it ([optional services](#optional-services)).
+- **Malware scan**: off until `resource-facade/malware-scan@address` names a clamd you run. Turn it on where files come from
+  people outside, by public shares, PASS or mail ([malware scan](#malware-scan)).
 - **CORS**: leave `webapp-list/webapp[webroot]@allow-origins` empty. The dev conf names `localhost,127.0.0.1` (this machine on any port);
   `*` is never sent with credentials.
 - **Lock-down**: the full list is in [Attack-Surface.md, Heavy lock-down](security/Attack-Surface.md#heavy-lock-down).
@@ -836,6 +838,9 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@trusted-proxies` | empty | Address ranges of the proxies in front ([proxies](#behind-a-proxy-or-load-balancer)) |
 | `webapp-list/webapp[webroot]@client-ip-header` | empty | The header those proxies put the client address in |
 | `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too. Monitors only: never the address of a proxy or a container bridge, which all of its clients come from |
+| `webapp-list/webapp[webroot]@static-types-append` | empty | More types of file (`csv,zip`) served from beside a screen than those a page loads; any other type there is a 404 ([Attack-Surface-Routes](security/Attack-Surface-Routes.md#static-files-under-a-screen)) |
+| `webapp-list/webapp[webroot]@show-version` | `true` | `false` takes the version of MR Moqui out of the account menu and of what the browser and desktop clients are given |
+| `webapp-list/webapp[webroot]@csp-append` | empty | Directives added to every Content-Security-Policy, such as `report-uri https://reports.example.com/csp`, where browsers then report what the policy refused, each report with the page's address |
 | `client-lan@enabled` | `true` | The apps' LAN path: on the HTTPS listener a client offering the ALPN `moqui-lan/1` gets the certificate of `edge@link-key`, whose pin and the local addresses `/qapps/clientConfig` gives a signed-in app, so the desktop and mobile apps reach this server on the LAN when its name cannot be reached ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan)); `false` keeps them on the name. Read when HTTPS starts |
 | `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance whose web listeners other machines reach (`http-bind` not loopback), `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
 | `client-lan@addresses` | empty | Local addresses the client config announces to the apps (a request signed in by a device key): host or host:port (the HTTPS listen port when none), comma or space separated, for a routed site network or a name on its DNS. The host's own interface addresses follow (loopback, link-local and container or VM bridges left out) only when this is set or `client-lan@discovery` is on; with neither, none is announced. The nodes behind one name may present different `edge@link-key`s (an app keeps up to eight pins) or share one |
@@ -957,6 +962,12 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
 | `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
 | `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()` that has not asked for the private network with `allowInternal()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
+| `resource-facade@outbound-max-uri-length`, `outbound-max-header-bytes` | `16384`, `65536` | The longest URL, and the most bytes of headers, of a request to another server; a longer one fails here, and its error says so. `0` is no limit |
+| `resource-facade@outbound-max-connections` | `512` | The requests to other servers open at once in a server, each until its answer is read (a model's streamed one too); one more waits up to its connect timeout, 10 seconds, then fails. `0` is no limit |
+| `resource-facade/malware-scan@address` | empty | The clamd that scans the files people and other systems give the server, `host:port` or the path of its Unix socket; empty scans nothing ([Malware scan](#malware-scan)). This and the next three are read at each file |
+| `resource-facade/malware-scan@timeout-seconds` | `60` | The longest the scan of one file takes; with no answer by then the file is refused |
+| `resource-facade/malware-scan@max-bytes` | `104857600` | The largest file sent to the scanner (100 MiB), no more than clamd's own `StreamMaxLength` |
+| `resource-facade/malware-scan@over-size` | `refuse` | What becomes of a file over `max-bytes`: `refuse`, or `allow`, which lets it through unscanned and names it in the log |
 | `resource-facade@trash-days` | `30` | How long a `dbresource://` file or folder a user deleted waits in its trash (the root's or a drive's) before `purge_ResourceTrash_daily` deletes it for good (0 keeps it until emptied) ([Revision-Management](data/Revision-Management.md#trash)) |
 | `resource-facade@script-heap-cap-mib` | `64` | Each thread's script runtime's heap cap in MiB (1 to 65536), read once; a script past it fails with `out of memory`. `moqui.script.heap_peak` ([Monitoring](tools/Monitoring.md)) gives each ServiceJob run's peak |
 | `resource-facade@script-recheck` | `false` | `true` has a production server check its script files' modified times as a development one does, so a deploy of script files only needs no restart |
@@ -1179,9 +1190,17 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 | `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
 | `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |
 | `login@phone-codes` | `true` | Whether a text message to a phone may be a second factor |
+| `factor-recovery@customer-wait-hours` | 72 | Hours a PASS site's customer waits for the code that replaces a lost second factor, while notices let the owner cancel; 24 at least |
+| `factor-recovery@staff-code-minutes` | 60 | Minutes the code is good for that an administrator hands to a person they verified; 5 to 1440 |
+| `factor-recovery@customer-enabled` | `true` | Whether customers may start one themselves; `false` leaves it to an administrator, as a second factor required of `ALL_USERS` does |
+| `factor-recovery@approver-scope-service` | | A component's service that says which administrators reach an account, where it limits them to organizations (Mantle's); `moqui operator` recovers a factor only where none does |
 
 What each rule refuses, and which second factor a sign-in asks for, is in
-[Sign-in pathways](security/Sign-In-Pathways.md#what-a-new-password-may-not-be).
+[Sign-in pathways](security/Sign-In-Pathways.md#what-a-new-password-may-not-be). How a lost one is replaced is in
+[Recovering a lost second factor](security/Factor-Recovery.md): it needs a mail server that sends, a From address on the
+email templates `FACTOR_RECOVERY_LINK`, `_NOTICE`, `_CODE` and `_DONE` (Admin's Readiness says what is missing; until then
+sites offer it to no customer), a `webHostName` or link base URL for the notices' Cancel link, and two administrators where
+accounts hold sealed permissions.
 
 ### Session limits
 
@@ -1251,6 +1270,14 @@ embeds it.
   `MOQUI_INSTALL`.
 - **Connections**: on Unix there is no TCP port. The server connects through a socket in the data directory, so
   nothing else on the network reaches the database.
+- **Roles**: the server signs in as `moqui_app`, which owns the two databases and is no superuser. The superuser
+  (`postgres`) signs in only while the cluster starts, or to make a missing database; `moqui_replication` takes physical
+  backups. The start makes the roles, and their passwords are in `seal.json` ([Where secrets
+  live](#where-secrets-live)). A statement in the SQL runner is `moqui_app`'s, so it makes no database or role and
+  changes no server setting ([Roles of the embedded cluster](security/Attack-Surface-Data.md#roles-of-the-embedded-cluster)).
+- **A cluster of an earlier build**, whose tables are the superuser's, is not converted: the start refuses it, says so,
+  and changes nothing in it. Before replacing the binary, save it with that build's `moqui save-db`; then move
+  `runtime/db/embedded` away and restore the dump with `moqui load-save`, or load the data anew.
 
 ### Logs that grow
 
@@ -1323,6 +1350,55 @@ environment. A datasource's own `inline-jdbc` with `xa-properties` or a `jdbc-ur
 as a conf from Moqui Java has it, replaces these attributes.
 
 The content datasource has the same attributes ([Content database](#content-database)).
+
+#### The database's role
+
+Give the server a role that owns its database and is nothing more. On Postgres, as an administrator:
+
+```sql
+CREATE ROLE moqui LOGIN PASSWORD '...' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE DATABASE moqui OWNER moqui;
+-- the content database, when the content datasource has a server or a database of its own
+CREATE DATABASE moqui_content OWNER moqui;
+-- optional: the Tools app's activity and settings screens show every session of the server
+GRANT pg_monitor TO moqui;
+-- then in each of the two databases, where they are wanted: extensions that only a superuser makes
+\connect moqui
+CREATE EXTENSION IF NOT EXISTS vector;
+-- counts once the server has it in shared_preload_libraries; the grant is for Reset on Database, Queries
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO moqui;
+```
+
+The Postgres stacks of `podman/` make the role and its database this way (`podman/postgres-init.sh`), on the first start
+of an empty volume.
+
+- The owner makes the tables, the schema that `schema-name` names, and the trusted extensions `pg_trgm` and `unaccent`
+  itself. In a database it does not own it needs `GRANT CONNECT, CREATE, TEMPORARY ON DATABASE` and `GRANT USAGE, CREATE
+  ON SCHEMA public`.
+- Never `SUPERUSER`, `pg_read_server_files`, `pg_write_server_files` or `pg_execute_server_program`: a hole in a query
+  is then the database server's host. At start the server warns when the role of a datasource, or of the search
+  store's `url`, is a superuser, and goes on.
+- `moqui_sql_reader` is optional: a read-only run of the SQL runner takes it when it is there. On a superuser's
+  connection such a run is refused without it. Make it before the server's first start, as the tables are made later
+  and only the default privileges reach those:
+
+  ```sql
+  CREATE ROLE moqui_sql_reader NOLOGIN;
+  GRANT moqui_sql_reader TO moqui WITH INHERIT FALSE, SET TRUE;  -- without the options before Postgres 16
+  -- in each of the two databases, for what the role makes there from now on
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT SELECT ON TABLES TO moqui_sql_reader;
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT SELECT ON SEQUENCES TO moqui_sql_reader;
+  ALTER DEFAULT PRIVILEGES FOR ROLE moqui GRANT USAGE ON SCHEMAS TO moqui_sql_reader;
+  ```
+
+  In a database that has tables, also `GRANT USAGE ON SCHEMA` and `GRANT SELECT ON ALL TABLES IN SCHEMA` for each of its
+  schemas (`public`, `search`).
+- Backups and replication of an external server, and the roles they need, are the deployer's.
+
+On MySQL and MariaDB the account is the deployer's too, and the server does not check it: `GRANT ALL PRIVILEGES ON
+moqui.* TO 'moqui'@'...'` and the same for the content database, with no global privilege (`FILE`, `SUPER`, `PROCESS`,
+`CREATE USER`) and no `GRANT OPTION`. Without `PROCESS` the activity screen shows the account's own sessions.
 
 Each connection to an external database sets the datasource's transaction isolation level for its session: the
 `inline-jdbc` `isolation-level`, else the database's `default-isolation-level`, `ReadCommitted` for Postgres and MySQL
@@ -1461,7 +1537,10 @@ screen does not edit this seed job's schedule.
 
   A `.tar.gz` holds the backup directory's contents at the top. Changing `mirrorEncrypt` sends every archive again in
   the new form and leaves the old-form objects alone.
-- **Restore**: restore a dump with `moqui load-save` while the server is stopped. It also restores the content dump
+- **Restore**: restore a dump with `moqui load-save` while the server is stopped. What it makes is `moqui_app`'s,
+  whoever owned it in the dump. A dump has no grants and no `pg_stat_statements`: the cluster gives its read-only role
+  what a restore makes, and the next start makes the extension. On another Postgres `pg_restore --no-owner` takes the
+  dump as [the role that owns the database](#the-databases-role). `load-save` also restores the content dump
   of the same name beside it (`moqui_content-<stamp>-d.dump` for `moqui-<stamp>-d.dump`). A sealed dump takes
   `--identity <file>` (or `-` for stdin), the identity of its recipient; each sealed dump is decrypted whole into an
   owner-only file under `runtime/db` before anything is restored, and that file is deleted after. A physical backup is put
@@ -1873,6 +1952,8 @@ moqui operator secret put NAME           # keep a secret (echo off, stdin, or --
 moqui operator secret list               # the kept secrets' names, kinds and generations
 moqui operator secret rm NAME
 moqui operator listeners                 # each listener: state, address, since when and why, connections
+moqui operator factor-recovery           # recoveries of a lost second factor that wait for a second administrator
+moqui operator factor-recovery start ada --verified in-person --note "..."   # the only administrator's own: prints a code
 moqui operator surface                   # the role report: build, listeners, integrations, key files, privileged accounts
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
@@ -2062,7 +2143,7 @@ was made. Each ends them for everybody, also those that were never revoked, so t
 
 | Option | Ends | What it costs |
 |---|---|---|
-| none | Sessions, sign-ins on PASS sites, links, codes, invitations | Everybody signs in again in the browser; links that were sent are sent again |
+| none | Sessions, sign-ins on PASS sites, links, codes, invitations, open replacements of a lost second factor | Everybody signs in again in the browser; links that were sent are sent again; a replacement is asked for again |
 | `--keys` | Login and device keys with MCP connections, SSH keys, ingest keys, CI tokens | The desktop and mobile apps sign in again, scripts and agents need new keys, SSH and git users add their key again, a monitored server is silent until it has a new ingest key, and CI runners are registered again |
 | `--apps` | App passwords, XMPP sign-in tokens | Mail, calendar, contacts and chat programs need a new app password |
 | `--phones` | SIP phones, mesh radios, shared devices | Desk phones are set up again and ring nobody until then, radios are linked again, and shared screens and kiosks are registered again |
@@ -2098,7 +2179,7 @@ No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../pla
 
 | What | Where | Kept by |
 |---|---|---|
-| Bootstrap secrets, needed before the database opens: `entity-facade@crypt-pass` and `@crypt-pass-old`, each datasource's `password` (the embedded Postgres superuser's is the transactional datasource's), a cluster member's own edge key (`edge-member-key`) | `seal.json`, sealed under a key derived from the root key | `init` makes the crypt pass, the first start the embedded password and the edge key; an operator puts the others |
+| Bootstrap secrets, needed before the database opens: `entity-facade@crypt-pass` and `@crypt-pass-old`, each datasource's `password` (the embedded Postgres superuser's is the transactional datasource's), the embedded cluster's other roles' (`embedded-app-password`, `embedded-replication-password`, and `search-cluster-...` for a search cluster of its own), a cluster member's own edge key (`edge-member-key`) | `seal.json`, sealed under a key derived from the root key | `init` makes the crypt pass, the first start the embedded passwords and the edge key; an operator puts the others |
 | Every other secret: the generated keys (`session-config@cookie-key`, `ssh-server@host-key`, `git-server@lfs-token-key`, the cluster TLS pair, `edge@link-key`, `acme@account-key`, `push/web@vapid-key`, the DKIM key, ...), what pairing and the edge setup write, and what an operator puts | the `moqui.security.SecretValue` table, AES-256-GCM under the SecretValue data key with the name and generation as associated data | Made on first use; shared by every member of a cluster through the database |
 | The keyring's data keys (the encrypted entity fields' key first) | `moqui.security.SecretKeyring` rows, each wrapped under the keyring key, which `seal.json` keeps under the root key, with the newest generation of each purpose | Made on first use; a row dropped or put back is refused (below) |
 | ACME certificates' keys | their `AcmeCertificate` row, encrypted | Served from memory; only `fullchain.pem` is written |
@@ -2132,7 +2213,10 @@ key), and `--emergency` makes it verify nothing from then on and lists the crede
 an emergency of `session` (or of `all`) also ends every session and the SSH connections signed in by a password, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
 each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
-later rotations: `seal.json` keeps each signing purpose's floor.
+later rotations: `seal.json` keeps each signing purpose's floor. `moqui operator retire KEY_ID` (`field.1`) destroys a
+replaced version by deleting its row. It refuses while a value of the database is under it (naming where), while a
+signing key still verifies, and within a day of the rotation; it does not see a value in a table no component defines
+any more, which nothing could read afterwards.
 
 On a member of a cluster with other live members a rotation is **pending** first: the new version decrypts and
 verifies on each member that loaded it, and nothing is written or signed under it yet. Each member's heartbeat loads
@@ -2195,10 +2279,12 @@ message, connection, mail server or payment file that needs it stops with an err
 is set again. An identification, card or account number is shown as not readable, and a tax form, a wage statement or a
 person's pay calculation that needs one, or a tax profile, that does not open is refused until it is entered again.
 
-The embedded Postgres password is handed to the cluster's tools in their environment (`PGPASSWORD`) only while they run
-(`moqui save-db` and `load-save` read it from the runtime's seal too), and initdb reads it from a new owner-only file
-that is removed once it ran, or failed; no `pgpass` is kept. A `pgpass` or `db/edge_member_key` an earlier build left
-is moved into `seal.json` at the next start; one that holds another value than the seal's is kept, and named in an
+The embedded Postgres passwords of `moqui_app` and `moqui_replication` are handed to the cluster's tools in their
+environment (`PGPASSWORD`) only while they run (`moqui save-db` and `load-save` read them from the runtime's seal too),
+and initdb reads the superuser's from a new owner-only file that is removed once it ran, or failed; no `pgpass` is kept.
+A start gives the two roles the passwords in `seal.json`, so one that is lost or replaced there needs nothing in the
+database. A `pgpass`, `pgpass-app` or `pgpass-replication` that a boot with no seal left, or a `db/edge_member_key`, is
+moved into `seal.json` at the next start; a `pgpass` that holds another value than the seal's is kept, and named in an
 error. A member's own edge key is not in the recovery bundle: a member restored from a bundle makes its own. A runtime from before has its
 other secrets in `runtime/.env`: under the `dev` seal, or before a seal is made, they are still read, each named in a
 warning; under any other seal they are ignored, each named in an error, since the server's own user can write `.env`.
@@ -2536,6 +2622,7 @@ A deploy marker for the dashboards can be posted from the upgrade script ([Monit
 |---|---|
 | PDF | Chromium: `./moq chromium-download` into `runtime/chromium`, or `screen-facade/pdf@chromium-path`. The server starts without it, and PDF is unavailable |
 | OpenSearch | [Search](#search) |
+| A malware scan of uploads and mail | A clamd of ClamAV that you install and run ([Malware scan](#malware-scan)); the server ships and downloads none |
 | Outbound mail | SMTP through a `moqui.basic.email.EmailServer` record; every package has it |
 | Local models on a GPU | The built-in engine's default helper, `moqui-ml-helper`, comes beside `moqui` in every package with the engine (archives, `--binary`'s `-ml-helper.gz`, the images, the desktop app): the CPU, Metal on a Mac, and a GPU through candle's Vulkan (AMD, Intel, NVIDIA) where it was built with `glslc`, which `./moq build` warns of when it is missing. The CUDA helper is optional and installed beside it: `moqui-ml-helper-cuda` (NVIDIA, candle's CUDA), built with `./moq build --ml-helper cuda` where the GPU and its toolkit are ([Build-Test, The ML helpers](Build-Test.md#the-ml-helpers)), or taken from its download; a server built without `glslc` takes the `vulkan` download's helper in place of its own, and a GPU in another machine serves it through the helper's download there ([Run the ML helper on a GPU machine](#run-the-ml-helper-on-a-gpu-machine)); what each needs installed to run is in [Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process). `ml@helper` `auto` takes the CUDA helper when its GPU works, else the default helper, whose `ml@device` `auto` takes a discrete Vulkan GPU, else an integrated one that beat the CPU in its probe, else the CPU |
 | Inbound mail | IMAP polling, or the SMTP listener behind a gateway ([Mail-Inbound](interfaces/Mail-Inbound.md)); Maximal and Enterprise |
@@ -2544,6 +2631,61 @@ A deploy marker for the dashboards can be posted from the upgrade script ([Monit
 | SSH | On by default, on every address at `ssh-server@port` (2222) with `ssh-server@access` `open` ([TUI](ui/TUI.md), [Sync](interfaces/Sync.md), [Git-Hosting](interfaces/Git-Hosting.md)); `moqui_conf__ssh_server__enabled=false` turns it off, `moqui_conf__ssh_server__host=127.0.0.1` keeps it on the machine |
 | Plain HTTP | Off by default: `moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=true` (on `http-listen-port`, 8080) behind a proxy or load balancer that speaks plain HTTP to the server, with `webapp-list/webapp[webroot]@trusted-proxies` naming it ([behind a proxy](#behind-a-proxy-or-load-balancer)) |
 | The dedicated gRPC port | Off by default: the OTLP receiver and the PASS authority answer gRPC over HTTP/2 on the HTTPS port; `moqui_conf__webapp_list__webapp__WEBROOT__grpc_listen_enabled=true` opens 4317 too |
+
+### Malware scan
+
+The server has no scanner of its own. It asks a [ClamAV](https://docs.clamav.net/) `clamd` that you install, run and keep up to
+date, and sends it each file by clamd's `INSTREAM` command; nothing of ClamAV comes with the server. With
+`resource-facade/malware-scan@address` empty, as shipped, no file is scanned. With an address:
+
+- A file is scanned as it comes in, before it is stored: uploads of every application and of public shares, WebDAV, SFTP,
+  chat files and the media of bridged numbers, PASS, git pushes, git LFS and mirrors, CI artifacts, and mail. The list, and what is not
+  scanned, is in [Attack-Surface-Files](security/Attack-Surface-Files.md#the-malware-scan).
+- A file in which something is found is refused; its sender is told that and no more. What was found, with the file's name, the
+  way it came, who gave it and their address, is a line of the log and a row of `moqui.security.MalwareFinding`, which holders
+  of `ADMIN_ACCESS_VIEW` read ([Logs](security/Logs.md)).
+- While the scanner does not answer, every file is refused ("Try again later", HTTP 503; for a text saved as a file it is the
+  form's error, HTTP 400), and mail waits on its server. The System home lists it under Needs attention.
+- `max-scans` (8) files are scanned at a time, and one user or address has at most half of them; the others wait. The files of one
+  request have `timeout-seconds` (60) together, the wait included, and are refused as above when it is over. A mail with a file
+  that outlasts the scanner is taken in the third sync, with a text in the file's place.
+- Mail with a bad attachment is delivered with a short text in the attachment's place
+  ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)).
+
+End-to-end encrypted files (the vault, encrypted chats and mail) are unreadable to the server, so to a scanner too: scan on the
+devices.
+
+In a container beside the server, with the port on this machine only (about 4 GB of memory for the signatures; the first
+start downloads them):
+
+```sh
+podman volume create clamav-db
+podman run -d --name clamav -p 127.0.0.1:3310:3310 -v clamav-db:/var/lib/clamav docker.io/clamav/clamav:1.4
+```
+
+```xml
+<resource-facade><malware-scan address="127.0.0.1:3310"/></resource-facade>
+```
+
+From a package (`clamav-daemon` on Debian and Ubuntu, `clamd` on Fedora) clamd listens on a Unix socket named by
+`LocalSocket` in its `clamd.conf`, `/run/clamav/clamd.ctl` on Debian: put that path in `address`, and the server's user in the
+group that `LocalSocketGroup` names.
+
+- clamd asks for no password and its TCP is not encrypted: use the Unix socket, loopback or a private network of the containers,
+  never an address others reach.
+- In `clamd.conf`, set `MaxScanTime` (milliseconds) under `timeout-seconds`, and `AlertExceedsMax yes`, whatever `max-bytes` is.
+  clamd stops a scan itself after `MaxScanTime`, which as shipped may be longer than the 60 seconds the server waits: a file
+  that takes it longer, which can be made on purpose, is then refused as one that could not be checked, and a mail with it is
+  read again ([Mail-Inbound](interfaces/Mail-Inbound.md#the-malware-scan)). Without `AlertExceedsMax` a file past that time or
+  clamd's other limits (`MaxFileSize`, `MaxScanSize`) is called clean, unread or read in part. `AlertEncrypted yes` refuses
+  archives with a password, which no scanner reads.
+- `max-bytes` stays at or under clamd's `StreamMaxLength` (both are 100 MB as shipped): clamd hangs up on a larger file, which
+  may then be refused as one that could not be checked, even with `over-size="allow"`. For larger files raise clamd's
+  `StreamMaxLength`, `MaxFileSize` and `MaxScanSize` together with it. `over-size="allow"` lets larger files through unscanned: anyone
+  can make a bad file larger.
+- `max-scans` stays under clamd's `MaxThreads` (10 as shipped), which all servers that use the clamd share: raise both together,
+  for each server its part. A larger `max-bytes` may need a larger `timeout-seconds` and `MaxScanTime`.
+- To try it, upload the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/): it is refused.
 
 ## Several sites by host name
 
@@ -2662,7 +2804,7 @@ dropped link resumes each terminal by the count of what it drew ([Terminal](ui/T
       or server each mail row had is kept (`edgePriorSmtpHost`, `edgePriorServerId`), and unpairing puts it back.
       Every replicated set is sent whole again. An area turned off is left as it is. Then the DNS records to set, each
       looked up live (Check again looks again).
-   5. **Test.** Each area a pass, fail or not-checked line, with round trips on the queue and no outside mail or
+   5. **Test.** Next of Apply runs it. Each area a pass, fail or not-checked line, with round trips on the queue and no outside mail or
       provider: the link, mail in (the edge node takes mail for a hosted account's address), mail out (the system's
       and the accounts' servers are on `edge:`, and the edge node can send: its DKIM key, or its Postfix relay
       answering), the webhooks, PASS, XMPP, calls and phones (the last three as their guides say). Test again runs it again; Continue anyway goes on with a failure; Finish shows the status.

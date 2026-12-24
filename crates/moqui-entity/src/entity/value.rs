@@ -2988,7 +2988,7 @@ fn is_changed(old: &Value, value: &Value) -> bool {
 
 /// Whether an update leaves a field as stored: both null, or the same value (a number by value, so `10.0` and
 /// `10.000000` are the same). Two documents of a json field are the same when each key is, a null one as an absent one.
-fn same_field_value(old: &Value, new: &Value) -> bool {
+pub(crate) fn same_field_value(old: &Value, new: &Value) -> bool {
     if matches!(old, Value::Map(_)) || matches!(new, Value::Map(_)) {
         return json_field::merge(None, old) == json_field::merge(None, new);
     }

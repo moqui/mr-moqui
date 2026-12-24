@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="reviewIp"/>
 
     <!-- the change form opens the review of its change (nothing is written) -->
-    <transition name="reviewRule">
+    <transition name="reviewRule" method="post">
         <actions>
             <set field="reviewGroupId" from="userGroupId"/>
             <set field="reviewFactor" from="requireAuthcFactor === 'Y' ? 'Y' : 'N'"/>
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."><parameter name="reviewGroupId"/><parameter name="reviewFactor"/><parameter name="reviewIp"/></default-response>
     </transition>
-    <transition name="storeRule">
+    <transition name="storeRule" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.store#Group" out-map="stored"
                     in-map="{userGroupId:userGroupId, expectedRevision:expectedRevision, requireAuthcFactor:(requireAuthcFactor === 'Y' ? 'Y' : 'N'),
@@ -141,6 +141,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 text="${review?.memberCount} current member(s). ${review?.summary}."/>
                         <label type="p" style="text-warning" condition="review?.allowed &amp;&amp; review.changed &amp;&amp; review.callerAdmitted === false"
                                 text="You would not be admitted from your own address as a member of this group."/>
+                        <label type="p" style="text-warning" condition="reviewGroupId === 'ALL_USERS' &amp;&amp; reviewFactor === 'Y'"
+                                text="Everyone owes a second factor then, a site's customers included, and none of them can replace a lost one themselves: an administrator has to verify each person."/>
                         <label type="p" style="text-caption m-muted" condition="review?.allowed &amp;&amp; review.changed"
                                 text="Administrators who can still sign in after the change: ${review?.pathsAfter} (now ${review?.pathsBefore})."/>
                         <section name="RuleConfirm" condition="canManage &amp;&amp; review?.allowed &amp;&amp; review.changed">

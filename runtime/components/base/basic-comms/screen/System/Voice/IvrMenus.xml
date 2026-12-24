@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="IVR menus" default-menu-index="10">
 
     <transition-include name="searchTargets" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="storeMenu">
+    <transition name="storeMenu" method="post">
         <service-call name="org.moqui.call.IvrServices.store#IvrMenu" in-map="{ivrMenuId:ivrMenuId || null, name:name || '', description:description || '',
                 timeoutSeconds:timeoutSeconds || null, maxRetries:maxRetries || null, maxDigits:maxDigits || null, commsScheduleId:commsScheduleId || '',
                 invalidTypeEnumId:invalidTarget ? invalidTarget.split(':')[0] : '', invalidId:invalidTarget ? invalidTarget.split(':').slice(1).join(':') : '',
@@ -31,23 +31,23 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">Menu saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteMenu">
+    <transition name="deleteMenu" method="post">
         <service-call name="org.moqui.call.IvrServices.delete#IvrMenu" in-map="{ivrMenuId:ivrMenuId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Menu removed</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="storeOption">
+    <transition name="storeOption" method="post">
         <service-call name="org.moqui.call.IvrServices.store#IvrOption" in-map="{ivrMenuId:ivrMenuId, digits:digits || '',
                 targetTypeEnumId:targetNumber ? 'CtgNumber' : (target ? target.split(':')[0] : ''),
                 targetId:targetNumber ? targetNumber : (target ? target.split(':').slice(1).join(':') : ''), description:description || ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Option saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteOption">
+    <transition name="deleteOption" method="post">
         <service-call name="org.moqui.call.IvrServices.delete#IvrOption" in-map="{ivrMenuId:ivrMenuId, digits:digits}"/>
         <default-response url="."/>
     </transition>
-    <transition name="uploadPrompt">
+    <transition name="uploadPrompt" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.IvrServices.store#IvrPrompt').parameters({ivrMenuId: ec.web.parameters.ivrMenuId,
                 digits: ec.web.parameters.digits || null, file: ec.web.multiPartParameters.promptFile || null}).call()
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <!-- the prompt as text, spoken by the model bound to speak when there is no upload (plans/archive/Machine-Learning.md §2.6) -->
-    <transition name="speakPrompt">
+    <transition name="speakPrompt" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.IvrServices.store#IvrPrompt').parameters({ivrMenuId: ec.web.parameters.ivrMenuId,
                 digits: ec.web.parameters.digits || null, promptText: ec.web.parameters.promptText || ''}).call()
@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="removePrompt">
+    <transition name="removePrompt" method="post">
         <service-call name="org.moqui.call.IvrServices.store#IvrPrompt" in-map="{ivrMenuId:ivrMenuId, digits:digits || null, remove:true}"/>
         <default-response url="."/>
     </transition>

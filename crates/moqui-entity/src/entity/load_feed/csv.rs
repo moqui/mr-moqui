@@ -26,6 +26,7 @@ use super::loader::{
     Record,
 };
 use super::pull::MAX_UNIT;
+use super::restore;
 use super::{DataFileService, LoadOptions};
 use crate::entity::facade::EntityFacade;
 
@@ -240,16 +241,24 @@ pub(super) fn load_csv_reader(
                 }
                 fields.insert(shape.name(name), Value::string(text));
             }
-            complete_csv_pk(facade, &shape.full_name, &mut fields)?;
-            let stored = store_value(
-                facade,
-                options,
-                Record {
-                    entity: shape.full_name.clone(),
-                    fields,
-                    children: Vec::new(),
-                },
-            )?;
+            let stored = complete_csv_pk(facade, &shape.full_name, &mut fields).and_then(|()| {
+                store_value(
+                    facade,
+                    options,
+                    Record {
+                        entity: shape.full_name.clone(),
+                        fields,
+                        children: Vec::new(),
+                    },
+                )
+            });
+            let stored = match stored {
+                Err(err) if restore::restoring() => {
+                    restore::not_a_record(&err);
+                    0
+                }
+                stored => stored?,
+            };
             total = total.saturating_add(stored);
         } else {
             let mut parameters = BTreeMap::new();

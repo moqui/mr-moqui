@@ -116,6 +116,7 @@ mod load_feed;
 mod lock_then_insert;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod lsp;
+mod malware_scan;
 mod manage_link;
 mod managed_sealed_start;
 mod mantle_search;

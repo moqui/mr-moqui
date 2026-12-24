@@ -74,7 +74,8 @@ pub struct Config {
     pub max_stanza_bytes: usize,
     /// How long a FAST token lasts.
     pub fast_token_lifetime: Duration,
-    /// The version answered to XEP-0092 software version queries; empty answers none.
+    /// The version answered to XEP-0092 software version queries; empty answers none, as the host leaves it: any user of a
+    /// federated server may ask (OWASP ASVS 13.4.6).
     pub software_version: String,
     /// Whether external services (XEP-0215) hand out TURN credentials (`xmpp-server@turn-enabled`, off by default). While off,
     /// the feature is not advertised and a request is answered with no services.

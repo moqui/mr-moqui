@@ -19,11 +19,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="aen" required="true"/>
 
-    <transition name="list"><default-response url="../MainEntityList"/></transition>
-    <transition name="find"><default-response url="."/></transition>
-    <transition name="entityDetail"><default-response url="../../../Schema/Entity"/></transition>
+    <transition name="list" method="post"><default-response url="../MainEntityList"/></transition>
+    <transition name="find" method="post"><default-response url="."/></transition>
+    <transition name="entityDetail" method="get"><default-response url="../../../Schema/Entity"/></transition>
 
-    <transition name="create"><actions>
+    <transition name="create" method="post"><actions>
         <set field="entityName" from="aen"/><if condition="WebUtilities.isGenericWriteRefused(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
         <script><![CDATA[
             // the entity's fields from the request but those no generic write takes (UserAccount's password and identity
@@ -39,11 +39,11 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
         <service-call name="create#${aen}" in-map="writeMap"/></actions>
         <default-response url="."/></transition>
-    <transition name="deleteRecord"><actions>
+    <transition name="deleteRecord" method="post"><actions>
         <set field="entityName" from="aen"/><if condition="WebUtilities.isGenericWriteRefused(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
         <service-call name="delete#${aen}" in-map="context"/></actions>
         <default-response url="."/></transition>
-    <transition name="getFormXml" read-only="true">
+    <transition name="getFormXml" method="get" read-only="true">
         <actions><script><![CDATA[
             let xmlText = '<?xml version="1.0" encoding="UTF-8"?>\n'
             const screenNode = new MNode("screen", {"xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance", "xsi:noNamespaceSchemaLocation": "http://moqui.org/xsd/mr-xml-screen.xsd"})

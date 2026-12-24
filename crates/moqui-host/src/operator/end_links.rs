@@ -141,16 +141,16 @@ fn on_stopped(runtime: &Path, framework: &Path, ask: &Ask, uid: u32) -> Result<V
     )?;
     crate::log_files_attached(&factory);
     let cluster = runtime.join("db/embedded");
-    let mut conf = entity_db::transactional_conf(&factory)?;
+    let conf = entity_db::transactional_conf(&factory)?;
     let _lock = match conf.kind {
         DatasourceKind::Embedded => Some(stopped_cluster(&cluster)?),
         _ => None,
     };
-    entity_db::embedded_password(&factory, &mut conf, &cluster)?;
+    let passwords = entity_db::embedded_passwords(&factory, &conf, &cluster)?;
     let pool = crate::load_pool(&conf.pool);
     let install = embedded::shared_install_dir(runtime, &cluster);
     let connections = pool.max + entity_facade::embedded_group_pool_max(&factory);
-    let db = entity_db::open(conf, &cluster, &install, connections)?;
+    let db = entity_db::open(conf, &cluster, passwords, &install, connections)?;
     let answer = on_database(&factory, &db, pool, ask, uid);
     let left = factory.service_pools().pending();
     if left > 0 {

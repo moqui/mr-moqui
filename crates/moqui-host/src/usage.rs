@@ -1052,6 +1052,9 @@ moqui operator <command> [--socket PATH | --files]
                              moves its values) or only verifies for the purpose's lifetime (a signing key);
                              --emergency makes a previous signing key verify nothing from now on, on every member at
                              once; --force makes a pending rotation active without the members that have not loaded it
+    retire KEY_ID            Destroy a keyring key a rotation replaced (field.1; System > Security > Keys lists them):
+                             its row is deleted. Refused while a value of the database is under it, while a signing
+                             key still verifies, and within a day of the rotation. Older backups still hold it
     ssh-host-key status|next|switch
                              Roll the SSH host key: next makes the coming key and shows its fingerprint for the
                              clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
@@ -1067,6 +1070,15 @@ moqui operator <command> [--socket PATH | --files]
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
+    factor-recovery          The recoveries of lost second factors that wait for a second administrator, with how the
+                             person was verified, and who could approve each (docs/security/Factor-Recovery.md)
+    factor-recovery approve ID
+                             Approve one in place of a second administrator, only where there is none who could;
+                             ask the administrator who started it how they verified the person first
+    factor-recovery start USERNAME --verified in-person|video-call|phone-call --note TEXT
+                             Recover the second factor of an account that no administrator could recover, such as the
+                             only administrator's, after verifying the person yourself; prints the code to hand over,
+                             once. The note is kept on the account's audit log
     surface                  The role report (plans/archive/Sealed-Secrets.md 3.9): the build's package, features and
                              what it leaves out, the listeners, the integrations, the key files on disk, the
                              secrets runtime/.env still sets (names only) and the accounts in privileged groups
@@ -1085,8 +1097,9 @@ moqui operator <command> [--socket PATH | --files]
     end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT
                              End what was given out, for every account at once: after a restore, on a copy of a
                              database, or in an incident (docs/security/Credentials.md, Ending access). Sessions,
-                             share, call and chat links, links to one record, codes, invitations, published
-                             calendars, request forms and the tokens of outside agents. --keys adds login and
+                             share, call and chat links, links to one record, codes, invitations, open
+                             replacements of a lost second factor, published calendars, request forms and the
+                             tokens of outside agents. --keys adds login and
                              device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
                              tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
                              --jobs every job. It prints what it leaves, with the option for each kind not
@@ -1484,7 +1497,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
              [--socket PATH | --files]"

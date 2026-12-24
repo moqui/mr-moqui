@@ -20,9 +20,9 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="aen" required="true"/><!-- Auto Entity Name -->
     <parameter name="den" required="true"/><!-- Detail Entity Name -->
 
-    <transition name="list"><default-response url="../../MainEntityList"/></transition>
-    <transition name="find"><default-response url="../../AutoFind"/></transition>
-    <transition name="create"><actions>
+    <transition name="list" method="post"><default-response url="../../MainEntityList"/></transition>
+    <transition name="find" method="post"><default-response url="../../AutoFind"/></transition>
+    <transition name="create" method="post"><actions>
         <set field="entityName" from="den"/><if condition="WebUtilities.isGenericWriteRefused(den)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
         <script><![CDATA[
             // the entity's fields from the request but those no generic write takes (UserAccount's password and identity
@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
         <service-call name="create#${den}" in-map="writeMap"/></actions>
         <default-response url="." parameter-map="ec.entity.getEntityDefinition(aen).getPrimaryKeys(context)"/></transition>
-    <transition name="update"><actions>
+    <transition name="update" method="post"><actions>
         <set field="entityName" from="den"/><if condition="WebUtilities.isGenericWriteRefused(den)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
         <script><![CDATA[
             // the entity's fields from the request but those no generic write takes (UserAccount's password and identity
@@ -54,11 +54,11 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
         <service-call name="update#${den}" in-map="writeMap"/></actions>
         <default-response url="." parameter-map="ec.entity.getEntityDefinition(aen).getPrimaryKeys(context)"/></transition>
-    <transition name="deleteRecord"><actions>
+    <transition name="deleteRecord" method="post"><actions>
         <set field="entityName" from="den"/><if condition="WebUtilities.isGenericWriteRefused(den)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
         <service-call name="delete#${den}" in-map="context"/></actions>
         <default-response url="." parameter-map="ec.entity.getEntityDefinition(aen).getPrimaryKeys(context)"/></transition>
-    <transition name="getFormXml" read-only="true">
+    <transition name="getFormXml" method="get" read-only="true">
         <actions><script><![CDATA[
             let xmlText = '<?xml version="1.0" encoding="UTF-8"?>\n'
 

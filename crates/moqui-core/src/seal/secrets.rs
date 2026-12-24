@@ -15,11 +15,11 @@
 //! The server's secrets out of `.env` (plans/archive/Sealed-Secrets.md §3.1, S4). A secret has a name: a conf selector
 //! (`webapp-list/webapp[webroot]/session-config@cookie-key`) or one of its own (`edge-member-key`, `tls-key/<name>`).
 //! The secrets needed before the database opens, the **bootstrap secrets** ([`is_bootstrap`]: the crypt passes, the
-//! datasource passwords, the embedded Postgres password, which is the transactional datasource's, and the edge member
-//! key), are kept in `seal.json` under a key derived from the root key (`super::bootstrap`); every other one is a
-//! `moqui.security.SecretValue` row, sealed with AES-256-GCM under the SecretValue data key with "SecretValue", the
-//! name and the generation as associated data. A secret the conf schema marks generated, left at `CHANGEME`, is made
-//! on first use into its place, never into `.env`.
+//! datasource passwords, the embedded Postgres passwords (the superuser's is the transactional datasource's) and the
+//! edge member key), are kept in `seal.json` under a key derived from the root key (`super::bootstrap`); every other
+//! one is a `moqui.security.SecretValue` row, sealed with AES-256-GCM under the SecretValue data key with
+//! "SecretValue", the name and the generation as associated data. A secret the conf schema marks generated, left at
+//! `CHANGEME`, is made on first use into its place, never into `.env`.
 //!
 //! The rule of a conf secret: a value the conf files, the environment or `runtime/.env` give wins (an operator's, read
 //! as before and named in a warning when it is `.env`'s); the store answers when the conf leaves it empty or at
@@ -69,6 +69,25 @@ pub const DATASOURCE_PASSWORD: &str = "entity-facade/datasource[transactional]@p
 pub const EDGE_MEMBER_KEY: &str = "edge-member-key";
 /// The superuser password of a dedicated embedded search cluster (`runtime/db/search`).
 pub const SEARCH_CLUSTER_PASSWORD: &str = "search-cluster-password";
+/// The password of the embedded cluster's application role, which every pool of the server signs in with (ASVS 13.2.2).
+/// The start that runs the postmaster gives the role the seal's, so one put or removed here takes effect there.
+pub const EMBEDDED_APP_PASSWORD: &str = "embedded-app-password";
+/// The password of the embedded cluster's replication role, which a physical backup signs in with.
+pub const EMBEDDED_REPLICATION_PASSWORD: &str = "embedded-replication-password";
+/// [`EMBEDDED_APP_PASSWORD`] of a dedicated embedded search cluster.
+pub const SEARCH_CLUSTER_APP_PASSWORD: &str = "search-cluster-app-password";
+/// [`EMBEDDED_REPLICATION_PASSWORD`] of a dedicated embedded search cluster.
+pub const SEARCH_CLUSTER_REPLICATION_PASSWORD: &str = "search-cluster-replication-password";
+/// The bootstrap secrets that have a name of their own, not a conf selector. The server makes each again when it is
+/// removed; a search cluster's data is rebuilt from the database's.
+const OWN_BOOTSTRAP: [&str; 6] = [
+    EDGE_MEMBER_KEY,
+    SEARCH_CLUSTER_PASSWORD,
+    EMBEDDED_APP_PASSWORD,
+    EMBEDDED_REPLICATION_PASSWORD,
+    SEARCH_CLUSTER_APP_PASSWORD,
+    SEARCH_CLUSTER_REPLICATION_PASSWORD,
+];
 /// The prefix of a TLS private key an operator puts for `runtime/cert/<name>.crt`: `tls-key/<name>`.
 pub const TLS_KEY_PREFIX: &str = "tls-key/";
 /// The cluster's TLS certificate and key, made together.
@@ -141,12 +160,12 @@ pub fn canonical(name: &str) -> String {
 }
 
 /// Whether `name` is a bootstrap secret, kept in `seal.json` (§6 "What the root key wraps before S1"): the crypt
-/// passes, a datasource's password (the embedded cluster's superuser's is the transactional one's) and the edge member
-/// key.
+/// passes, a datasource's password (the embedded cluster's superuser's is the transactional one's), the passwords of
+/// the embedded clusters' other roles and the edge member key.
 #[must_use]
 pub fn is_bootstrap(name: &str) -> bool {
     let name = canonical(name);
-    if name.eq_ignore_ascii_case(EDGE_MEMBER_KEY) || name.eq_ignore_ascii_case(SEARCH_CLUSTER_PASSWORD) {
+    if has_own_name(&name) {
         return true;
     }
     let Ok(parsed) = AttrPath::parse(&name) else {
@@ -158,6 +177,10 @@ pub fn is_bootstrap(name: &str) -> bool {
         ["entity-facade", "datasource"] => parsed.attribute == "password",
         _ => false,
     }
+}
+
+fn has_own_name(name: &str) -> bool {
+    OWN_BOOTSTRAP.iter().any(|own| name.eq_ignore_ascii_case(own))
 }
 
 /// How a generated secret is made.
@@ -528,7 +551,7 @@ pub fn write_to(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str, valu
 /// Whether `name` is a pass the database's encrypted fields or its connection depend on: the crypt passes and the
 /// datasource passwords, which an operator neither removes nor replaces unknowingly.
 fn guarded(name: &str) -> bool {
-    is_bootstrap(name) && name != EDGE_MEMBER_KEY && name != SEARCH_CLUSTER_PASSWORD
+    is_bootstrap(name) && !has_own_name(name)
 }
 
 /// `moqui operator secret put`: [`write_to`], refusing to replace the crypt pass unless `force`, and then keeping the

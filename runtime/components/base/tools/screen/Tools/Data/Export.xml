@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Not read-only: with output file or dir it writes on the server, and a read-only transition runs on a GET with
         URL parameters and no session token (plans/archive/Security-Review.md SEC-TLS-01). -->
-    <transition name="EntityExport" begin-transaction="false" authz-action="update">
+    <transition name="EntityExport" method="post" begin-transaction="false" authz-action="update">
         <actions>
             <script><![CDATA[
                 const edw = ec.entity.makeDataWriter()
@@ -134,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- The one home of DocumentExport.json, which report screens of other components transition-include: the records
         of one data document, `dataDocumentId`, as a JSON download, and nothing else. -->
-    <transition name="DocumentExport.json" read-only="true" authz-action="update">
+    <transition name="DocumentExport.json" method="post" read-only="true" authz-action="update">
         <actions><script><![CDATA[
             if (!context.dataDocumentId) {
                 ec.message.addError(ec.l10n.localize("No Data Document specified, not exporting anything."))
@@ -204,7 +204,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- Several data documents to a file or a directory on the server, or to the browser. Not for transition-include:
         it is a Tools action, under Tools' own authorization. -->
-    <transition name="exportDocuments" authz-action="all">
+    <transition name="exportDocuments" method="post" authz-action="all">
         <actions><script><![CDATA[
             if (!context.dataDocumentIds) {
                 ec.message.addError(ec.l10n.localize("No Data Documents specified, not exporting anything."))

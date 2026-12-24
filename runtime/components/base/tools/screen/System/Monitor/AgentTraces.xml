@@ -3,9 +3,9 @@
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="AI" default-menu-index="11" default-menu-group="Clients and AI" menu-image="sym_o_psychology" menu-image-type="icon">
     <parameter name="from"/><parameter name="thru"/><parameter name="provider"/><parameter name="model"/><parameter name="agent"/><parameter name="errorsOnly"/>
-    <transition name="traceDetail"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
-    <transition name="dashboard"><default-response url="//apps/dashboards/Dashboard"/></transition>
-    <transition name="usage"><default-response url="//apps/system/Llm/Usage"/></transition>
+    <transition name="traceDetail" method="get"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
+    <transition name="dashboard" method="get"><default-response url="//apps/dashboards/Dashboard"/></transition>
+    <transition name="usage" method="get"><default-response url="//apps/system/Llm/Usage"/></transition>
     <actions><script><![CDATA[
         // LLM calls are CLIENT spans with OTel gen_ai.* attributes, under an AT_LLM frame named agent:, gateway:, assist: or
         // mcp: (llm/provider/mod.rs). Calls are read newest first and grouped by trace here; the frames name each trace.

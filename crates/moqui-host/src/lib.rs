@@ -197,6 +197,8 @@ pub mod types;
 pub mod usage;
 // The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine and
 // the notification socket.
+#[cfg(any(feature = "axum", feature = "ssh", feature = "xmpp", feature = "edge"))]
+mod scan;
 #[cfg(any(
     feature = "axum",
     feature = "ssh",
@@ -1807,8 +1809,8 @@ fn load_embedded(
     log_files_attached(&factory);
     embedded_files::check(&factory, false);
     let opened_at = std::time::Instant::now();
-    let opened = crate::db::entity_db::transactional_conf(&factory).and_then(|mut conf| {
-        crate::db::entity_db::embedded_password(&factory, &mut conf, cluster_dir)?;
+    let opened = crate::db::entity_db::transactional_conf(&factory).and_then(|conf| {
+        let passwords = crate::db::entity_db::embedded_passwords(&factory, &conf, cluster_dir)?;
         let pool = load_pool(&conf.pool);
         let install = crate::db::embedded::shared_install_dir(&runtime_dir, cluster_dir);
         tracing::info!(
@@ -1818,7 +1820,7 @@ fn load_embedded(
             datasource_target(&conf, cluster_dir)
         );
         let connections = pool.max + crate::db::entity_facade::embedded_group_pool_max(&factory);
-        crate::db::entity_db::open(conf, cluster_dir, &install, connections).map(|db| (db, pool))
+        crate::db::entity_db::open(conf, cluster_dir, passwords, &install, connections).map(|db| (db, pool))
     });
     if opened.is_ok() {
         tracing::info!(
@@ -2346,8 +2348,8 @@ fn boot_server_factory(
     embedded_files::check(&factory, true);
     // Tool checks before the database: which Chromium PDF uses, or why there is none.
     let pdf = install_pdf(&factory);
-    let mut conf = crate::db::entity_db::transactional_conf(&factory)?;
-    crate::db::entity_db::embedded_password(&factory, &mut conf, &cluster_dir)?;
+    let conf = crate::db::entity_db::transactional_conf(&factory)?;
+    let passwords = crate::db::entity_db::embedded_passwords(&factory, &conf, &cluster_dir)?;
     // `(request cap + service cap) * 2` must fit in `max - reserve`; check_serve_caps below says so.
     let pool = conf.pool.clone();
     let install = crate::db::embedded::shared_install_dir(&runtime_dir, &cluster_dir);
@@ -2359,7 +2361,7 @@ fn boot_server_factory(
         datasource_target(&conf, &cluster_dir)
     );
     let connections = pool.max + crate::db::entity_facade::embedded_group_pool_max(&factory);
-    let db = crate::db::entity_db::open(conf, &cluster_dir, &install, connections)?;
+    let db = crate::db::entity_db::open(conf, &cluster_dir, passwords, &install, connections)?;
     tracing::info!(
         "DataSource transactional opened in {:.3} seconds",
         db_started.elapsed().as_secs_f64()
@@ -3006,6 +3008,7 @@ fn load_in_context(
                     failed_files.push(moqui_core::entity::load_feed::LoadFailure {
                         location: location.clone(),
                         reason,
+                        records: 0,
                     });
                 }
             }

@@ -158,3 +158,30 @@ feature("a location of run text other than a component's needs DATABASE_ADMIN", 
     },
 })
 
+
+// A stored mail message's file is one the mail store or an app keeps, at dbresource:// (Security.eecas.xml
+// EmailMessageAttachmentPlace): a row that names a file of the server's disk would be sent, exported and downloaded
+// with its message. What a template or a call may attach is moqui-mail's a_mail_attaches_no_file_of_the_server_but_a_components.
+feature("a mail message's file is stored at dbresource://, never a place on the server's disk", {
+    expect() {
+        const run = () => {
+            const write = (id, attachmentLocation) => {
+                ec.artifactExecution.disableAuthz()
+                try { make("moqui.basic.email.EmailMessageAttachment", { emailMessageAttachmentId: id, fileName: "a.txt", attachmentLocation }) }
+                catch (e) { return String(e) }
+                finally { ec.artifactExecution.enableAuthz() }
+                return ""
+            }
+            const kept = write("SPEC_SS_A0", "dbresource://email/SPEC_SS/1/a.txt")
+            const refused = ["file:/etc/hosts", "/etc/hosts", "runtime://conf/MoquiDevConf.xml", "component://framework/MoquiConf.xml",
+                "dbresource://email/../moqui/x"].map((location, at) => write("SPEC_SS_A" + (at + 1), location))
+            const left = Array.from(ec.entity.find("moqui.basic.email.EmailMessageAttachment")
+                .condition("emailMessageAttachmentId", "like", "SPEC_SS_A%").disableAuthz().list()).map((row) => row.emailMessageAttachmentId)
+            ec.entity.find("moqui.basic.email.EmailMessageAttachment").condition("emailMessageAttachmentId", "like", "SPEC_SS_A%").disableAuthz().deleteAll()
+            return { kept, refused, left }
+        }
+        const out = run()
+        out.kept === "" && out.left.join() === "SPEC_SS_A0"
+        out.refused.every((text) => text.includes("stored at dbresource://"))
+    },
+})

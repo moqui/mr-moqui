@@ -60,7 +60,9 @@ fn slow_and_late(wait: Duration) {
         |path: &str, body: &str| http_request("POST", path, &[form, ("Cookie", &old), ("X-CSRF-Token", &token)], body);
 
     // the upload's head and half of its body, then the re-authentication, whose cookie the browser uses at once
-    let upload = post("/ReAuth/check", &format!("text={}", "x".repeat(4000)));
+    // (a GET, the one method /ReAuth/check takes: its body is read as any other's)
+    let body = format!("text={}", "x".repeat(4000));
+    let upload = http_request("GET", "/ReAuth/check", &[form, ("Cookie", &old)], &body);
     let (first, rest) = upload.split_at(upload.len() - 2000);
     let mut slow = begin_exchange(server, first);
     std::thread::sleep(Duration::from_millis(200));

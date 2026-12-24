@@ -604,6 +604,15 @@ interface ServiceResultFuture<S extends string> {
 interface DataLoadFailure {
     location: string;
     reason: string;
+    /** With `restoreSnapshot`, how many records of one entity in the location the reason is about. */
+    records?: number;
+}
+
+/** An entity a snapshot's load leaves out by rule: how many of its records, and why. */
+interface DataLoadSkipped {
+    entityName: string;
+    records: number;
+    reason: string;
 }
 
 /** `ec.entity.makeDataLoader()`: each setter returns the loader; `load`, `check`, `checkInfo` and `list` run it. */
@@ -621,6 +630,7 @@ interface EntityDataLoader {
     csvDelimiter(delimiter: string): EntityDataLoader;
     csvCommentStart(commentStart: string): EntityDataLoader;
     csvQuoteChar(quoteChar: string): EntityDataLoader;
+    /** The timeout of each of the load's transactions. */
     transactionTimeout(seconds: number): EntityDataLoader;
     useTryInsert(flag: boolean): EntityDataLoader;
     onlyCreate(flag: boolean): EntityDataLoader;
@@ -636,8 +646,13 @@ interface EntityDataLoader {
     confirmDemoData(flag: boolean): EntityDataLoader;
     /** The warning that names those accounts, for a load that needs `confirmDemoData(true)`; null when nothing has to be confirmed. */
     demoDataWarning(): string | null;
-    /** The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws. */
-    load(messages?: string[], failures?: DataLoadFailure[]): number;
+    /** The import of a data snapshot: it goes on past what it cannot load, leaves out the entities a snapshot does not bring, and commits as it goes. */
+    restoreSnapshot(flag: boolean): EntityDataLoader;
+    /**
+     * The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws.
+     * With `restoreSnapshot` there is also a failure for each entity with records that did not load, and `skipped` has the entities left out by rule.
+     */
+    load(messages?: string[], failures?: DataLoadFailure[], skipped?: DataLoadSkipped[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */
     check(): string[];
     check(messages: string[]): number;
@@ -1115,12 +1130,18 @@ interface MoquiUserFacade {
     loginUserKey(loginKey: string, scope?: string): boolean;
     /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. */
     checkOldPassword(userId: string | null, oldPassword: string | null): "password" | "resetPassword" | null;
-    /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password. */
-    preAuthenticated(step: "signIn" | "passwordChange"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" } | null;
+    /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password; enrol, the first code of the factor that a recovery sets up (thirty minutes). */
+    preAuthenticated(step: "signIn" | "passwordChange" | "enrol"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" | "factorRecovery" } | null;
     /** Keep in the session what checkOldPassword answered, for the code the password change asks for next. */
     keepPasswordProof(userId: string, proof: "password" | "resetPassword"): void;
     /** A second factor's code that stands in for a login (validate#UserAuthcFactorCode with countFailure), behind the login gate: the id of the factor it verified, else null. A still disabled account is counted and its code not checked, no more of a user's codes are compared at once than the failures the account has left (one past them is counted and not compared), and a wrong code counts as a failed login. */
     checkCountedCode(userId: string | null, code: string | null): string | null;
+    /** The code of a recovery of a lost second factor (moqui.security.FactorRecovery), behind the gate of checkCountedCode and counted as a failed login when wrong: the recovery's id, else null. siteId is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in: openFactorEnrolment follows, and the code is good until the new factor is confirmed. */
+    checkCountedRecoveryCode(userId: string | null, code: string | null, siteId?: string | null): string | null;
+    /** The system user (uid) of the moqui operator command that runs this service, else null: a job, a queued call or a request has none, whoever wrote it. */
+    operatorUid(): number | null;
+    /** Once the code of a recovery was taken, turn the session's sign-in of that account, which waits for its second factor, into the setting up of a new one (preAuthenticated("enrol")). An error when no sign-in of it waits. */
+    openFactorEnrolment(userId: string): void;
     /** Count a failed login of the account as a wrong password is counted: committed at once, and failures counted at once each counted; past the login rules' maxFailures the account locks. */
     countFailedLogin(userId: string): void;
     /** Whether the account of username may sign in now, read as the sign-in core reads it for a credential that is not the password (not disabled for good, not past its end date, not a display account, no password change owed; a lock window of the password does not stop it); changes nothing. For a protocol that checks its own credential. */

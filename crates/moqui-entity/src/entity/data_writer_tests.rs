@@ -377,6 +377,39 @@ fn a_replica_carries_the_ciphertext_and_an_answer_only_whether_the_field_is_set(
     );
 }
 
+/// An export of every entity writes the records a foreign key names before the ones that have it, so an import finds
+/// nearly every one as it reads: in the framework's model no foreign key but one to its own entity goes the other way.
+#[test]
+fn every_entity_is_exported_after_the_ones_its_foreign_keys_name() {
+    let facade = seeded(0);
+    let mut writer = EntityDataWriter::new(&facade);
+    writer.all_entities();
+    let at: BTreeMap<&str, usize> = writer
+        .entity_names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| (name.as_str(), at))
+        .collect();
+    let mut late = Vec::new();
+    let mut keys = 0;
+    facade.with_model(|model| {
+        for entity in model.entities().iter().filter(|entity| !entity.is_view) {
+            for relationship in &entity.relationships {
+                let related = model.entity(&relationship.related).unwrap();
+                if relationship.is_auto_reverse || relationship.relationship_type != "one" || related.is_view {
+                    continue;
+                }
+                keys += 1;
+                if at[related.full_name.as_str()] > at[entity.full_name.as_str()] {
+                    late.push(format!("{} before {}", entity.full_name, related.full_name));
+                }
+            }
+        }
+    });
+    assert!(keys > 500, "{keys}");
+    assert!(late.is_empty(), "{late:?}");
+}
+
 /// Of a record's custom fields an export has the ones the user sees, in each file type; a full backup has all, whoever
 /// makes it.
 #[test]

@@ -143,6 +143,21 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="accessList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findSecretAccess', context))</script></actions>
     </service>
+    <service verb="find" noun="MalwareFindings" allow-remote="false">
+        <description>The files the malware scan refused as it found something in them, newest first (moqui.security.MalwareFinding,
+            which the generic tools do not read, as the names are of people's own files): what was found, the file's name,
+            the way it came, who gave it (userId, or a sender that is no user) and from where. findingCount is how many the row
+            stands for, the last at lastFoundDate. Narrowed by userId, fromDate and thruDate (epoch milliseconds); at most
+            pageSize rows (1 to 500, 100 by default). Needs ADMIN_ACCESS_VIEW.</description>
+        <in-parameters>
+            <parameter name="userId"/>
+            <parameter name="fromDate" type="Long"/>
+            <parameter name="thruDate" type="Long"/>
+            <parameter name="pageSize" type="Integer"/>
+        </in-parameters>
+        <out-parameters><parameter name="findingList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findMalwareFindings', context))</script></actions>
+    </service>
     <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="EntityAuditLog" type="rust" location="moqui_core::service::secret_access::purge_entity_audit_log"
             authenticate="false" allow-remote="false" transaction="ignore">
@@ -161,8 +176,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="AccessRecords" authenticate="false" allow-remote="false" transaction="ignore">
         <description>Delete the old records of access, a page at a time in transactions of their own, no page begun after
-            maxSeconds: sign-ins (moqui.security.UserLoginHistory) past signInDays, refused uses (ArtifactAuthzFailure) past
-            refusalDays, changes of authorization rows (AuthzHistory) past authorizationDays and vault events
+            maxSeconds: sign-ins (moqui.security.UserLoginHistory) past signInDays, refused uses (ArtifactAuthzFailure) and
+            refused files (MalwareFinding) past refusalDays, changes of authorization rows (AuthzHistory) past authorizationDays and vault events
             (moqui.security.vault.VaultEvent) past vaultDays. 0, the default of each, keeps every row of its table. A
             sign-in is kept at least as long as the new-device notice looks back (signin.newDeviceWindowDays), and each
             account's last one always. The job purge_AccessRecords_daily runs it, paused until a deployer who has a period

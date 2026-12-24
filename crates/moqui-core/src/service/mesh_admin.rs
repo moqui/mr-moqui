@@ -1662,6 +1662,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     // sign-in and credentials
     "UserAccount",
     "UserAuthcFactor",
+    "FactorRecovery",
     "UserLoginKey",
     // a device key's use (D4), guarded with its key
     "UserLoginKeyUse",

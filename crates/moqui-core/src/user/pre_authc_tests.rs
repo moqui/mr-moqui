@@ -35,6 +35,7 @@ fn each_step_takes_the_proofs_meant_for_it() {
         (Proof::Password, false, true),
         (Proof::ResetPassword, false, true),
         (Proof::Credential, false, false),
+        (Proof::FactorRecovery, false, false),
     ] {
         note(&account, proof).unwrap();
         assert_eq!(takes(Step::SignIn), sign_in.then_some(proof), "{proof:?}");
@@ -112,5 +113,48 @@ fn a_proof_stands_over_a_hash_made_again_and_for_an_account_with_no_password() {
     account.update(&facade).unwrap();
     note(&account, Proof::Password).unwrap();
     assert!(pre_authenticated(Step::PasswordChange).unwrap().is_some());
+    session::reset_session();
+}
+
+/// Setting up a new factor is open to a recovery's proof alone, for half an hour, and only a sign-in of that account whose
+/// password was right becomes one: with an attempt of its own, and with no code left that could finish the sign-in.
+#[test]
+fn a_recovery_opens_the_setting_up_of_a_factor_alone() {
+    session::reset_session();
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let account = ada(&facade);
+    assert!(open_enrolment("ada").is_err(), "no password was given");
+    note(&account, Proof::Password).unwrap();
+    assert!(
+        open_enrolment("ada").is_err(),
+        "the old password of a change is no sign-in"
+    );
+
+    note(&account, Proof::SignIn).unwrap();
+    session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
+    assert!(open_enrolment("bob").is_err(), "another account");
+    assert!(
+        pre_authenticated(Step::Enrol).unwrap().is_none(),
+        "the password alone sets up nothing"
+    );
+    let sign_in = attempt().unwrap();
+    open_enrolment("ada").unwrap();
+    assert!(pre_authenticated(Step::Enrol).unwrap().is_some());
+    assert!(pre_authenticated(Step::SignIn).unwrap().is_none());
+    assert!(!session::session_attribute_flag(AUTHC_FACTOR_REQUIRED));
+    assert_ne!(attempt().unwrap(), sign_in);
+
+    let age = |millis: i64| {
+        let mut marker = session::session_attribute_values().remove(PRE_AUTHC).unwrap();
+        marker["at"] = json!(login::now_millis() - millis);
+        session::set_session_attribute_json(PRE_AUTHC, Some(marker));
+    };
+    age(ENROL_MILLIS - 60_000);
+    assert!(pre_authenticated(Step::Enrol).unwrap().is_some());
+    age(ENROL_MILLIS + 1_000);
+    assert!(pre_authenticated(Step::Enrol).unwrap().is_none());
     session::reset_session();
 }

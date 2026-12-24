@@ -27,8 +27,8 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      server's normal, which System › Access › Secret access shows.
 
    The events counted are a membership written in a privileged group, a component deploy or update, a
-   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, failed sign-ins, and reads of
-   encrypted fields. The counters need telemetry on; without it each security event is still a warning on the
+   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, each step of a lost second
+   factor's recovery (`factor_recovery`), failed sign-ins, and reads of encrypted fields. The counters need telemetry on; without it each security event is still a warning on the
    `moqui::security::event` log target, and each read a line of the decrypt log.
 
 ## During an incident
@@ -43,7 +43,8 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      caller's own too, close within a minute, and browsers get no more pushes; the browser session that asks stays. It
      answers the jobs it paused, to resume after. It leaves account passwords and second factors: an attacker who knows
      a password signs in again, so reset those of the accounts the incident touched (a new password also ends the
-     account's sessions and its SSH connections by password).
+     account's sessions and its SSH connections by password; a second factor the attacker set up is replaced by its
+     [recovery](Factor-Recovery.md)).
    - With nobody able to sign in, or before the server is opened again, an operator ends the same on the server itself:
      `moqui operator end-links --keys --apps --phones --agents --jobs --reason TEXT`, on the running server or, with it
      stopped, on its database ([Credentials](Credentials.md#ending-access)).

@@ -191,6 +191,28 @@ test("request sends the token on writes, parses json, and rejects with the respo
     delete globalThis.fetch;
 });
 
+// v5.0.0-4.2.5: an address longer than the server takes is not sent, and answers its caller as the server's 414 would
+test("request does not send an address longer than the server takes", async () => {
+    const sent = [], config = moqui.config;
+    globalThis.fetch = (url) => {
+        sent.push(url);
+        return Promise.resolve({ ok: true, status: 200, statusText: "", headers: new Map(), text: () => Promise.resolve("{}") });
+    };
+    try {
+        moqui.config = { maxUriLength: 200 };
+        await moqui.request("/x", { params: { a: "b".repeat(190) } });
+        await moqui.request("/x", { method: "post", params: { a: "b".repeat(5000) } });
+        assert.equal(sent.length, 2);
+        await assert.rejects(moqui.request("/x", { params: { a: "b".repeat(200) } }), (err) => err.status === 414 && !err.ok);
+        // counted as it is sent, percent-encoded, and without the origin
+        await assert.rejects(moqui.request("/x?a=" + "é".repeat(40)), (err) => err.status === 414);
+        await moqui.request(window.location.origin + "/x?a=" + "b".repeat(190));
+        assert.equal(sent.length, 3);
+        moqui.config = undefined;
+        assert.equal(moqui.maxUriLength(), 8192);
+    } finally { moqui.config = config; delete globalThis.fetch; }
+});
+
 test("a qjs response is an object expression, define, or statements", () => {
     assert.equal(moqui.evalComponentJs("{ data: function () { return { a: 1 }; } }").data().a, 1);
     assert.equal(moqui.evalComponentJs("define([], function () { return { name: 'D' }; });").name, "D");

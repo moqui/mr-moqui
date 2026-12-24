@@ -146,6 +146,28 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
     </entity>
+    <entity entity-name="MalwareFinding" package="moqui.security" use="logging" cache="never">
+        <description>A file given to the server that the malware scanner found something in and the server refused
+            (resource-facade/malware-scan): what, whose, where and under what name. The file itself is not kept. One who gives
+            file after file has 20 rows a day, and all who are no users 200: further findings are counted on the last. Written by the
+            framework only; read by org.moqui.admin.AuditServices.find#MalwareFindings with ADMIN_ACCESS_VIEW, as the names are
+            of people's own files.</description>
+        <field name="findingId" type="id" is-pk="true"/>
+        <field name="foundDate" type="date-time"/>
+        <field name="foundName" type="text-medium"><description>The scanner's name of what it found</description></field>
+        <field name="fileName" type="text-medium"/>
+        <field name="place" type="text-medium"><description>The way in and what the file was for, such as a request's path, an SFTP
+            path or the mail account it was sent to</description></field>
+        <field name="userId" type="id"><description>Who gave it; empty when no user did.</description></field>
+        <field name="sender" type="text-medium"><description>Who gave it when no user did, by the name they gave: a mail's From
+            address, a chat bridge</description></field>
+        <field name="clientIpAddress" type="text-short"/>
+        <field name="findingCount" type="number-integer"><description>The findings the row stands for: this one, and those of the
+            same giver counted on it</description></field>
+        <field name="lastFoundDate" type="date-time"><description>When the last one was counted on it</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="MALWARE_FIND_DATE"><index-field name="foundDate"/></index>
+    </entity>
     <view-entity entity-name="ArtifactAuthzCheckView" package="moqui.security">
         <member-entity entity-alias="AAZ" entity-name="moqui.security.ArtifactAuthz"/>
         <member-relationship entity-alias="AGM" join-from-alias="AAZ" relationship="groupMembers"/>
@@ -382,6 +404,83 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="receiveNotifications" entity-alias="NTU"/>
         <alias name="emailNotifications" entity-alias="NTU"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/UserAccount#d7frr -->
+    <entity entity-name="FactorRecovery" package="moqui.security" use="transactional" cache="never">
+        <description>The recovery of an account's lost second factor (docs/security/Factor-Recovery.md): who asked for it, how
+            the person was verified, its one-time code (a hash) and its status. An administrator starts one after verifying the
+            person, or a customer on a PASS site by the mailbox and a wait. Only org.moqui.impl.FactorRecoveryServices reads and
+            writes it.</description>
+        <field name="factorRecoveryId" type="id" is-pk="true"/>
+        <field name="userId" type="id" not-null="true"/>
+        <field name="statusId" type="id" not-null="true"/>
+        <field name="verifyMethodEnumId" type="id"><description>How the person was verified</description></field>
+        <field name="verifyNote" type="text-medium"><description>What the administrator wrote of it, for the record</description></field>
+        <field name="requestedDate" type="date-time"/>
+        <field name="requestedByUserId" type="id"><description>The administrator; empty for a customer's own</description></field>
+        <field name="requestedByOperator" type="text-short"><description>The system user of moqui operator that started it, where no
+            administrator could</description></field>
+        <field name="approvedDate" type="date-time"/>
+        <field name="approvedByUserId" type="id"/>
+        <field name="approvedByOperator" type="text-short"><description>The system user of moqui operator that approved, where no
+            second administrator could</description></field>
+        <field name="approvedAccess" type="text-long"><description>The sealed permissions and privileged groups the account had when
+            it was approved, separated by spaces: with any other the recovery waits for an approval, or ends</description></field>
+        <field name="siteId" type="id"><description>A customer's: the PASS site it was asked for at, where alone its code is
+            taken</description></field>
+        <field name="pageUrl" type="text-medium"><description>The address of the page its mails link to, from the site's or this
+            server's own configuration</description></field>
+        <field name="linkHash" type="text-medium"><description>A customer's: the digest of the mailed link's token, until the link
+            was followed</description></field>
+        <field name="startedDate" type="date-time"><description>When the link was followed, from which a customer
+            waits; when the code was made, for an administrator's</description></field>
+        <field name="usableDate" type="date-time"><description>A customer's: when the code is made and mailed</description></field>
+        <field name="remindedDate" type="date-time"><description>When the second notice went out</description></field>
+        <field name="codeHash" type="text-medium"><description>The argon2id hash of the code; emptied when the recovery is used or
+            ends, so a code makes one new factor</description></field>
+        <field name="expireDate" type="date-time"><description>When what is waited for now ends: the link, the approval or the
+            code</description></field>
+        <field name="takenDate" type="date-time"><description>When the code was given last, and the setting up of a new factor
+            opened</description></field>
+        <field name="attemptHash" type="text-medium"><description>The digest of the session's attempt that gave the code last, which
+            alone sets up the new factor (ec.user.codeAttempt)</description></field>
+        <field name="newFactorOption" type="text-medium" encrypt="true" audit="count"><description>The new authenticator's secret
+            until its first code is given</description></field>
+        <field name="cancelHash" type="text-medium"><description>The digest of cancelToken, to find the row by</description></field>
+        <field name="cancelToken" type="text-medium" encrypt="true" audit="count"><description>The token of the notices' Cancel
+            link, the same in each</description></field>
+        <field name="accountHash" type="text-medium"><description>The digest of the account's email address and the date of its
+            password as they were asked with: a change of either ends the recovery</description></field>
+        <field name="closedDate" type="date-time"/>
+        <field name="closedByUserId" type="id"/>
+        <field name="closedReason" type="text-medium"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="FactorRecovery" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one" title="FactorVerifyMethod" related="moqui.basic.Enumeration" short-alias="verifyMethod">
+            <key-map field-name="verifyMethodEnumId"/></relationship>
+        <index name="FACTOR_RECOVERY_USER"><index-field name="userId"/></index>
+        <index name="FACTOR_RECOVERY_STATUS"><index-field name="statusId"/></index>
+        <index name="FACTOR_RECOVERY_LINK"><index-field name="linkHash"/></index>
+        <index name="FACTOR_RECOVERY_CANCEL"><index-field name="cancelHash"/></index>
+        <seed-data>
+            <moqui.basic.StatusType description="Factor Recovery" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Requested" sequenceNum="1" statusId="FrecRequested" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Ready" sequenceNum="2" statusId="FrecReady" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Used" sequenceNum="3" statusId="FrecUsed" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Cancelled" sequenceNum="4" statusId="FrecCancelled" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Expired" sequenceNum="5" statusId="FrecExpired" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecRequested" toStatusId="FrecReady" transitionName="Make the code"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecRequested" toStatusId="FrecCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecRequested" toStatusId="FrecExpired" transitionName="Expire"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecReady" toStatusId="FrecUsed" transitionName="Use"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecReady" toStatusId="FrecCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecReady" toStatusId="FrecExpired" transitionName="Expire"/>
+            <moqui.basic.EnumerationType description="How a person was verified for a factor recovery" enumTypeId="FactorVerifyMethod"/>
+            <moqui.basic.Enumeration description="In person" enumId="FvmInPerson" enumTypeId="FactorVerifyMethod" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Video call with someone who knows them" enumId="FvmVideoCall" enumTypeId="FactorVerifyMethod" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Call to the number on their employee record" enumId="FvmPhoneCall" enumTypeId="FactorVerifyMethod" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="Their mailbox and a wait" enumId="FvmMailbox" enumTypeId="FactorVerifyMethod" sequenceNum="4"/>
+        </seed-data>
+    </entity>
     <!-- hemp: framework:data-statement/UserAccount#d94oq -->
     <entity entity-name="UserAuthcFactor" package="moqui.security" use="configuration">
         <description>This entity is for recording User Authentication Factors.</description>
@@ -426,7 +525,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="groupTypeEnumId" type="id"/>
         <!-- audit-logged (Admin P3, impl-admin F23): each limits who may sign in -->
         <field name="ipAllowed" type="text-medium" enable-audit-log="true"><description>See UserAccout.ipAllowed</description></field>
-        <field name="requireAuthcFactor" type="text-indicator" enable-audit-log="true"/>
+        <field name="requireAuthcFactor" type="text-indicator" enable-audit-log="true"><description>Y: a member's sign-in asks for a
+            second factor. On ALL_USERS it holds for everyone, a site's customers included, and an administrator alone recovers
+            a lost one (docs/security/Factor-Recovery.md)</description></field>
         <relationship type="one" title="UserGroupType" related="moqui.basic.Enumeration" short-alias="groupTypeEnum">
             <key-map field-name="groupTypeEnumId"/></relationship>
         <relationship type="many" related="moqui.security.UserGroupPermission" short-alias="permissions">
@@ -1346,7 +1447,7 @@ along with this software (see the LICENSE.md file). If not, see
             associated data: a row whose state or purpose a writer of the database changes does not open, and seal.json
             names the newest generation of each purpose, so a row dropped or put back is seen. A state is active (new
             values are written under it), decrypt-only (until the rewrap moves every value off it; for a signing key, until
-            verifyUntilMillis), pending (made, not yet used) or retired. Opened only
+            verifyUntilMillis) or pending (made, not yet used); moqui operator retire deletes a row nothing uses. Opened only
             by the server's own code (moqui_core::seal::keyring); a find gives ciphertext.</description>
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="purpose" type="id"/>
@@ -1354,7 +1455,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stateCode" type="id"/>
         <field name="wrappedKey" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
-        <field name="retiredDate" type="date-time"/>
         <field name="verifyUntilMillis" type="number-integer">
             <description>For a signing key a rotation left verifying only (decrypt-only): until when, in epoch
                 milliseconds (the purpose's lifetime, or now in an emergency). Part of the wrap's associated data.</description></field>

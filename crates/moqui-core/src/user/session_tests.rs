@@ -359,6 +359,41 @@ fn a_session_cookie_with_no_key_id_is_read_under_the_conf_key() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The links of a lost factor's recovery (`FactorRecovery.js` `pageLink`, whose spec reads these names in the mails) have
+/// their token in a parameter that the stored visit leaves out, of its request and of its referrer.
+#[test]
+fn a_visit_keeps_no_token_of_a_recovery_link() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let _request = VisitRequestGuard::set(VisitRequest {
+        url: "https://erp.example.com/FactorRecovery?startToken=followed-secret&page=1".to_string(),
+        referrer: "https://erp.example.com/FactorRecovery?cancelToken=cancel-secret".to_string(),
+        user_agent: "Firefox/140.0".to_string(),
+        locale: "de_DE".to_string(),
+        client_ip: "203.0.113.9".to_string(),
+    });
+    let _guard = bind(ctx.factory(), None, None, false).unwrap();
+    set_user("ada", "ada");
+    start_deferred_visit().unwrap();
+    let visit = facade
+        .find(VISIT)
+        .unwrap()
+        .eq("visitId", Value::string(visit_id().unwrap().unwrap()))
+        .one()
+        .unwrap()
+        .unwrap();
+    let (request, referrer) = (text(&visit, "initialRequest"), text(&visit, "initialReferrer"));
+    assert!(
+        request.starts_with("https://erp.example.com/FactorRecovery") && request.contains("page=1"),
+        "{request}"
+    );
+    assert!(!request.contains("secret"), "{request}");
+    assert!(
+        referrer.contains("/FactorRecovery") && !referrer.contains("secret"),
+        "{referrer}"
+    );
+}
+
 /// A visit records the request that starts it, as Java's; a user ends another session of theirs by its visit (its
 /// row goes, its live copy is retired, so its cookie starts over signed out, and the Visit gets its thruDate), but
 /// not the current one and not another user's.

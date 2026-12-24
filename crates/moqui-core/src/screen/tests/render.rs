@@ -840,6 +840,61 @@ fn a_page_asked_for_before_login_is_where_screen_last_goes_back_to() {
     assert_eq!(location_of_response(&response), Some("/".to_string()));
 }
 
+/// A form's action asked for with no sign-in is not where the sign-in goes back to: the browser would GET it, which it
+/// does not take. The page asked for before it still is.
+#[test]
+fn a_form_action_asked_for_before_login_is_not_where_screen_last_goes_back_to() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-last-post-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="goLast" require-session-token="false"><default-response type="screen-last"/></transition>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Form.xml"),
+        r#"<screen>
+            <transition name="save" method="post"><actions><script>1</script></actions><default-response url="."/></transition>
+            <transition name="open" method="get"><default-response url="."/></transition>
+            <widgets><label text="form"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    let back_from = |asked: &[(&str, &str)]| {
+        let mut session: Option<String> = None;
+        for (method, path) in asked.iter().chain(&[("POST", "/goLast")]) {
+            let mut next = request(method, path);
+            next.session_cookie = session.clone();
+            let response = serve_at(&world.factory, next, &root);
+            if *path == "/goLast" {
+                return location_of_response(&response);
+            }
+            assert!(
+                matches!(response.status, 302 | 401),
+                "{method} {path}: {}",
+                response.status
+            );
+            // the first answer sets the session's cookie
+            session = session.or_else(|| {
+                let cookie = super::header_value(&response, "Set-Cookie")?;
+                Some(cookie.split(';').next()?.split_once('=')?.1.to_string())
+            });
+        }
+        None
+    };
+    assert_eq!(
+        back_from(&[("GET", "/Form"), ("POST", "/Form/save")]).as_deref(),
+        Some("/Form")
+    );
+    assert_eq!(back_from(&[("POST", "/Form/save")]).as_deref(), Some("/"));
+    assert_eq!(back_from(&[("GET", "/Form/open")]).as_deref(), Some("/Form/open"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `save-parameters` keeps the request's parameters for the session's next request, as the shell's own `menuData` fetch
 /// does with what it took: they pass through it to the page's next request, once.
 #[test]

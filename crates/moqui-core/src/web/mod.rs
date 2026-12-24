@@ -220,6 +220,8 @@ pub struct WebResponse {
     pub stream: Option<ResponseStream>,
     /// Filled while the session is still bound. Empty when the request never bound one.
     pub http_log: HttpLogIdentity,
+    /// The answer is a file under a screen, the same for whoever asks ([`mark_static_file`]).
+    pub static_file: bool,
 }
 
 /// `length` bytes of `source` from `offset`: the body of a response too large to hold.
@@ -253,6 +255,7 @@ impl WebResponse {
             body: body.into(),
             stream: None,
             http_log: HttpLogIdentity::default(),
+            static_file: false,
         }
     }
 
@@ -323,6 +326,8 @@ struct WebSlot {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     stream: Option<ResponseStream>,
+    /// [`mark_static_file`].
+    static_file: bool,
     /// The user preferences this request set, by key (`None` removed), which the response tells the client
     /// (`X-Moqui-Preferences`, [`take_changed_preferences`]).
     changed_preferences: BTreeMap<String, Option<String>>,
@@ -383,6 +388,7 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
             headers: Vec::new(),
             body: Vec::new(),
             stream: None,
+            static_file: false,
             streaming: None,
         })
     });
@@ -667,20 +673,21 @@ pub(crate) fn is_same_origin_redirect(url: &str, configured_host: Option<&str>) 
     if url.starts_with('/') {
         return true;
     }
-    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
+    // read as a browser reads it, by the parser every outbound call uses (OWASP ASVS 1.5.3)
+    let Some(parts) = moqui_lib::net::url_parts(url) else {
         return false;
     };
+    if !matches!(parts.scheme.as_str(), "http" | "https") || parts.user_info.is_some() {
+        return false;
+    }
     let configured = configured_host.map_or_else(configured_webapp_host, str::to_string);
-    let configured = host_without_port(configured.trim()).to_string();
-    if configured.is_empty() {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
-        return false;
-    }
-    let host = authority.split(':').next().unwrap_or("");
-    !host.is_empty() && host.eq_ignore_ascii_case(&configured)
+    let configured = host_without_port(configured.trim())
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    parts
+        .host
+        .is_some_and(|host| !configured.is_empty() && host.eq_ignore_ascii_case(&configured))
 }
 
 /// Keep the request and its raw body for a web script's `request`. The parsed parameters are already in the slot.
@@ -786,6 +793,14 @@ pub fn get_write_refused(request: &WebRequest) -> bool {
 
 pub fn current_request() -> Option<std::sync::Arc<WebRequest>> {
     WEB.with(|slot| slot.borrow().as_ref().and_then(|web| web.request.clone()))
+}
+
+/// How long ago, in millis, the head of the request came when its body is multipart: an upload may take minutes to arrive
+/// after the user sent it. 0 for any other request, and with none.
+pub(crate) fn upload_millis() -> i64 {
+    current_request()
+        .filter(|request| request.multipart.is_some())
+        .map_or(0, |request| (crate::user::now_millis() - request.arrived_at).max(0))
 }
 
 /// The raw body of the request, empty with none or for a multipart body (read as it arrived, files spooled).
@@ -939,6 +954,21 @@ pub(crate) fn write_bytes(bytes: &[u8]) {
     }
 }
 
+/// The answer is a file under a screen (a script, a style, a font, an image of the application), the same for whoever
+/// asks: `WebResponse::static_file` of the request's response.
+pub(crate) fn mark_static_file() {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.static_file = true;
+        }
+    });
+}
+
+/// Whether the request was answered with a file under a screen.
+pub(crate) fn static_file() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.static_file))
+}
+
 /// Put a whole response in the slot, as the screen servlet made it, for the filters around it to see and change.
 pub(crate) fn put_response(response: WebResponse) {
     WEB.with(|slot| {
@@ -962,6 +992,7 @@ pub(crate) fn take_response() -> WebResponse {
         body,
         stream,
         http_log: HttpLogIdentity::default(),
+        static_file: false,
     }
 }
 
@@ -2777,6 +2808,12 @@ pub fn finish_response(
         &mut response.headers,
     );
     append_csp(&mut response.headers, &factory.webapp_setting("webroot", "csp-append"));
+    // What a signed-in user is answered loads in no other site's page. Not a static file, whatever its caching: the frame
+    // of an Assist canvas has an origin of its own and loads Vue from here, in the apps with the user's key on the
+    // request. Nor an answer that says a shared cache may keep it (a shop's image), which hands its headers to anyone.
+    if response.http_log.user_id.is_some() && !response.static_file && !is_public(&response) {
+        apply_signed_in_headers(factory, &mut response.headers);
+    }
     if own_policy {
         frame_ancestors_of_own_policy(&mut response.headers);
     }
@@ -2795,6 +2832,21 @@ pub fn finish_response(
 }
 
 const OPENER_POLICY: &str = "Cross-Origin-Opener-Policy";
+
+/// The conf's `screen-signed-in` headers on what a signed-in user is answered, but those the answer has.
+pub fn apply_signed_in_headers(factory: &crate::context::ExecutionContextFactory, headers: &mut Vec<(String, String)>) {
+    apply_conf_headers(Some(factory), "screen-signed-in", headers, true);
+}
+
+/// Whether the response says a shared cache may keep it: a `Cache-Control` with the `public` directive.
+pub(crate) fn is_public(response: &WebResponse) -> bool {
+    response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+        .flat_map(|(_, value)| value.split(','))
+        .any(|directive| directive.trim().eq_ignore_ascii_case("public"))
+}
 
 fn has_header(headers: &[(String, String)], name: &str) -> bool {
     headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -2822,8 +2874,8 @@ fn sandboxed(headers: &[(String, String)]) -> bool {
 /// The security headers of the conf an answer made outside the screen chain lacks (a route of the host, a refusal before
 /// the router; [`finish_response`] has seen to a screen's): the `screen-render` headers but `Cache-Control`, which says
 /// how an answer may be kept, and `screen-secure` when `https` to a `host` not under `localhost`, each only where
-/// `present` has none. An answer's own policy without `frame-ancestors` is given one, as the second value: that policy,
-/// to put in place of the answer's. A 304 gets no policy, since a browser puts a 304's headers in place of those it kept,
+/// `present` has none. An answer's own policy is given `frame-ancestors` where it has none, and `webapp@csp-append`'s
+/// directives (where violations are reported), as the second value: that policy, to put in place of the answer's. A 304 gets no policy, since a browser puts a 304's headers in place of those it kept,
 /// and a file's sandbox would be lost.
 #[must_use]
 pub fn missing_security_headers(
@@ -2843,10 +2895,22 @@ pub fn missing_security_headers(
     if https && !is_localhost(host) {
         apply_conf_headers(Some(factory), "screen-secure", &mut headers, true);
     }
-    let framed = own_policy && status != 304 && frame_ancestors_of_own_policy(&mut headers);
-    let policy = framed
-        .then(|| headers.iter().find(|(name, _)| is_policy(name)).map(|(_, value)| value.clone()))
-        .flatten();
+    let append = factory.webapp_setting("webroot", "csp-append");
+    let policy = if own_policy && status != 304 {
+        // several policies of one answer are one header, with a comma
+        let policies = |headers: &[(String, String)]| -> Vec<String> {
+            let found = headers.iter().filter(|(name, _)| is_policy(name));
+            found.map(|(_, value)| value.clone()).collect()
+        };
+        let own = policies(&headers);
+        append_csp(&mut headers, &append);
+        frame_ancestors_of_own_policy(&mut headers);
+        Some(policies(&headers))
+            .filter(|now| *now != own)
+            .map(|now| now.join(", "))
+    } else {
+        None
+    };
     let mut added = headers.split_off(had);
     added.retain(|(name, _)| {
         !(name.eq_ignore_ascii_case("cache-control")
@@ -2854,28 +2918,28 @@ pub fn missing_security_headers(
             || (no_opener_policy && name.eq_ignore_ascii_case(OPENER_POLICY)))
     });
     if !own_policy && status != 304 {
-        append_csp(&mut added, &factory.webapp_setting("webroot", "csp-append"));
+        append_csp(&mut added, &append);
     }
     (added, policy)
 }
 
 /// An answer's own policy that says nothing of frames (a user's file in its sandbox, an application's print page) gets
 /// `frame-ancestors 'self'`: the word of the `X-Frame-Options: sameorigin` sent with it, for the browsers that go by the
-/// policy. Only the first policy header; whether it changed.
-fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) -> bool {
+/// policy. Only the first policy header.
+fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) {
     let policies = || {
         headers
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
     };
     if policies().any(|(_, value)| value.to_ascii_lowercase().contains("frame-ancestors")) {
-        return false;
+        return;
     }
     let Some((_, value)) = headers
         .iter_mut()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
     else {
-        return false;
+        return;
     };
     let kept = value.trim().trim_end_matches(';').trim_end();
     *value = if kept.is_empty() {
@@ -2883,7 +2947,6 @@ fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) -> bool {
     } else {
         format!("{kept}; frame-ancestors 'self'")
     };
-    true
 }
 
 /// `webapp@csp-append`'s directives added to the response's `Content-Security-Policy` (each policy, with a semicolon),

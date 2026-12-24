@@ -215,6 +215,7 @@ const accessKinds = [
     "ingestKeys",
     "shareLinks",
     "callLinks",
+    "factorRecoveries",
     "issuedAccess",
     "agents"
 ]
@@ -746,6 +747,8 @@ function endCredential(userId, kind, credentialId, onError = null) {
             .script("component://framework/service/org/moqui/call/Calls.js")
             .execute("revokeUserLinks", {userId})
         ended += Number(out.revokedCount || 0)
+    } else if (kind === "factorRecoveries") {
+        ended += cancelFactorRecoveries(userId, onError)
     } else if (Object.hasOwn(heldRows, kind) && !credentialId) {
         ended += endHeldRows(kind, userId, onError)
     } else if (kind === "issuedAccess" && !credentialId) {
@@ -956,6 +959,13 @@ function revokeOwnAccess(p) {
     return {revokedCounts: counts, failedKinds: failed}
 }
 
+// The open recoveries of a lost second factor cancelled, of one account or (userId null) of all: whoever knows the password
+// may have asked for one, or talked an administrator into it.
+const cancelFactorRecoveries = (userId, onError) =>
+    ec.resource
+        .script("component://framework/service/org/moqui/impl/FactorRecovery.js")
+        .execute("cancelWithAccess", {userId, onError}).cancelledCount
+
 // ===== revoke#AllAccess (plans/archive/Sealed-Secrets.md §3.12, S15) =====
 // Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
 // The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
@@ -964,7 +974,8 @@ function revokeOwnAccess(p) {
 // sign-in too), sshKeys, sipDevices, meshRadios (the radios linked to accounts, with their command keys and the link codes
 // not used yet), fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's delegated sessions),
 // ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
-// (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
+// (file share links and chat invite links), callLinks (call links and guests), factorRecoveries (the open recoveries of a
+// lost second factor cancelled, whoever began them), agents (every trigger paused with its
 // job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
 // And what was given to someone and is no account's key (GivenLinks.js, and each component's own by a rule on
 // end#ComponentLinks): issuedAccess (what was mailed or handed out and lets its holder in later: reset passwords, codes,
@@ -986,6 +997,7 @@ const allAccessKinds = [
     "ingestKeys",
     "shareLinks",
     "callLinks",
+    "factorRecoveries",
     ...givenKinds,
     "agents",
     "jobs"
@@ -1110,6 +1122,11 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
                 {fetchTokenExpireDate: now}
             )
         )
+    if (kind === "factorRecoveries") {
+        const open = ["FrecRequested", "FrecReady"]
+        if (countOnly) return rows("moqui.security.FactorRecovery", {}).filter(row => open.includes(row.statusId)).length
+        return cancelFactorRecoveries(null, logged)
+    }
     if (kind === "callLinks")
         return (
             endAll("moqui.call.CallLink", unset("revokedDate"), {revokedDate: now}) +

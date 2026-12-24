@@ -33,15 +33,17 @@ use moqui_lib::object::{convert_checked, is_java_type, to_plain_string, Value};
 
 use super::csv::load_csv_reader;
 use super::json::load_json_reader;
+use super::restore::SnapshotRows;
 use super::xml::{load_xml_reader, load_xml_text};
 use super::zip::{load_zip_reader, ZipRoom};
-use super::{error_chain, with_load_slot, DataFileService, LoadFailure, LoadOptions, LoadResult};
+use super::{error_chain, restore, with_load_slot, DataFileService, LoadFailure, LoadOptions, LoadResult};
 use crate::entity::facade::EntityFacade;
 use crate::entity::fk::fk_scope;
 use crate::entity::value::EntityValue;
 use crate::entity::{field_rw, FieldMap};
 use crate::transaction::TransactionAttribute;
 
+#[derive(Clone)]
 pub(super) struct Record {
     pub(super) entity: String,
     pub(super) fields: FieldMap,
@@ -106,12 +108,22 @@ pub fn seed_load_running() -> bool {
 /// Load one XML, CSV, JSON, or zip location, or a directory of those files. As Java, `options.components` does not
 /// filter a location given here; the callers that gather locations use [`location_in_components`].
 pub fn load_entity_data(facade: &EntityFacade, location: &str, options: &LoadOptions) -> Result<LoadResult, Error> {
-    let _scope = fk_scope(options.dummy_fks, options.disable_fk_create);
+    // a snapshot's dummies are made by its own load, for what is missing once all of it is in
+    let _scope = fk_scope(options.dummy_fks && !options.restore, options.disable_fk_create);
     let _seed = (!options.restrict_sensitive_entities).then(SeedLoad::enter);
     let path = resolve_location(facade, location)?;
+    if options.restore && !super::check::checking() {
+        return restore::run(facade, location, options, |failures| {
+            load_path(facade, location, &path, options, failures)
+        });
+    }
     let mut failures = Vec::new();
     let records = load_path(facade, location, &path, options, &mut failures)?;
-    Ok(LoadResult { records, failures })
+    Ok(LoadResult {
+        records,
+        failures,
+        skipped: Vec::new(),
+    })
 }
 
 /// Load entity XML text, as `EntityDataLoader.xmlText`. `location` names the text in errors.
@@ -127,7 +139,7 @@ pub fn load_entity_xml_text(
     })?;
     Ok(LoadResult {
         records,
-        failures: Vec::new(),
+        ..LoadResult::default()
     })
 }
 
@@ -153,7 +165,7 @@ pub fn load_entity_text(
     })?;
     Ok(LoadResult {
         records,
-        failures: Vec::new(),
+        ..LoadResult::default()
     })
 }
 
@@ -180,7 +192,8 @@ pub(super) fn in_file_transaction(
     options: &LoadOptions,
     body: impl FnOnce() -> Result<u64, Error>,
 ) -> Result<u64, Error> {
-    if super::check::checking() {
+    // a snapshot's load begins its own transactions, a batch of records each
+    if super::check::checking() || restore::restoring() {
         return body();
     }
     let timeout = options.timeout.unwrap_or(FILE_TIMEOUT);
@@ -196,7 +209,7 @@ pub(super) fn in_file_transaction(
 }
 
 /// Java's `EntityDataLoaderImpl.transactionTimeout` default.
-const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub(super) const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn load_file(facade: &EntityFacade, location: &str, path: &Path, options: &LoadOptions) -> Result<u64, Error> {
     match extension(path).as_str() {
@@ -254,7 +267,11 @@ fn load_directory(
             Err(err) => {
                 let reason = error_chain(&err);
                 tracing::error!("Skipping to next file after error loading {location}: {reason}");
-                failures.push(LoadFailure { location, reason });
+                failures.push(LoadFailure {
+                    location,
+                    reason,
+                    records: 0,
+                });
             }
         }
     }
@@ -482,12 +499,16 @@ pub(super) fn store_record(facade: &EntityFacade, options: &LoadOptions, record:
     if super::check::checking() {
         return super::check::check_record(facade, &record, options);
     }
+    if restore::restoring() {
+        restore::take(facade, options, record, false);
+        return Ok(0);
+    }
     // Inside an outer transaction a failed record marks it rollback-only and gives back its join, so the
     // owner's rollback still ends the frame.
     facade
         .transactions_for(&record.entity)?
         .run(TransactionAttribute::UseOrBegin, options.timeout, || {
-            write_tree(facade, options, record, &BTreeMap::new())
+            write_tree(facade, options, record, &BTreeMap::new(), None)
         })
 }
 
@@ -617,7 +638,15 @@ pub fn is_restricted_entity(facade: &EntityFacade, entity_name: &str) -> bool {
     crate::entity::sensitive::is_write_refused(facade, noun)
 }
 
-fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ancestor: &FieldMap) -> Result<u64, Error> {
+/// Write a record and the ones nested in it, by the rules of a snapshot's import when `snapshot` is given
+/// ([`restore::write_apart`]).
+fn write_tree(
+    facade: &EntityFacade,
+    options: &LoadOptions,
+    record: Record,
+    ancestor: &FieldMap,
+    snapshot: Option<SnapshotRows>,
+) -> Result<u64, Error> {
     let Record {
         entity,
         mut fields,
@@ -626,7 +655,14 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
     let shape = shape_of(facade, &entity)?;
     unknown_transaction(&shape, &mut fields);
     inherit_pk_fields(facade, &entity, ancestor, &mut fields)?;
-    prepare_fields(facade, &shape, &mut fields, options.only_create)?;
+    let prepared = prepare_fields(facade, &shape, &mut fields, options.only_create);
+    if snapshot.is_some() {
+        // named here too, as this one may be nested in the record that is left out for it
+        prepared
+            .map_err(|err| Error::new(format!("Could not store {}", record_label(&shape, &fields))).with_source(err))?;
+    } else {
+        prepared?;
+    }
     // `prepare_fields` may have assigned a sequenced primary key. Children need that value.
     let shared = shared_pks(&shape, &fields, ancestor);
     let partial = options.only_create && !pk_complete(&shape, &fields);
@@ -639,17 +675,25 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
         refuse_account_identity(facade, options, &shape.full_name, &mut fields)?;
         // The record a write that fails names: the data may hold many of the entity (TOOL-UI-005).
         let label = record_label(&shape, &fields);
-        let written = if options.only_create {
-            value_from(facade, &entity, &fields).and_then(|value| value.create(facade))
-        } else if facade.upsert_fits(&entity, &fields)? {
-            // One statement whether or not the row is there, which a pipelined load does not wait for.
-            write_upsert(facade, &entity, fields)
-        } else if options.dummy_fks {
-            value_from(facade, &entity, &fields).and_then(|value| value.create_or_update(facade))
+        check_keyring_row(facade, &shape.full_name, &fields)?;
+        let apart = snapshot.and_then(|rows| restore::write_apart(facade, rows, &shape.full_name, &fields));
+        let written = if let Some(written) = apart {
+            written
         } else {
-            // Java's plain-map loader (XML and JSON records) uses the entity-auto store path, including status checks.
-            // CSV rows go through `store_value` instead.
-            (crate::hooks::get().store_entity)(facade, &entity, &crate::entity::string_map(&fields)).map(drop)
+            keyring_apart(facade, &shape.full_name, || {
+                if options.only_create {
+                    value_from(facade, &entity, &fields).and_then(|value| value.create(facade))
+                } else if facade.upsert_fits(&entity, &fields)? {
+                    // One statement whether or not the row is there, which a pipelined load does not wait for.
+                    write_upsert(facade, &entity, fields)
+                } else if options.dummy_fks {
+                    value_from(facade, &entity, &fields).and_then(|value| value.create_or_update(facade))
+                } else {
+                    // Java's plain-map loader (XML and JSON records) uses the entity-auto store path, including status
+                    // checks. CSV rows go through `store_value` instead.
+                    (crate::hooks::get().store_entity)(facade, &entity, &crate::entity::string_map(&fields)).map(drop)
+                }
+            })
         };
         // shown as "Could not store {label}: " and the error, whose display has its sources
         written.map_err(|err| Error::new(format!("Could not store {label}")).with_source(err))?;
@@ -657,7 +701,7 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
         total = 1;
     }
     for child in children {
-        total = total.saturating_add(write_tree(facade, options, child, &shared)?);
+        total = total.saturating_add(write_tree(facade, options, child, &shared, snapshot)?);
     }
     Ok(total)
 }
@@ -671,13 +715,18 @@ fn unknown_transaction(shape: &Shape, fields: &mut FieldMap) {
 }
 
 /// A record as a load's error names it, its entity and primary key: `moqui.basic.Enumeration [enumId=X]`.
-fn record_label(shape: &Shape, fields: &FieldMap) -> String {
+pub(super) fn record_label(shape: &Shape, fields: &FieldMap) -> String {
+    format!("{} {}", shape.full_name, key_label(shape, fields))
+}
+
+/// A record's primary key as an error names it: `[enumId=X]`.
+fn key_label(shape: &Shape, fields: &FieldMap) -> String {
     let key: Vec<String> = shape
         .pk_names
         .iter()
         .map(|name| format!("{name}={}", fields.get(name).map(to_plain_string).unwrap_or_default()))
         .collect();
-    format!("{} [{}]", shape.full_name, key.join(", "))
+    format!("[{}]", key.join(", "))
 }
 
 /// A CSV row, as Java's `handleValue`: its primary key is complete ([`complete_csv_pk`]), and it is created when
@@ -691,32 +740,103 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
     if super::check::checking() {
         return super::check::check_record(facade, &record, options);
     }
+    if restore::restoring() {
+        restore::take(facade, options, record, true);
+        return Ok(0);
+    }
+    facade
+        .transactions_for(&record.entity)?
+        .run(TransactionAttribute::UseOrBegin, options.timeout, || {
+            write_row(facade, options, record, None)
+        })
+}
+
+/// [`store_value`]'s write, in the transaction there is.
+fn write_row(
+    facade: &EntityFacade,
+    options: &LoadOptions,
+    record: Record,
+    snapshot: Option<SnapshotRows>,
+) -> Result<u64, Error> {
     let Record { entity, mut fields, .. } = record;
     let entity = entity.as_str();
     unknown_transaction(&*shape_of(facade, entity)?, &mut fields);
-    facade
-        .transactions_for(entity)?
-        .run(TransactionAttribute::UseOrBegin, options.timeout, || {
-            refuse_account_identity(facade, options, &shape_of(facade, entity)?.full_name, &mut fields)?;
+    refuse_account_identity(facade, options, &shape_of(facade, entity)?.full_name, &mut fields)?;
+    check_keyring_row(facade, entity, &fields)?;
+    if let Some(written) = snapshot.and_then(|rows| restore::write_apart(facade, rows, entity, &fields)) {
+        written?;
+    } else {
+        keyring_apart(facade, entity, || {
             if options.only_create {
-                if !row_exists(facade, &*shape_of(facade, entity)?, &fields)? {
-                    value_from(facade, entity, &fields)?.create(facade)?;
+                if row_exists(facade, &*shape_of(facade, entity)?, &fields)? {
+                    return Ok(());
                 }
+                value_from(facade, entity, &fields)?.create(facade)
             } else if facade.upsert_fits(entity, &fields)? {
-                write_upsert(facade, entity, fields)?;
+                write_upsert(facade, entity, fields)
             } else {
-                value_from(facade, entity, &fields)?.create_or_update(facade)?;
+                value_from(facade, entity, &fields)?.create_or_update(facade)
             }
-            after_keyring_row(facade, entity);
-            Ok(1)
-        })
+        })?;
+    }
+    after_keyring_row(facade, entity);
+    Ok(1)
+}
+
+/// Write a record in the transaction there is, as [`store_value`] does a CSV row, or as [`store_record`] any other, by
+/// the rules of a snapshot's import when `snapshot` is given.
+pub(super) fn write_record(
+    facade: &EntityFacade,
+    options: &LoadOptions,
+    record: Record,
+    csv: bool,
+    snapshot: Option<SnapshotRows>,
+) -> Result<u64, Error> {
+    if csv {
+        write_row(facade, options, record, snapshot)
+    } else {
+        write_tree(facade, options, record, &BTreeMap::new(), snapshot)
+    }
+}
+
+/// A record's primary key, as [`record_label`] gives it after the entity's name.
+pub(super) fn record_name(facade: &EntityFacade, record: &Record) -> String {
+    shape_of(facade, &record.entity).map_or_else(|_| String::new(), |shape| key_label(&shape, &record.fields))
+}
+
+fn is_keyring(entity_name: &str) -> bool {
+    entity_name == crate::entity::data_writer::KEYRING_ENTITY || entity_name == "SecretKeyring"
+}
+
+/// Refuses a keyring row that does not open under this server's seal: one of another instance's keyring, which has the
+/// ids of this one's, so its rows would take the place of the keys this database's encrypted values are under.
+fn check_keyring_row(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<(), Error> {
+    if !is_keyring(entity_name) {
+        return Ok(());
+    }
+    facade.check_key_row(&value_from(facade, entity_name, fields)?)
+}
+
+/// Run the write of a record, a keyring row's in a transaction of its own: the keys are read outside the load's
+/// transaction, and `seal.json` records a key as soon as it is read, so its row may not go with a load that fails later.
+fn keyring_apart(
+    facade: &EntityFacade,
+    entity_name: &str,
+    write: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    if !is_keyring(entity_name) {
+        return write();
+    }
+    facade
+        .transactions_for(entity_name)?
+        .run(TransactionAttribute::ForceNew, None, write)
 }
 
 /// A keyring row a load wrote (a restored backup carries them first) is read at the next field key use: the facade's
 /// keys held from before the row came in are dropped, so a value written under that key opens
 /// (plans/archive/Sealed-Secrets.md §3.10).
 fn after_keyring_row(facade: &EntityFacade, entity_name: &str) {
-    if entity_name == crate::entity::data_writer::KEYRING_ENTITY || entity_name == "SecretKeyring" {
+    if is_keyring(entity_name) {
         facade.clear_field_keys();
     }
 }
@@ -887,7 +1007,7 @@ fn write_upsert(facade: &EntityFacade, entity_name: &str, fields: FieldMap) -> R
 /// A record's encrypted field given as `v2` text (a full backup or a sync partner's replica carries its stored
 /// ciphertext, plans/archive/Sealed-Secrets.md §3.10) is checked by the write itself, on every load path: kept as stored when it
 /// opens under this keyring for this row, refused, naming the field, when it does not (`field_rw::encrypt_fields`).
-fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
+pub(super) fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
     let mut value = EntityValue::make(facade, entity_name)?;
     for (name, field) in fields {
         value.set(name, field.clone());
@@ -902,6 +1022,10 @@ pub(super) fn call_data_file_service(
 ) -> Result<(), Error> {
     if super::check::checking() {
         super::check::skip_service(&service);
+        return Ok(());
+    }
+    if restore::restoring() {
+        restore::refuse_service(&service.name);
         return Ok(());
     }
     // A restricted load takes records only: a service element could write anything.

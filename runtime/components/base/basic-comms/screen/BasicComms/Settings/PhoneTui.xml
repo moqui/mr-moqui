@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Phone" default-menu-include="false">
 
-    <transition name="saveNotices">
+    <transition name="saveNotices" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoicemailServices.update#VoicemailSettings').parameters({notifyEmail: notifyEmail || '',
                 attachAudio: attachAudio === 'Y', attachTranscript: attachTranscript === 'Y', rings: rings || null})
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="clearPin">
+    <transition name="clearPin" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.set#VoicemailPin').parameter('clear', true)
                 .requireNewTransaction(true).disableAuthz().call()
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteGreeting">
+    <transition name="deleteGreeting" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.VoicemailServices.delete#VoicemailGreeting').requireNewTransaction(true).disableAuthz().call()
         ]]></script></actions>

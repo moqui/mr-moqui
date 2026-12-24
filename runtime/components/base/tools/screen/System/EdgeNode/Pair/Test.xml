@@ -22,14 +22,14 @@ along with this software (see the LICENSE.md file). If not, see
     gives its TURN URLs a credential signed with the secret its link handed this node, and that credential allocates
     on its TURN with a permission for its media address's IP); phones (the edge node's SipNode row is live, its SIP
     engine has loaded this node's trunks, and its copy has every number's fallback). No outside mail or provider is needed. A check with nothing to check (no account, no bridge) says it was not checked. The test runs
-    once when the step first shows after Apply, and its result is kept in the session, so a failed Finish shows the
-    same result without asking the edge node again; Test again runs it again. Finish goes to the status when the test
+    on a POST, never as the step loads: Next of Apply runs it once, and its result is kept in the session, so a failed Finish
+    shows the same result without asking the edge node again; Test again runs it again. Finish goes to the status when the test
     passed, or with "Continue anyway", and forgets the wizard's choices. -->
 <!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Test" default-menu-index="5" menu-image="sym_o_network_check" menu-image-type="icon">
 
-    <transition name="confirmTest">
+    <transition name="confirmTest" method="post">
         <actions><script><![CDATA[
             if (testPassed !== 'Y' && continueAnyway !== 'Y') ec.message.addValidationError(null, 'continueAnyway', null,
                 ec.l10n.localize('The test did not pass: go back to fix the setup, or choose Continue anyway'), null)
@@ -42,8 +42,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../../Status"/>
         <error-response url="."/>
     </transition>
-    <transition name="testAgain">
-        <actions><script>ec.web.sessionAttributes.remove('edgeTested')</script></actions>
+    <transition name="testAgain" method="post" begin-transaction="false">
+        <actions><script>ec.resource.script('component://tools/template/EdgeSetupTest.js').run()</script></actions>
         <default-response url="."/>
     </transition>
 
@@ -62,35 +62,18 @@ along with this software (see the LICENSE.md file). If not, see
         ready = running && !isEdge && !notPaired && !!choices
         testRows = []
         testError = ''
+        tested = false
         passed = false
         if (!ready) return
-        // the address mail in is checked for: the first chosen account's
-        const firstAccount = (choices.emailAccountIds || [])[0]
-        const account = firstAccount ? ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', firstAccount)
-            .disableAuthz().one() : null
-        // the result of this visit's test, else a new one; a probe (Practices-App-Dev §4): a failure is shown, not raised
-        let out = null
-        try { out = JSON.parse(ec.web.sessionAttributes.edgeTested || 'null') } catch (e) { out = null }
-        if (!out) {
-            ec.message.pushErrors()
-            try {
-                const tested = ec.service.sync().name('org.moqui.edge.EdgeServices.test#EdgeSetup').parameters({
-                    mailOn: !!choices.mailOn, mailAddress: account?.emailAddress || '',
-                    systemMail: !!choices.systemMail, emailAccountIds: choices.emailAccountIds || [],
-                    chatOn: !!choices.chatOn, chatBridgeIds: choices.chatBridgeIds || [],
-                    passOn: !!choices.passOn, passSites: choices.passSites || [], xmppOn: !!choices.xmppOn,
-                    callsOn: !!choices.callsOn, sipOn: !!choices.sipOn}).call() || {}
-                if (ec.message.hasError()) testError = ec.message.getErrorsString()
-                out = {passed: tested.passed === true, testList: Array.from(tested.testList || []).map((test) =>
-                    ({label: test.label, message: test.message, ok: test.ok === true, checked: test.checked !== false}))}
-            } finally {
-                ec.message.clearErrors()
-                ec.message.popErrors()
-            }
-            if (!testError) ec.web.sessionAttributes.edgeTested = JSON.stringify(out)
-        }
-        passed = !testError && out.passed === true
-        testRows = Array.from(out.testList || []).map((test) => ({label: test.label, message: test.message,
+        // the last test of this setup, which Next of Apply or the button here ran (template/EdgeSetupTest.js)
+        const out = ec.resource.script('component://tools/template/EdgeSetupTest.js').kept()
+        tested = !!out
+        testError = out?.error || ''
+        passed = out?.passed === true
+        resultType = !tested ? 'info' : passed ? 'success' : 'danger'
+        resultTitle = !tested ? L('Not tested yet') : passed ? L('It works') : L('It did not work yet')
+        testButtonText = tested ? L('Test again') : L('Test the setup')
+        testRows = Array.from(out?.testList || []).map((test) => ({label: test.label, message: test.message,
             stateLabel: !test.checked ? L('Not checked') : test.ok ? L('Passed') : L('Failed'),
             stateColor: !test.checked ? 'grey' : test.ok ? 'positive' : 'negative'}))
         confirm = {testPassed: passed ? 'Y' : 'N', continueAnyway: ''}
@@ -124,9 +107,9 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
         </widgets></section>
         <section name="Result" condition="ready"><widgets>
-            <container-box type="${passed ? 'success' : 'danger'}"><box-header title="${passed ? 'It works' : 'It did not work yet'}"/>
+            <container-box type="${resultType}"><box-header title="${resultTitle}"/>
                 <box-toolbar>
-                    <link url="testAgain" link-type="hidden-form" text="Test again" icon="sym_o_refresh"/>
+                    <link url="testAgain" link-type="hidden-form" text="${testButtonText}" icon="sym_o_network_check"/>
                 </box-toolbar>
                 <box-body>
                     <section name="TestError" condition="testError"><widgets>
@@ -142,7 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <column><field-ref name="state"/></column>
                         </columns>
                     </form-list>
-                    <section name="FixLink" condition="!passed"><widgets>
+                    <section name="FixLink" condition="tested &amp;&amp; !passed"><widgets>
                         <link url="../Apply" text="Back to Apply" icon="sym_o_arrow_back"/>
                     </widgets></section>
                     <!-- hemp: tools:outline/EdgeNode#eabco -->

@@ -253,7 +253,7 @@ pub fn suite_order(source: &str) -> Result<Vec<String>, Error> {
 }
 
 /// The server a client suite needs (plans/archive/ClientTestHarness.md 6): `suite([...], { server: { components, specs, conf,
-/// properties } })` in `test/client/suite.js`, which `moqui test-client --serve` starts as a child `moqui test ... --serve`.
+/// properties, scanner } })` in `test/client/suite.js`, which `moqui test-client --serve` starts as a child `moqui test ... --serve`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SuiteServer {
     /// The components whose server specs run, in order; empty means the suite's own component.
@@ -264,6 +264,8 @@ pub struct SuiteServer {
     pub conf: Option<String>,
     /// Conf properties the server runs with, set in its environment, such as `email-client@capture-sends`.
     pub properties: Vec<(String, String)>,
+    /// A stand-in for a malware scanner runs beside the server, which scans with it (`resource-facade/malware-scan`).
+    pub scanner: bool,
 }
 
 /// The server declaration of a `suite.js`, read without running it as [`suite_order`] reads the order: the literals of
@@ -296,14 +298,14 @@ pub fn suite_server(source: &str) -> Result<Option<SuiteServer>, Error> {
         };
         let Expression::ObjectExpression(server) = server else {
             return Err(Error::new(
-                "suite() server is an object: { components, specs, conf, properties }",
+                "suite() server is an object: { components, specs, conf, properties, scanner }",
             ));
         };
         let mut declared = SuiteServer::default();
         for property in &server.properties {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 return Err(Error::new(
-                    "suite() server is an object of literals: { components, specs, conf, properties }",
+                    "suite() server is an object of literals: { components, specs, conf, properties, scanner }",
                 ));
             };
             match property.key.static_name().as_ref().and_then(StaticPropertyName::as_str) {
@@ -318,9 +320,13 @@ pub fn suite_server(source: &str) -> Result<Option<SuiteServer>, Error> {
                     }
                 },
                 Some("properties") => declared.properties = string_object(&property.value)?,
+                Some("scanner") => match &property.value {
+                    Expression::BooleanLiteral(value) => declared.scanner = value.value,
+                    _ => return Err(Error::new("suite() server scanner is true or false")),
+                },
                 other => {
                     return Err(Error::new(format!(
-                        "suite() server takes components, specs, conf and properties, not {}",
+                        "suite() server takes components, specs, conf, properties and scanner, not {}",
                         other.unwrap_or("a computed key")
                     )))
                 }

@@ -126,11 +126,12 @@ feature("Browse's update writes the other fields of an account but not its passw
     },
 })
 
-// Load's Check Data as the screen renders it (runCheck), as the user
-function renderCheck(username, xmlText) {
+// Load's Check Data as the screen renders it for the mark (runCheck) that its POST left in the session, as the user
+function renderCheck(username, xmlText, runCheck = "spec-check") {
     ec.user.internalLoginUser(username)
     ec.message.clearAll()
-    const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Load", { runCheck: "true", xmlText }, "get")
+    ec.web.sessionAttributes["DataLoad.check"] = "spec-check"
+    const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Load", { runCheck, xmlText }, "get")
     const out = { errors: res.errorMessages.join(" ") + " " + ec.message.errors.join(" "), output: String(res.output || "") }
     ec.message.clearAll()
     ec.user.logoutUser()
@@ -144,9 +145,20 @@ feature("Load's check needs all actions on Tools and answers no password hash or
         const viewer = renderCheck("spec.dls.updater", guess)
         const admin = renderCheck("john.doe", guess)
         const member = renderCheck("john.doe", `<entity-facade-xml><moqui.security.UserGroupMember userGroupId="ADMIN" userId="john.doe" fromDate="2001-01-01 00:00:00.0"/></entity-facade-xml>`)
-        return { viewer, admin, member }
+        // a link that another site made runs no check
+        const linked = renderCheck("john.doe", guess, "true")
+        ec.user.internalLoginUser("john.doe")
+        const asked = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Load/load", { xmlText: guess, checkOnly: "Check" }, "post")
+        const mark = String(ec.web.sessionAttributes["DataLoad.check"])
+        ec.message.clearAll()
+        ec.user.logoutUser()
+        return { viewer, admin, member, linked, asked: asked.errorMessages.join(" "), mark }
     },
-    then({ viewer, admin, member }) {
+    then({ viewer, admin, member, linked, asked, mark }) {
+        linked.output.includes("Check Data")
+        !linked.output.includes("Spec DLS")
+        asked == ""
+        mark.length == 24
         viewer.errors.includes("Checking data needs authorization for all actions on this screen")
         !viewer.output.includes("Spec DLS")
         admin.output.includes("Spec DLS")

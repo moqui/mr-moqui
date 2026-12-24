@@ -22,12 +22,13 @@ along with this software (see the LICENSE.md file). If not, see
     POP.AccessAsUser.All). The click opens the provider's popup (moqui.oauthPopup) over the JSON
     transitions below: startSignIn (org.moqui.comms.MailSettingsServices.start#MailSignIn) and signInStatus
     (org.moqui.mail.EmailClientServices.get#OAuthStatus by signInId only, which answers only a sign-in of this user's
-    session). No token ever reaches the page. -->
+    session). Once signed in, testAccount tries the servers, for the page that shows next to say what they answered
+    (template/MailTest.js). No token ever reaches the page. -->
 <!-- hemp: basic-comms:outline/AddMailAccount -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Sign in" default-menu-include="false" render-modes="vue,qvue,tui" server-static="vue,qvue">
 
-    <transition name="startSignIn">
+    <transition name="startSignIn" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.start#MailSignIn').parameters({emailAccountId: emailAccountId || null,
                 emailAddress: emailAddress || null, displayName: displayName || null, accountKindEnumId: accountKindEnumId || 'EakExternal',
@@ -43,6 +44,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (!signInId) ec.message.addError(ec.l10n.localize('Which sign-in?'))
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {status: out.status, errorCode: out.errorCode, message: out.message, signInId: out.signInId,
                 emailAccountId: out.emailAccountId, emailAddress: out.emailAddress, expectedAddress: out.expectedAddress})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="testAccount" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            const test = ec.resource.script('component://basic-comms/template/MailTest.js')
+            test.run(mode === 'wizard' ? test.WIZARD : test.ACCOUNT, emailAccountId)
+            ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
