@@ -35,6 +35,7 @@ use super::{descendants_named, StaticTemplate, PAGE_SUFFIXES};
 use crate::context::{Error, ExecutionContextFactory};
 use crate::screen::definition::{Condition, ScreenDef, SectionKind};
 use crate::screen::{make_render, with_current_render, ScreenUrlInfo};
+use crate::script::preview::ScreensRead;
 
 /// Something in a screen that a static template does not do, or does differently.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +188,13 @@ pub fn report_active() -> bool {
 /// Whether the report wants the static macros to run for a screen that is not marked.
 pub fn report_forces_static() -> bool {
     ACTIVE.with(|slot| slot.borrow().as_ref().is_some_and(|active| active.force))
+}
+
+/// The error of a render that would run a screen while the screens are only read ([`ScreensRead`]).
+pub(crate) fn not_run(location: &str) -> Error {
+    Error::new(format!(
+        "{location} is not a static template here, and a report of the static half runs no screen"
+    ))
 }
 
 fn push(kind: &str, screen: &str, element: &str, detail: &str) {
@@ -601,7 +609,8 @@ fn scan_marks(def: &ScreenDef) {
 ///
 /// The static macros run for the screen whether or not it is marked, so the report says what marking it would do. With
 /// `full` the screen is also rendered in `html` with its real actions, and its widget expressions run with the wrapped `ec`: the
-/// render goes on after a violation. The current execution context supplies the user and the data.
+/// render goes on after a violation. The current execution context supplies the user and the data. Without it the
+/// screens are only read, and none of their code runs ([`ScreensRead`]), whatever the project's conf says of qvt.
 ///
 /// # Errors
 ///
@@ -614,6 +623,7 @@ pub fn static_report(
     full: bool,
 ) -> Result<StaticReport, Error> {
     let guard = ReportGuard::start(true);
+    let _read = (!full).then(ScreensRead::hold);
     let info = ScreenUrlInfo::parse(factory, root, path, 1)?;
     let facade = crate::screen::ScreenFacade::of(factory);
     ACTIVE.with(|slot| {
@@ -636,11 +646,14 @@ pub fn static_report(
         report_ineligible(&info.target_screen, &eligibility);
         return Ok(guard.finish());
     }
+    // the screen alone, as a client asks for it, also where the conf's qvt output is not always-standalone
+    let mut alone = parameters.clone();
+    alone.insert("lastStandalone".to_string(), Value::string("1"));
     let rendered = make_render(factory)
         .root_screen(root)
         .screen_path(format!("{}.qvt", path.split('?').next().unwrap_or(path)))
         .render_mode("qvt")
-        .parameters(parameters.clone())
+        .parameters(alone)
         .render();
     if let Err(err) = rendered {
         push(

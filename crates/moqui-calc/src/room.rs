@@ -390,6 +390,9 @@ impl Room {
     pub fn of_copy(copied: Copied) -> Result<Self, Error> {
         let Copied { mut head, workbook } = copied;
         let text = |value: &Json| value.as_str().unwrap_or_default().to_string();
+        let mut drawn = fill::open_stored(&workbook)?;
+        // the copy is not calculated before its first edit, and its rules were bounded when the room opened
+        drawn.evaluate_conditional_formatting();
         let mut copy = Self {
             id: text(&head["id"]),
             shared: false,
@@ -416,7 +419,7 @@ impl Room {
             seq: head["seq"].as_i64().unwrap_or(0),
             inverses: BTreeMap::new(),
             own_log: Vec::new(),
-            model: user_model(fill::open_stored(&workbook)?),
+            model: user_model(drawn),
             filled_at: Instant::now(),
             changed: None,
             values_only: true,
@@ -2126,6 +2129,27 @@ pub fn document_room_id(definition_id: &str, profile_id: Option<&str>, scope: &s
     format!("d{hex}")
 }
 
+/// Goes on with a scratch room that a panic left in the middle of an edit or a calculation: its workbook is taken as
+/// the edits left it, in an engine of its own, and calculated whole.
+///
+/// # Errors
+///
+/// Returns the engine's error for a workbook that does not load; the room is then as it was.
+pub fn mend(room: &SharedRoom) -> Result<(), Error> {
+    if !room.is_poisoned() {
+        return Ok(());
+    }
+    let mut held = lock(room);
+    tracing::error!(room = %held.id, "The calculation of a CalcGrid room failed; its workbook is loaded again");
+    let workbook = held.model().workbook.clone();
+    held.model = user_model(Model::from_workbook(workbook, "en").map_err(engine)?);
+    held.sync_rule_ids();
+    held.evaluate();
+    held.changed = None;
+    room.clear_poison();
+    Ok(())
+}
+
 /// The open rooms of a factory, by id, each with its members.
 #[derive(Default)]
 pub struct Rooms {
@@ -2217,9 +2241,15 @@ impl Rooms {
         }
     }
 
-    /// Drop the members not seen for [`IDLE`], and the rooms with none left.
+    /// Drop the members not seen for [`IDLE`], and the rooms with none left; and a saved document's room that a panic
+    /// left in the middle of an edit or a calculation, which is opened anew from the document and its log. A scratch
+    /// room, whose edits are nowhere else, stays and is mended ([`mend`]).
     fn sweep(rooms: &mut RoomMap) {
-        rooms.retain(|_, held| {
+        rooms.retain(|id, held| {
+            if held.shared && held.room.is_poisoned() {
+                tracing::error!(room = %id, "A CalcGrid room whose calculation failed is closed; its document is opened anew");
+                return false;
+            }
             let mut members = lock(&held.members);
             members.retain(|_, member| member.used.elapsed() < IDLE);
             !members.is_empty()

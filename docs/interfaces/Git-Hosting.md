@@ -900,7 +900,7 @@ authorization disabled):
   (nor is a `Basic` header value). It goes only where it was given for: any change of the URL (another path on the
   same host too, where the same token reaches the editor's own repositories), of `username`, or of
   `hostKeyFingerprint` needs the credential again in the same call, or `clearCredential`.
-- **Whose.** The credential rides on the delete right of who gave it (`createdByUserId`, set when the mirror is made
+- **Whose.** The credential rides on the delete right of who gave it (`credentialUserId`, set when the mirror is made
   and each time a credential is given): a push of a mirror whose giver no longer has that right, or whose account is
   closed (disabled for good or past its end date; a lock after failed sign-ins is not), pauses it (`enabled`
   N, `lastResult` `paused`, `lastError` says why) without using the credential, until an administrator gives the
@@ -919,8 +919,10 @@ authorization disabled):
   is pushed by that one before it lets go, with the refs as they are then. A push (up to 30 minutes) checks its lease
   right before it records its outcome, so one that lost it to another member records nothing.
 - **Told.** The first failure after a success is a notification (topic `GitMirrorFailure`, kept and shown) to the user
-  who stored the mirror (`createdByUserId`); an application that wants a repository's owners told subscribes them or
-  reads the rows.
+  who gave the credential (`credentialUserId`); an application that wants a repository's owners told subscribes them or
+  reads the rows. A pause is one on the same topic, with `paused` in its message, to that user and to who can undo it:
+  the owner of the repository's drive and its members with the manage permission, or the `ADMIN` group when the
+  repository is not a drive's or its drive has neither.
 - **Out.** Each push asks the [outbound check](#outbound-check) (`kind` `push-mirror`); a refusal is the push's
   `not pushed: <message>` error. The address rules are the webhooks': no loopback, private or link-local address (by
   name or written out), and no plain `http://`, unless `git-server` `webhook-private-network="true"`; no redirect is

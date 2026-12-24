@@ -1450,14 +1450,15 @@ fn dispatch_types(args: &[String]) -> Result<(), moqui_lib::error::Error> {
 fn dispatch_lint(path: Option<&str>) -> Result<(), moqui_lib::error::Error> {
     let owned = path.map(std::path::PathBuf::from);
     let paths: Vec<std::path::PathBuf> = owned.into_iter().collect();
-    // A factory with no threads and no database, entered so a `type="rust"` location a linked component binds resolves
-    // as it does in a server. With no runtime to boot (a lone file), only the built-in locations resolve.
+    // A factory with no threads and no database, for the artifacts only as the other commands that read files boot
+    // (devtools_cmd::model_only_in), entered so a `type="rust"` location a linked component binds resolves as it does in
+    // a server. With no runtime to boot (a lone file), only the built-in locations resolve.
     let (runtime, framework) = runtime_framework_dirs();
     let booted = moqui_core::context::ExecutionContextFactory::boot_with_options(
         &runtime,
         &framework,
         moqui_core::context::BootOptions {
-            executor: moqui_core::context::Executor::Inline,
+            artifacts_only: true,
             ..moqui_core::context::BootOptions::default()
         },
     );
