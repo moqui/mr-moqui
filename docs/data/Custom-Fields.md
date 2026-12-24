@@ -76,7 +76,8 @@ for the field itself: it would take more rows than was asked ([JS-Core-API](../d
 The rules of the comparisons:
 
 - **Null.** A row without the key is in no comparison and in no negation of one, as a null column is: `not-equals` finds
-  only rows that have another value, and so does a search form's `_not`. `is-null` finds the row.
+  only rows that have another value. `is-null` finds the row, and so does a search form's `_not`: Not of a value finds the
+  rows that have none too.
 - **Several values.** `equals` finds a list that has the value, and `in` a list that has any of them; `not-equals` and
   `not-in` leave those out. A `like`, a range and an order read the list's JSON text.
 - **Long texts.** Every comparison is of the whole text. An order is too, but on MySQL and MariaDB: there texts with the
