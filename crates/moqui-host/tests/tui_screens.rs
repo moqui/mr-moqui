@@ -466,10 +466,11 @@ fn drive_tools(link: &HostLink) {
     );
     view.run_requests();
     assert!(view.session().path().ends_with("Tables"), "{}", view.session().path());
+    // "enumeration: 3,807 rows"; a count that failed says "Could not count the rows of enumeration: ..."
+    let message = view.session().message().trim();
     assert!(
-        view.session().message().contains("enumeration: "),
-        "{}",
-        view.session().message()
+        message.starts_with("enumeration: ") && message.ends_with(" rows"),
+        "{message}"
     );
 }
 
