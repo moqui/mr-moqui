@@ -228,6 +228,33 @@ fn a_root_key_replaced_twice_before_the_rows_moved_still_opens_them() {
     server.reads_all(&server.restarted(), &["before", "again"]);
 }
 
+/// What was found for one root key says nothing for the next: when the root key was replaced since, the rows are not
+/// switched and no key is dropped, and a later pass finishes for the root key there is.
+#[test]
+fn a_root_key_replaced_during_a_pass_keeps_every_key_a_row_is_under() {
+    let server = Server::new();
+    server.new_root();
+    let first = server.keeper.status().root_id;
+    server.new_root();
+    assert!(!server.keeper.switch_rows(&first, 1_000).unwrap());
+    let previous = server.keeper.seal_file().unwrap().previous;
+    assert!(previous.len() == 2 && previous.iter().all(|before| before.switched.is_none()));
+
+    assert_eq!(server.settle(&[], 1_000), Settled::Moving);
+    let second = server.keeper.status().root_id;
+    server.put("moved");
+    server.new_root();
+    assert!(!server.keeper.drop_previous(&second).unwrap());
+    // for the root key there is now, the keys the rows are under stay too: its own are not in use yet
+    assert!(server.keeper.drop_previous(&server.keeper.status().root_id).unwrap());
+    assert_eq!(server.keeper.seal_file().unwrap().previous.len(), 1);
+    server.reads_all(&server.restarted(), &["before", "moved"]);
+
+    assert_eq!(server.settle(&[], 2_000), Settled::Moving);
+    assert_eq!(server.settle(&[], 2_000 + kept()), Settled::Done);
+    server.reads_all(&server.restarted(), &["before", "moved"]);
+}
+
 /// On a cluster the rows stay under the keys every live member opens until each has the new ones: a member restored from
 /// the new recovery bundle says so at its heartbeat, reads and writes on, and both drop the keys before.
 #[test]

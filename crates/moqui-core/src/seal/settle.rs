@@ -138,8 +138,24 @@ impl Keeper {
         self.settling.store(false, Ordering::SeqCst);
     }
 
-    /// Change the keys from before in `seal.json`, as every write of it.
-    fn edit_previous(&self, edit: impl FnOnce(&mut Vec<PreviousKeys>)) -> Result<(), Error> {
+    /// Have the rows written under the new keys from `now`: false, and nothing changed, when `root_id`, which the
+    /// members answered for, is no longer the root key's.
+    fn switch_rows(&self, root_id: &str, now: i64) -> Result<bool, Error> {
+        self.edit_previous(root_id, |previous| {
+            for before in previous.iter_mut() {
+                before.switched.get_or_insert(now);
+            }
+        })
+    }
+
+    /// Drop the keys from before that no row is under: false, and none dropped, when `root_id`, whose keys the rows were
+    /// found under, is no longer the root key's, as those are then among the ones from before.
+    fn drop_previous(&self, root_id: &str) -> Result<bool, Error> {
+        self.edit_previous(root_id, |previous| previous.retain(|before| before.switched.is_none()))
+    }
+
+    /// Change the keys from before in `seal.json`, as every write of it, while its root key is `root_id`; whether it was.
+    fn edit_previous(&self, root_id: &str, edit: impl FnOnce(&mut Vec<PreviousKeys>)) -> Result<bool, Error> {
         let mut inner = self.inner();
         let held = file::lock(&self.path)?;
         self.refresh(&mut inner, &held)?;
@@ -147,10 +163,13 @@ impl Keeper {
             .file
             .clone()
             .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        if seal.root_id != root_id {
+            return Ok(false);
+        }
         edit(&mut seal.previous);
         self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -200,11 +219,9 @@ pub(super) fn settle_among(
                     without.join(", ")
                 );
             }
-            keeper.edit_previous(|previous| {
-                for before in previous.iter_mut() {
-                    before.switched.get_or_insert(now);
-                }
-            })?;
+            if !keeper.switch_rows(&root_id, now)? {
+                return Err(replaced_meanwhile());
+            }
             tracing::warn!("The keyring's keys and the stored secrets are written under the new root key's keys now");
             now
         }
@@ -218,7 +235,10 @@ pub(super) fn settle_among(
     }
     let kept = i64::try_from(KEPT.as_millis()).unwrap_or(i64::MAX);
     if done == 0 && left == 0 && now.saturating_sub(since) >= kept && waiting(&moved_mark(&root_id)).is_empty() {
-        keeper.edit_previous(Vec::clear)?;
+        if !keeper.drop_previous(&root_id)? {
+            // the next pass looks at the rows again, for the root key there is now
+            return Ok(Settled::Moving);
+        }
         keyring::drop_marks(facade, |mark| {
             [HELD, MOVED]
                 .iter()
@@ -274,6 +294,10 @@ pub(super) fn before_rotation(
             Ok(())
         }
     }
+}
+
+fn replaced_meanwhile() -> Error {
+    Error::new("the root key was replaced again while its keys were put to use: try again")
 }
 
 fn named(members: &[String]) -> String {
