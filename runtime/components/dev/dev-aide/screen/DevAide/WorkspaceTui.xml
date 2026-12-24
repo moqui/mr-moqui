@@ -96,8 +96,16 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ==== the file ==== -->
     <!-- Save: the text read at baseHash, or with overDisk the text a conflict kept, over the disk's hash. A conflict keeps
         both texts for the compare; a save keeps its problems for the file at its new hash. -->
-    <transition name="saveFile">
-        <actions><script><![CDATA[
+    <transition name="saveFile" method="post">
+        <actions>
+            <!-- conf: the form has the password (and the code) in it, as an edit may take longer than a sign-in is recent -->
+            <if condition="context.password || context.code">
+                <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                        out-map="reauthOut" transaction="force-new"/>
+                <check-errors/>
+                <if condition="reauthOut.codeNeeded"><return error="true" message="${reauthOut.codeText}"/></if>
+            </if>
+            <script><![CDATA[
             const conflictKey = 'DevAideTui.conflict'
             let text = context.fileText
             let base = context.baseHash
@@ -139,6 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
     <!-- Take the disk's: forget the text a conflict kept; the page reads the file again -->
     <transition name="takeDisk">
         <actions><script>ec.web.sessionAttributes.remove('DevAideTui.conflict')</script></actions>
@@ -662,6 +671,10 @@ along with this software (see the LICENSE.md file). If not, see
                             </button-menu>
                         </container>
 
+                        <!-- before conf is typed in, moved or deleted -->
+                        <section name="WorkspaceConfConfirm" condition="file.asksRecentAuth"><widgets>
+                            <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+                        </widgets></section>
                         <section name="WorkspaceConflict" condition="conflictDiff"><widgets>
                             <container-box type="warning"><box-header title="${path} changed on disk since it was opened"/><box-body>
                                 <label type="p" text="The diff takes the disk's text to yours."/>
@@ -686,6 +699,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="path"><default-field><hidden/></default-field></field>
                                 <field name="baseHash"><default-field><hidden/></default-field></field>
                                 <field name="fileText"><default-field><hidden/></default-field></field>
+                                <field name="password" hide="!file.asksRecentAuth"><default-field title="Your password"
+                                        tooltip="To save conf when you signed in more than five minutes ago"><password size="30"/></default-field></field>
+                                <field name="code" hide="!file.asksRecentAuth"><default-field title="Authentication code"
+                                        tooltip="Only for an account with a second factor"><text-line size="10"/></default-field></field>
                                 <field name="submitButton"><conditional-field condition="!fileReadOnly" title="Save (Ctrl+S)"><submit/></conditional-field>
                                     <default-field><ignored/></default-field></field>
                             </form-single>

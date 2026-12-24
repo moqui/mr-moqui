@@ -1014,7 +1014,8 @@
         methods: {
             t(text) { return moqui.t(text); },
             get(name, params) { return moqui.request(this.base + "/" + name, { params: params || {} }).then((result) => result.json || {}); },
-            post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", params: params || {} }).then((result) => result.json || {}); },
+            // reauth: a write of conf asks for a recent sign-in (docs/security/Recent-Auth.md) and is sent again
+            post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", reauth: true, params: params || {} }).then((result) => result.json || {}); },
             measureTree() {
                 const head = this.$refs.railHead, code = this.$refs.code;
                 if (!head || !code.clientWidth) return;

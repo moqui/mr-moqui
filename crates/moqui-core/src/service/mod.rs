@@ -138,7 +138,8 @@ pub(crate) use jobs::send_job_error_notification;
 pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
 pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 pub use recent_auth::{
-    asks_a_person, assert_opened_tool, require_opened_tool, require_recent_auth, OpenedTool, SavedSql,
+    asks_a_person, assert_opened_tool, assert_person_confirmed, require_opened_tool, require_recent_auth, OpenedTool,
+    SavedSql,
 };
 pub(crate) use recent_auth::{assert_job_change, assert_recent_auth, job_asks, Answered, StartConfirmed};
 #[cfg(feature = "http")]

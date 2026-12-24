@@ -96,6 +96,19 @@ pub(crate) fn assert_recent_auth() -> Result<(), LibError> {
     Err(refusal())
 }
 
+/// The same rule for work that disabled authorization for itself, of a person it knows to ask ([`asks_a_person`], asked
+/// before that).
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub fn assert_person_confirmed() -> Result<(), LibError> {
+    if recently_confirmed(false) {
+        return Ok(());
+    }
+    Err(refusal())
+}
+
 fn refusal() -> LibError {
     crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, localized(REAUTH_TEXT)).into()
 }
@@ -163,15 +176,13 @@ pub fn assert_opened_tool(tool: OpenedTool) -> Result<(), LibError> {
     if tool.is_answered() {
         return Ok(());
     }
-    if !recently_confirmed(false) {
-        return Err(refusal());
-    }
+    assert_person_confirmed()?;
     tool.open();
     Ok(())
 }
 
-/// Whether the caller is one these rules ask, for a service that turns authorization on for its own run before it knows
-/// what it is asked for.
+/// Whether the caller is one these rules ask, for a service that turns authorization on or off for its own run before it
+/// knows what it is asked for.
 #[must_use]
 pub fn asks_a_person() -> bool {
     !authz_off()
