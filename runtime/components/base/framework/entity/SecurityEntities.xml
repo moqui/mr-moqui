@@ -1087,7 +1087,9 @@ along with this software (see the LICENSE.md file). If not, see
         </field>
         <field name="description" type="text-medium"/>
         <field name="iconName" type="text-short"/>
-        <field name="defaultUserGroupId" type="id" enable-audit-log="true"/>
+        <field name="defaultUserGroupId" type="id" enable-audit-log="true"><description>The group of an account that a
+            sign-in through the flow makes or first links, when no mapped role gives it one. Never given again: an account
+            whose memberships ended signs in with no groups.</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="inbound" type="text-indicator"/>
         <field name="disabled" type="text-indicator" enable-audit-log="true"/>

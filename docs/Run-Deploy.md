@@ -2219,6 +2219,14 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    Verify that each identifier fits 40 characters and resolves to its registered parent before narrowing it.
    Keep the existing `attachment_row_json` for specialized restores.
 
+   Since late December 2026 a sign-in provider's default group is given only by the sign-in that makes an account or first
+   links it, never again because the account has no group: one whose memberships were ended signs in with no groups, and so
+   does one that lost its last mapped role. Where everybody of a provider should keep a group, map a role to it, or add
+   the memberships by hand ([Sign-In-Pathways](security/Sign-In-Pathways.md#which-groups-a-sign-in-at-a-provider-gives)).
+
+   Also since then `media@require-sandbox` (`false`) refuses media conversion where the kernel does not hold the media
+   helper; the default goes on with a warning, as before. The setting needs a `moqui-gpl-helper` of the same release.
+
    The check never changes a column's type or a table's key, so the changes of December 2026 are made by hand on a
    database made before them. On Postgres:
 
