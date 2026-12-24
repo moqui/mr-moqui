@@ -20,9 +20,10 @@ use std::io::Read;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
+use super::demo::takes_type;
 use super::loader::{
-    call_data_file_service, complete_csv_pk, data_service_name, decode_base64, entity_defined, shape_of, skip_type,
-    store_value, Record,
+    call_data_file_service, complete_csv_pk, data_service_name, decode_base64, entity_defined, shape_of, store_value,
+    Record,
 };
 use super::pull::MAX_UNIT;
 use super::restore;
@@ -137,7 +138,7 @@ pub(super) fn load_csv_reader(
     if entity_name.is_empty() {
         return Err(Error::new(format!("csv {location} has no entity name")));
     }
-    if skip_type(file_type.as_deref(), &options.data_types) {
+    if !takes_type(location, file_type.as_deref(), options)? {
         return Ok(0);
     }
     let names: Vec<String> = if options.csv_field_names.is_empty() {

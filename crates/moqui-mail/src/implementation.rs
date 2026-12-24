@@ -2189,12 +2189,17 @@ pub(super) fn smtp_user(server: &EntityValue) -> String {
 /// The SMTP password: with an SMTP user of its own only `smtpPassword`, else `mailPassword`. Never the store's password
 /// for another user: `update#EmailAccount` clears `smtpPassword` when the SMTP side moves, and the store's password
 /// would otherwise go to the new SMTP host (plans/archive/Security-Review-Medium.md SEC-MAIL-84).
-pub(super) fn smtp_password(server: &EntityValue) -> String {
-    if field_text(server, "smtpUsername").trim().is_empty() {
-        field_text(server, "mailPassword")
+///
+/// # Errors
+///
+/// The password could not be decrypted.
+pub(super) fn smtp_password(server: &EntityValue) -> Result<String, LibError> {
+    let name = if field_text(server, "smtpUsername").trim().is_empty() {
+        "mailPassword"
     } else {
-        field_text(server, "smtpPassword")
-    }
+        "smtpPassword"
+    };
+    Ok(server.secret_text(name)?.unwrap_or_default())
 }
 
 /// The SMTP sign-in of a server row ([`smtp_user`]); for EatOAuth2 a current access token (`rejected` is one the
@@ -2217,7 +2222,7 @@ fn smtp_auth(facade: &EntityFacade, server: &EntityValue, rejected: Option<&str>
     if user.is_empty() {
         return Ok(SmtpAuth::None);
     }
-    Ok(SmtpAuth::Password(user, smtp_password(server)))
+    Ok(SmtpAuth::Password(user, smtp_password(server)?))
 }
 
 /// A refusal of the sign-in: 530, 534, 535 or 454, or Gmail's XOAUTH2 error challenge, which lettre cannot answer.

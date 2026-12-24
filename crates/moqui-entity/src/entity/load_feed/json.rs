@@ -24,10 +24,10 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
+use super::demo::takes_type;
 use super::loader::{
     apply_default_parameters, apply_default_values, apply_key_pairs, call_data_file_service, data_service_name,
-    decode_binary, entity_defined, inherit_pk_fields, record_label, shape_of, shared_pks, skip_type, store_record,
-    Record,
+    decode_binary, entity_defined, inherit_pk_fields, record_label, shape_of, shared_pks, store_record, Record,
 };
 use super::pull::Pull;
 use super::restore;
@@ -79,7 +79,7 @@ pub(super) fn load_json_reader(
                         }
                     }
                 }
-                if !marker && !skip_type(file_type.as_deref(), &options.data_types) {
+                if !marker && takes_type(location, file_type.as_deref(), options)? {
                     let loaded = match load_json_document(facade, location, value, options) {
                         Err(err) if restore::restoring() => {
                             restore::not_a_record(&err);
@@ -107,7 +107,7 @@ fn load_json_text_value(
 ) -> Result<u64, Error> {
     let root = parse_json(text)?;
     let (file_type, values) = json_documents(root)?;
-    if skip_type(file_type.as_deref(), &options.data_types) {
+    if !takes_type(location, file_type.as_deref(), options)? {
         return Ok(0);
     }
     let mut total = 0_u64;

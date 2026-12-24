@@ -49,6 +49,18 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("beginRegistration", input || {})</script>
     </actions>
   </service>
+  <service verb="end" noun="OpenRegistration" authenticate="false" allow-remote="false">
+    <description>An account enabled or disabled by hand is no longer a registration waiting for its first verification: its open
+      new-account challenges end, and a later registration of its address makes no new one. The UserAccountIssuedAccess rule
+      calls it for a change of UserAccount.disabled, and enable#UserAccount and disable#UserAccount for an account that was so
+      already.</description>
+    <in-parameters>
+      <parameter name="userId" required="true"/>
+    </in-parameters>
+    <actions>
+      <script>ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("endOpenRegistration", {userId})</script>
+    </actions>
+  </service>
   <service verb="send" noun="RegistrationVerification" authenticate="false" allow-remote="false">
     <description>After begin#Registration commits (registerOnCommit): a new code for the challenge and its verification mail, so
       no code is in a call queued to the database (SEC-PSA-06). No route names it.</description>

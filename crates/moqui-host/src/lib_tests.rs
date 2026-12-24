@@ -56,6 +56,15 @@ fn startup_load_reads_the_configured_types() {
 }
 
 #[test]
+fn load_takes_the_confirmation_of_demo_data() {
+    use moqui_core::entity::load_feed::DemoData;
+    let confirmed = parse_load_args(&["types=all", "confirmDemoData=true"]).unwrap();
+    assert_eq!(load_options(&confirmed).demo_data, DemoData::Confirmed);
+    let not_said = parse_load_args(&["types=all"]).unwrap();
+    assert_eq!(load_options(&not_said).demo_data, DemoData::Ask);
+}
+
+#[test]
 fn startup_load_respects_disabled_and_absent_settings() {
     for conf in [
         r#"<moqui-conf><tools empty-db-load="none"/></moqui-conf>"#,
@@ -344,6 +353,40 @@ fn lint_of_a_clean_file_succeeds() {
     dispatch(["lint", &path.display().to_string()]).unwrap();
 }
 
+/// The services of a crate that is not linked are read, and lint has one line for them and no failure.
+#[test]
+fn lint_notes_the_services_of_a_crate_that_is_not_linked() {
+    let dir = std::env::temp_dir().join(format!("moqui-lint-crate-{}", std::process::id()));
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("elsewhere.xml");
+    std::fs::write(
+        &path,
+        r#"<services>
+                <service verb="get" noun="One" type="rust" location="not_linked_here::service::get_one"/>
+                <service verb="get" noun="Two" type="rust" location="not_linked_here::service::get_two"/>
+            </services>"#,
+    )
+    .unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
+    let framework = runtime.join("components/base/framework");
+    let options = moqui_core::context::BootOptions {
+        artifacts_only: true,
+        ..moqui_core::context::BootOptions::default()
+    };
+    let factory =
+        moqui_core::context::ExecutionContextFactory::boot_with_options(&runtime, &framework, options).unwrap();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let (failures, notes) = moqui_core::service::check_with_notes(&[path]).unwrap();
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("not_linked_here") && notes[0].contains("2 service(s)"),
+        "{notes:?}"
+    );
+}
+
 #[test]
 fn lint_with_no_path_loads_configured_files() {
     // Framework services are not all JavaScript yet, so this may fail. It must not panic.
@@ -608,6 +651,10 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-ml/src/ops/qwen4/vision/mod.rs", 2),
         // A downloaded file's checksum against the published SHA-256 in the model catalog.
         ("crates/moqui-ml-meta/src/store/shared.rs", 1),
+        // the images the container runtime has, by the public digest of each
+        ("crates/moqui-instance/src/lifecycle.rs", 1),
+        // the channel secrets a radio holds against the ones it is to have, to choose its slots: both are the server's own
+        ("crates/moqui-channels/src/mesh/drivers/meshcore.rs", 1),
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),

@@ -1855,3 +1855,39 @@ fn a_restore_takes_only_moqui_sibling_dumps() {
     );
     let _ = std::fs::remove_dir_all(&saves);
 }
+
+/// While another process works on a stopped cluster no start opens it, and while one starts it no command takes it. The
+/// lock goes with its holder, so the file that stays keeps nobody out.
+#[test]
+fn a_stopped_cluster_is_kept_to_the_command_that_works_on_it() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::embedded::plain_path(std::fs::canonicalize(&dir).unwrap());
+
+    // another process's lock, as a file of its own
+    let other = offline_file(&dir).unwrap();
+    other.try_lock().unwrap();
+    let refused = EmbeddedCluster::start(&dir, 5).map(drop).unwrap_err().to_string();
+    assert!(
+        refused.contains("a command works on the stopped database in"),
+        "{refused}"
+    );
+    assert!(!dir.join("data").exists(), "nothing was started");
+    assert!(lock_offline(&dir).is_err());
+    drop(other);
+
+    let start = starting(&dir).unwrap();
+    assert!(start.is_some());
+    assert!(
+        lock_offline(&dir).is_err(),
+        "a start holds it until its postmaster is there"
+    );
+    drop(start);
+
+    let held = lock_offline(&dir).unwrap();
+    assert!(starting(&dir).unwrap().is_none(), "the command's own start goes on");
+    drop(held);
+    assert!(dir.join(OFFLINE_FILE).exists());
+    assert!(starting(&dir).unwrap().is_some());
+}

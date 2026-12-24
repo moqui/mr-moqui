@@ -596,6 +596,19 @@ function postLine(p) {
     const externalEventId = String(p.externalEventId || "")
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(externalEventId)) return {outcome: "rejected", reasonCode: "malformed"}
     const out = {chatRoomId: follow.chatRoomId, roomName, tagNum: Number(follow.tagNum)}
+    // a message of the key's posted before, in whichever of its rooms (the one used last, or a tag, may be another now)
+    const knownOf = () =>
+        Array.from(
+            find(EXTERNAL)
+                .condition({chatBridgeId: p.chatBridgeId, externalEventId})
+                .condition("externalRoomId", "like", `follow:${key}#%`)
+                .useCache(false)
+                .list()
+        )[0]
+    const duplicateOf = known =>
+        known.chatRoomId === follow.chatRoomId
+            ? Object.assign(out, {outcome: "duplicate", eventSeq: known.eventSeq ?? null})
+            : {outcome: "duplicate", eventSeq: known.eventSeq ?? null, chatRoomId: known.chatRoomId}
     // an app's line (plans/archive/Chat-Mesh.md §4.7) carries mesh.<ref>, so its later send over IP is a duplicate
     const clientRef = blank(p.clientRef) ? null : String(p.clientRef)
     if (clientRef && !/^[A-Za-z0-9_.:-]{1,64}$/.test(clientRef)) return {outcome: "rejected", reasonCode: "malformed"}
@@ -606,19 +619,12 @@ function postLine(p) {
         const account = one(ACCOUNT, {userId: sender.userId})
         if (!account || !ec.user.accountOpen(account.username))
             return Object.assign(out, {outcome: "rejected", reasonCode: "accountClosed"})
-        const knownOf = () =>
-            Array.from(
-                find(EXTERNAL)
-                    .condition({chatBridgeId: p.chatBridgeId, externalRoomId: mapping.externalRoomId, externalEventId})
-                    .useCache(false)
-                    .list()
-            )[0]
         const began = ec.transaction.begin(null)
         try {
             const known = knownOf()
             if (known) {
                 ec.transaction.commit(began)
-                return Object.assign(out, {outcome: "duplicate", eventSeq: known.eventSeq ?? null})
+                return duplicateOf(known)
             }
             const now = ec.user.nowTimestamp
             const external = ec.entity.makeValue(EXTERNAL)
@@ -676,12 +682,14 @@ function postLine(p) {
             const raced = knownOf()
             if (raced) {
                 ec.message.clearErrors()
-                return Object.assign(out, {outcome: "duplicate", eventSeq: raced.eventSeq ?? null})
+                return duplicateOf(raced)
             }
             throw err
         }
         return out
     } else {
+        const known = knownOf()
+        if (known) return duplicateOf(known)
         // a key linked to no one is an external actor of the bridge, in the rooms it was added to: the bridge layer's input
         const ingested =
             ec.service

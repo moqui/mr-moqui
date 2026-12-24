@@ -475,6 +475,14 @@ impl Session {
             Target::Remote(jid, _) => match kind.as_str() {
                 // a subscription (RFC 6121 §3): the roster follows, and it goes from the bare JID
                 "subscribe" | "subscribed" | "unsubscribe" | "unsubscribed" => {
+                    if !self.may_send_remote(&jid) {
+                        return self.refuse(
+                            &presence,
+                            "wait",
+                            "resource-constraint",
+                            Some("too many stanzas to other servers"),
+                        );
+                    }
                     if let Err(err) = self
                         .call(services::ROSTER_SUBSCRIPTION, json!({"jid": jid, "type": kind}))
                         .await
@@ -497,9 +505,13 @@ impl Session {
         }
     }
 
-    /// The user's presence to the JIDs of other servers subscribed to it (federation).
+    /// The user's presence to the JIDs of other servers subscribed to it (federation), within the user's allowance.
     fn presence_to_remote(&mut self, presence: &Element) {
         for jid in self.remote_subscribers.clone() {
+            if !self.may_send_remote(&jid) {
+                tracing::debug!("XMPP: a presence to {jid} past its sender's allowance");
+                continue;
+            }
             let mut copy = presence.clone();
             super::xml::set_attr(&mut copy, "to", jid);
             super::xml::set_attr(&mut copy, "from", self.my_full());

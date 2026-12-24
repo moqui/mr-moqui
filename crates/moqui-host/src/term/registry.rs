@@ -15,11 +15,12 @@
 //! The kept terminal sessions of this process (plans/archive/Terminal-Fancy.md §5.2), by id. A session is found only by
 //! its own user: another user's id answers as one that does not exist. An apps session is kept `terminal`
 //! `detach-seconds` (120) with no window, a command or host session `host-detach-hours` (72); a logout leaves them
-//! (D2), and the server's stop ends them all. Sessions are this process's own: on a cluster an id reaches only the
-//! member that holds it.
+//! (D2), the closing of their user's account ends them within a minute, and the server's stop ends them all. Sessions
+//! are this process's own: on a cluster an id reaches only the member that holds it.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use moqui_core::context::ExecutionContextFactory;
@@ -37,6 +38,9 @@ const SCREEN_SCROLLBACK: usize = 1000;
 /// The pipe between an apps or command session's program and its pump, each way.
 const PIPE: usize = 1 << 20;
 
+/// How often the accounts of the sessions' users are looked at.
+const ACCOUNT_CHECK: Duration = Duration::from_secs(60);
+
 /// How long a terminal ticket lasts: a confirmation of who the user is that a device key's socket can carry (§12).
 const TICKET_LIFE: Duration = Duration::from_secs(300);
 
@@ -53,6 +57,8 @@ pub(crate) struct Registry {
     /// The scrollback of a session's screen as text (`terminal@screen-scrollback`).
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub screen_scrollback: usize,
+    /// [`Self::watch_accounts`] runs.
+    watching: AtomicBool,
 }
 
 impl Registry {
@@ -78,6 +84,51 @@ impl Registry {
             host_detach: Duration::from_secs(HOST_DETACH_HOURS as u64 * 3600),
             replay: REPLAY_KB * 1024,
             screen_scrollback: SCREEN_SCROLLBACK,
+            watching: AtomicBool::new(false),
+        }
+    }
+
+    /// End each session whose user's account is closed (disabled for good, past its end date or gone), looked at each
+    /// [`ACCOUNT_CHECK`] from the first session on: a window's own check lets its socket go and keeps the session, whose
+    /// program would run on for nobody.
+    fn watch_accounts(self: &Arc<Self>, factory: &Arc<ExecutionContextFactory>) {
+        if self.watching.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (registry, factory) = (Arc::downgrade(self), Arc::downgrade(factory));
+        crate::edge::handle().spawn(async move {
+            loop {
+                tokio::time::sleep(ACCOUNT_CHECK).await;
+                let Some(registry) = registry.upgrade() else {
+                    return;
+                };
+                registry.end_closed(&factory).await;
+            }
+        });
+    }
+
+    async fn end_closed(&self, factory: &Weak<ExecutionContextFactory>) {
+        let users: BTreeSet<String> = lock(&self.live)
+            .values()
+            .map(|session| session.username.clone())
+            .collect();
+        if users.is_empty() {
+            return;
+        }
+        let closed = crate::worker::on_pool(factory, move |_| {
+            let is_closed = |user: &String| matches!(moqui_core::user::username_account_closed(user), Ok(true));
+            Ok(users.into_iter().filter(is_closed).collect::<Vec<_>>())
+        })
+        .await;
+        // a pool that is busy or a read that fails ends no session
+        for username in closed.unwrap_or_default() {
+            for session in self.list(&username) {
+                tracing::info!(
+                    "terminal session {} of {username} ended: the account is closed",
+                    session.id
+                );
+                session.end("the account is closed");
+            }
         }
     }
 
@@ -235,6 +286,7 @@ impl Registry {
             count_from: 0,
             prelude: Vec::new(),
         };
+        self.watch_accounts(factory);
         Ok(session::spawn(self, spec, program))
     }
 }
@@ -353,6 +405,7 @@ impl Registry {
             count_from: 0,
             prelude: Vec::new(),
         };
+        self.watch_accounts(factory);
         Ok(session::spawn(self, spec, program))
     }
 }
@@ -452,6 +505,7 @@ impl Registry {
             count_from: 0,
             prelude: spec.prelude,
         };
+        self.watch_accounts(factory);
         let session = session::spawn(self, spec, program);
         if let Some(thread) = thread {
             session.set_thread(thread);
@@ -495,6 +549,7 @@ impl Registry {
             prelude: Vec::new(),
         };
         let thread = adopted.thread;
+        self.watch_accounts(factory);
         let session = session::spawn(self, spec, adopted.program);
         if let Some(thread) = thread {
             session.set_thread(thread);

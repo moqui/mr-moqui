@@ -323,7 +323,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   layers, `kv_cache` accepts `auto`, `f16`, `fp8` (E4M3 on compatible GPUs) and `int4`. See
   `framework/ml/glimmer.js` for template and ATEM handling. `tokenizer()`, `meta(name)`, `plan`,
   `contexts` and `held()` describe the loaded model. When `vision` is true, `encode(bytes)` produces
-  image embeddings. Each `context(seed)` owns its own position and attention state. `forward(ids,
+  image embeddings, one row for each of the `image_tokens(bytes)` that the image's headers alone
+  tell. Each `context(seed)` owns its own position and attention state. `forward(ids,
   embeds?, offset?, length?)` returns the next-token logits. When the model's `pipeline` is true,
   `prefill(ids, poll)` can overlap text chunks on two Vulkan devices. It polls the caller before
   each configured chunk. Returning `false` interrupts prefill, which returns `null` instead of logits.

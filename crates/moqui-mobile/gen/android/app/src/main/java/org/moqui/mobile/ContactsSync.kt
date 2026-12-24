@@ -502,7 +502,7 @@ object ContactsSync {
         }
     }
 
-    /** The plan applied: clean, groups, deletes, cards, then photos. How many batches and photos failed. */
+    /** The plan applied: clean, groups, deletes, cards, the groups that go, then photos. How many batches and photos failed. */
     private fun apply(account: Account, provider: ContentProviderClient, local: Local, plan: JSONObject, result: SyncResult): Int {
         val batch = Batch(provider)
         ensureVisible(account, provider)
@@ -570,9 +570,6 @@ object ContactsSync {
                 )
             }
         }
-        for (id in longs(plan.optJSONArray("groupsRemove"))) {
-            batch.add(ContentProviderOperation.newDelete(byId(Groups.CONTENT_URI, id, account)).build())
-        }
         // 3. the raw contacts whose card or book is gone, or that come back anew
         for (id in longs(plan.optJSONArray("deletes"))) {
             batch.add(ContentProviderOperation.newDelete(byId(RawContacts.CONTENT_URI, id, account)).build())
@@ -603,6 +600,12 @@ object ContactsSync {
         for (card in guarded) {
             if (!writeGuarded(account, provider, card)) guardsFailed++
         }
+        // the groups of the books that are gone, after the guarded cards: a contact that leaves a group with it may get
+        // a new VERSION
+        for (id in longs(plan.optJSONArray("groupsRemove"))) {
+            batch.add(ContentProviderOperation.newDelete(byId(Groups.CONTENT_URI, id, account)).build())
+        }
+        batch.flush()
         // 5. the photos, last
         var photosFailed = 0
         for ((card, rawId) in written) {

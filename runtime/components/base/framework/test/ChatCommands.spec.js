@@ -161,14 +161,17 @@ feature("with the place rule met, service and js run as at the prompt, audited o
         const js = sayHere("EX_JOHN_DOE", shared.room, "js 6 * 7")
         // ChatBridge.configJson is encrypted: no origin gets it in a chat answer
         const sealed = sayHere("EX_JOHN_DOE", shared.room, "entity moqui.chat.ChatBridge")
+        // a view that gives no encrypted field is read as any other
+        const view = sayHere("EX_JOHN_DOE", shared.room, 'entity moqui.security.UserGroupAndMember {"userId": "EX_JOHN_DOE"}')
         const audit = auditOf(shared.room).slice(before)
-        return {help, service, js, sealed, audit}
+        return {help, service, js, sealed, view, audit}
     },
-    then({help, service, js, sealed, audit}) {
+    then({help, service, js, sealed, view, audit}) {
         help.includes("service <name> [json]")
         service.includes("org.moqui.chat.ChatCommandServices.run#Jobs")
         js.trim() == "42"
         sealed == REFUSED
+        view.includes("userGroupId")
         // the prompt's audit, of kind chat, one row a command: the service's name and the code's digest, never its
         // arguments or the code
         audit.filter(row => row.commandLine == "service org.moqui.chat.ChatCommandServices.find#ChatCommands" && row.username == "john.doe"

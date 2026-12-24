@@ -26,7 +26,7 @@ use moqui_ml_proto::types::{
 };
 use serde_json::json;
 
-use super::{serve, Options};
+use super::{serve, Options, EXIT_GPU};
 
 /// `w`, 4 x 4 f32: 2 on the diagonal, and 1 at row 0, column 3.
 pub(crate) fn safetensors() -> Vec<u8> {
@@ -140,6 +140,11 @@ struct Server {
 impl Server {
     /// A helper started, its hello read, welcomed and configured with `config`'s engine.
     fn start(name: &str, config: impl FnOnce(&mut EngineConfig)) -> Server {
+        Server::start_on(name, || None, config)
+    }
+
+    /// The same, whose GPUs are as `lost_gpu` says after a call that failed.
+    fn start_on(name: &str, lost_gpu: fn() -> Option<String>, config: impl FnOnce(&mut EngineConfig)) -> Server {
         let dir = scratch(name);
         let spill = dir.join("spill");
         std::fs::create_dir_all(&spill).unwrap();
@@ -159,6 +164,7 @@ impl Server {
                 integrated: None,
                 beats_cpu: None,
             }]),
+            lost_gpu,
         };
         let helper = std::thread::spawn(move || serve(to_read, from_write, options));
         let mut server = Server {
@@ -448,6 +454,53 @@ fn a_stream_keeps_its_state_across_calls_and_its_partial_is_an_empty_push() {
     assert_eq!(server.end(), 0);
 }
 
+/// An embedder that serves one text and refuses more.
+const ONE_TEXT: &str = r"
+;({
+  load() { return {}; },
+  embed(model, texts) {
+    if (texts.length !== 1) throw new Error('one text at a time');
+    return [[1, 0]];
+  },
+})
+";
+
+/// A call that fails says why and its session goes on; where a GPU takes no more work the helper ends after the answer,
+/// for the server to start another.
+#[test]
+fn a_failed_call_ends_the_helper_only_when_a_gpu_takes_no_more_work() {
+    let texts = |n: usize| Request::Embed {
+        texts: vec!["a".to_string(); n],
+        kind: EmbedKind::Query,
+    };
+    let lost: fn() -> Option<String> = || Some("cuda:0: no more work".to_string());
+    for (name, lost_gpu) in [("well", (|| None) as fn() -> Option<String>), ("lost", lost)] {
+        let mut server = Server::start_on(name, lost_gpu, |_| {});
+        let spec = spec(&server.dir, "one-text", Mode::Embed, ONE_TEXT);
+        let session = server.open(&spec);
+        server.call(session, texts(1));
+        assert!(matches!(server.answer().body, Body::Done(_)), "{name}");
+        let refused = server.call(session, texts(2));
+        let answer = server.answer();
+        assert_eq!(answer.call, Some(refused), "{name}");
+        let Body::Failed(error) = answer.body else {
+            panic!("{name}: {answer:?}");
+        };
+        assert!(
+            matches!(&error.kind, ErrorKind::Script(why) if why.contains("one text")),
+            "{error:?}"
+        );
+        if name == "well" {
+            server.call(session, texts(1));
+            assert!(matches!(server.answer().body, Body::Done(_)));
+            assert_eq!(server.end(), 0);
+        } else {
+            // it ends by itself, its input still open
+            assert_eq!(server.helper.take().unwrap().join().unwrap(), EXIT_GPU);
+        }
+    }
+}
+
 #[test]
 fn a_canceled_open_gives_up_its_wait_and_a_failed_one_says_why() {
     let mut server = Server::start("queue", |engine| engine.max_concurrent = 1);
@@ -502,6 +555,7 @@ fn a_refused_hello_or_another_version_exits_with_the_version_code() {
             confine: false,
             hooks: None,
             devices: Some(Vec::new()),
+            lost_gpu: || None,
         };
         let helper = std::thread::spawn(move || serve(to_read, from_write, options));
         assert!(matches!(
@@ -525,6 +579,7 @@ fn a_helper_welcomed_before_ready_status_says_no_status_unasked() {
         confine: false,
         hooks: None,
         devices: Some(Vec::new()),
+        lost_gpu: || None,
     };
     let helper = std::thread::spawn(move || serve(to_read, from_write, options));
     assert!(matches!(

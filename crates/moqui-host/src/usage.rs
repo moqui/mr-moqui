@@ -229,6 +229,8 @@ Flags:
   disableAuditLog=true|false      Turn off the entity audit log.
   disableFkCreate=true|false      Do not create foreign keys.
   disableDataFeed=true|false      Turn off the entity data feed.
+  confirmDemoData=true|false      Load demo data into an instance whose purpose is production. Without
+                                  it such a load names the demo accounts and loads nothing.
 
 Booleans accept true/false, yes/no, y/n, and 1/0.
 ";
@@ -1004,8 +1006,8 @@ moqui operator <command> [--socket PATH | --files]
     (systemd/moqui-operator.socket, or moqui operator bind in a container), else for a user other than root
     runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
     the socket's group run the rest. With no server answering there, the command works on the files of the
-    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root and
-    export-seal; the others say they need the running server. --files asks for the files, and is refused
+    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root,
+    export-seal and end-links; the others say they need the running server. --files asks for the files, and is refused
     while a server answers. A write there is refused to a user other than the owner of runtime/db.
     Passphrases and shares are read with echo off, or a line each from standard input when it is not a
     terminal.
@@ -1023,10 +1025,12 @@ moqui operator <command> [--socket PATH | --files]
                              root key and the recovery shares stay. From the dev seal (a production server waits
                              with one, and moqui load refuses it): a new root key, and the recovery shares made and
                              shown once
-    rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
-                             switched in one rename, with the recovery shares. Refused on a member of a cluster with
-                             other live members (each member's seal.json holds the same root key); --force rotates
-                             this member's alone, whose root then differs from the others'
+    rotate-root [--force]    A new root key, with the recovery shares: seal.json's wraps and bootstrap secrets are
+                             written again, with new keys for the keyring's rows and the stored secrets, and
+                             switched in one rename; the server then moves the rows to the new keys. Refused on a
+                             member of a cluster with other live members (each member's seal.json holds the same
+                             root key); --force rotates this member's alone, and the rows stay under the keys before
+                             until every live member is restored from this one's new recovery bundle
     export-seal FILE         Write the recovery bundle (seal.json, the database identity), mode 0600: it goes
                              with the offline backups; a restore needs it and the recovery shares
     init --from FILE         Restore a recovery bundle on a clean runtime; then unseal --recovery, and rekey
@@ -1058,8 +1062,11 @@ moqui operator <command> [--socket PATH | --files]
     keyring-reset PURPOSE --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
-                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup instead
-                             where there is one
+                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup, or the
+                             seal the rows are of from its recovery bundle, instead where there is one. It is the
+                             way for a database copied from another server, to be used under this one's seal. No
+                             row that does not open is replaced. Refused where the rows are under a newer root key than this seal's:
+                             restore the seal from its recovery bundle
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
@@ -1087,6 +1094,21 @@ moqui operator <command> [--socket PATH | --files]
                              ci-runner; SSH's tui, sftp, git, shell: the names listeners prints), its switch
                              alone, with no --port, --host, --access or --now; --service-value picks what turns
                              it on (true, or dev for agentws)
+    end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT
+                             End what was given out, for every account at once: after a restore, on a copy of a
+                             database, or in an incident (docs/security/Credentials.md, Ending access). Sessions,
+                             share, call and chat links, links to one record, codes, invitations, open
+                             replacements of a lost second factor, published calendars, request forms and the
+                             tokens of outside agents. --keys adds login and
+                             device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
+                             tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
+                             --jobs every job. It prints what it leaves, with the option for each kind not
+                             asked for. --dry-run counts and changes nothing. The run is on the audit log with
+                             its counts and reason, and on the security log with its counts; a kind that fails
+                             is named, the others go on, and the exit status is 1.
+                             With the server stopped it works on the database itself, with no listener, no job
+                             and nothing sent out, and is refused while anything else uses that database; on the
+                             embedded one a server that is started meanwhile refuses to start
     bind PATH [--group G] -- COMMAND ...
                              As root: make the operator socket at PATH (root's, mode 0660 with group G or
                              0600) and run COMMAND with it open, for a server that then drops to its own user
@@ -1098,6 +1120,7 @@ moqui operator <command> [--socket PATH | --files]
   moqui operator listener HTTPS on
   moqui operator listener SSH off --reason \"incident 12\" --now
   moqui operator listener HTTPS off --service dav --reason \"incident 12\"
+  moqui operator end-links --dry-run --reason \"restored last night's backup\"
 ";
 
 const VAULT: &str = "\
@@ -1476,7 +1499,8 @@ pub fn command_usage(command: &str) -> Error {
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
-             [--no-persist] [--socket PATH | --files]"
+             [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
+             [--socket PATH | --files]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",
         "embedded" => {

@@ -299,6 +299,44 @@ feature("a null for a sign-in field is a change of it, held to the same rule as 
     }
 })
 
+feature("one's own name, locale and username are one's own to change; an administrator sets an end date and address rule", {
+    when() {
+        const account = () => one("moqui.security.UserAccount", {userId: OTHER})
+        const before = account()
+        ec.user.logoutUser()
+        signIn(ADMIN)
+        // an end date with seconds, which a form shows and posts without them
+        const byAdmin = call("update#UserAccount", {userId: OTHER, terminateDate: "2099-12-31 17:30:45", ipAllowed: "*", requirePasswordChange: "N"})
+        const decided = account()
+        ec.user.logoutUser()
+        signIn(OTHER)
+        // the user's form posts what it shows beside what the user changed
+        const own = call("update#UserAccount", {userId: OTHER, locale: "en_GB", timeZone: "Europe/London", username: "credguard.spec.other2",
+            terminateDate: "2099-12-31 17:30", ipAllowed: "*", requirePasswordChange: "", disabled: "N", emailAddress: before.emailAddress})
+        const changed = account()
+        ec.user.logoutUser()
+        signIn(ADMIN)
+        const back = call("update#UserAccount", {userId: OTHER, username: before.username, locale: "", timeZone: "", terminateDate: "", ipAllowed: ""})
+        const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*"})
+        call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
+        const restored = account()
+        return {byAdmin, decided, own, changed, back, ownByAdmin, restored, username: before.username}
+    },
+    then({byAdmin, decided, own, changed, back, ownByAdmin, restored, username}) {
+        byAdmin.errors == ""
+        decided.ipAllowed == "*"
+        own.errors == ""
+        changed.locale == "en_GB"
+        changed.username == "credguard.spec.other2"
+        String(changed.terminateDate) == String(decided.terminateDate)
+        back.errors == ""
+        ownByAdmin.errors == ""
+        restored.username == username
+        restored.terminateDate == null
+        restored.ipAllowed == null
+    }
+})
+
 feature("a verified authenticator's secret is not given again", {
     when() {
         ec.user.logoutUser()
@@ -378,7 +416,7 @@ feature("a session changes its own email address or provider link only after a r
         afterAdminRefusal == "guard-other-new@example.com"
         nameOnly.errors == ""
         emailRefused.errors.includes("Confirm it is you")
-        linkRefused.errors.includes("Confirm it is you")
+        linkRefused.errors.includes("An account administrator changes that")
         afterRefusal.emailAddress == before.emailAddress
         afterRefusal.externalUserId == before.externalUserId
         confirmed.reauthenticated == true

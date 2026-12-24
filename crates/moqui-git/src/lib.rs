@@ -294,6 +294,7 @@ use gix::objs::tree::EntryKind;
 use gix::objs::Kind;
 use gix::ObjectId;
 use moqui_lib::object::{basic_convert, Value};
+use moqui_lib::resource::SizeWalk;
 
 use self::index::{BranchIndex, SharedIndex};
 use self::ops::{Author, Edit};
@@ -1729,6 +1730,7 @@ impl GitProvider {
                     format!("no source to import git repository {repository_id} from"),
                 )
             })?;
+        // removed when this ends, however it does
         let mut scratch = None;
         let (from, branch): (Box<dyn GitStore>, String) = if let Some(other) = source.strip_prefix("git://") {
             let other = other.trim_matches('/');
@@ -1768,13 +1770,12 @@ impl GitProvider {
                 std::process::id(),
                 jiff::Timestamp::now().as_millisecond()
             ));
-            // an http(s) source was checked for public addresses (import_source_allowed): the fetch connects only to one,
-            // so a name that resolves to an internal address by then is refused, unless webhook-private-network allows
-            // them. Another scheme is a TERMINAL_HOST holder's, who may name an internal host.
-            let checked_public = from_caller
-                && (source.starts_with("https://") || source.starts_with("http://"))
-                && !mirror::private_network();
-            let _deny = checked_public.then(fs::deny_internal);
+            scratch = Some(Scratch(path.clone()));
+            // an http(s) source connects only to a public address, as a mirror's fetch does, unless
+            // webhook-private-network allows internal ones: a caller's was checked for one (import_source_allowed), and
+            // a name that resolves to an internal address by now is refused. Another scheme is a TERMINAL_HOST or
+            // GIT_REPOSITORY_ADMIN holder's, who may name an internal host.
+            let _deny = (http_url(&source) && !mirror::private_network()).then(fs::deny_internal);
             // the token stored for the repository's remoteUrl goes only to that address: a caller's other source is
             // fetched with none, or its host would be offered the token once it asks (SEC-GIT-86)
             let own_remote = definition.remote_url.as_deref().map(str::trim) == Some(source.as_str());
@@ -1793,7 +1794,6 @@ impl GitProvider {
                     err.with_kind(ErrorKind::General)
                 }
             })?;
-            scratch = Some(path.clone());
             (Box::new(fs::FsStore::open(&path)?), definition.branch.clone())
         };
         // a branch missing from a source the caller named is their refusal; from the repository's own remoteUrl, its
@@ -1803,19 +1803,11 @@ impl GitProvider {
         } else {
             ErrorKind::General
         };
-        let scanned = if scratch.is_some() {
-            self.scan_import(repository_id, from.as_ref(), &branch, &source)
-        } else {
-            Ok(())
-        };
-        let outcome =
-            scanned.and_then(|()| self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing));
-        if let Some(path) = scratch {
-            if let Err(err) = std::fs::remove_dir_all(&path) {
-                tracing::warn!("cannot remove {}: {err}", path.display());
-            }
+        // what came from another server is scanned before the repository has it
+        if scratch.is_some() {
+            self.scan_import(repository_id, from.as_ref(), &branch, &source)?;
         }
-        outcome
+        self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing)
     }
 
     /// The malware scan of what an import fetched, before the repository has it.
@@ -2416,7 +2408,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         })
     }
 
-    fn tree_size(&self, location: &str) -> Result<u64, Error> {
+    fn tree_size(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         let (repo, path) = self.located(location)?;
         let Some(head) = Self::head(&repo)? else {
             return Ok(0);
@@ -2427,15 +2419,69 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         if !mode.is_tree() {
             return self.file_size(&repo, &id);
         }
-        let mut total = 0;
-        let mut pending = vec![id];
-        while let Some(tree) = pending.pop() {
-            for entry in ops::read_tree(repo.store.as_ref(), &tree)?.entries {
+        self.directory_size(&repo, id, walk)
+    }
+}
+
+/// The directory an import fetches into, removed with this.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        match std::fs::remove_dir_all(&self.0) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!("cannot remove {}: {err}", self.0.display());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A directory whose size is being added up.
+struct OpenTree {
+    id: ObjectId,
+    /// Of its files, and of the directories in it that are done.
+    bytes: u64,
+    /// The directories still to add.
+    trees: Vec<ObjectId>,
+}
+
+impl GitProvider {
+    /// The bytes of every file under tree `root`. One directory may be there under many paths: it is read once, and
+    /// what it holds counts at each of them.
+    fn directory_size(&self, repo: &Repo, root: ObjectId, walk: &mut SizeWalk) -> Result<u64, Error> {
+        let mut read = |id: ObjectId| -> Result<OpenTree, Error> {
+            let mut open = OpenTree {
+                id,
+                bytes: 0,
+                trees: Vec::new(),
+            };
+            for entry in ops::read_tree(repo.store.as_ref(), &id)?.entries {
+                walk.count()?;
                 if entry.mode.is_tree() {
-                    pending.push(entry.oid);
+                    open.trees.push(entry.oid);
                 } else if !entry.mode.is_commit() {
-                    total += self.file_size(&repo, &entry.oid)?;
+                    open.bytes = open.bytes.saturating_add(self.file_size(repo, &entry.oid)?);
                 }
+            }
+            Ok(open)
+        };
+        let mut known: HashMap<ObjectId, u64> = HashMap::new();
+        let mut open = vec![read(root)?];
+        let mut total = 0;
+        while let Some(top) = open.last_mut() {
+            if let Some(next) = top.trees.last().copied() {
+                if let Some(bytes) = known.get(&next) {
+                    top.bytes = top.bytes.saturating_add(*bytes);
+                    top.trees.pop();
+                } else {
+                    let below = read(next)?;
+                    open.push(below);
+                }
+            } else {
+                total = top.bytes;
+                known.insert(top.id, total);
+                open.pop();
             }
         }
         Ok(total)

@@ -186,9 +186,11 @@ pub static CATALOG: &[Unit] = &[
         "tools",
         Class::Restart("the tool factories and the worker and request pools start at boot"),
     )
-    // read on each use: the audit's days at its purge, the external databases' address rule at each pool
+    // read on each use: the audit's days at its purge, the external databases' address rule at each pool, the demo
+    // data's confirmation at each load
     .attrs(&[
         ("database-audit-days", Class::Live),
+        ("demo-data-confirmed", Class::Live),
         ("external-database-private-network", Class::Live),
     ])
     .children(&[keyed(
@@ -414,8 +416,8 @@ pub static CATALOG: &[Unit] = &[
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
-        // read for each CSV that is given
-        .attrs(&[("csv-formula-guard", Class::Live)])
+        // csv-formula-guard: read for each CSV that is given
+        .attrs(&[("csv-formula-guard", Class::Live), ("sync-account-identity", Class::Live)])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(

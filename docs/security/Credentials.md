@@ -48,13 +48,14 @@ where a credential is signed with one of them and stored nowhere.
 **After a restore** the database is as it was at the backup. A credential ended since then is good again until its own
 end date, an account closed since is open again, and an old password is the password again; a credential made since is
 unknown. What lives minutes, as a web session without use does, is mostly over by itself. So before a restored server is
-opened, run `revoke#AllAccess`, close the accounts closed since, and end by hand what that service leaves
-([Ending access](#ending-access)). When there was no incident, give it a `kindList` without `jobs` and `agents`, which
-it would pause.
+opened, run `moqui operator end-links` ([Ending access](#ending-access)), which also works with the server stopped, with
+`--keys`, `--apps` and `--phones` when keys may have been ended since the backup. Then close the accounts closed since,
+and end by hand what the command names as left.
 
 **A copy of the database** with the same seal, such as a test system made from production, takes the credentials of the
-original, and signs in at the outside services as the original does. Run `revoke#AllAccess` on the copy and take the
-outside services' keys out of it before it reaches a network. Without the seal the encrypted fields do not open. A
+original, and signs in at the outside services as the original does. Before the copy's server first starts, run `moqui
+operator end-links --keys --apps --phones --agents --jobs --reason TEXT` on it, and take the outside services' keys out
+of it before it reaches a network. Without the seal the encrypted fields do not open. A
 **backup** holds the fields as they are stored and no key, and a credential ended today is still in yesterday's backup.
 
 ## People and their devices
@@ -62,7 +63,7 @@ outside services' keys out of it before it reaches a network. Without the seal t
 | Credential, and who has it | Made and shown | Stored | Lives | Ended by | What remains |
 | --- | --- | --- | --- | --- | --- |
 | **Account password**: its owner | By the owner, or by an administrator with `ADMIN_PASSWORD` and a recent sign-in, which `password@admin-reset-only` ends (they then only have a reset mailed). At least 8 characters, [screened](Sign-In-Pathways.md#what-a-new-password-may-not-be). Never shown | Argon2id. A hash of an older kind is made anew at the next sign-in | 104 weeks (`password@change-weeks`, 0 for no end) | A change, which ends more than the password: see [Ending access](#ending-access) | The hashes of the last 5 (`@history-limit`), which a new password may not repeat |
-| **Reset password**: who reads the account's mailbox | Anyone who names the account can ask, within a limit. 22 characters, in one mail that is not kept; the answer is the same for an unknown name | Argon2id | 48 hours (`@email-expire-hours`); a request by someone else does not end the one the owner has. Good only to set a new password, with the second factor where one is owed | Any change of the password ends them all | Nothing: those out of date are deleted at the next request |
+| **Reset password**: who reads the account's mailbox | Anyone who names the account can ask, within a limit. 22 characters, in one mail that is not kept; the answer is the same for an unknown name | Argon2id | 48 hours (`@email-expire-hours`); a request by someone else does not end the one the owner has. Good only to set a new password, with the second factor where one is owed | Any change of the password ends them all, as does a changed address, the closing of the account and the end of its access | Nothing: those out of date are deleted at the next request |
 | **Authenticator app**: its owner | By the owner or an administrator, after a recent sign-in. 160 bits, shown until the first right code confirms it | Encrypted field | No end date unless one is given. Each code once, about 90 seconds | Owner or administrator, after a recent sign-in | The ended row |
 | **Printed codes**: their owner | Six of 8 digits, after a recent sign-in; shown once | Argon2id | A year, each code once | A new list ends the earlier one | Used rows |
 | **Sent code**: who reads the mail or phone | 6 digits, within the account's limits (`login@sent-codes-per-hour`, `@reauth-email-codes-per-hour`); the message is not kept | Digest | 10 minutes, once, only in the sign-in that asked for it | A newer code of the same factor; the end of the factor | Used rows |
@@ -75,7 +76,7 @@ outside services' keys out of it before it reaches a network. Without the seal t
 | **Scoped key**: a client for one service (gateway, Git, tasks, terminal) | By a session after a recent sign-in, or by an app with its device key; for another account with `ADMIN_LOGIN_AS`. 40 characters, once | Digest, with its scope | 90 days; not renewed | Owner in the device list, administrator, or its holder | As the device key |
 | **App password**: a program that asks for a name and password | By its user after a recent sign-in, for one of drives and calendars, contacts, SFTP drives, Git, XMPP, or AI services. 28 letters and digits (138 bits), once | Digest; for XMPP also SCRAM verifiers | No end date. One made for a device ends with the device's key | Owner or administrator: at once, on an open SSH or XMPP connection within a minute | The ended row, with the date of its last use |
 | **SSH key**, and an open SSH connection | The public key by its user after a recent sign-in; one that any account has is refused | Public key and fingerprint | No end date unless one is given | Owner or administrator. The connection closes within a minute of the end of its key, app password, or account. One signed in by the account's password closes when that is changed or the account's access is ended | The ended row |
-| **Open socket**: notifications, terminal, Dev AIDE | With the session or key of the page | Memory | As long as its session or key, asked again each minute | With them | Nothing |
+| **Open socket**: notifications, terminal, Dev AIDE | With the session or key of the page | Memory | As long as its session or key, asked again each minute. The programs of a terminal that is kept with no window end soon after the account is closed | With them | Nothing |
 | **Terminal ticket and session token** | The ticket once, to the page of a user who confirmed password and code. The token in the environment of a program inside a terminal session | Ticket: memory. Token: signed, not stored | Ticket 5 minutes, for that user. Token while that session runs, and only from the same machine | By time; with the session | Nothing |
 | **Sign-in at a provider, under way** | By the server: state, nonce and PKCE verifier, to the provider in the redirect | In the session, with the provider's ID token for the sign-out there | Until the answer, taken once, in the same session | A new start; the end of the session. A disabled provider is refused at both ends | Nothing |
 | **Installed app's sign-in code** | After the person's sign-in and confirmation in the browser; 43 characters, once, to the app's registered address | Digest | 60 seconds, once, with the app's own verifier; the sign-in that waits for it 15 minutes | Its use | Deleted when the next one is made |
@@ -90,7 +91,7 @@ outside services' keys out of it before it reaches a network. Without the seal t
 | **Radio command key**: the app that asked for it | By the server for an app with its device key and a strong sign-in in the last hour; 32 bytes, once | Encrypted field | No end date | A new key; the end of the link; the end of the device whose app made it | Nothing that is read |
 | **PASS registration**: who reads the mailbox | By a visitor of a public site; 64 characters, in one mail that is not kept | Digest | 1 hour, once | Asking again | Deleted hourly |
 | **PASS sign-in**: the site's server, never the browser | By a sign-in on the site: a delegation of 64 characters. By way of a provider first a hand-off with a code of 64 characters | Digest | Delegation 15 minutes from its last use, 12 hours from the sign-in, or less by the session's absolute limit. Hand-off 10 minutes, its code 60 seconds | Sign-out; the person's account page; a changed password, an ended visit or a closed account, at the next use | Deleted hourly |
-| **Staff invitation** `/i/` | By an administrator, for the organizations and groups they may give; 43 characters, in a mail that is not kept, or once to the inviter where no mail server is set | Digest | 7 days (1 to 30), once, by the account with the invited address or a new one. The inviter's rights are asked again when it is accepted | An administrator; sending it again | The row, as history |
+| **Staff invitation** `/i/` | By an administrator, for the organizations and groups they may give; 43 characters, in a mail that is not kept, or once to the inviter where no mail server is set | Digest | 7 days (1 to 30), once, by the account with the invited address or a new one. The inviter's rights are asked again when it is accepted | An administrator; sending it again; the closing or the end of the access of the account with that address | The row, as history |
 | **Vault keys** ([Vaults](Vaults.md)): a personal key, a membership, a recovery share | In the person's client. The server gets public halves and wraps it cannot open; the recovery code is shown once, there | Ciphertext | No end date | Personal key: its owner makes a new one. Membership: a manager removes the member, which makes a new vault key. Recovery key: a new one, after each use | Replaced personal keys, to check older signatures |
 | **Vault device memory, delivery, recovery session** | By the person's app; by a sender for one recipient; by a holder of a recovery share | The memory's half in an encrypted field, the other half on the device; the others sealed to one key | Memory 8 hours, at most 24. Recovery session one day. A delivery has no end date | Memory: Lock, sign-out, a new personal key. Session: its holder or any member | A filed delivery, still sealed |
 
@@ -118,7 +119,7 @@ it or in a mail. A link opens its one thing and signs nobody in, and what it ope
 | **Portal link**: a customer's or supplier's, for one invoice, order, quote, request, return, case, survey or reservation | By a user with the record's permission, or by the server for a mail; 48 characters | Digest | 60 days, at most 366. An order's and a reservation's 366, a case's feedback 14. A record that is closed, cancelled or moved to another party no longer opens | A user with the record's permission. Some kinds keep one link, which a new one replaces: payment, queue, feedback and sales quote. It is the organization's, so it stays when the user who made it leaves | The ended row: who made and ended it |
 | **Order change code**: who reads the order's mailbox | By the server when an order link asks; 8 digits, to the order's own address only | Digest | 15 minutes, once, within a limit on tries, only with that link | A newer code | The ended row |
 | **Download address** | By the server for one file of an order | Digest | 10 minutes. The order's right to the file and its count are read again | A refund or return, with the right | The ended row |
-| **Portal invitation**: a contact's, a mailing list's, a site member's | By a user with the app's permission, the list's owner or the site's owner; 64 characters, once | Digest, of the address too | 14 days; a site member's 7 unless another date is given. Once, for an account whose verified address is the invited one | The site's owner or an operator | Removed as the site's retention says |
+| **Portal invitation**: a contact's, a mailing list's, a site member's | By a user with the app's permission, the list's owner or the site's owner; 64 characters, once | Digest, of the address too | 14 days; a site member's 7 unless another date is given. Once, for an account whose verified address is the invited one | The site's owner or an operator; a site member's as a staff invitation | Removed as the site's retention says |
 | **A contact's portal access**: a signed-in person, for one customer or supplier | By a redeemed invitation | A plain row, no secret | While the relationship lasts | A user who may invite contacts (`end#Contact`), which ends the links the contact made too; the end of the relationship; a closed account | The ended row |
 | **Payment return key** | By the server for one payment; 40 characters, to the payment provider in the return address | Digest | While the payment is open, and a day after. It shows the payment's state only | By time | The payment's record |
 | **Shopping cart** | By the server at a visitor's first item; 48 characters, kept in the web session | Digest | 30 days for a guest, 90 for an account, from the last use; a new one at sign-in and sign-out | The order; a merge into the account's cart | The ended row |
@@ -189,7 +190,7 @@ An administrator types these, or the other service gives them. They have one lif
 | CI secrets | A repository's or organization's administrator | Given to trusted runs only, each use recorded; deleted with the repository |
 | Entity syncs and outside databases | A member of `ADMIN`; a holder of `DATABASE_EXTERNAL`, never on a production server | After a change or deletion no member uses the earlier connections to that database |
 | Phone trunks; SMS and RCS providers; map services | Their administrators | A bridge's settings are typed as a whole. Turned off, it sends and takes nothing |
-| A person's own chat bridge: GroupMe, iMessage, JMP, the phone's SIM | That person | Forgotten here when they disconnect it. The secret in the address given to their iMessage server is made here and changes with the server's address |
+| A person's own chat bridge: GroupMe, iMessage, JMP, the phone's SIM | That person | Forgotten here when they disconnect it, and for JMP when their number is routed to someone else, texts through another bridge or is removed. While their account is closed, GroupMe, iMessage and a JMP account elsewhere are signed out and held, and go on when it is opened again. The secret in the address given to their iMessage server is made here and changes with the server's address |
 | Monitor's scrape targets | A Monitor administrator, or the making of an instance | Deleted with the target |
 | Import from GitHub | The person who imports | Deleted when the import ends, or when they may no longer import |
 | Certificates by ACME | The server | The key is replaced at each renewal, and deleted when the name is removed; the certificate itself runs to its own end |
@@ -216,9 +217,15 @@ touched.
 | File links | - | Yes | Yes | - | - | - | - |
 | An open recovery of a second factor, with its code and links | - | Cancelled | Cancelled | Cancelled | Cancelled | - | - |
 | Chat invite links | - | Yes | Yes | Refused | - | - | - |
+| What was mailed or handed out and not used yet: reset passwords, sign-in codes, registration links, app codes, staff and site invitations | - | Yes | Yes | Yes; when an end date passes they are refused, but open invitations stay | The reset passwords | - | When the account is closed with it |
 | Agents that run as the account | - | Paused | Paused | Refused | - | - | - |
-| CI pool, runner and job tokens; service jobs | - | - | Yes; jobs paused | - | - | - | - |
-| Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause | - | - | - |
+| CI pool, runner and job tokens, a deployment's fetch token; service jobs | - | - | Yes; jobs paused | - | - | - | - |
+| Pairing codes of edge nodes, instances and shared devices; one-use tokens of a sign-in between servers | - | - | Yes | - | - | - | - |
+| Links to one record of an application (orders, quotes, invoices, returns, cases, surveys, reservations, a queue's form), with the codes, downloads and payment return keys made for one | - | - | Yes | - | - | - | - |
+| Guest location links; file addresses over XMPP; published calendars; a project's request form; reply addresses of a forum; theme previews | - | - | Yes | - | - | - | - |
+| Turn tokens of outside chat members; addresses for the updates of an A2A task | - | - | Yes | - | - | - | - |
+| Unsubscribe links and mail preferences; ticket codes; edge and instance links | - | - | - | - | - | - | - |
+| Push mirrors, webhooks, own chat bridges, shared devices set up for others | - | Named in the answer | - | Mirrors pause; own chat bridges are held | - | - | - |
 | Kiosk badge | - | - | - | - | - | - | Yes |
 | A contact's access to a customer or supplier | - | - | - | Refused | - | - | With the relationship |
 | Passwords and second factors | - | - | - | Refused | The password, and mailed ones | - | - |
@@ -231,11 +238,23 @@ Who runs each, and what to do besides:
   access the administrator lacks is refused. `kindList` narrows it, and one credential can be named alone. It does not
   close the account. Decide on what its answer names as left.
 - **`revoke#AllAccess`** is for an incident, a restore or a copy. It is run as a service, with `ADMIN_IDENTITY_MANAGE`
-  and `ADMIN_IDENTITY_GLOBAL`, and names the jobs it paused. After it, follow [Incident response](Incident-Response.md):
-  rotate the keys and end the keys at other services.
+  and `ADMIN_IDENTITY_GLOBAL`, and names the jobs it paused. With `countOnly` it answers how many of each kind it would
+  end and writes nothing. After it, follow [Incident response](Incident-Response.md):
+  rotate the keys and end the keys at other services. What the applications gave out is ended by a rule of each component on
+  `end#ComponentLinks`, an internal service: a component with links of its own adds one, with
+  `org/moqui/admin/GivenLinks.js`.
+- **`moqui operator end-links`** does the same on the server's own machine, with no sign-in: for the operators who
+  may use its [operator socket](../Run-Deploy.md#sealed-start), or, with the server stopped, for the user who owns the
+  runtime's files. With no option it ends the sessions, the sign-ins on PASS sites, the open replacements of a lost
+  second factor and what was handed out: file, chat and call links, codes, invitations, links to one record, the other links and the tokens of outside agents. `--keys` adds login and device keys, SSH keys, ingest keys and CI tokens;
+  `--apps` app passwords and XMPP tokens; `--phones` phones, radios and shared devices; `--agents` and `--jobs` pause
+  those. `--dry-run` counts and changes nothing. `--reason` is required and is kept with the run. It prints what it
+  leaves, with the option for each kind that was not asked for. A kind that fails is named, the others go on, and the command ends with exit status 1.
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date
-  alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`.
+  alone ends no row: from that date all are refused. File links go on until `end#AccountFileLinks`. The person's own chat
+  bridges (GroupMe, iMessage, a JMP account elsewhere) are held, not ended: they are signed out within about a minute,
+  with what they sign in with kept, and go on by themselves when the account is opened again.
 - **A password changed** ends the reset passwords too. SSH keys and phones stay, and so does the device key the change was made with.
 - **A device removed** from the device list ends its key and what was made with it. For a shared device it is
   `revoke#Device`, in Admin.
@@ -246,6 +265,12 @@ Who runs each, and what to do besides:
 All three services ask for a recent sign-in, end each kind by itself, and name a kind that failed in `failedKinds`: run
 them again for it.
 
-**Ended one by one**, by no command above: links to one record (portal, calendar, request form, mail), the account's
-vault memberships, which a manager of each vault removes, voicemail PINs, edge and instance links, machine access to
-vaults, inbound bridge settings, and every key this server keeps for another service.
+The run of the last two is on the audit log with its counts and reason, and on the security event log with its counts,
+with no link or code in either.
+
+**Ended one by one**, by no command above: the account's vault memberships, which a manager of each vault removes,
+voicemail PINs, edge and instance links, machine access to vaults, the secrets with which other systems call this
+server (message remotes, bridges, webhooks, PASS clients), and every key this server
+keeps for another service. Unsubscribe links stay on purpose, since mail that was sent must go on working, and ticket
+codes, whose holders paid for them. An address that is signed and stored nowhere ends by itself within hours, or with a
+rotation of its key.

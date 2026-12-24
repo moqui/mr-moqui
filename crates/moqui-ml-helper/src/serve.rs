@@ -15,15 +15,15 @@
 //! The helper's life (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md): the hello and its answer, the
 //! configure, then the server's messages until its input ends.
 //!
-//! - **Threads.** The calling thread reads the server's messages and never waits on a call. An open runs on a thread
-//!   of its own (it may wait in the engine's queue, or load a model); each open session has a thread that runs its
-//!   calls one at a time, in the order they came, forwarding each chunk as it comes and then the answer; one writer
-//!   thread writes every message, from two queues ([`Out`]). A session's or an open's thread with a message waits for
-//!   room in the data queue (the server reading slowly holds a stream back); the reader's own answers (a fit, the
-//!   status, an unload's, an error) go in the control queue, which the writer takes first and which never makes the
-//!   reader wait: it holds [`CONTROL_QUEUE`] answers, far more than the server has asks in flight, and only past that is
-//!   one dropped and said in the log. A script's log lines never wait either: past the data queue's room they are
-//!   dropped.
+//! - **Threads.** One thread reads the server's messages, and the calling thread serves them and never waits on a call.
+//!   An open runs on a thread of its own (it may wait in the engine's queue, or load a model); each open session has a
+//!   thread that runs its calls one at a time, in the order they came, forwarding each chunk as it comes and then the
+//!   answer; one writer thread writes every message, from two queues ([`Out`]). A session's or an open's thread with a
+//!   message waits for room in the data queue (the server reading slowly holds a stream back); the reader's own answers
+//!   (a fit, the status, an unload's, an error) go in the control queue, which the writer takes first and which never
+//!   makes the reader wait: it holds [`CONTROL_QUEUE`] answers, far more than the server has asks in flight, and only
+//!   past that is one dropped and said in the log. A script's log lines never wait either: past the data queue's room
+//!   they are dropped.
 //! - **Cancel.** A cancel of an open's call gives up its wait (`OpenBounds::give_up`); of a session's call, stops that
 //!   call and every call of the session before it (or with `ask` asks them to stop), as `Session::stop` does: the one
 //!   running and those queued behind it; one that has not started stops as it starts.
@@ -32,18 +32,20 @@
 //! - **The log.** A model script's `ec.logger` lines go to the server as [`Body::Log`] messages; the engine's own log
 //!   is the process's standard error ([`crate::log`]).
 //! - **The end.** The input ending, or a [`Body::Shutdown`], shuts the engine down (its sessions stopped, their threads
-//!   waited for, bounded) and the helper exits; a stream out of step ends it too.
+//!   waited for, bounded) and the helper exits; a stream out of step ends it too. So does a GPU that takes no more work
+//!   ([`EXIT_GPU`]), which is looked at after each call that failed: only another process can use that GPU again, and
+//!   the server starts one.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use moqui_ml::catalog::Mode;
-use moqui_ml::session::{Engine, EngineHooks, Event, Session};
+use moqui_ml::session::{Engine, EngineHooks, ErrorKind, Event, Session, SessionError};
 use moqui_ml::wire;
 use moqui_ml_proto::message::{
     check_welcome, read_message, says_ready_status, write_message, Body, Configure, DeviceInfo, Envelope, LogRecord,
@@ -51,6 +53,9 @@ use moqui_ml_proto::message::{
 };
 use moqui_ml_proto::types as w;
 use moqui_ml_proto::{ProtoError, EXIT_VERSION};
+
+/// The exit code of a helper with a GPU that takes no more work (2 and 3 are [`EXIT_VERSION`]'s and the serve mode's).
+pub const EXIT_GPU: i32 = 4;
 
 /// The messages that wait for the writer: a few seconds of speech frames and tokens of every session.
 const OUT_QUEUE: usize = 256;
@@ -77,6 +82,8 @@ pub struct Options {
     /// The devices its hello and status say: detected (opening each GPU this build has) when `None`; a test's own
     /// list opens none.
     pub devices: Option<Vec<DeviceInfo>>,
+    /// The opened GPU that takes no more work and why, asked after a call that failed.
+    pub lost_gpu: fn() -> Option<String>,
 }
 
 impl Options {
@@ -88,14 +95,15 @@ impl Options {
             confine: true,
             hooks: None,
             devices: None,
+            lost_gpu: moqui_ml::device::lost_gpu,
         }
     }
 }
 
 /// The helper's whole life over `input` and `output` (its standard input and output); its exit code: 0 at the end of
 /// its input or a shutdown, [`EXIT_VERSION`] when the server refused its hello or welcomed it to a version it does not
-/// speak, 1 when the stream broke.
-pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Options) -> i32 {
+/// speak, [`EXIT_GPU`] when a GPU takes no more work, 1 when the stream broke.
+pub fn serve(input: impl Read + Send + 'static, output: impl Write + Send + 'static, options: Options) -> i32 {
     let mut input = input;
     let mut output = output;
     let mut hello = crate::hello::hello(&options.version, options.devices.clone());
@@ -170,10 +178,14 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     );
     // an integrated GPU's probe against the CPU, which the engine ran as it started with ml@device auto
     crate::hello::weighed(&mut devices);
+    // the reader hands each message over as it is taken, and reads the next meanwhile
+    let (steps, next) = mpsc::sync_channel(0);
     let served = Arc::new(Served {
         engine,
         out,
         devices,
+        lost_gpu: options.lost_gpu,
+        steps: steps.clone(),
         sessions: Mutex::new(HashMap::new()),
         calls: Mutex::new(HashMap::new()),
         opens: Mutex::new(HashMap::new()),
@@ -183,15 +195,31 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
         // the status unasked, once ready: the server takes the helper as ready when it comes (READY_STATUS)
         served.reply(None, Body::Status(served.status()));
     }
+    let reader = std::thread::Builder::new()
+        .name("ml-reader".to_string())
+        .spawn(move || loop {
+            let read = read_message(&mut input, spill.as_deref()).map(|message| message.map(Box::new));
+            let last = !matches!(
+                read,
+                Ok(Some(_)) | Err(ProtoError::Message { .. } | ProtoError::File { .. })
+            );
+            if steps.send(Step::Read(read)).is_err() || last {
+                return;
+            }
+        });
+    if let Err(error) = reader {
+        tracing::error!("the thread that reads the server's messages did not start: {error}");
+        return 1;
+    }
     let code = loop {
-        match read_message(&mut input, spill.as_deref()) {
-            Ok(Some(message)) => {
-                if served.dispatch(message) {
+        match next.recv() {
+            Ok(Step::Read(Ok(Some(message)))) => {
+                if served.dispatch(*message) {
                     break 0;
                 }
             }
-            Ok(None) => break 0,
-            Err(error @ (ProtoError::Message { .. } | ProtoError::File { .. })) => {
+            Ok(Step::Read(Ok(None))) => break 0,
+            Ok(Step::Read(Err(error @ (ProtoError::Message { .. } | ProtoError::File { .. })))) => {
                 served.reply(
                     error.call(),
                     Body::Error {
@@ -199,12 +227,18 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
                     },
                 );
             }
-            Err(error) => {
+            Ok(Step::Read(Err(error))) => {
                 tracing::error!("the server's stream broke: {error}");
                 break 1;
             }
+            Ok(Step::Lost(why)) => {
+                tracing::error!("a GPU takes no more work until another helper opens it, so this one ends: {why}");
+                break EXIT_GPU;
+            }
+            Err(_) => break 1,
         }
     };
+    drop(next);
     served.close_all();
     served.engine.shutdown();
     // what the GPU backends built and hold only in memory (candle's Vulkan pipelines), for the next start
@@ -453,11 +487,22 @@ struct Job {
     timeout: Option<Duration>,
 }
 
-/// What the reader, the opens' threads and the sessions' threads share.
+/// What the calling thread takes next.
+enum Step {
+    /// The server's next message, or how its stream ended or failed.
+    Read(Result<Option<Box<Envelope>>, ProtoError>),
+    /// A GPU that takes no more work, and why.
+    Lost(String),
+}
+
+/// What the calling thread, the opens' threads and the sessions' threads share.
 struct Served {
     engine: Engine,
     out: Out,
     devices: Vec<DeviceInfo>,
+    /// [`Options::lost_gpu`].
+    lost_gpu: fn() -> Option<String>,
+    steps: SyncSender<Step>,
     sessions: Mutex<HashMap<u64, Arc<Held>>>,
     calls: Mutex<HashMap<u64, CallState>>,
     /// The opens waiting, by call: set when the server gives one up.
@@ -466,7 +511,22 @@ struct Served {
 }
 
 impl Served {
-    /// The reader's answer to call `call`, never waiting, ahead of the data.
+    /// After a call answered with `error`: ends the helper when a GPU takes no more work. A call that ran nothing (the
+    /// queue full, the model too large) says nothing of a GPU.
+    fn look_at_gpus(&self, error: &SessionError) {
+        if !matches!(
+            error.kind,
+            ErrorKind::Load(_) | ErrorKind::Script(_) | ErrorKind::Panic(_)
+        ) {
+            return;
+        }
+        if let Some(why) = (self.lost_gpu)() {
+            // refused once the helper is ending
+            let _ = self.steps.send(Step::Lost(why));
+        }
+    }
+
+    /// The calling thread's answer to call `call`, never waiting, ahead of the data.
     fn reply(&self, call: Option<u64>, body: Body) {
         self.out.control(Envelope {
             call,
@@ -543,7 +603,9 @@ impl Served {
                 match opened {
                     Ok(session) => served.opened(call, session),
                     Err(error) => {
-                        served.out.send(Envelope::of_call(call, Body::Failed(error.into())));
+                        let answer = Envelope::of_call(call, Body::Failed(error.clone().into()));
+                        served.out.send(answer);
+                        served.look_at_gpus(&error);
                     }
                 }
             });
@@ -631,6 +693,10 @@ impl Served {
             }
             for event in pending {
                 let done = matches!(event, Event::Done(_));
+                let failed = match &event {
+                    Event::Done(Err(error)) => Some(error.clone()),
+                    _ => None,
+                };
                 if done {
                     lock(&self.calls).remove(&call);
                 }
@@ -640,6 +706,9 @@ impl Served {
                 {
                     // the writer has ended: the server is gone
                     held.session.stop();
+                }
+                if let Some(error) = failed {
+                    self.look_at_gpus(&error);
                 }
                 if done {
                     break;

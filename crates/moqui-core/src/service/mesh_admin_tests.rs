@@ -261,11 +261,18 @@ fn failures_double_the_wait_to_an_hour() {
 
 #[test]
 fn a_line_is_seen_once_by_address_timestamp_and_text() {
-    let one = line_hash("A1", 1_700_000_000, "!status");
-    assert_eq!(one, line_hash("A1", 1_700_000_000, "!status"));
-    assert_ne!(one, line_hash("A2", 1_700_000_000, "!status"));
-    assert_ne!(one, line_hash("A1", 1_700_000_001, "!status"));
-    assert_ne!(one, line_hash("A1", 1_700_000_000, "!jobs"));
+    let one = line_hash("A1", Sent::At(1_700_000_000), "!status");
+    assert_eq!(one, line_hash("A1", Sent::At(1_700_000_000), "!status"));
+    assert_ne!(one, line_hash("A2", Sent::At(1_700_000_000), "!status"));
+    assert_ne!(one, line_hash("A1", Sent::At(1_700_000_001), "!status"));
+    assert_ne!(one, line_hash("A1", Sent::At(1_700_000_000), "!jobs"));
+    // where the network's messages carry a packet id in place of a time, by that: equal words of another packet are
+    // another line, and so are other words under an id used before
+    let packet = line_hash("A1", Sent::Packet(77), "!status");
+    assert_eq!(packet, line_hash("A1", Sent::Packet(77), "!status"));
+    assert_ne!(packet, line_hash("A1", Sent::Packet(78), "!status"));
+    assert_ne!(packet, line_hash("A1", Sent::Packet(77), "!jobs"));
+    assert_ne!(packet, line_hash("A1", Sent::At(77), "!status"));
 }
 
 #[test]

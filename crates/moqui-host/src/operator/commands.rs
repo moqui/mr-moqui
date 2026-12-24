@@ -14,7 +14,8 @@
 
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
 //! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and
-//! `keyring-reset` (S1, S2), `factor-recovery` (docs/security/Factor-Recovery.md), and `listeners` and `listener`
+//! `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
+//! (docs/security/Factor-Recovery.md), and `listeners` and `listener`
 //! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
 //! `command` and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases,
@@ -30,6 +31,7 @@ use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, Rota
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use super::end_links::{self, Ask};
 use super::peer::Access;
 
 /// A request as it arrives. No `Debug`: it carries passphrases and shares, which are moved out of the parsed JSON
@@ -71,11 +73,14 @@ struct Request {
     confirm_public_http: bool,
     confirm_dependents: bool,
     persist: bool,
+    /// `end-links`: what to end, or why the request does not say it.
+    end_links: Option<Result<Ask, String>>,
 }
 
 impl Request {
     fn parse(line: &str) -> Result<Self, String> {
         let mut value: Value = serde_json::from_str(line).map_err(|err| format!("not a request: {err}"))?;
+        let end_links = (value["command"] == "end-links").then(|| Ask::of(&value).map_err(|err| err.to_string()));
         let mut text = |name: &str| match value.get_mut(name).map(Value::take) {
             Some(Value::String(text)) => Some(text),
             _ => None,
@@ -131,6 +136,7 @@ impl Request {
             confirm_public_http: value["confirm_public_http"] == Value::Bool(true),
             confirm_dependents: value["confirm_dependents"] == Value::Bool(true),
             persist: value["persist"] != Value::Bool(false),
+            end_links,
         })
     }
 }
@@ -244,11 +250,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
+            let warning = settled(keeper);
             Ok(json!({
                 "ok": true,
                 "method_shares": texts(&issued.method_shares),
                 "recovery_shares": texts(&issued.recovery_shares),
                 "status": status(keeper),
+                "warning": warning,
             }))
         }
         "rotate-root" => {
@@ -269,7 +277,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 shares: request.shares,
                 passphrase: request.passphrase,
             })?;
-            Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
+            let warning = settled(keeper);
+            Ok(json!({
+                "ok": true,
+                "method_shares": texts(&issued.method_shares),
+                "status": status(keeper),
+                "warning": warning,
+            }))
         }
         "export-seal" => {
             let bundle = keeper.export_bundle()?;
@@ -315,6 +329,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "end-links" => {
+            let ask = request
+                .end_links
+                .unwrap_or_else(|| Err("name the kinds to end".to_string()))
+                .map_err(Error::new)?;
+            end_links::serving(&serving(keeper)?, &ask, uid).map_err(|err| Error::new(err.to_string()))
+        }
         "factor-recovery" => factor_recovery(keeper, uid, request.name.as_deref().map_or("", str::trim)),
         "factor-recovery-start" => factor_recovery_start(keeper, uid, &request),
         "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
@@ -670,6 +691,29 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
                  as the conf and runtime/.env say",
             )
         })
+}
+
+/// Move the database's rows to the keys of a new root key now, where this server serves, and the rest of the way in the
+/// background: what the operator has to do for it, if anything. With no server the next start does it.
+fn settled(keeper: &Keeper) -> Option<String> {
+    use moqui_core::seal::settle::{self, Settled};
+    let factory = serving(keeper).ok()?;
+    let facade = factory.entity()?;
+    let answer = match settle::settle(keeper, &facade) {
+        Ok(Settled::Waiting(members)) => Some(format!(
+            "the keyring's keys and the stored secrets stay under the keys the old root key opened until {} are \
+             restored from this server's new recovery bundle: rotate the keys after that",
+            members.join(", ")
+        )),
+        Ok(Settled::Done | Settled::Moving) => None,
+        Err(err) => Some(format!(
+            "the keyring's keys and the stored secrets were not all moved to the new root key's keys: {} (it is tried \
+             again each minute; the log says when it is done)",
+            err.message()
+        )),
+    };
+    settle::start(&factory);
+    answer
 }
 
 /// The name a `secret` command gives.

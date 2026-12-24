@@ -467,6 +467,18 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
         &[("repositoryId", s("site"))],
     );
     assert_eq!(found["deploymentCount"], Value::I64(1));
+    // whether it went through, and of what; what the target reports of itself is a maintainer's to read
+    let Value::List(list) = &found["deploymentList"] else {
+        panic!("{found:?}")
+    };
+    let Value::Map(read) = &list[0] else { panic!("{list:?}") };
+    let result: serde_json::Value =
+        serde_json::from_str(&moqui_lib::object::to_plain_string(&read["deployResult"])).unwrap();
+    assert_eq!(
+        result,
+        serde_json::json!({"status": "deployed", "component": "site", "commitId": commit})
+    );
+    assert!(text(&row, "deployResult").contains("problems"));
     let (_, errors) = call(
         &fixture,
         "git.nobody",

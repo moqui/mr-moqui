@@ -25,7 +25,9 @@ use std::sync::Arc;
 
 use moqui_core::context::conf_reload::{self, ConfReport};
 use moqui_core::context::{ComponentInfo, ExecutionContext, ExecutionContextFactory};
-use moqui_core::entity::load_feed::{component_data_locations, data_types_of, load_entity_data, LoadOptions};
+use moqui_core::entity::load_feed::{
+    component_data_locations, data_types_of, demo_data_to_confirm, load_entity_data, ConfirmedLoads, LoadOptions,
+};
 use moqui_core::entity::{RelinkPreview, RelinkReport};
 use moqui_db::model::entity_definition_paths;
 use moqui_db::sql::Condition;
@@ -569,6 +571,8 @@ pub fn load_pending(factory: &Arc<ExecutionContextFactory>) {
             .filter(|kind| !kind.is_empty())
             .map(str::to_string)
             .collect();
+        // a load that recorded demo data here had it confirmed (`demo_data_warning`)
+        let _confirmed = ConfirmedLoads::enter();
         let (data, records) = load_data(factory, component, &types);
         let failed = data.iter().filter(|file| file.error.is_some()).count();
         tracing::info!("Component {name}: loaded its data at this start, {records} records, {failed} files failed");
@@ -643,6 +647,34 @@ pub fn seed_present(factory: &Arc<ExecutionContextFactory>, component: &Componen
         }
         find.count().ok().map(|count| count > 0)
     })
+}
+
+/// The warning that has to be confirmed before data of `data_types` of the component `name` loads into a production
+/// instance: it has demo data, whose accounts are named. `None` when there is nothing to confirm. The files of a
+/// component that a deploy only staged are not read: its demo data then fails to load, file by file, until a load of it
+/// is confirmed.
+pub fn demo_data_warning(factory: &Arc<ExecutionContextFactory>, name: &str, data_types: &[String]) -> Option<String> {
+    if !data_types.iter().any(|kind| kind == "demo") {
+        return None;
+    }
+    let facade = factory.entity()?;
+    let loaded = factory.components();
+    let component = loaded.iter().find(|info| info.name == name).cloned().or_else(|| {
+        let found = moqui_core::context::discover_again(factory).ok()?;
+        found.into_iter().find(|info| info.name == name)
+    })?;
+    let options = LoadOptions {
+        data_types: data_types.to_vec(),
+        ..LoadOptions::default()
+    };
+    let survey = demo_data_to_confirm(&options, || {
+        for location in component_data_locations(name, &component.location, true) {
+            // a file that does not read is reported by the load
+            let _ = load_entity_data(&facade, &file_of(&component, &location).display().to_string(), &options);
+        }
+        Ok(())
+    });
+    survey.ok().flatten().map(|survey| survey.warning())
 }
 
 /// Load the data files of `data_types` (seed, seed-initial and install when empty) of the loaded component `name`

@@ -104,6 +104,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="fetchIntervalMinutes"><default-field title="Fetch Every (minutes)"
                             tooltip="For a remote repository: fetch#AllGitRepositories fetches it when this long has passed; never when empty">
                         <text-line size="6"/></default-field></field>
+                    <field name="pipelinesEnabled"><default-field title="Pipelines"
+                            tooltip="Whether pushes run the pipelines of ci.xml; when empty they do, but not for a drive's or wiki space's repository">
+                        <drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                     <field name="headCommitId" from="repositoryState?.headCommitId"><default-field title="Head"><display/></default-field></field>
                     <field name="lastFetchDate" from="repositoryState?.lastFetchDate"><default-field title="Last Fetch"><display/></default-field></field>
                     <field name="lastFetchError" from="repositoryState?.lastFetchError"><default-field title="Fetch Error"><display/></default-field></field>

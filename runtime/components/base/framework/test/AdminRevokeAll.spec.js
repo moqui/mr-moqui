@@ -65,7 +65,8 @@ spec({
         make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_RVA_MANAGERS", userPermissionId: "ADMIN_IDENTITY_MANAGE", fromDate: 0})
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_RVA_OPERATORS", userId: operatorId, fromDate: 0})
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_RVA_MANAGERS", userId: managerId, fromDate: 0})
-        // the target's credentials of several kinds, and a job that runs
+        // the target's credentials of several kinds, a code for an app not used yet, and a job that runs
+        make("moqui.security.UserAppCode", {codeHash: "spec-rva-code", userId: targetId, expireDate: later})
         make("moqui.server.Visit", {visitId: "SPEC_RVA_VISIT", userId: targetId, fromDate: now})
         make("moqui.server.HttpSession", {sessionId: "SPEC_RVA_SESSION", userId: targetId, visitId: "SPEC_RVA_VISIT", sessionToken: "t"})
         make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "SPEC_RVA_PUSH", userId: targetId, visitId: "SPEC_RVA_VISIT",
@@ -101,6 +102,7 @@ spec({
             ["moqui.security.UserAppPassword", "appPasswordId", "SPEC_RVA_APP"],
             ["moqui.security.UserLoginKey", "loginKey", "SPEC_RVA_KEY"],
             ["moqui.security.user.WebPushSubscription", "webPushSubscriptionId", "SPEC_RVA_PUSH"],
+            ["moqui.security.UserAppCode", "codeHash", "spec-rva-code"],
             ["moqui.server.HttpSession", "sessionId", "SPEC_RVA_SESSION"]
         ])
             ec.entity.find(entityName).condition(field, id).disableAuthz().deleteAll()
@@ -114,10 +116,12 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
         const staleKept = one("moqui.security.UserLoginKey", {loginKey: "SPEC_RVA_KEY"}).thruDate == null
         // the containment, in a transaction rolled back after its effects are read
         const began = ec.transaction.begin(null)
-        let revoked, after
+        let revoked, after, counted, countKept
         try {
             revoked = as(operator, () => {
                 confirm()
+                counted = invoke(S + "revoke#AllAccess", {reason: "Spec incident", countOnly: true})
+                countKept = one("moqui.security.UserLoginKey", {loginKey: "SPEC_RVA_KEY"}).thruDate == null
                 return invoke(S + "revoke#AllAccess", {reason: "Spec incident"})
             })
             after = {
@@ -130,6 +134,7 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
                 ingest: one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_RVA_INGEST"}).revoked == "Y",
                 delegation: one("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_RVA_DELEGATION"}).revokedDate != null,
                 push: one("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "SPEC_RVA_PUSH"}) == null,
+                code: one("moqui.security.UserAppCode", {codeHash: "spec-rva-code"}) == null,
                 job: one("moqui.service.job.ServiceJob", {jobName: JOB}).paused == "Y",
                 loggedOut: one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y",
                 accessEnded: one("moqui.security.UserAccount", {userId: targetId}).accessEndedDate != null,
@@ -138,18 +143,21 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
         } finally {
             ec.transaction.rollback(began, "Spec revoke-all rolled back", null)
         }
-        return {manager, stale, staleKept, revoked, after}
+        return {manager, stale, staleKept, revoked, after, counted, countKept}
     },
-    then({manager, stale, staleKept, revoked, after}) {
+    then({manager, stale, staleKept, revoked, after, counted, countKept}) {
         manager.error.includes("ADMIN_IDENTITY_GLOBAL is required")
         stale.reasonCode == "reauthRequired" && staleKept
         revoked.error == ""
         revoked.failedKinds.length == 0
         ["sessions", "loginKeys", "appPasswords", "sshKeys", "sipDevices", "meshRadios", "fastTokens", "deviceCredentials", "passDelegations",
-            "ciTokens", "ingestKeys", "shareLinks", "callLinks", "factorRecoveries", "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
+            "ciTokens", "ingestKeys", "shareLinks", "callLinks", "issuedAccess", "portalLinks", "otherLinks", "mcpTokens",
+            "factorRecoveries", "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
+        counted.error == "" && countKept && counted.revokedCounts.loginKeys == revoked.revokedCounts.loginKeys
+        counted.revokedCounts.jobs == revoked.revokedCounts.jobs && counted.pausedJobNames.length == 0
         revoked.revokedCounts.loginKeys >= 1 && revoked.revokedCounts.jobs >= 1
         revoked.pausedJobNames.includes(JOB)
-        after.key && after.grant && after.app && after.push && after.ssh && after.radio && after.fast && after.ingest && after.delegation && after.job
+        after.key && after.grant && after.app && after.push && after.ssh && after.radio && after.fast && after.ingest && after.delegation && after.code && after.job
         // the web session itself is ended at commit (end_user_sessions), which the spec rolls back: counted here
         revoked.revokedCounts.sessions >= 1
         after.loggedOut && after.accessEnded && after.operatorIn

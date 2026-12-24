@@ -192,6 +192,8 @@ than seed, seed-initial and install (demo data, whose accounts and grants are ex
 A person is asked for a sign-in in the last five minutes ([Recent sign-in](../security/Recent-Auth.md)) to load, load data,
 deploy, update or remove, not to preview, so none of these is done with an API key: a pipeline uses
 [an attested deploy](#the-gate). The command line (`moqui load`) and a start have no such checks.
+On a production instance demo data also needs `confirmDemoData`: without it these services name the demo accounts and load
+nothing ([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,

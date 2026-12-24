@@ -1340,6 +1340,93 @@ fn a_transition_runs_its_actions_after_its_service_fails_but_none_after_a_path_e
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a service-call's out-map gives the actions of a request: the answer's values; a value the actions set before it
+/// that the answer has none for; a declared parameter and an in-parameter that is also a result; and the members of a map
+/// the actions filled, also when the call is one that may fail.
+#[test]
+fn an_out_map_keeps_what_the_actions_and_the_parameters_set() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-out-map-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("OutMap")).unwrap();
+    let services = dir.join("OutMapServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services>
+            <service verb="get" noun="Offer" authenticate="false">
+                <in-parameters><parameter name="offerId"/><parameter name="unit"/></in-parameters>
+                <out-parameters>
+                    <parameter name="unit"/><parameter name="price"/><parameter name="note"/><parameter name="itemId"/>
+                </out-parameters>
+                <actions><script>ec.context.remove('unit')</script><set field="price" value="12"/></actions>
+            </service>
+            <service verb="get" noun="Refused" authenticate="false">
+                <out-parameters><parameter name="note"/></out-parameters>
+                <actions><return error="true" message="not now"/></actions>
+            </service>
+        </services>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OutMap.xml"),
+        r#"<screen require-authentication="false">
+            <parameter name="itemId"/>
+            <transition name="offer"><actions>
+                <set field="note" from="note || 'none'"/>
+                <service-call name="get#Offer" in-map="context" out-map="context"/>
+                <set field="offer" from="{label:'Spring'}"/>
+                <service-call name="get#Offer" in-map="context" out-map="offer"/>
+                <service-call name="get#Refused" out-map="offer" transaction="force-new" ignore-error="true"/>
+                <service-call name="get#Refused" out-map="context" transaction="force-new" ignore-error="true"/>
+            </actions>
+            <default-response url="Ok">
+                <parameter name="itemId"/><parameter name="unit"/><parameter name="price"/><parameter name="note"/>
+                <parameter name="offered" from="offer.label + ' ' + offer.price"/>
+            </default-response></transition>
+            <widgets/>
+        </screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OutMap/Ok.xml"),
+        r#"<screen require-authentication="false"><widgets/></screen>"#,
+    )
+    .unwrap();
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let root = dir.join("OutMap.xml").to_string_lossy().into_owned();
+    let run = |sent: &[(&str, &str)]| {
+        make_render(&world.factory)
+            .root_screen(root.clone())
+            .screen_path("/offer")
+            .parameters(
+                sent.iter()
+                    .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .render()
+            .unwrap()
+    };
+    assert_eq!(
+        location_of(&run(&[
+            ("itemId", "I1"),
+            ("offerId", "O1"),
+            ("unit", "kg"),
+            ("note", "mine")
+        ])),
+        Some("/Ok?itemId=I1&note=mine&offered=Spring%2012&price=12&unit=kg")
+    );
+    assert_eq!(
+        location_of(&run(&[("offerId", "O1")])),
+        Some("/Ok?note=none&offered=Spring%2012&price=12")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A transition's success message is not shown beside the failure of its call (Big-Reviews1 A2-3: "Access token
 /// revoked" beside the error, the token still working): the JSON answer of a failed call carries the error and no
 /// success, and one that ran carries the success.
@@ -2155,7 +2242,12 @@ fn only_a_page_read_over_http_is_redirected_to_https() {
     let page = serve_at(&world.factory, request("GET", "/Sub"), &root);
     assert_eq!(page.status, 302, "{}", page.body_text());
     assert_eq!(location_of_response(&page).as_deref(), Some("https://erp.example/Sub"));
-    for (method, path) in [("POST", "/Sub"), ("GET", "/goUrl"), ("GET", "/byId/7"), ("POST", "/okTx")] {
+    for (method, path) in [
+        ("POST", "/Sub"),
+        ("GET", "/goUrl"),
+        ("GET", "/byId/7"),
+        ("POST", "/okTx"),
+    ] {
         let refused = serve_at(&world.factory, request(method, path), &root);
         assert_eq!(refused.status, 403, "{method} {path}: {}", refused.body_text());
         assert!(refused.header("Location").is_none(), "{method} {path}");

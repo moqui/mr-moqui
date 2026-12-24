@@ -171,7 +171,7 @@ fn receiver_sheds_surging_key_before_permit_and_sets_retry_after() {
         super::tick(factory, now + std::time::Duration::from_secs(step), Some(0.95));
     }
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let Err(err) = runtime.block_on(super::authorize(factory, "tok_surger".to_string(), 4096)) else {
+    let Err(err) = runtime.block_on(super::authorize(factory, "tok_surger".to_string(), 4096, None)) else {
         panic!("surger should be shed before permit or auth");
     };
     assert_eq!(err.status, 503);

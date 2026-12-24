@@ -238,10 +238,10 @@ fn a_generated_pair_is_made_in_one_transaction_and_a_lost_race_takes_the_winners
     let facade = crate::testing::open();
     let key = keeper.secret_value_key().unwrap();
     let first = make(CLUSTER_CERT, Made::ClusterPair).unwrap();
-    assert!(create_rows(&key, &facade, &first).unwrap());
+    assert!(create_rows(&key.write, &facade, &first).unwrap());
     // the second member's pair finds the rows there and writes neither half
     let second = make(CLUSTER_KEY, Made::ClusterPair).unwrap();
-    assert!(!create_rows(&key, &facade, &second).unwrap());
+    assert!(!create_rows(&key.write, &facade, &second).unwrap());
     let ctx = ExecutionContextFactory::test_context_with_conf(
         r#"<moqui-conf><cluster-member tls-cert="CHANGEME" tls-key="CHANGEME"/></moqui-conf>"#,
     );

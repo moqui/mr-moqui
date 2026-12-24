@@ -3,13 +3,14 @@
 Some actions need the user to have signed in a moment ago, not just to hold a signed-in session: resetting their chat
 identity, starting or deleting a key backup (or its keys, or giving it another public key), removing a device that
 holds encryption keys, issuing single use codes, adding or ending a second factor, making an SSH key, an access token
-or an app password, getting a code that links a mesh radio, and changing the account's own email address (where a password reset is mailed) or its provider
-link (`externalUserId`). An administrator's actions on another account need it too: setting its password, issuing its
-codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. So do
-uploading and importing a data snapshot, which writes any record, and making or downloading one, which holds any; and the
-operations of [an administrator's tools](#administrators-tools): data exports, backups, the SQL Runner, the command line,
-component deploys, conf edits and grants of access. A stolen session (a cookie taken from a browser left signed in) then
-cannot do them alone. The check is reusable for any sensitive action.
+or an app password, connecting their iMessage or a JMP account on another server, starting a command on their JMP
+account, getting a code that links a mesh radio, and changing the account's own email address (where a password reset is
+mailed) or its provider link (`externalUserId`). An administrator's actions on another account need it too: setting its
+password, issuing its codes, adding or ending its factors, changing its email address or provider link, revoking its keys
+and Login as. So do uploading and importing a data snapshot, which writes any record, and making or downloading one,
+which holds any; and the operations of [an administrator's tools](#administrators-tools): data exports, backups, the SQL
+Runner, the command line, component deploys, conf edits and grants of access. A stolen session (a cookie taken from a
+browser left signed in) then cannot do them alone. The check is reusable for any sensitive action.
 What else a decision looks at is in [Access-Context](Access-Context.md).
 
 ## What counts as a sign-in
@@ -62,10 +63,11 @@ Both only answer about the caller's session, so a call of either needs no grant 
 from a service an app's own request calls.
 The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../interfaces/Chat-Keys.md)). The account
 services go through `org.moqui.impl.UserServices.check#AccountAction` with `recentAuth`: the factor and code services
-on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress` or `externalUserId`
-(a cleared value counts); `user_keys.rs` calls `require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken`
-and `create#UserAppPassword`; `MeshServices.create#LinkCode` calls `require#RecentAuth`, and an app's request for a code
-(`/qapps/meshLinkCode`) is checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
+on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress`, or as an account
+administrator the `externalUserId` or `externalAuthFlowId` (a cleared value counts); `user_keys.rs` calls
+`require_recent_auth` for `create#UserSshKey`, `create#UserAccessToken` and `create#UserAppPassword`;
+`MeshServices.create#LinkCode` calls `require#RecentAuth`, and an app's request for a code (`/qapps/meshLinkCode`) is
+checked by its transition, which answers `reasonCode` `reauthRequired` for the app to ask.
 
 An administrator's actions on another account are guarded too, after the permission and the check of the access that
 account holds (`heldBeyond`): setting its password (`update#Password` with `ADMIN_PASSWORD`, unless `password@admin-reset-only` refuses it to all), issuing its codes or adding

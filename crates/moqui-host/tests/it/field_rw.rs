@@ -86,7 +86,7 @@ fn encrypt_audit_and_localized_reads() {
     let stored = stored_password(&facade);
     assert!(stored.starts_with("v2:"), "{stored}");
     assert!(!stored.contains("TestEntityFieldValue"), "{stored}");
-    let failed = moqui_core::entity::field_rw::DECRYPT_FAILED;
+    let failed = moqui_core::entity::field_rw::decrypt_failed();
     // the shipped conf refuses the formats of Moqui Java; a migration's setting reads them, and leaves them as they are
     let java = ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=";
     set_password(&facade, java);

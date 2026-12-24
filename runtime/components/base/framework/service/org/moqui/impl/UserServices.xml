@@ -164,28 +164,28 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
             <if condition="userAccount == null"><return error="true" message="User Account not found for User ID ${userId}"/></if>
-            <!-- A change to another account's sign-in fields (its username, email address, which a reset mails, flags,
-                dates, addresses, provider link) needs ADMIN_IDENTITY_MANAGE, the account administrator's permission, and is
-                refused when that account holds access the caller lacks (check#AccountAction bounded, Identity.js
-                heldBeyond; SEC-ADM-05, SEC-ADM-89): the caller could take it over. Its name, locale, time zone and currency
-                are anyone's to change whom the service lets in. An empty value or a null clears the field
-                (the entity-auto update writes null), so it is a change when a value is stored: clearing disabled or
+            <!-- Who changes which field is AccountFields.js: the name, locale, time zone and currency are anyone's to change
+                whom the service lets in; the username and the email address (which a reset mails) the account's own user's
+                too; every other field needs ADMIN_IDENTITY_MANAGE, the account administrator's permission, on one's own
+                account as on another's. Another's is refused when that account holds access the caller lacks
+                (check#AccountAction bounded, Identity.js heldBeyond; SEC-ADM-05, SEC-ADM-89): the caller could take it
+                over. An empty value clears the field, so it is a change when a value is stored: clearing disabled or
                 ipAllowed re-enables an account or lifts its address rule. -->
-            <set field="signInChanged" from="Object.keys(userAccount.getMap ? userAccount.getMap() : userAccount).some(name =&gt;
-                    !['userId', 'userFullName', 'locale', 'timeZone', 'currencyUomId', 'lastUpdatedStamp'].includes(name) &amp;&amp;
-                    context.containsKey(name) &amp;&amp; String(context[name] ?? '') != String(userAccount.get(name) ?? ''))"/>
-            <!-- The email address (where reset#Password mails) and the provider link (externalUserId: who signs in through SSO)
+            <set field="accountFields" from="ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')"/>
+            <set field="changedFields" from="accountFields.changed(userAccount, context)"/>
+            <!-- The email address and the provider link (externalUserId and externalAuthFlowId: who signs in through SSO)
                 recover or take over the account: a session changes them, on its own account or as an administrator on
                 another's, only after signing in, or confirming who it is, in the last five minutes (check#AccountAction
-                recentAuth, require#RecentAuth; the browser's form asks and sends again on X-Moqui-Reauth). Cleared counts as
-                changed. -->
-            <set field="recoveryChanged" from="['emailAddress', 'externalUserId'].some(name =&gt; context.containsKey(name) &amp;&amp;
-                    String(context[name] ?? '') != String(userAccount.get(name) ?? ''))"/>
-            <if condition="signInChanged || recoveryChanged">
-                <service-call name="org.moqui.impl.UserServices.check#AccountAction"
-                        in-map="{userId: userId, recentAuth: recoveryChanged}" out-map="accountActionOut"/>
+                recentAuth, require#RecentAuth; the browser's form asks and sends again on X-Moqui-Reauth). -->
+            <if condition="changedFields.some(name =&gt; !accountFields.profile.includes(name))">
+                <service-call name="org.moqui.impl.UserServices.check#AccountAction" out-map="accountActionOut"
+                        in-map="{userId: userId, recentAuth: changedFields.some(name =&gt; accountFields.recovery.includes(name)),
+                            ownUser: changedFields.every(name =&gt; accountFields.own.includes(name))}"/>
                 <if condition="!accountActionOut.allowed"><return/></if>
             </if>
+            <!-- a time the form gave without its seconds is the stored one -->
+            <if condition="terminateDate &amp;&amp; !changedFields.includes('terminateDate')">
+                <set field="terminateDate" from="userAccount.get('terminateDate')"/></if>
 
             <if condition="username &amp;&amp; username != userAccount.get('username')">
                 <!-- see if username already in use -->
@@ -214,16 +214,18 @@ along with this software (see the LICENSE.md file). If not, see
             ADMIN's change (another account that holds more access than the caller, a recent sign-in for the email address;
             plans/archive/Security-Review-Medium.md SEC-ADM-81). As Java's resource, an entity update that takes the identity fields
             (sensitive.rs USER_ACCOUNT_IDENTITY_FIELDS) from a caller in ADMIN only, a caller outside ADMIN, who holds the
-            REST API, changes the name, locale, time zone and currency only: the sign-in fields given are left out, so
-            holding the API is not holding the account services' staff rule over every account.</description>
+            REST API, changes the name, locale, time zone and currency only (AccountFields.js profile): every other field
+            given is left out, so holding the API is not holding the account services' staff rule over every
+            account.</description>
         <implements service="org.moqui.impl.UserServices.update#UserAccount"/>
         <actions>
+            <set field="accountChange" from="context"/>
             <if condition="!ec.user.isInGroup('ADMIN')"><script>
-                for (const name of ['disabled', 'username', 'emailAddress', 'ipAllowed', 'externalUserId', 'externalAuthFlowId',
-                        'publicKey', 'requirePasswordChange', 'terminateDate', 'displayAccount', 'passwordHint',
-                        'resetPasswordSetDate']) context.remove(name)
+                const {profile} = ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')
+                accountChange = {userId}
+                for (const name of profile) if (context.containsKey(name)) accountChange[name] = context.get(name)
             </script></if>
-            <service-call name="org.moqui.impl.UserServices.update#UserAccount" in-map="context"/>
+            <service-call name="org.moqui.impl.UserServices.update#UserAccount" in-map="accountChange"/>
         </actions>
     </service>
 
@@ -376,13 +378,14 @@ along with this software (see the LICENSE.md file). If not, see
                             <return message="Authentication code not valid" public="true" type="danger"/></if>
                     </if>
                 </if>
-            </if>
 
-            <!-- One proof makes one change: of two changes at once on the same mailed reset password (or old password) the
-                second waits here for the row, finds the password changed since it read the account, and is refused. -->
-            <if condition="!adminPath">
-                <entity-find-one entity-name="moqui.security.UserAccount" value-field="lockedAccount" for-no-key-update="true"/>
-                <if condition="lockedAccount == null || ec.user.timestampMillis(lockedAccount.get('passwordSetDate')) !== ec.user.timestampMillis(userAccount.get('passwordSetDate'))">
+                <!-- The proof stands on the account as it was read above. Its row is held from here until the change is
+                    stored: a password set, or an end of the account's access, that came meanwhile ends this change too. So
+                    one proof makes one change: of two at once on the same password, the second waits here and is refused. -->
+                <entity-find-one entity-name="moqui.security.UserAccount" value-field="accountNow" for-no-key-update="true">
+                    <field-map field-name="userId"/></entity-find-one>
+                <if condition="accountNow == null || ['passwordSetDate', 'accessEndedDate'].some(name =&gt;
+                        ec.user.timestampMillis(accountNow.get(name)) !== ec.user.timestampMillis(userAccount.get(name)))">
                     <return message="${passwordUpdatePublicMsg}" public="true" type="danger"/></if>
             </if>
 
@@ -520,8 +523,8 @@ along with this software (see the LICENSE.md file). If not, see
             </service-call>
             <iterate list="earlierResetList" entry="earlierReset"><entity-delete value-field="earlierReset"/></iterate>
             <!-- a new password ends the account's other sessions, on every server: one that knew or took the old password
-                does not stay signed in (SEC-WEB-06). The session that changed it stays. The password stands if a
-                session will not end; that is logged. -->
+                does not stay signed in (SEC-WEB-06). Those begun by the old password before this is committed end once it
+                is. The session that changed it stays. The password stands if a session will not end; that is logged. -->
             <script>
                 try { UserSecurityChecks.endUserSessions(userId, null) }
                 catch (e) { ec.logger.error(`Password changed for user ${userId}, but its other sessions were not ended: ${e.message}`) }
@@ -540,6 +543,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!accountActionOut.allowed"><return/></if>
             <service-call name="update#moqui.security.UserAccount"
                     in-map="{userId: userId, disabled: 'N', disabledDateTime: null, successiveFailedLogins: 0}"/>
+            <!-- by hand: no registration waits for its verification any more, also when it was enabled already -->
+            <service-call name="org.moqui.public.AccountServices.end#OpenRegistration" in-map="{userId: userId}" disable-authz="true"/>
         </actions>
     </service>
     <service verb="disable" noun="UserAccount">
@@ -552,7 +557,30 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- set disabledDateTime to null so that account is permanently disabled (won't auto enable after wait period) -->
             <service-call name="update#moqui.security.UserAccount" in-map="{userId: userId, disabled: 'Y', disabledDateTime: null}"/>
+            <!-- by hand, also when it was disabled already: a registration not verified yet does not enable it later -->
+            <service-call name="org.moqui.public.AccountServices.end#OpenRegistration" in-map="{userId: userId}" disable-authz="true"/>
         </actions>
+    </service>
+    <service verb="end" noun="IssuedAccess" authenticate="false" allow-remote="false">
+        <description>End what was mailed or handed out for an account and lets its holder in later: the reset passwords, the
+            codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
+            UserAccountIssuedAccess rule calls it when the account is closed (disabled for good, or past its terminateDate) or
+            its email address changes; a service that revokes an account's access calls it too. An application's rule on this
+            service ends its own (Mantle's invitations). It decides no authority: the caller has. Each kind ends on its own; one
+            that fails is logged and named in failedKinds.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="emailAddress"><description>The address they were mailed to, when it is no longer the
+                account's.</description></parameter>
+            <parameter name="invitations" type="Boolean" default="true"><description>Also the invitations others sent to the
+                address, which an application ends.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="endedCounts" type="Map"/>
+            <parameter name="failedKinds" type="List"><parameter name="kind"/></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .end({userId}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="reset" noun="Password" authenticate="anonymous-all" allow-remote="true">
@@ -744,7 +772,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="AccountAction" authenticate="anonymous-all" allow-remote="false">
         <description>Who may act on an account's sign-in (its factors and codes, its sign-in fields): its own user, for an
             action that makes or ends a factor or codes (recentAuth) only after signing in, or confirming who they are, in
-            the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth; SEC-ADM-03); another user only with
+            the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth; SEC-ADM-03), and for what an
+            administrator decides about the account (ownUser false) only with permissionId; another user only with
             permissionId (NONE: any caller the service's authorization lets in) and, for a change (bounded), when the
             account holds no access the caller lacks (Identity.js heldBeyond: a privileged group the caller is not in, a
             sealed permission the caller does not hold; SEC-ADM-04, SEC-ADM-05), and for a recentAuth action after the
@@ -758,6 +787,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="recentAuth" type="Boolean" default="false"/>
             <parameter name="permissionId" default-value="ADMIN_IDENTITY_MANAGE"/>
             <parameter name="bounded" type="Boolean" default="true"/>
+            <parameter name="ownUser" type="Boolean" default="true"><description>Whether the account's own user may act
+                without permissionId.</description></parameter>
             <parameter name="factorChange" type="Boolean" default="false"><description>The action makes or ends a factor or a code
                 that stands in for one. Of another user's account that a sign-in asks a factor of, it would hand the account
                 over or leave it with its password alone, so it is refused: org.moqui.impl.FactorRecoveryServices has the
@@ -768,7 +799,9 @@ along with this software (see the LICENSE.md file). If not, see
             allowed = false
             const me = ec.user.userId
             if (!me || ec.artifactExecution.authzDisabled()) allowed = true
-            else if (userId === me) {
+            else if (userId === me && !ownUser && !ec.user.hasPermission(permissionId)) {
+                ec.message.addError(ec.l10n.localize('An account administrator changes that'))
+            } else if (userId === me) {
                 allowed = !recentAuth || !!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent
             } else if (permissionId !== 'NONE' && !ec.user.hasPermission(permissionId)) {
                 ec.message.addError(ec.l10n.localize('That account is not yours'))

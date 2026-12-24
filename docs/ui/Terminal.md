@@ -90,7 +90,9 @@ with no window (`detach-seconds`), a command or host session until it ends or ha
 (`host-detach-hours`). Coming back, a window that says how far it got goes on with nothing repeated, and one that does
 not gets the session's last output again (`replay-kb`, 2 MiB) with the modes in force; an apps session draws itself
 again. A second window of yours takes the typing of a command line or a shell, and the first watches on with Take it
-back (an apps session's first window is let go). A logout closes the windows and leaves the sessions. Typing in a terminal keeps your HTTP session from timing out.
+back (an apps session's first window is let go). A logout closes the windows and leaves the sessions.
+Closing your account (disabled for good, or past its end date) ends them within a minute. Typing in a terminal keeps your
+HTTP session from timing out.
 
 Host sessions are held by `moqui term-hold`, a process the server starts beside itself, so they outlive a restart of
 the server (`./moq run` again, Restart Now, a rebuild): the restarted server lists them again. The holder ends a minute

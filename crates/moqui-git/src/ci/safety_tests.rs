@@ -293,7 +293,9 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
         let run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
             .unwrap()
             .unwrap();
-        assert!(super::queue::check_again(&run).unwrap_err().contains(refusal));
+        assert!(super::queue::check_again(&fixture.entity, &run)
+            .unwrap_err()
+            .contains(refusal));
     }
     // one that was allowed runs again, in the pool the attempt ran in
     let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
@@ -301,7 +303,7 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
         .unwrap();
     run.set("approvalState", s("none"));
     run.update(&entity).unwrap();
-    assert!(super::queue::check_again(&run).is_ok());
+    assert!(super::queue::check_again(&fixture.entity, &run).is_ok());
     let next = engine::retry_job(&entity, "J1").unwrap();
     let next = super::one(&entity, JOB_RUN, "gitJobRunId", &next).unwrap().unwrap();
     assert_eq!(
@@ -705,10 +707,93 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     let stored = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &id)
         .unwrap()
         .unwrap();
-    assert_eq!(text(&stored, "protectedRef"), "Y", "the class of a run given secrets");
+    // it may hold secrets, and no protected run wrote it: the branch's own runs read it
+    assert_eq!(
+        (text(&stored, "protectedRef"), text(&stored, "mayHoldSecrets")),
+        ("N".into(), "Y".into())
+    );
+    let found = |run: &EntityValue| {
+        artifact::find_cache(&entity, run, "deps-1")
+            .unwrap()
+            .map(|row| text(&row, "gitRunArtifactId"))
+    };
+    assert_eq!(found(&run), Some(id));
     let mut untrusted = run.clone();
     untrusted.set("trusted", s("N"));
-    assert!(artifact::find_cache(&entity, &untrusted, "deps-1").unwrap().is_none());
+    assert_eq!(found(&untrusted), None);
+    // a protected run writes one of its own under the key, and reads that
+    let mut protected = run.clone();
+    protected.set("protectedRef", s("Y"));
+    protected.set("refName", s("refs/heads/main"));
+    let own = artifact::store(&entity, &protected, &job, &upload, &mut &b"its own"[..])
+        .unwrap()
+        .expect("stored beside the branch's");
+    assert_eq!(found(&protected), Some(own));
+}
+
+/// A cache stored before there were two marks is read by no run, and the next one under the key is stored beside it. A
+/// job noted to have had secrets, its own or those of a cache it restored, stores its caches marked so, and a branch's run
+/// takes one marked to hold none first.
+#[test]
+fn a_cache_is_read_by_its_marks_and_marked_by_what_its_job_had() {
+    let fixture = operator_fixture("ci-cache-unmarked", "");
+    queued_run(&fixture, None);
+    let entity = fixture.entity.clone();
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
+        .unwrap()
+        .unwrap();
+    run.set("refName", s("refs/heads/feature-x"));
+    run.set("event", s("push"));
+    run.update(&entity).unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
+    let upload = Upload {
+        kind: Kind::Cache,
+        name: "deps",
+        path: None,
+        cache_key: Some("deps-1"),
+        retention_days: None,
+        size: None,
+    };
+    let store = |run: &EntityValue| {
+        artifact::store(&entity, run, &job, &upload, &mut &b"cached"[..])
+            .unwrap()
+            .expect("stored")
+    };
+    let mut protected = run.clone();
+    protected.set("protectedRef", s("Y"));
+    let mut untrusted = run.clone();
+    untrusted.set("trusted", s("N"));
+    let found = |run: &EntityValue| {
+        artifact::find_cache(&entity, run, "deps-1")
+            .unwrap()
+            .map(|row| text(&row, "gitRunArtifactId"))
+    };
+    let earlier = store(&protected);
+    let mut row = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &earlier)
+        .unwrap()
+        .unwrap();
+    row.set("mayHoldSecrets", Value::Null);
+    row.update(&entity).unwrap();
+    assert_eq!(found(&run), None);
+    assert_eq!(found(&untrusted), None);
+    assert_eq!(found(&protected), None);
+    let own = store(&protected);
+    assert_eq!(found(&protected), Some(own));
+    let branch = store(&run);
+    assert_eq!(found(&untrusted), Some(branch.clone()));
+    assert_eq!(found(&run), Some(branch.clone()));
+    artifact::note_secrets(&entity, &job).unwrap();
+    let marked = store(&run);
+    let row = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &marked)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (text(&row, "protectedRef"), text(&row, "mayHoldSecrets")),
+        ("N".into(), "Y".into())
+    );
+    assert_eq!(found(&run), Some(branch));
 }
 
 /// A job's artifact, which people download, is scanned for malware before a row names it; a cache, which goes back only to

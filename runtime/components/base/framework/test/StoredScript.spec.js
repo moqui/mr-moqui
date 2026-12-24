@@ -36,6 +36,8 @@ const cleanup = () => {
     })
     ec.entity.find("moqui.screen.SubscreensItem").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
     ec.entity.find("moqui.screen.ScreenDocument").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
+    ec.entity.find("moqui.screen.SubscreensDefault").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
+    ec.entity.find("moqui.security.user.NotificationTopic").condition("topic", "like", "SpecStored%").deleteAll()
     ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", "like", "SPEC_SS_%").deleteAll()
     ec.entity.find("moqui.basic.LocalizedMessage").condition("original", "like", "Spec stored %").deleteAll()
     ec.entity.find("moqui.basic.email.EmailTextBlock").condition("emailTextBlockId", "like", "SPEC_SS_%").deleteAll()
@@ -110,6 +112,24 @@ feature("stored script text needs DATABASE_ADMIN; plain text and kept placeholde
         out.blockScript.includes("DATABASE_ADMIN") && one("moqui.basic.email.EmailTextBlock", {emailTextBlockId: "SPEC_SS_TB1"}) == null
         out.blockPlaceholders === "" && one("moqui.basic.email.EmailTextBlock", {emailTextBlockId: "SPEC_SS_TB2"}) != null
         out.blockJoined.includes("DATABASE_ADMIN") && one("moqui.basic.email.EmailTextBlock", {emailTextBlockId: "SPEC_SS_TB3"}) == null
+    },
+})
+
+feature("a topic's templates and a default subscreen's condition are DATABASE_ADMIN's; their other values are not", {
+    expect() {
+        const topic = "moqui.security.user.NotificationTopic"
+        const run = () => ({
+            plainTopic: writeAs("spec.ss.admin", topic, { topic: "SpecStoredPlain", titleTemplate: "Spec is done", linkTemplate: "/spec" }),
+            dbaTopic: writeAs("spec.ss.dba", topic, { topic: "SpecStoredTemplate", titleTemplate: "Spec ${count} done",
+                approveServiceName: "org.moqui.impl.BasicServices.noop" }),
+            plainDefault: writeAs("spec.ss.admin", "moqui.screen.SubscreensDefault",
+                { screenLocation: "component://spec/StoredScript.xml", defaultSeqId: "1", subscreenName: "one" }),
+            dbaDefault: writeAs("spec.ss.dba", "moqui.screen.SubscreensDefault", { screenLocation: "component://spec/StoredScript.xml",
+                defaultSeqId: "2", subscreenName: "two", conditionExpression: "ec.user.userId != null" }),
+        })
+        const out = run()
+        Object.values(out).every(error => error === "")
+        one(topic, {topic: "SpecStoredTemplate"}).titleTemplate === "Spec ${count} done"
     },
 })
 

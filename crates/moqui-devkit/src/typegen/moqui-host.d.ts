@@ -165,6 +165,8 @@ interface EntityValueMethods<N extends string = string> {
     /** Whether the field changed since the value was read or last written, so an update writes it. */
     isFieldModified(field: string): boolean;
     isModified(): boolean;
+    /** Whether the field is encrypted and could not be decrypted, so it reads as a placeholder: not a value to compare with, sign with or send. */
+    isUnreadable(field: string): boolean;
     /** What the field held when the value was read or last written. */
     getOriginalDbValue(field: string): unknown;
     /** Whether every primary key field has a value. */
@@ -640,6 +642,10 @@ interface EntityDataLoader {
     messageNoActionFiles(flag: boolean): EntityDataLoader;
     restrictSensitiveEntities(flag: boolean): EntityDataLoader;
     protectUserAccounts(flag: boolean): EntityDataLoader;
+    /** On an instance whose purpose is production: load demo data, whose accounts have published passwords, after all. */
+    confirmDemoData(flag: boolean): EntityDataLoader;
+    /** The warning that names those accounts, for a load that needs `confirmDemoData(true)`; null when nothing has to be confirmed. */
+    demoDataWarning(): string | null;
     /** The import of a data snapshot: it goes on past what it cannot load, leaves out the entities a snapshot does not bring, and commits as it goes. */
     restoreSnapshot(flag: boolean): EntityDataLoader;
     /**
@@ -925,7 +931,11 @@ interface MoquiResourceFacade {
     getChildChanges(location: string): (MoquiResourceChange & { name: string })[];
     /** The versions under a location, newest first; on git:// each commit under the path with the paths it changed. */
     getChangeLog(location: string, limit?: number | null): { versionName: string; previousVersionName: string | null; versionDate: unknown; userId: string | null; note: string | null; paths: string[] }[];
+    /** The bytes of every file under a location; more files than are counted (a million) throw. */
     getTreeSize(location: string): number;
+    /** The same for a page that shows it: null when they were not counted in maxMillis, or are too many. */
+    getTreeSize(location: string, maxMillis: number | null): number | null;
+    /** How many files are under a location; more than are counted (a million) throw. */
     getTreeFileCount(location: string): number;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
      * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
@@ -2697,6 +2707,7 @@ interface MoquiMlGlimmer {
     readonly pipeline: boolean;
     readonly plan: string;
     readonly vision: boolean;
+    image_tokens(bytes: Uint8Array): number;
     encode(bytes: Uint8Array): MoquiTensor;
     readonly contexts: number;
     tokenizer(): MoquiMlTokenizer;

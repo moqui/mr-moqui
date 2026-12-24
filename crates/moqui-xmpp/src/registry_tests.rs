@@ -90,6 +90,21 @@ fn a_session_whose_queue_is_full_is_told_to_close_and_the_others_still_get_the_p
     assert_eq!(registry.sessions_of("dan").len(), 1);
 }
 
+/// A user has an allowance for what they send other servers, more of it taken for a server not reached yet; another
+/// user has their own.
+#[test]
+fn a_user_has_an_allowance_for_other_servers() {
+    let registry = Registry::with_limits(0.0, 2.0);
+    let sent = |user: &str, reached: bool| (0..100).take_while(|_| registry.may_send_remote(user, reached)).count();
+    assert_eq!(sent("ann", true), 20);
+    assert_eq!(sent("bob", false), 2);
+    assert_eq!(
+        sent("bob", true),
+        4,
+        "what is left goes to the servers that are reached"
+    );
+}
+
 fn stanza(n: usize) -> Element {
     Element::builder("message", crate::ns::CLIENT)
         .append(n.to_string().as_str())

@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     No Java counterpart. These are moqui.* entities, which entity filters never apply to. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
-    <entity entity-name="XmppFastToken" package="moqui.xmpp" use="transactional" cache="never">
+    <entity entity-name="XmppFastToken" package="moqui.xmpp" use="transactional" cache="never" generic-access="none">
         <description>A FAST token (XEP-0484) of a user's client (userAgentId, the client's own stable id), asked for at a
             SASL2 sign-in and good until expireDate. The token is kept encrypted: the HMAC it signs in with needs it.
             lastCount is the highest count used without channel binding (HT-SHA-256-NONE), so a captured exchange cannot
@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="XMPP_PUSH_USER"><index-field name="userId"/></index>
     </entity>
 
-    <entity entity-name="XmppUpload" package="moqui.xmpp" use="transactional" cache="never">
+    <entity entity-name="XmppUpload" package="moqui.xmpp" use="transactional" cache="never" generic-access="read">
         <description>A file shared by URL (XEP-0363): an upload slot a user asked for (PUT, then GET at the same URL), or a
             chat file of a room an XMPP client is sent (chatAttachmentId). tokenHash is the hash of the URL's token: the
             URL is the capability to read the file, as XEP-0363 has it. An upload is put once, at the size asked for; a

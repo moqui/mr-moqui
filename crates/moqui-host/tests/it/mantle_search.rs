@@ -140,6 +140,7 @@ fn mantle_search_callers_on_the_search_facade() {
 
     let flags = LoadFlags {
         data_types: Some(vec!["all".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(&runtime, &framework, &cluster_dir, &flags);

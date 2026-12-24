@@ -12,7 +12,7 @@ The confs of one node are here:
 | `MoquiDevConf.xml` | Development (`./moq run`), on this machine only |
 | `MoquiProductionConf.xml` | One production server (`./moq run-production`, and an archive's `MoquiConf.xml`) |
 | `MoquiDemoConf.xml` | A public demo server |
-| `MoquiLoadTestConf.xml` | Load tests |
+| `MoquiLoadTestConf.xml` | Load tests, on this machine only |
 | `MoquiLimitTestConf.xml` | The test server of `./moq test-limits`: the default conf with web protection on, as behind a proxy ([Build-Test](../../docs/Build-Test.md#the-limits-on-one-client)) |
 
 Each other topology has a directory, with a conf for each kind of node and a README with the diagram, the `.env`

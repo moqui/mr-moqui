@@ -38,6 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="types"/>
             <parameter name="components"/>
             <parameter name="onlyCreate" type="Boolean" default="false"/>
+            <parameter name="confirmDemoData" type="Boolean" default="false"><description>On a production instance: load demo
+                data, whose accounts have published passwords, after all. Data › Load has it confirmed before it starts
+                the job; without it the load fails and says which accounts.</description></parameter>
             <parameter name="zipFilename"/>
             <parameter name="dummyFks" type="Boolean" default="false"/>
             <parameter name="useTryInsert" type="Boolean" default="false"/>
@@ -133,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
                         // identity fields (SEC-TLS-81)
                         edl.restrictSensitiveEntities(true)
                         edl.protectUserAccounts(true)
+                        if (confirmDemoData) edl.confirmDemoData(true)
                         const failures = []
                         recordsLoaded = edl.load([], failures)
                         failedFiles = failures.map(failure => `[${failure.location}] ${failure.reason}`)

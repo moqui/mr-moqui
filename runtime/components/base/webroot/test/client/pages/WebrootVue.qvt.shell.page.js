@@ -443,6 +443,14 @@ test("a record opened from a list row walks that list's page: where it is of the
         console.warn = () => {};
         try { moqui.handleAjaxError({ status: 401 }); } finally { moqui.webrootVue = savedRoot; console.warn = warn; }
         assert.deepEqual([walk.load(), asked], [null, 2]);
+        // a sign-in the dialog's password or code did not finish: the server's reason is shown and the password asked again
+        const shown = [];
+        const savedNotify = moqui.notifyMessages;
+        moqui.notifyMessages = (messages, errors) => { shown.push(errors); return true; };
+        vm.reLoginCheckShow = options.methods.reLoginCheckShow;
+        try { options.methods.reLoginRefused.call(vm, { status: 401, json: { errorCode: 401, errors: "Not signed in" } }); }
+        finally { moqui.notifyMessages = savedNotify; }
+        assert.deepEqual([shown, asked], [["Not signed in"], 3]);
     } finally {
         off();
         walk.save(null);

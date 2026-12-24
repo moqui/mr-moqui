@@ -19,9 +19,10 @@ use std::io::BufRead;
 use moqui_lib::error::Error;
 use moqui_lib::node::MNode;
 
+use super::demo::takes_type;
 use super::loader::{
-    apply_default_parameters, apply_default_values, call_data_file_service, parse_flat_top, parse_top, skip_type,
-    store_record, Top,
+    apply_default_parameters, apply_default_values, call_data_file_service, parse_flat_top, parse_top, store_record,
+    Top,
 };
 use super::pull::Pull;
 use super::restore;
@@ -63,7 +64,7 @@ fn load_embedded_document<R: BufRead>(
         } else {
             block.attribute("type").filter(|value| !value.is_empty())
         };
-        if skip_type(file_type.as_deref(), &options.data_types) {
+        if !takes_type(location, file_type.as_deref(), options)? {
             continue;
         }
         for child in block.child_iter() {
@@ -131,7 +132,7 @@ pub(super) fn load_xml_reader(
     } else {
         start.attr("type").filter(|value| !value.is_empty())
     };
-    if skip_type(file_type.as_deref(), &options.data_types) {
+    if !takes_type(location, file_type.as_deref(), options)? {
         return Ok(0);
     }
     if start.empty {

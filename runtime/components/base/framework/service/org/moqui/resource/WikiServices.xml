@@ -1428,8 +1428,8 @@ along with this software (see the LICENSE.md file). If not, see
             or a new page (parentPath and pageName); with no page named, today's note in the user's notes space (a page
             named by the date, made on first use). A page open in the co-editor on this server takes the section through
             its document (append#CollabMarkdown), so its editors see it and their next save keeps it; any other page gets
-            it as a new version (update#WikiPage, which checks the right to change it and cleans the markdown of raw
-            HTML). The source's link is kept only for an http or https URL. The page's images the app read from what the
+            it as a new version (update#WikiPage, which checks the right to change it). The markdown is cleaned of raw
+            HTML whatever the space allows. The source's link is kept only for an http or https URL. The page's images the app read from what the
             tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
             at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links). With a malware scanner set
             (resource-facade/malware-scan) the images are scanned before the transaction that keeps the section begins, and one
@@ -1462,6 +1462,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="imagesKept" from="0"/>
             <if condition="!markdown || !markdown.trim()"><return error="true" message="Nothing to keep: the capture is empty"/></if>
             <if condition="markdown.length &gt; 1048576"><return error="true" message="A capture is at most 1 MiB of text"/></if>
+            <!-- its text is a web page's, not one of this space's writers: no raw HTML, also in a space with allowAnyHtml -->
+            <script>markdown = StringUtilities.cleanMarkdown(markdown)</script>
             <script><![CDATA[
                 // the images to keep as the page's files: a known image type, within the limits, named by their URL's
                 // digest; the markdown's links to them point at the files (Knowledge reads _attachments/<name>)
@@ -1474,23 +1476,26 @@ along with this software (see the LICENSE.md file). If not, see
                     if (found.length >= COUNT_MAX) break
                     const url = String(image?.url || '')
                     const extension = TYPES[String(image?.contentType || '').toLowerCase()]
-                    if (!/^https?:\/\//i.test(url) || !extension || !String(markdown).includes('](' + url)) continue
+                    // as the markdown has it: the page converter percent-encodes what would end a destination
+                    const written = [url, url.replace(/[ ()<>\\|`"]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())]
+                        .find((address) => String(markdown).includes('](' + address + ')'))
+                    if (!/^https?:\/\//i.test(url) || !extension || !written) continue
                     let bytes
                     try { bytes = StringUtilities.base64Decode(String(image.data || '')) } catch (err) { continue }
                     if (!bytes.length || bytes.length > ONE_MAX || total + bytes.length > ALL_MAX) continue
                     total += bytes.length
                     const filename = 'capture-' + ec.resource.digestText(url).slice(0, 16) + '.' + extension
-                    found.push({url, filename, bytes})
+                    found.push({written, filename, bytes})
                 }
                 // one the malware scan refuses, when the server has a scanner, stays a link; once the scanner does not answer,
                 // so do those after it
                 const given = found.map(({filename, bytes}) => ({content: bytes, fileName: filename}))
                 const answers = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js')
                         .answers(given, 'an image of a page kept in the wiki')
-                found.forEach(({url, filename}, index) => {
+                found.forEach(({written, filename}, index) => {
                     if (answers[index].message) return
                     if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes: given[index].content})
-                    markdown = String(markdown).split('](' + url + ')').join('](_attachments/' + filename + ')')
+                    markdown = String(markdown).split('](' + written + ')').join('](_attachments/' + filename + ')')
                 })
             ]]></script>
             <service-call name="org.moqui.resource.WikiServices.keep#WikiPageCapture" out-map="context" in-map="{wikiSpaceId:wikiSpaceId,
@@ -2291,6 +2296,8 @@ along with this software (see the LICENSE.md file). If not, see
                     const walk = (pageRef, basePath, treeList, depth) => {
                         if (depth > 32) return
                         for (const child of names.childPages(pageRef, true, pageNameOf)) {
+                            // more than any page shows; a git folder may be there under many paths
+                            if (allChildFileFlatList.length >= 50000) return
                             const path = (basePath ? basePath + '/' : '') + child.name
                             const childList = []
                             allChildFileFlatList.push({path, name: child.name, location: child.ref.location})
@@ -2927,10 +2934,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.resource.getLocationReference(targetLocation).exists) { ec.message.addError(`There is a file at ${targetLocation} already`); return }
             const dirOf = (location) => location.replace(/\.[^/.]*$/, '')
             const files = [{source: sourceLocation, target: targetLocation, rel: ''}]
+            // asked while the tree is read, as one folder of a git drive may be there under many paths
+            const MAX_ENTRIES = 100000
+            let entries = 0
             const walk = (source, target, base, depth) => {
                 const dir = ec.resource.getLocationReference(source)
                 if (!dir.exists || !dir.isDirectory() || depth > 32) return
                 for (const entry of dir.getDirectoryEntries()) {
+                    if (++entries > MAX_ENTRIES) return
                     const name = entry.fileName
                     if (name === '.gitkeep' || skip.has(name)) continue
                     if (pageOnly && depth === 0 && name !== '_attachments') continue
@@ -2942,6 +2953,10 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             if (dirOf(sourceLocation) !== sourceLocation) walk(dirOf(sourceLocation), dirOf(targetLocation), '', 0)
+            if (entries > MAX_ENTRIES) {
+                ec.message.addError(ec.l10n.localize('Refused: more than 100000 files and folders are under this page'))
+                return
+            }
             // a script page (.fancy) runs for whoever views it: only a holder of DATABASE_ADMIN writes one, a copy too
             // (check#WikiPageType, SEC-SCR-81)
             const script = files.find((file) => /\.fancy$/i.test(file.target))

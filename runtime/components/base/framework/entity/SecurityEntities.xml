@@ -519,7 +519,8 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <!-- hemp: framework:data-statement/Access#dylz9 -->
-    <entity entity-name="UserGroup" package="moqui.security" use="configuration" short-alias="userGroups">
+    <entity entity-name="UserGroup" package="moqui.security" use="configuration" short-alias="userGroups"
+            generic-access="read">
         <field name="userGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="groupTypeEnumId" type="id"/>
@@ -667,7 +668,8 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="lastUsedDate" entity-alias="ULU"/>
         <alias name="lastAuthDate" entity-alias="ULU"/>
     </view-entity>
-    <entity entity-name="UserAppCode" package="moqui.security" runtime="true" use="transactional" cache="never">
+    <entity entity-name="UserAppCode" package="moqui.security" runtime="true" use="transactional" cache="never"
+            generic-access="none">
         <description>The single-use code of an installed app's SSO sign-in (org.moqui.sso.AuthServices.issue#AppCode,
             RFC 8252): handed to the app by its redirect URI once the provider signed the browser in, and taken once,
             for a minute, with the PKCE verifier of codeChallenge, for a device key (exchange#AppCode).</description>
@@ -956,8 +958,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"/>
         <field name="authzTypeEnumId" type="id"/>
         <field name="authzActionEnumId" type="id"/>
+        <field name="capabilityKindEnumId" type="id"><description>CpkSensitive for a binding that opens sensitive records, as
+            CapabilityBundlePermission's: an access administrator does not give its bundle to their own account.</description></field>
         <relationship type="one" related="moqui.security.CapabilityBundle"/>
         <relationship type="one" related="moqui.security.ArtifactGroup"/>
+        <relationship type="one" title="CapabilityKind" related="moqui.basic.Enumeration">
+            <key-map field-name="capabilityKindEnumId"/></relationship>
         <relationship type="one" title="AuthzType" related="moqui.basic.Enumeration">
             <key-map field-name="authzTypeEnumId"/></relationship>
         <relationship type="one" title="AuthzAction" related="moqui.basic.Enumeration">
@@ -1272,7 +1278,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="AuthFlowAccountLink" enumId="AflVerifiedEmail" sequenceNum="2" description="By the provider's verified email address"/>
         </seed-data>
     </entity>
-    <entity entity-name="AuthFlowFieldMap" package="moqui.security.sso">
+    <entity entity-name="AuthFlowFieldMap" package="moqui.security.sso" generic-access="read">
         <field name="authFlowId" type="id" is-pk="true"/>
         <field name="ruleSeqId" type="id" is-pk="true"/>
         <field name="srcFieldName" type="text-medium"/>
@@ -1426,7 +1432,7 @@ along with this software (see the LICENSE.md file). If not, see
         </relationship>
     </entity>
 
-    <entity entity-name="SecretValue" package="moqui.security" use="configuration" cache="never">
+    <entity entity-name="SecretValue" package="moqui.security" use="configuration" cache="never" generic-access="none">
         <description>A secret of this server that is not needed before the database opens (plans/archive/Sealed-Secrets.md §3.1,
             S4): a generated conf secret (the session cookie key, the VAPID key, the cluster TLS pair) or one an
             operator put with `moqui operator secret put`, by name. The value is sealed with AES-256-GCM under the
@@ -1438,7 +1444,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sealedValue" type="text-very-long"/>
     </entity>
 
-    <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never">
+    <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never" generic-access="none">
         <description>A data key of this server's keyring (plans/archive/Sealed-Secrets.md §3.1, S1): one version of one
             purpose's key, such as "field" for the encrypted entity fields. The key is wrapped with AES-256-GCM under the
             keyring key, which seal.json keeps wrapped by the root key, with the key id, purpose, state and generation as
@@ -1470,11 +1476,16 @@ along with this software (see the LICENSE.md file). If not, see
                 each server's counts every half minute or so; advisory, not part of the wrap), so the Keys screen warns
                 well before the nonce limit of a random 96-bit nonce (plans/archive/Sealed-Secrets.md §6).</description></field>
     </entity>
-    <entity entity-name="SecretKeyringAck" package="moqui.security" runtime="true" use="configuration" cache="never">
+    <entity entity-name="SecretKeyringAck" package="moqui.security" runtime="true" use="configuration" cache="never"
+            generic-access="none">
         <description>A member's load of a pending keyring version (plans/archive/Sealed-Secrets.md §3.4): written by the member's
             heartbeat once the version opens there, so a cluster's rotation makes it active only when every live member
             holds it, and dropped once it is active. A row of secretKeyringId keyring-protocol.2 is a member's mark, written at each
-            heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one.
+            heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one. One of
+            root. or moved. and a root key's id is a member's mark that it holds that root key's keys, or writes the
+            rows under them: after rotate-root the rows move to the new keys once every live member has marked it. The one
+            of rows. and a root key's id, with instanceId "database", names the root key whose keys the rows are under
+            since: a server whose seal does not have it makes no key and writes no stored secret here.
             Written and read only by the server's own code (moqui_core::seal::keyring); it holds no key.</description>
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="instanceId" type="id" is-pk="true"/>

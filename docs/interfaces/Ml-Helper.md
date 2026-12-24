@@ -130,6 +130,10 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   the server reads slowly does not hold them back, and they are not dropped while it fills the helper's queue.
 - **`shutdown`**, or the end of its input, shuts the engine down (sessions stopped, their threads waited for, bounded)
   and the helper exits 0.
+- **A GPU that takes no more work** ends it too, with exit code 4. After a fault in a kernel CUDA answers every later
+  call of the process with the same error, and a Vulkan device whose work was lost does the same; a GPU is opened once
+  a process, so only another process can use it again. The helper looks at its GPUs after a call that failed (its answer
+  goes out first) and says in its log which one it was; the server starts the next helper as after any other end.
 
 ## Messages
 

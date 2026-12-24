@@ -30,6 +30,9 @@
 //! - An operation of the environment uses it as a lease approved by "machine" ([`machine_lease`]). The environment is
 //!   the operation's own: the provision, deploy and rotation operations (M1, M3, M5) pass the `InstanceEnvironment` of
 //!   the instance they act on, never one a request names, so an environment reaches only the items it was given.
+//! - The row keeps where the operations took the item, for a value that goes into a container (`places`): one that would
+//!   take it to another Docker host or image repository does not run under machine access until a member approved a
+//!   lease for it once, or gave machine access again ([`changed_place`], [`note_places`]).
 //! - An item written with a new item key (decision (c) of §9, after a key-version change) leaves the sealed key stale:
 //!   the row is marked stale at that write, and a lease under it is refused until machine access is given again.
 //! - Revoking it deletes the sealed keys, ends the machine leases of the environment open on the vault, and names the
@@ -306,6 +309,82 @@ pub fn machine_lease(
         )?;
     }
     Ok(lease)
+}
+
+/// The environment's `VaultMachineAccess` row to the item bound to `binding` in the vault, if it has one.
+fn access_to(
+    facade: &EntityFacade,
+    environment_id: &str,
+    vault_id: &str,
+    binding: &str,
+) -> Result<Option<moqui_core::entity::EntityValue>, LibError> {
+    let Some(item) = find(facade, crate::common::ITEM)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("bindingKey", Value::string(binding))
+        .one()?
+    else {
+        return Ok(None);
+    };
+    find(facade, MACHINE_ACCESS)?
+        .eq("environmentId", Value::string(environment_id))
+        .eq("vaultItemId", Value::string(field(&item, "vaultItemId")))
+        .one()
+}
+
+/// The kind of a place, its first word.
+fn kind_of(place: &str) -> &str {
+    place.split_whitespace().next().unwrap_or_default()
+}
+
+/// The first of `places` (a binding and where its value goes now) that is none of those the environment's operations
+/// took the item to ([`note_places`]), in words that name both; none when every item goes where one went, or none of the
+/// kind was kept yet.
+pub fn changed_place(
+    facade: &EntityFacade,
+    environment_id: &str,
+    vault_id: &str,
+    places: &[(String, String)],
+) -> Result<Option<String>, LibError> {
+    let _authz = authz_off();
+    for (binding, place) in places {
+        let Some(access) = access_to(facade, environment_id, vault_id, binding)? else {
+            continue;
+        };
+        let kept = field(&access, "places");
+        let mut of_kind = kept.lines().filter(|line| kind_of(line) == kind_of(place)).peekable();
+        let Some(first) = of_kind.peek().copied() else {
+            continue;
+        };
+        if !of_kind.any(|line| line == place) {
+            return Ok(Some(format!("{binding} went to {first}, and would go to {place} now")));
+        }
+    }
+    Ok(None)
+}
+
+/// Keeps `places` with the environment's machine access to their items, for [`changed_place`]: those of an operation an
+/// approver's lease opened the items for, or the first ones. An item it has no access to is passed over.
+pub fn note_places(
+    facade: &EntityFacade,
+    environment_id: &str,
+    vault_id: &str,
+    places: &[(String, String)],
+) -> Result<(), LibError> {
+    let _authz = authz_off();
+    for (binding, place) in places {
+        let Some(mut access) = access_to(facade, environment_id, vault_id, binding)? else {
+            continue;
+        };
+        let kept = field(&access, "places");
+        if kept.lines().any(|line| line == place) {
+            continue;
+        }
+        let mut lines: Vec<&str> = kept.lines().collect();
+        lines.push(place);
+        access.set("places", Value::string(lines.join("\n")));
+        access.update(facade)?;
+    }
+    Ok(())
 }
 
 /// `moqui_core::vault_hooks::machine_run`: `body` under a machine lease of `bindings` for the environment, on the entered

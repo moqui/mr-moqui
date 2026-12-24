@@ -49,12 +49,13 @@ use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use moqui_xmpp::backend::{services, Backend, Caller};
 use moqui_xmpp::minidom::Element;
+use moqui_xmpp::registry::Routed;
 use moqui_xmpp::s2s::cert::Tls;
 use moqui_xmpp::s2s::limits::Blocks;
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connecting, Connector, S2s, S2sConfig};
-use moqui_xmpp::session::xml::{attr, stanza_error, E};
-use moqui_xmpp::{jids, ns, Place, Router, Server};
+use moqui_xmpp::session::xml::{attr, set_attr, stanza_error, text_el, E};
+use moqui_xmpp::{framing, jids, ns, Place, Router, Server};
 use rustls::client::ResolvesClientCert;
 use rustls::pki_types::CertificateDer;
 use rustls::sign::CertifiedKey;
@@ -133,17 +134,6 @@ pub(crate) struct S2sBind {
     pub(crate) hosts: Vec<(String, String, u16)>,
     /// Federate through the edge node (`s2s-through-edge`, J4): no streams or port here, the stanzas queued.
     pub(crate) through_edge: bool,
-}
-
-/// The stanzas of other servers a service works at once: a quarter of the request workers (`tools@request-pool-max`,
-/// whose pool their services run on too), at least 2, so that web requests keep the rest. More wait at the servers
-/// that sent them.
-fn work_at_once() -> usize {
-    let workers: usize = moqui_core::context::conf_env::setting("tools@request-pool-max")
-        .trim()
-        .parse()
-        .unwrap_or(16);
-    (workers / 4).max(2)
 }
 
 impl S2sBind {
@@ -308,7 +298,11 @@ impl Federation {
         bind: &S2sBind,
         edge: Option<&Arc<moqui_core::context::ExecutionContextFactory>>,
     ) -> Result<Federation, String> {
-        let router = Arc::new(HostRouter::new(&domains, runtime.clone(), work_at_once()));
+        let router = Arc::new(HostRouter::new(
+            &domains,
+            runtime.clone(),
+            moqui_core::comms::work_at_once(),
+        ));
         let s2s = streams(
             runtime,
             runtime_dir,
@@ -729,6 +723,8 @@ impl Router for HostRouter {
     }
 
     fn route(&self, domain: &str, stanza: Element, place: Place) {
+        #[cfg(feature = "sip")]
+        let mut place = place;
         let kind = attr(&stanza, "type");
         if stanza.name() == "iq" && matches!(kind.as_str(), "result" | "error") {
             let key = (attr(&stanza, "from").to_lowercase(), attr(&stanza, "id"));
@@ -754,7 +750,7 @@ impl Router for HostRouter {
         if to_number {
             // a call (J5): a Jingle iq or a JMI message goes to this process's SIP engine
             #[cfg(feature = "sip")]
-            if kind != "error" && crate::sip::jingle_stanza(domain, &stanza) {
+            if kind != "error" && crate::sip::jingle_stanza(domain, &stanza, &mut place) {
                 return;
             }
             // a message, or an error answering one the number sent (its delivery fails, JMP-Chat2 JC1)
@@ -775,7 +771,8 @@ impl Router for HostRouter {
             // an iq to a user's client (a disco, Jingle) is not passed on yet
             return self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
         }
-        if !matches!(stanza.name(), "message" | "presence") {
+        // a message or presence returned to a user or a room: neither takes one, so it costs no work
+        if !matches!(stanza.name(), "message" | "presence") || kind == "error" {
             return;
         }
         match to {
@@ -822,6 +819,7 @@ impl HostRouter {
         });
         let server = self.server.get().cloned();
         let wire = self.wire.get().cloned();
+        let domain = domain.to_string();
         self.run(place, async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
@@ -831,7 +829,7 @@ impl HostRouter {
                 Ok(answer) => answer,
                 Err(err) => {
                     tracing::debug!("XMPP s2s: a stanza from {} was not taken: {err}", attr(&stanza, "from"));
-                    return;
+                    return try_later(wire.as_ref(), &stanza);
                 }
             };
             let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
@@ -840,11 +838,7 @@ impl HostRouter {
                     let Some(server) = server.and_then(|server| server.upgrade()) else {
                         return;
                     };
-                    for entry in server.registry.sessions_of(&text("userId")) {
-                        server
-                            .registry
-                            .send(&entry, moqui_xmpp::registry::Inbound::Stanza(stanza.clone()));
-                    }
+                    to_sessions(&server, &text("userId"), &domain, &stanza);
                 }
                 "reply" => {
                     let Some(wire) = wire else {
@@ -919,7 +913,7 @@ impl HostRouter {
                 Ok(answer) => answer,
                 Err(err) => {
                     tracing::warn!("XMPP s2s: a text from {} was not taken: {err}", attr(&stanza, "from"));
-                    return;
+                    return try_later(wire.as_ref(), &stanza);
                 }
             };
             let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
@@ -979,15 +973,27 @@ impl HostRouter {
                 Ok(answer) => answer,
                 Err(err) => {
                     tracing::debug!("XMPP s2s: a stanza to a room was not taken: {err}");
-                    return;
+                    return try_later(Some(&wire), &stanza);
                 }
             };
-            for out in room_answer(&stanza, &room_jid, &answer) {
+            // each sent as it is made, so a room's many occupants cost the memory of what waits, not of all their copies
+            room_answer(&stanza, &room_jid, &answer, &mut |out| {
                 if let Err(err) = wire.send(out) {
                     tracing::debug!("XMPP s2s: a room's stanza did not go: {err}");
                 }
-            }
+            });
         });
+    }
+}
+
+/// Return `stanza`, a message whose service failed (its database, or a server with too much to do), to its sender to try
+/// again.
+fn try_later(wire: Option<&Wire>, stanza: &Element) {
+    let returned = stanza.name() == "message" && attr(stanza, "type") != "error";
+    if let Some(wire) = wire.filter(|_| returned) {
+        if let Err(err) = wire.send(stanza_error(stanza, "wait", "resource-constraint", None)) {
+            tracing::debug!("XMPP s2s: a message's return did not go: {err}");
+        }
     }
 }
 
@@ -1022,56 +1028,150 @@ fn presence_of(
     out.c(x).build()
 }
 
-/// What a room sends for `receive#RemoteStanza`'s `answer` to `stanza` (XEP-0045 §7).
-fn room_answer(stanza: &Element, room_jid: &str, answer: &Json) -> Vec<Element> {
+/// The most a child of another server's stanza may weigh ([`framing::weight`]) to be passed on, and all of them.
+const PASSED_CHILD: usize = 8 * 1024;
+const PASSED_CHILDREN: usize = 32 * 1024;
+/// The most a message with no text may weigh to go to a user's sessions as it is: an OMEMO one names each device.
+const PASSED_MESSAGE: usize = 128 * 1024;
+/// A link's preview in the message that has the link (XEP-0511).
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+/// The children of `stanza` that `taken` says are passed on, each and together within [`PASSED_CHILD`] and
+/// [`PASSED_CHILDREN`]; a longer one is left out.
+fn passed_children(stanza: &Element, taken: fn(&str, &str) -> bool) -> Vec<Element> {
+    let mut left = PASSED_CHILDREN;
+    stanza
+        .children()
+        .filter(|child| taken(child.name(), &child.ns()))
+        .filter(|child| {
+            let bytes = framing::weight(child);
+            let fits = bytes <= PASSED_CHILD.min(left);
+            if fits {
+                left -= bytes;
+            }
+            fits
+        })
+        .cloned()
+        .collect()
+}
+
+/// What an occupant's message to a room passes on besides its text and links: what it replies to, corrects, takes back or
+/// reacts to, its ids, receipts and marks, hints, and the previews of its links.
+fn passed_to_room(name: &str, namespace: &str) -> bool {
+    matches!(
+        (name, namespace),
+        ("reply", ns::REPLY)
+            | ("fallback", ns::FALLBACK)
+            | ("replace", ns::CORRECT)
+            | ("retract", ns::RETRACT)
+            | ("reactions", ns::REACTIONS)
+            | ("origin-id", ns::SID)
+            | ("thread", ns::CLIENT)
+            | (_, ns::RECEIPTS | ns::MARKERS | ns::CHATSTATES | ns::HINTS)
+            | ("reference", "urn:xmpp:reference:0")
+            | ("unstyled", "urn:xmpp:styling:0")
+            | ("Description", RDF)
+    )
+}
+
+/// What a contact's presence passes on to the user's sessions: its state, and what an app shows of the contact.
+fn passed_to_user(name: &str, namespace: &str) -> bool {
+    matches!(
+        (name, namespace),
+        ("show" | "status" | "priority", ns::CLIENT)
+            | ("c", ns::CAPS)
+            | ("x", "vcard-temp:x:update")
+            | ("nick", "http://jabber.org/protocol/nick")
+            | ("idle", "urn:xmpp:idle:1")
+            | ("delay", ns::DELAY)
+    )
+}
+
+/// Pass `stanza` from `domain` to the sessions of user `user_id`, as another user's is
+/// ([`moqui_xmpp::registry::Registry::route`]): within the domain's allowance for the user, never closing a session whose
+/// queue is full, a presence with what [`passed_to_user`] names.
+fn to_sessions(server: &Server, user_id: &str, domain: &str, stanza: &Element) {
+    let from = attr(stanza, "from");
+    let sender = jids::parse(&from).map(|from| from.bare()).unwrap_or_default();
+    let stanza = if stanza.name() == "presence" {
+        E::new("presence", ns::CLIENT)
+            .a("from", from.clone())
+            .a("to", attr(stanza, "to"))
+            .ao("id", stanza.attr("id").filter(|id| id.len() <= 1024))
+            .ao("type", stanza.attr("type"))
+            .cs(passed_children(stanza, passed_to_user))
+            .build()
+    } else if framing::weight(stanza) > PASSED_MESSAGE {
+        tracing::debug!("XMPP s2s: a message from {from} is too large to pass on");
+        return;
+    } else {
+        stanza.clone()
+    };
+    // contacts announce themselves all at once: each one's presence counts alone, the domain's rate holding for them all
+    let counted_by = if stanza.name() == "presence" { sender.as_str() } else { domain };
+    for entry in server.registry.sessions_of(user_id) {
+        // one waiting for its resumption is offline to others, as to another user here
+        if entry.is_detached() {
+            continue;
+        }
+        let routed = server.registry.route(counted_by, &sender, &entry, stanza.clone());
+        if routed != Routed::Sent {
+            tracing::debug!("XMPP s2s: a {} from {from} not passed on: {routed:?}", stanza.name());
+        }
+    }
+}
+
+/// Give `send` what a room sends for `receive#RemoteStanza`'s `answer` to `stanza` (XEP-0045 §7), one stanza after
+/// another. A message goes to each occupant with the text and links the service took, and what [`passed_to_room`] names.
+fn room_answer(stanza: &Element, room_jid: &str, answer: &Json, send: &mut dyn FnMut(Element)) {
     let text = |field: &str| moqui_xmpp::backend::text(answer, field);
     let from = attr(stanza, "from");
     let nick = jids::parse(&attr(stanza, "to"))
         .and_then(|to| to.resource)
         .unwrap_or_default();
-    let occupants = moqui_xmpp::backend::list(answer, "occupantList");
+    let occupants = || moqui_xmpp::backend::list(answer, "occupantList");
     match text("outcome").as_str() {
         "joined" => {
-            let mut out: Vec<Element> = occupants
-                .iter()
-                .filter(|occupant| moqui_xmpp::backend::text(occupant, "jid") != from.to_lowercase())
-                .map(|occupant| {
-                    occupant_presence(
-                        room_jid,
-                        &moqui_xmpp::backend::text(occupant, "nick"),
-                        &from,
-                        false,
-                        false,
-                    )
-                })
-                .collect();
-            out.push(occupant_presence(room_jid, &nick, &from, true, false));
-            out.push(
+            let joined = from.to_lowercase();
+            for occupant in occupants() {
+                if moqui_xmpp::backend::text(occupant, "jid") != joined {
+                    let nick = moqui_xmpp::backend::text(occupant, "nick");
+                    send(occupant_presence(room_jid, &nick, &from, false, false));
+                }
+            }
+            send(occupant_presence(room_jid, &nick, &from, true, false));
+            send(
                 E::new("message", ns::CLIENT)
                     .a("type", "groupchat")
                     .a("from", room_jid)
                     .a("to", from.clone())
-                    .c(moqui_xmpp::session::xml::text_el(
-                        "subject",
-                        ns::CLIENT,
-                        text("subject"),
-                    ))
+                    .c(text_el("subject", ns::CLIENT, text("subject")))
                     .build(),
             );
-            out
         }
-        "left" => vec![occupant_presence(room_jid, &nick, &from, true, true)],
+        "left" => send(occupant_presence(room_jid, &nick, &from, true, true)),
         "reflect" => {
-            let sender = text("nick");
-            occupants
+            let links = moqui_xmpp::backend::list(answer, "oobList");
+            let links = links
                 .iter()
-                .map(|occupant| {
-                    let mut copy = stanza.clone();
-                    moqui_xmpp::session::xml::set_attr(&mut copy, "from", format!("{room_jid}/{sender}"));
-                    moqui_xmpp::session::xml::set_attr(&mut copy, "to", moqui_xmpp::backend::text(occupant, "jid"));
-                    copy
-                })
-                .collect()
+                .filter_map(|link| link.as_str())
+                .map(|link| E::new("x", ns::OOB).c(text_el("url", ns::OOB, link)).build());
+            // a message that is only its files has no text
+            let body = Some(text("body")).filter(|body| !body.is_empty());
+            let body = body.map(|body| text_el("body", ns::CLIENT, body));
+            let message = E::new("message", ns::CLIENT)
+                .a("type", "groupchat")
+                .ao("id", stanza.attr("id").filter(|id| id.len() <= 1024))
+                .a("from", format!("{room_jid}/{}", text("nick")))
+                .cs(body)
+                .cs(links)
+                .cs(passed_children(stanza, passed_to_room))
+                .build();
+            for occupant in occupants() {
+                let mut copy = message.clone();
+                set_attr(&mut copy, "to", moqui_xmpp::backend::text(occupant, "jid"));
+                send(copy);
+            }
         }
         "refused" if stanza.name() == "presence" && attr(stanza, "type").is_empty() => {
             let (kind, condition) = match text("reasonCode").as_str() {
@@ -1083,9 +1183,9 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json) -> Vec<Element> 
                 "roomFull" => ("wait", "service-unavailable"),
                 _ => ("auth", "registration-required"),
             };
-            vec![stanza_error(stanza, kind, condition, None)]
+            send(stanza_error(stanza, kind, condition, None));
         }
-        _ => Vec::new(),
+        _ => {}
     }
 }
 
@@ -1173,7 +1273,7 @@ fn presence_reply(presence: &Element, reply: &str, show: &str) -> Element {
         _ => {
             answer = answer.a("from", format!("{user}/moqui"));
             if matches!(show, "away" | "dnd" | "xa") {
-                answer = answer.c(moqui_xmpp::session::xml::text_el("show", ns::CLIENT, show));
+                answer = answer.c(text_el("show", ns::CLIENT, show));
             }
         }
     }
@@ -1201,9 +1301,9 @@ impl XmppAdapter {
             .a("id", id)
             .a("from", local)
             .a("to", remote)
-            .c(moqui_xmpp::session::xml::text_el("body", ns::CLIENT, body));
+            .c(text_el("body", ns::CLIENT, body));
         if link {
-            message = message.c(E::new("x", ns::OOB).c(moqui_xmpp::session::xml::text_el("url", ns::OOB, body)));
+            message = message.c(E::new("x", ns::OOB).c(text_el("url", ns::OOB, body)));
         }
         message.c(E::new("request", ns::RECEIPTS)).build()
     }
@@ -1286,13 +1386,9 @@ impl XmppAdapter {
                     .a("id", message_id)
                     .a("from", from.clone())
                     .a("to", occupant.clone())
-                    .c(moqui_xmpp::session::xml::text_el("body", ns::CLIENT, body.clone()));
+                    .c(text_el("body", ns::CLIENT, body.clone()));
                 if *link {
-                    message = message.c(E::new("x", ns::OOB).c(moqui_xmpp::session::xml::text_el(
-                        "url",
-                        ns::OOB,
-                        body.clone(),
-                    )));
+                    message = message.c(E::new("x", ns::OOB).c(text_el("url", ns::OOB, body.clone())));
                 }
                 if let Err(err) = s2s.send(message.build()) {
                     tracing::debug!("XMPP s2s: a room's message to {occupant} did not go: {err}");

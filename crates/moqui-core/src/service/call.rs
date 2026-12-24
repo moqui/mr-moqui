@@ -60,7 +60,7 @@ pub struct CallOptions {
     /// `rollback` (plans/archive/Monitoring.md, Later: Business operations).
     pub operation_retry: bool,
     /// `generic()`: a call of a service a request or a stored row names, not one the framework's own code makes: Tools ›
-    /// Service Run and a `ServiceJob`'s run. Its entity-auto write refuses an entity no
+    /// Service Run, a `ServiceJob`'s run and an agent's service tool. Its entity-auto write refuses an entity no
     /// generic write takes and an account's password or identity change, as Service REST and the other generic tools do
     /// and as a record nested in any call does (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a
     /// defined service, which checks its own permissions, runs as any call does, and so do the entity-auto calls it makes.
@@ -1674,6 +1674,24 @@ pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamD
     validate::declared_in(&def, facade.as_ref()).ok()
 }
 
+/// Which of `names` the service `name` declares as results and not as in-parameters, and did not give (`given`).
+pub(crate) fn left_out(name: &str, names: &[String], given: impl Fn(&str) -> bool) -> Vec<String> {
+    let Ok(def) = resolve(&canonical(name), current_facade().as_ref()) else {
+        return Vec::new();
+    };
+    let declares =
+        |params: &[super::define::ParamDef], name: &str| params.iter().any(|param| param.name.as_str() == name);
+    let (takes, gives) = (
+        super::define::merged_in_params(&def),
+        super::define::merged_out_params(&def),
+    );
+    names
+        .iter()
+        .filter(|name| declares(&gives, name) && !declares(&takes, name) && !given(name))
+        .cloned()
+        .collect()
+}
+
 /// Whether a call of `name` with the whole context leaves out the maps in it: an entity-auto service that a screen calls
 /// (a transition, or an action of one). Its call takes the context as it is, and what a screen's context holds came with
 /// the request; a screen that writes nested records passes them in its in-map.
@@ -2076,7 +2094,7 @@ pub fn generic_entity_refusal(
     let full_name = facade
         .with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))
         .unwrap_or_else(|_| entity_name.to_string());
-    let refused = (sensitive::is_generic_write_refused(&full_name) || sensitive::is_generic_write_refused(entity_name))
+    let refused = sensitive::is_write_refused(facade, entity_name)
         && !(sensitive::is_secret_config_entity(&full_name) && crate::user::is_in_group("ADMIN")?);
     if refused || sensitive::account_owned_email_server(facade, &full_name, parameters)? {
         return Ok(Some(format!(

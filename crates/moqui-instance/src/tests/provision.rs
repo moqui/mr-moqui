@@ -658,10 +658,14 @@ fn a_provision_that_opens_items_needs_a_lease_or_machine_access() {
     let binding = "DatabaseHost:dbhost-lease:admin".to_string();
     let plan = crate::plan::build(&facade, &app).unwrap();
     assert_eq!(plan.lease_bindings, std::slice::from_ref(&binding));
-    // the lease says where the login goes, which the approver reads
-    assert_eq!(
-        plan.operation,
-        "provision AppInstance app-lease; DatabaseHost:dbhost-lease:admin to lease.db.test:5432"
+    // the lease says where the login goes and which container is made where, which the approver reads
+    let made = "provision AppInstance app-lease; DatabaseHost:dbhost-lease:admin to lease.db.test:5432, container \
+                app-lease of ";
+    assert!(plan.operation.starts_with(made), "{}", plan.operation);
+    assert!(
+        plan.operation.contains(" on InstanceHost host-lease at 127.0.0.1:"),
+        "{}",
+        plan.operation
     );
 
     // no lease, no machine access: refused, and nothing is deposited or sent to the host
@@ -705,6 +709,7 @@ fn a_provision_that_opens_items_needs_a_lease_or_machine_access() {
         &fleet.vault.vault_id,
         false,
         &plan.lease_bindings,
+        &crate::plan::places(&plan.destinations),
         &plan.operation,
         Some(&lease_id),
     )

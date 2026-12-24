@@ -35,8 +35,9 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   access, one answer to one question, what the framework settles before 0.1.0, consolidations, and built capabilities no
   app uses. The evidence is in [big-reviews1/](big-reviews1/). Decided 2026-12-16, all for 0.1.0 and before
   [Security-Review2](Security-Review2.md).
-- [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs are done and
-  their findings fixed (2026-12-22); the reading units are next.
+- [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs and its reading
+  are done, and every finding above Low is fixed (2026-12-24); the organization filter rules, the open Low findings and the
+  final pin are left.
 - [Proofs-Complete.md](Proofs-Complete.md) completes the security proofs (OWASP ASVS levels 1 to 3 and the clients), after
   [Proofs-Initial](Proofs-Initial.md); its first section is what is left; [Factor-Recovery](Factor-Recovery.md) is its design for a
   lost second factor, approved and built 2026-12-23.

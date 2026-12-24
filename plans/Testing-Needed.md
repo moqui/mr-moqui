@@ -48,6 +48,12 @@ Plan [LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md) (the design is the archived [
 | arm64 CPU kernels on phones | The fork's arm64 work ([Candle-Upstream](Candle-Upstream.md) A and C) passes on an M1 Pro (DotProd, no I8MM; 2026-12-13, with its speeds in the plan). Still to run: on an I8MM phone, and on one without DotProd (Cortex-A53, A72 or A73; or qemu `-cpu cortex-a72`): build with the NDK (`CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-cpu=generic"`, `cargo test -p candle-core --release --no-run`), push the test binaries with adb and run `quantized::neon` of the library's and `quantized_tests`, `quantized_dotprod_fallback`, `matmul_tests` and `tensor_tests` there; record `grep -o 'asimddp\|i8mm' /proc/cpuinfo`. Speed before (fork 9d9d518f, mr-moqui 36b0bafcf) and after: `bench_qmatmul_prefill_cpu` (ignored test) and `vec_dot_bench`. A phone's real-model timings go through the app's on-device speech, since those tests find models by the build machine's path | [Candle-Upstream](Candle-Upstream.md) A, C |
 | Images on Metal | `z-image-turbo-q4_k_m` on a Mac (`crates/moqui-ml/tests/z_image.rs`, opt-in): `a_dense_cut_agrees_with_diffusers`, the decoder in f16, and the time and peak memory of 1024 by 1024. Candle's Metal conv2d lays out all of an input's columns at once as CUDA's did (by calculation 9 GB in f32 for 256 channels of 1024 by 1024), and Metal's attention holds all of its scores but for our blocks, so it may need the same change; until then set `vae_tile` 512 | [Image-Generation](Image-Generation.md) |
 | Mapped GGUF weights off Linux x86-64 | Mapping a GGUF instead of copying it ([Candle-Upstream](Candle-Upstream.md) B) was measured on Linux x86-64 and on an M1 Pro, its CPU and Metal. Still to see: under a real cgroup v2 limit (a container), a loaded-but-uncalled CPU model and Qwen4's CPU experts are charged as the code computes (`memory_less_mapped`), and a second load is refused when it should be; on Windows, loads read instead of mapping, and Remove and re-download of a loaded model work; on an Android phone, the speech models map and the app's memory drops (`hardware::memory()` has no Android branch yet) | [Candle-Upstream](Candle-Upstream.md) B |
+| Built-in models | Glimmer and Qwen4 with several images in one request, and another user's request meanwhile: both go on. A long text with images | [Security-Review2](Security-Review2.md#untested-changes) |
+| GPU kernels | Our Candle fork's `quantized_tests` and `fused` tests on Metal and Vulkan; only CPU and CUDA were at hand | [Security-Review2](Security-Review2.md#untested-changes) |
+| GPU fault | A GPU that takes no more work, on CUDA and on Vulkan: the helper ends and starts again, and the next request is answered | [Security-Review2](Security-Review2.md#untested-changes) |
+| Script engine | Test262 on the fork's current commit | [Security-Review2](Security-Review2.md#untested-changes) |
+| Assist presenter | A presentation with guests on the call: what they see, and that Stop ends it for all | [Security-Review2](Security-Review2.md#untested-changes) |
+| Approval cards | The card for an agent's write on a real screen with many fields: it can be read, and names what it does not show | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Mail
 
@@ -77,6 +83,13 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 | Git push mirrors | No mirror has pushed to GitHub, and an SSH mirror has pushed to no real server (the tests push over HTTPS to a local server) | `crates/moqui-git/src/mirror.rs`, [Git-Hosting](../docs/interfaces/Git-Hosting.md#push-mirrors) |
 | Shop payments | Before production, an Authorize.Net sandbox check of the stored-credential indicators and renewals (F106, F115) | mr-pass `plan/impl-shop.md` |
 | Mantle | Not called by `moqui test mr-mantle` because they need a network: the three Google services (`GooglePartyServices`) and `create#ContactRequestReCaptcha` | [ConvertProcess](archive/ConvertProcess.md), [MantleFlowTests](archive/MantleFlowTests.md) |
+| Merge requests | In BOSS, PASS and by the API: approve a merge request, push to its branch while another reviewer has the page open, and approve there. The message says that there is a newer commit | [Security-Review2](Security-Review2.md#untested-changes) |
+| Branch rules | A merge into a branch kept to a push group, by a member and by another person | [Security-Review2](Security-Review2.md#untested-changes) |
+| Pipelines | A run made again after its branch moved on: it runs without secrets and says so. The first runs after the upgrade build their caches once more | [Security-Review2](Security-Review2.md#untested-changes) |
+| Runners | A registered runner on another machine whose step goes past its time and holds its output: the step ends and the runner takes the next job | [Security-Review2](Security-Review2.md#untested-changes) |
+| Deployments | A deployment to a managed instance, looked at by a reader, by who approves and by a maintainer | [Security-Review2](Security-Review2.md#untested-changes) |
+| Imports and mirrors | The import and the mirror of a large repository over a slow line, within the time and size of `git-server`. Approvals in Dev AIDE against a real group's server | [Security-Review2](Security-Review2.md#untested-changes) |
+| Commit authors | The agreement panel for a commit in another person's name | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Payment gateways, by the first adopters
 
@@ -89,6 +102,7 @@ and `docs/PayTrace.md`.
 | Authorize.Net API | In a sandbox account: authorize, capture, void and refund, in full and in part; a declined card and a held transaction; the look-up after an answer is lost (cut the network after the send: one transaction, found again); a customer payment profile made, charged and deleted | mr-mantle `service/mantle/ext/account/gateway/AuthorizeNet.js` |
 | PayTrace API | The same in a PayTrace sandbox, with its vault customers, the enhanced data of a business card and the settlement look-up | mr-mantle `service/mantle/ext/account/gateway/PayTrace.js` |
 | New card on an order | Once batch 15 of the order screens is merged, BOSS on https: a new card kept for later, and one for this order only (gone from the vault when the order is paid); the same card twice, a refused card, a window closed halfway or left for 20 minutes; an iPhone and an Android phone, a password manager, a popup blocker. PayTrace's card entry stays off until a site has checked it: whether its fields work in the window, and which addresses its script calls (the browser's console names a refused one) | [Order-Task-Screens](Order-Task-Screens.md) |
+| Gateways and carriers | Authorize, capture and refund with real test accounts; labels and tracking with real test accounts of the carriers. The connection pages with and without `ADMIN_CONNECTION_MANAGE` | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Java import
 
@@ -127,6 +141,12 @@ runs under 15 s with the add-ons since 2026-11-26.
 | Terminal | The browser terminal's keys and paste in Chrome and Firefox; the mouse (clicks, the wheel and drag to copy in kitty and GNOME Terminal over SSH, in local mode, and OSC 52 in the browser terminal in Chrome and Firefox); F-keys, Alt and paste in xterm, kitty, GNOME Terminal, tmux and the Linux console | [Screen-TUI-Impl](archive/Screen-TUI-Impl.md) §5 Phase 4 findings, §7 |
 | Terminal OS accounts | Host sessions as people's own OS accounts (`terminal@run-as="person"`) on a real shared Linux server: accounts from NSS (LDAP, SSSD), the site's own sudo policy, and the root-owned binary through an upgrade. `scripts/test-runas-docker.sh` proved local accounts in an Ubuntu 26.04 container, Nov 28, 2026; since then the program, its environment and its directory go to the root helper in a file and not in the command line (Dec 23, 2026), which the script has not yet run: run it again first; on the server, the opt-in `termws::a_host_session_runs_as_another_account` with `MOQUI_RUNAS_TEST_ACCOUNT` and `MOQUI_RUNAS_TEST_EXEC` | [Terminal-Fancy2](archive/Terminal-Fancy2.md#46-tf6-os-accounts-per-person-and-agent-codes-run-as), [Run-Deploy](../docs/Run-Deploy.md#host-sessions-as-peoples-own-accounts) |
 | Wasm host | The WebSocket check is `cargo test -p moqui-host --test it -- wasm_browser`, against that test's `/notws` mock, not moqui-host. A live-host mode needs the package served from moqui-host's origin, a signed-in session, and checks of what the real `/notws` does (the mock's `echo:`, `drop` and `Ack` replies are its own) | [Wasm, Status](archive/Wasm.md) |
+| Screens with no spec | About 30 screens whose service calls were changed have no spec: open each in ordinary use. First Marble's Edit Container, BOSS's Sales Targets and Bulk Price (the defaults) | [Security-Review2](Security-Review2.md#untested-changes) |
+| Bills and invoices | In BOSS, change between the tabs of a bill and of an invoice, and reload on a tab | [Security-Review2](Security-Review2.md#untested-changes) |
+| Notices | Two browsers of one person: a push subscription follows the sign-in, and ends with it | [Security-Review2](Security-Review2.md#untested-changes) |
+| Terminal | A share changed from typing to watching while the window is open. An SSH connection by password after the password is changed: it ends. A session kept by the terminal server ends within a minute after its account is closed | [Security-Review2](Security-Review2.md#untested-changes) |
+| Co-editing | A page with large tables, edited by two people; two people on a board with many pictures, who move, group and undo at the same time | [Security-Review2](Security-Review2.md#untested-changes) |
+| Generic data tools | The pages of Tools on records that only their own services write: the message is clear, and says where to change them | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Maps
 
@@ -138,6 +158,7 @@ Plan [Maps](archive/Maps.md) (archived 2026-11-26); guide [Maps](../docs/tools/M
 | Offline maps | On a real Android phone with a real network loss (Wi-Fi or cellular dropping, not `adb reverse`): a download with only-on-Wi-Fi, a resume after a cut mid-download, `PackageDownloadWorker` in the background and after the app is killed, `FlushWorker` sending a place saved offline with the app in the background; shared-device mode wiping packages at sign-out | [Maps-Offline](archive/Maps-Offline.md), `scripts/android-maps-offline.sh` (the emulator walk) |
 | Offline maps | A large package of a real region (hundreds of MB, near the 2 GiB member bound) from a real Protomaps extract and real Overture imports: build and download time, storage, range reads while browsing, address search over a large `overture-addresses.json` on a phone; the desktop client's flow by hand on Linux, Windows and macOS | [Maps-Offline](archive/Maps-Offline.md) |
 | Overture | The memory of `OvertureRegionImport` and `OvertureAddressLookup`, run only on macOS where the status map reports none: run them on Linux | [Maps-Overture §6](archive/Maps-Overture.md#6-tests), [§8.3](archive/Maps-Overture.md#83-tests) |
+| Overlays | The time and memory of the largest files people have (GML, KML, GeoParquet), and a cancel in the middle | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Comms on a phone
 
@@ -174,6 +195,8 @@ are in the next section. Guides [Mobile-Client](../docs/ui/Mobile-Client.md) and
 | Location and stickers | The location permission's question at the first Use my current location, its fix and accuracy indoors and out, Deny and then Enter it; Open in maps hands `geo:` to the maps app (with a label, and an address only); the sticker sheet at the phone's width | phase 20 |
 | Screen security, codes, photos | A screenshot and a screen recording blocked in an encrypted room, allowed after it closes; Everywhere covers the splash and the account list after a restart, and the recents thumbnail is blank; together with a view-once photo open. A text with a code: Copy code in the notification puts it on the clipboard (the keyboard hides it as sensitive), the lock screen shows "A code from …", and delete after 24 h removes it. A photo from the camera sent compressed (its size, and its GPS gone) and as the original; a photo into a phone room fitted under the MMS limit | phase 21 |
 | People across networks | The network sheet in the composer and the person card at the phone's width: a person with Moqui chat and SMS has one card, the network button moves a draft to SMS and says it is not encrypted, and a start opens the encrypted direct room | phase 22 |
+| Contacts sync | On a phone: a book taken off, a book that the person may no longer see, and a contact edited with no network whose book is then removed | [Security-Review2](Security-Review2.md#untested-changes) |
+| Case notes | The card of a support case in a channel, in the browser and in the app: as an agent, as a colleague without Customer Service, as the case's assignee and as a member of its service team. The same four on Marble's request and task pages, with a case in a restricted queue too | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Comms with live providers
 
@@ -193,6 +216,11 @@ number or a media host; RCS also needs a vetted brand and a carrier launch. For 
 | iMessage | The bluebubbles adapter (Maximal build) with a real Mac running BlueBubbles Server 1.9.10 or later (Private API on, SIP off) and a real iPhone: connect in Settings › Chat with the Mac's https address; in a direct chat and a group, a text, a photo and a tapback each way, a reply, an edit and an unsend each way, delivered and read on a sent message, the owner's own message and tapback from the iPhone shown once, the room's iMessage label and banner, System › Chat Bridges' health line with webhooks on (`channels@webhooks-enabled`, `public-url`) and off (catch-up only); the emoji-tapback text, macOS 26 `any;` guids and `message/query`'s `after` boundary | [Comms-Messaging2](archive/Comms-Messaging2.md) §5, MG8; [iMessage, Not confirmed](../docs/interfaces/iMessage.md) |
 | GroupMe | The adapter against GroupMe itself, built against a fake: the push channel and its catch-up, groups, Topics and direct messages, likes, pictures, `@all`, and the facts the guide lists as not confirmed | Comms-Messaging phase 14; [GroupMe, Not confirmed](../docs/interfaces/GroupMe.md#not-confirmed) |
 | Call network suite | The browser network suite's first run (`scripts/call-network.sh`, as root); the estimate's reaction to a sudden drop (EDGE, the bandwidth step: 2.3 s and a 1.8 s freeze against 2 s and 1 s); video under 200 ms of jitter; TURN over TLS on 443 live; a recorded cellular trace in the suite; the direct path's profiles with a page per namespace; the picture-in-picture window in the desktop client's CEF | Comms-Messaging §8.4, phases 4 and 5 |
+| XMPP | A federated room and a call with a real XMPP server of another kind, in both directions. A trunk's call given up while many wait | [Security-Review2](Security-Review2.md#untested-changes) |
+| Bridges | GroupMe, BlueBubbles on a real Mac and a JMP account elsewhere: close the person's account, see the session end; open it, see it go on | [Security-Review2](Security-Review2.md#untested-changes) |
+| JMP | A number routed to another person, a changed account, and a reset of its SIP account against the live service | [Security-Review2](Security-Review2.md#untested-changes) |
+| Load balancer | A trusted TCP load balancer in front of the XMPP client ports, with many clients | [Security-Review2](Security-Review2.md#untested-changes) |
+| Paired nodes | A voice agent, a queue and the voicemail in a call of a paired node | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Chat Mesh on radios
 
@@ -216,6 +244,9 @@ person, a Heltec V3 or V4 Wi-Fi companion. The screens' walk is the acceptance t
 | Addresses, clock, positions (CM15, CM16) | The server's changed LAN addresses reaching an app's radio unasked and the app reaching it there; the app saying network versus server down; a node with no NTP (systemd-timesyncd off) leaving its MeshCore radio's clock alone until "set it anyway"; an app radio's position out on a real advert and cleared when turned off (and a position the stock app set left alone); the per-radio gauges on a real radio | Chat-Mesh CM15, CM16 |
 | The LAN path on a phone and across a site | The Android app on the server's Wi-Fi finding it by DNS-SD under its multicast lock (`LanMulticast.kt`), with no remembered or announced address; an address entered in Local network addresses reaching the server over a routed network with no multicast, on the desktop and the phone | Chat-Mesh §4.8; [Mobile-Client](../docs/ui/Mobile-Client.md#reaching-the-server-on-the-lan), [Desktop-Client](../docs/ui/Desktop-Client.md#reaching-the-server-on-the-lan) |
 | A week offline | A site with the server's internet off for a week: rooms, direct messages, commands and the outbox over the mesh, the radio's health | Chat-Mesh §5 |
+| MeshCore | A radio with several channels: end one, restart the server, and see that the others go on | [Security-Review2](Security-Review2.md#untested-changes) |
+| Meshtastic | A direct message from a radio with a new key, once linked again | [Security-Review2](Security-Review2.md#untested-changes) |
+| TCP radio | The radio's page and its switch to trust the network. Linking a radio from the app and from Settings, with the recent sign-in | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Desktop and mobile apps, for v0.1.0
 
@@ -239,6 +270,11 @@ left. Each check, its setup and what to record is in
 | Android (MD6) | On a phone (Android 14+, WebView 141+) with a Firebase project, from a release build: install from the APK and the AAB, SSO sign-in, the rings by FCM (a ring on a locked phone and in Doze, an answer on another device ending the ring), two-way audio, Bluetooth and speaker routing, a real Wi-Fi to cellular handover in a call, startup, memory and battery on a phone. The emulator (API 36, WebView 157, UnifiedPush by ntfy, a debug build; `scripts/android-md6.sh`) passed checks 2 to 7 and 9 to 13 but for these, with the fixes they found; MD5-5 fails (a refused queued send is retried, Remaining-Work). MT5 confirms the mobile host from them | [Exit-Checks, MD6](Mobile-Desktop-Exit-Checks.md#md6-the-android-app) |
 | Speech on the device (M9) | Android: on a real arm64-v8a phone, the speech download (asked, unmetered only), dictation and read-aloud offline, recording the RTF, first audio and memory, and the model unloaded when idle and in the background; only the 6 GB x86_64 emulator (no AVX2) was measured. The desktop: microphone dictation and read-aloud from the installed bundles on clean macOS and Windows machines. The Mac client's real-model test passed, with warm read-aloud slower than playback (§2.10) | [Machine-Learning M9](archive/Machine-Learning.md#3-phases), [Mobile-Client](../docs/ui/Mobile-Client.md), [Desktop-Client](../docs/ui/Desktop-Client.md) |
 | Release archives on a Mac | The changes made after 0.1.0-rc2 and built on Linux only: the archive's README.txt first-start steps (mr-moqui 9620dd93f) and the macOS `.tgz` with no AppleDouble files (b474ae357). On the next Mac release build: unpack the macOS archive on the Mac and on Linux (no `._` files), and follow README.txt's first start to the admin form | `scripts/moq/archive.sh`, [Downloads](../docs/Downloads.md) |
+| Desktop vault fill | In the real app: a sign-in, a card, an identity and a passkey filled; pages whose fields a framework controls, codes in six boxes, and lists of months and countries | [Security-Review2](Security-Review2.md#untested-changes) |
+| Vault page | The vault's own page in the desktop app and in the phone app: unlock, copy, share | [Security-Review2](Security-Review2.md#untested-changes) |
+| Phone autofill | In Chrome, in Firefox and in an app's own sign-in: a page with a frame of another site, the field that has the focus, a sign-in in two screens, and saving a new one | [Security-Review2](Security-Review2.md#untested-changes) |
+| Builds | The Android app with Gradle for `x86_64` and on a device; the desktop's screen capture on macOS and Windows. The Kotlin changes were not compiled | [Security-Review2](Security-Review2.md#untested-changes) |
+| Media helper | The sandbox line in the log on the kernels of production, and on macOS and Windows, each with `media@require-sandbox` on and off | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Apps
 
@@ -247,6 +283,24 @@ left. Each check, its setup and what to record is in
 | Maintenance | The full regression suites and the acceptance run: the screen sweeps MaintenanceTui and MaintenanceServerStatic, MaintenanceAccessWalk, MaintenancePhoneWalk and each phase's walks | mr-boss `plan/impl-maintenance.md` |
 | People | The design §14.3 review walks (PeopleReviewWalk, PeopleNavigationWalk, PeoplePhoneWalk), written and not yet run | mr-boss `plan/impl-people.md` |
 | Marble ERP | Acceptance work after the migration: wiki fixtures, exhaustive role and organization isolation, CSRF, every mounted QVT interaction, physical checks and scanners | [MarbleERPMigration, Limits](archive/MarbleERPMigration.md#limits) |
+| Roles in Marble | Orders, order and shipment detail, picklists, returns and payments, once each as a user of Sell, Buy, Stock and Money: everyday work goes through | [Security-Review2](Security-Review2.md#untested-changes) |
+| Packing | Marble's Pack Shipment with and without a box; a pack of a named asset that is partly on hold | [Security-Review2](Security-Review2.md#untested-changes) |
+| Payments in Marble | Edit Payment: take off an invoice, deliver, apply again | [Security-Review2](Security-Review2.md#untested-changes) |
+| Second person | In BOSS and Marble, a payment above the amount: ask, approve, deliver, reconcile. A bank file leaves out one that waits. A transfer with a fee. Who may raise the amount | [Security-Review2](Security-Review2.md#untested-changes) |
+| Purchase requests | A team member who is no buyer makes one; a buyer edits the items of one that is approved, and the approvers see it | [Security-Review2](Security-Review2.md#untested-changes) |
+| Orders by API | An order by REST with a person's key, and by a partner's account | [Security-Review2](Security-Review2.md#untested-changes) |
+| Projects | The copy of a project that has restricted tasks; the client contact's view of a project; find dialogs and their order in the client portal | [Security-Review2](Security-Review2.md#untested-changes) |
+| Report builder | Create Report from the menu and by its tab | [Security-Review2](Security-Review2.md#untested-changes) |
+| Catalog | The clone of a product by a catalog editor; labels, printed on a real printer | [Security-Review2](Security-Review2.md#untested-changes) |
+| Stock | The Update and Receive dialog of an asset, the count's date form and the time period form | [Security-Review2](Security-Review2.md#untested-changes) |
+| Searches | Commons Search and Quick Search as a user without the right to amounts and as one who only reads sales. A search for people after a new index | [Security-Review2](Security-Review2.md#untested-changes) |
+| Separation | A separation with an end of access on its date, seen the next day on each server; the notice to who may end it; a second administrator who leaves | [Security-Review2](Security-Review2.md#untested-changes) |
+| New organization | In Accounting's setup, Copy from another organization: the preview names what is not copied, and the new organization works | [Security-Review2](Security-Review2.md#untested-changes) |
+| Two organizations | The user's page and a group's page for a person of two organizations, as the administrator of one: the buttons are gone and the line reads well. A shared supplier's contact record as a buyer in BOSS and in Marble | [Security-Review2](Security-Review2.md#untested-changes) |
+| Outside contacts | End access on the customer's, the supplier's and the contact's page, and the portal afterwards | [Security-Review2](Security-Review2.md#untested-changes) |
+| Private contact data | An employee's address book entry, contact record and phone book as a colleague, as HR and as the employee, on the pages and by CardDAV | [Security-Review2](Security-Review2.md#untested-changes) |
+| Duplicates | A merge of two people of whom one has an account | [Security-Review2](Security-Review2.md#untested-changes) |
+| Payroll | A run in which one person's tax profile cannot be read: the others go on, and the page says why | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Security review remainders
 
@@ -260,6 +314,13 @@ The parts of the security review's last findings that need a device, a build or 
 | On an Android phone, the contacts sync with its two services not exported (`ContactsSyncService`, `ContactsAuthenticatorService`), as Android's own sample declares them: they are exported now, with no permission. If the sync still runs, declare them so and take them out of the list in `moqui-client/tests/android_settings.rs` | [clients' matrix](../docs/security/proofs/clients/README.md), MASVS-PLATFORM-1 |
 | In a terminal: a conf file edited for longer than five minutes, then saved with the password in its form; a SQL statement refused for an old sign-in, run again after the confirmation | [Recent-Auth](../docs/security/Recent-Auth.md) |
 | Real UDP phones and a PBX against the dialog-aware SIP target, once it is built (SEC-COM-84, [Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
+| Authenticator: scan the QR code of the second factor's page with the camera of a phone, in light and dark, and sign in with the code | [Security-Review2](Security-Review2.md#untested-changes) |
+| Radio, phone and link credentials: close an account that has a radio, a phone, app passwords, mailed links and open invitations: each stops working, and the page says what ended. A link mailed before an administrator changed the address | [Security-Review2](Security-Review2.md#untested-changes) |
+| Several servers: two servers on one database: end a person's sessions on one and see them end on the other | [Security-Review2](Security-Review2.md#untested-changes) |
+| Demo data: on a server with the purpose production, load it: the warning, and the question. The demo's own sign-in | [Security-Review2](Security-Review2.md#untested-changes) |
+| Development server: `./moq run`, opened from another machine: not reached. With `http_bind=0.0.0.0` it is, and the log says so. A load test from another machine with the setting | [Security-Review2](Security-Review2.md#untested-changes) |
+| End links: `moqui operator end-links`: with the server running, over its socket; with it stopped on a Postgres and a MySQL server; with a seal opened by a passphrase and by shares; a dry run first | [Security-Review2](Security-Review2.md#untested-changes) |
+| Product search: the time of the shop's and the catalog's search on a large catalog | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Build and release
 
@@ -271,6 +332,9 @@ Guide [Build-Test, Offline source release](../docs/Build-Test.md#offline-source-
 | The release pipeline's `offline-source` job (`ci.xml`) needs its `linux-offline` pool: a runner with rootless Podman or Docker and the `localhost/moqui-build` image built with Chromium. The same check ran by hand on 2026-11-24 (`scripts/test-source-archive.sh`, Linux x86-64): the offline build and the Rust and moq tests passed, and the specs but for the Assist canvas frame in Chromium 156, fixed Dec 2 and checked in that image's Chromium (Assist2 AS15), so what is left is provisioning the pool and one tagged run | [JS-Build, Linux checks](archive/JS-Build.md#linux-checks); [Build-Test, Offline source release](../docs/Build-Test.md#offline-source-release) |
 | A `cuda` build run with a CUDA toolkit no newer than the driver, without the PTX wrapper used here (this machine's toolkit 13.3 is newer than its 13.2 driver) | [Build-Test, A CUDA build](../docs/Build-Test.md#a-cuda-build) |
 | On Debian, the names of the ML helpers' dependencies proposed in [Debian-Packaging](Debian-Packaging.md) §6.3: `libcuda1`, `libcudart12`, `libcublas12`, `libcublaslt12`, `libcurand10` for the CUDA helper and `vulkan-icd` for the Vulkan one (written on Ubuntu, unconfirmed) | [ML-Helper](archive/ML-Helper.md) H-5 |
+| Packages: `scripts/check-packages.sh`, once on the final state | [Security-Review2](Security-Review2.md#untested-changes) |
+| Release: a release from fresh clones, `release-archives`, and `./moq advisories` with network; the build at the final pins made twice and compared | [Security-Review2](Security-Review2.md#untested-changes) |
+| Not run together: `sip` without `xmpp`; the whole `./moq test-framework` and `./moq test-apps` on the merged state | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Load and failure
 
@@ -292,6 +356,10 @@ Plan [Sealed-Secrets](archive/Sealed-Secrets.md) (archived 2026-12-03); threat m
 | SSH host key roll | `moqui operator ssh-host-key next`, the fingerprint added to an OpenSSH client's `known_hosts`, switch and rebind: the client connects with no warning | `operator/commands.rs`, S14 |
 | Incident runbook | A tabletop run of [Incident-Response](../docs/security/Incident-Response.md) on a scratch server: seal, `revoke#AllAccess`, the access report for a window, `rotate all --emergency`, the alerts reaching an outside channel | S15 |
 | Outside review | A reviewer outside the project reads what the [review packet](../docs/security/Review-Packet.md) lists; the result is published in `docs/security/` | S10 |
+| New root key | On a scratch runtime: export the seal, make a new root key, wait until the rows have moved, start with the earlier seal file: it does not start and says why, and changes nothing. With the newest bundle it reads everything | [Security-Review2](Security-Review2.md#untested-changes) |
+| Cluster | The same with several processes: one stopped meanwhile, then started with the earlier file and restored from the new bundle | [Security-Review2](Security-Review2.md#untested-changes) |
+| Seal methods | The same once each with `tpm` and `systemd-creds` | [Security-Review2](Security-Review2.md#untested-changes) |
+| Restore | A backup restored on another machine, then the end of what was given out, then a sign-in | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Vaults and managed instances
 
@@ -312,6 +380,8 @@ and Windows.
 | `InstanceDeploy` again | The walk on a Podman host (`--param podmanSocket=...`, the spec's header): its specs changed with the statuses of deployments and instances on December 18, 2026, and were skipped here for want of a host | [Data-Model-Review2](archive/Data-Model-Review2.md) |
 | Hosts | Managed instances on a second machine's Docker or Podman over HTTPS with a client key, and over SSH; here only this machine's sockets were used | [Run-Deploy, Managed instances](../docs/Run-Deploy.md#managed-instances) |
 | Ubuntu 26.04 hosts | Rootless Podman cannot stop a network's pasta process (its AppArmor profile for pasta refuses Podman's signal), so every container removal there answers 500; the driver takes a removal as done when the container is gone, but the pasta processes may stay. Check that a profile allowing `signal (receive) peer=podman` ends them, and file it upstream | [Build-Test](../docs/Build-Test.md) |
+| Container hosts | A real Docker and a real Podman host: an image by its digest over several looks, one built on the host, a private registry's login, a rollback | [Security-Review2](Security-Review2.md#untested-changes) |
+| Night rotation | A manager of two members with a rotation under machine access. One server moved to another host: the others are rotated, the administrators are told once, and one approval lets the moved one go on | [Security-Review2](Security-Review2.md#untested-changes) |
 - Live location on a real Android phone: the confirmation, Not now, the notification's Stop, a removed location permission, sign-out while sharing, Android 14's dismissed notification, and the XMPP opt-in with a real XMPP client (the emulator walk covers the start, the notification and Stop; on the emulator Not now and sign-out end the share, and a removed permission ends the app's process, so the share stays listed for its audience until its end: issue #242).
 
 ### Edge node and deployment topologies
@@ -396,6 +466,10 @@ member's login key. Guides [Connect-Claude](../docs/ai/Connect-Claude.md),
 | Edge node | A served test of two pairings' SIP on one edge node (E16's acceptance covers web, mail, chat, PASS and delegate, `edge_domains_comms` XMPP and TURN; two pairings' numbers and realms are unit tested in `sip::owners`); a served test of the chat media path's 409 on an all-in-one node (it needs a delivered file on one side; unit tested in `chat_bridge_edge_tests`) | [Edge-Node2 §2.3](archive/Edge-Node2.md#23-test-gaps) |
 | Edge node | Mantle's own `handle#Call` through the host: loading mr-mantle in a host test is too slow for a regression test | [Edge-Node2 §2.3](archive/Edge-Node2.md#23-test-gaps) |
 | BOSS walks | Projects and Commons have no golden-path client walk in the regression suite (one per app) | [Test-Reduction, Order of work](archive/Test-Reduction.md#order-of-work) |
+| Spec times | Specs at or near the 15 seconds, to be timed alone on a quiet machine and cut or moved. mr-boss: ProjectsAccess, ProjectRequests, AccountingReporting, ProductsPricing, PeopleAccessLater, Chatter, Contacts. mr-mantle: ReturnPolicies, WarehouseReceiving, WarehousePacking, AccountingPaymentRunControls, AccountingControls, OrderToCashTime, OrderShipmentAddresses, UserProvisioning, PurchaseRequests, PayAssignments, SupportPortal, FilteredGrantWrites. mr-marble: MoneyRecords, EditPartySecurity. mr-pass: ShopSubscriptions. This repository: EntityModeler, ArtifactBrowser, BasicComms and the proof V3WebFrontend | [Security-Review2](Security-Review2.md#untested-changes) |
+| Chat bridges | The three basic-comms specs of the bridges on a quiet machine: they passed, but over the time budget | [Security-Review2](Security-Review2.md#untested-changes) |
+| Federation and call limits | The limits under load: unit tests cover the counters, and no test sends that much | [Security-Review2](Security-Review2.md#untested-changes) |
+| End links | A kind of credential that fails in `moqui operator end-links`: that the others go on | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ## Checks to run, after v0.1.0
 

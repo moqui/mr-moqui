@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use super::{db_parts, file_size_of, stamp_millis, text_of, DB_FILE, DB_HISTORY, DB_RESOURCE};
 use crate::entity::facade::EntityFacade;
@@ -229,8 +230,9 @@ impl EntityFacade {
             .map(|(_, change)| change))
     }
 
-    /// The bytes of every file under `location` (a file: its own size), by `fileSize` where the rows have it.
-    pub fn db_resource_tree_size(&self, location: &str) -> Result<u64, Error> {
+    /// The bytes of every file under `location` (a file: its own size), by `fileSize` where the rows have it, as far as
+    /// `walk` lets.
+    pub fn db_resource_tree_size(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         self.ensure_db_tables()?;
         let parts = db_parts(location)?;
         let start = if parts.is_empty() {
@@ -268,19 +270,55 @@ impl EntityFacade {
                 .collect();
             let files = self.file_rows(&ids)?;
             for row in rows {
+                walk.count()?;
                 if row.is_file {
-                    total += match files.get(&row.id) {
+                    total = total.saturating_add(match files.get(&row.id) {
                         Some(file) if file.get("fileSize").is_some_and(|size| !size.is_null()) => {
                             file_size_of(file, &row.id)?
                         }
                         _ => self.measured_size(&row.id)?,
-                    };
+                    });
                 } else {
                     pending.push((Some(row.id), depth + 1));
                 }
             }
         }
         Ok(total)
+    }
+
+    /// How many files are under `location` (1 for a file, 0 where nothing is), as far as `walk` lets.
+    pub fn db_resource_file_count(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
+        self.ensure_db_tables()?;
+        let parts = db_parts(location)?;
+        let start = if parts.is_empty() {
+            None
+        } else {
+            match self.node_at(&parts)? {
+                None => return Ok(0),
+                Some(node) if node.is_file => return Ok(1),
+                Some(node) => Some(node.id),
+            }
+        };
+        let mut count = 0u64;
+        let mut pending = vec![(start, 0usize)];
+        while let Some((parent, depth)) = pending.pop() {
+            if depth > MAX_DEPTH {
+                tracing::warn!(
+                    location,
+                    "dbresource tree is deeper than {MAX_DEPTH}; the count stops there"
+                );
+                continue;
+            }
+            for row in self.rows_under(parent.as_deref())? {
+                walk.count()?;
+                if row.is_file {
+                    count += 1;
+                } else {
+                    pending.push((Some(row.id), depth + 1));
+                }
+            }
+        }
+        Ok(count)
     }
 
     /// The paths, relative to `location`, of the files under the directory at `location`, at most `limit`, in name

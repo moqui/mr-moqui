@@ -194,6 +194,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a
                 URL to fetch (HTTPS; file and ssh run the system git and ssh); the repository's remoteUrl when
                 empty (one that is not https or http needs GIT_REPOSITORY_ADMIN)</description></parameter>
+            <parameter name="trustedSource" type="Boolean" default="false"><description>For a call with authorization
+                disabled: the source is the caller's own and not an address it was given, so it may be another repository,
+                a directory or a URL that is not HTTPS. Ignored with authorization on, where the user's rights are
+                asked.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="headCommitId"/>
@@ -834,12 +838,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="update" noun="GitRepository" type="rust" location="moqui_git::service::hosting::update_repository">
         <description>A repository's description, default branch (an existing branch) and default merge method (GmmMerge
-            or GmmSquash). Needs delete. Its path is set#GitRepositoryPath's.</description>
+            or GmmSquash), and whether its pipelines run. Needs delete. Its path is set#GitRepositoryPath's.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="description"/>
             <parameter name="branch"/>
             <parameter name="defaultMergeMethodEnumId"/>
+            <parameter name="pipelinesEnabled"><description>Y, N, or empty for the default (GitRepository.pipelinesEnabled).
+                Y for the storage of a drive or a wiki space needs GIT_CI_ADMIN too, or authorization disabled</description></parameter>
         </in-parameters>
     </service>
     <service verb="delete" noun="GitRepository" type="rust" location="moqui_git::service::repository::delete_repository"
@@ -1068,6 +1074,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requiredStatusContexts" type="List"/>
             <parameter name="allowedMergeMethods" type="List"><description>Empty: any</description></parameter>
             <parameter name="mayPushDirectly" type="Boolean"/>
+            <parameter name="mayMerge" type="Boolean"><description>False for a user outside the ref's push group while
+                no rule asks for an approval: only its members merge there</description></parameter>
         </out-parameters>
     </service>
     <!-- hemp: framework:process/ProcessPush -->

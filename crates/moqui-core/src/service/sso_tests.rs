@@ -1084,10 +1084,28 @@ fn the_sso_linked_service_hears_of_a_sign_in_once_and_not_of_a_manual_link() {
         context.message().errors()
     );
 
-    // A manual link requires a recent sign-in even under a disabled parent. Confirming identity
-    // for the edit must not fire the provider's sign-in hook a second time.
+    // A manual link is an account administrator's and requires a recent sign-in, even under a disabled parent. Confirming
+    // identity for the edit must not fire the provider's sign-in hook a second time.
     {
         let _authz = context.disable_authz();
+        for (entity, name, value) in [
+            (
+                "moqui.security.UserGroupPermission",
+                "userPermissionId",
+                "ADMIN_IDENTITY_MANAGE",
+            ),
+            ("moqui.security.UserGroupMember", "userId", user_id.as_str()),
+        ] {
+            seed(
+                &facade,
+                entity,
+                &[
+                    ("userGroupId", Value::string("SSO_LINKERS")),
+                    (name, Value::string(value)),
+                    ("fromDate", crate::user::stamp_value(0)),
+                ],
+            );
+        }
         let mut parameters = BTreeMap::new();
         parameters.insert("userId".to_string(), Value::string(&user_id));
         parameters.insert("externalUserId".to_string(), Value::string("9999"));

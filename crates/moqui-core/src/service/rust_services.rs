@@ -67,6 +67,13 @@ pub(crate) fn get(location: &str) -> Option<RustServiceFn> {
     registry().get(location).copied()
 }
 
+/// Whether a function of the crate `name` is registered.
+pub(crate) fn has_crate(name: &str) -> bool {
+    registry()
+        .keys()
+        .any(|location| location.split("::").next() == Some(name))
+}
+
 fn registry() -> &'static BTreeMap<&'static str, RustServiceFn> {
     REGISTRY.get_or_init(build)
 }

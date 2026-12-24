@@ -53,7 +53,7 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 | Replaced, encryption key | `decrypt-only` | Only opens. For `field` the rewrap job moves every row to the new version; a `vault-machine` item is sealed again at its next use, a radio's kept key within a minute |
 | Replaced, signing key | `decrypt-only` with an end time | Only verifies, for the purpose's lifetime below, then nothing |
 | Refused | `decrypt-only`, below the purpose's floor in `seal.json` | After an emergency rotation a signing key verifies nothing, and no later rotation brings it back |
-| Destroyed | The row is deleted | By the operator: `moqui operator retire KEY_ID` (`field.1`), refused while a value of the database is under the version, while a signing key still verifies, and within a day of the rotation. The key is then in no place of the server. A backup made before still holds it, wrapped, and its values: destroying old backups is the deployer's |
+| Destroyed | The row is deleted | By the operator: `moqui operator retire KEY_ID` (`field.1`), refused while a value of the database is under the version, while a signing key still verifies, and within a day of the rotation. The key is then in no place of the server. A backup made before still holds it, wrapped, and its values: destroying old backups is the deployer's. After `moqui operator rotate-root` the rows of later backups are wrapped under a new key, out of the reach of whoever did not open them before |
 
 | Purpose | Kind | Protects, and nothing else | A replaced version verifies for |
 | --- | --- | --- | --- |
@@ -89,8 +89,8 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 
 | Key | Algorithm | Used for, and nothing else | Replaced | What a replacement breaks |
 | --- | --- | --- | --- | --- |
-| The root key (`seal.json`) | 256 random bits | Wraps the bootstrap secrets, the `SecretValue` data key and the keyring key; keys the file's MAC | `moqui operator rotate-root`, with the recovery shares; `rekey` changes only its wrap | Nothing; export the recovery bundle again |
-| `SecretValue` data key, keyring key | AES-256-GCM | Seal the `SecretValue` rows; wrap the keyring's keys | Not replaced: `rotate-root` wraps the same keys again | - |
+| The root key (`seal.json`) | 256 random bits | Wraps the bootstrap secrets, the `SecretValue` data key and the keyring key; keys the file's MAC | `moqui operator rotate-root`, with the recovery shares; `rekey` changes only its wrap, but off the `dev` seal it makes a new one | Nothing; export the recovery bundle again, and keep the one before as long as a database backup of its time |
+| `SecretValue` data key, keyring key | AES-256-GCM | Seal the `SecretValue` rows; wrap the keyring's keys | With the root key: the rows move to the new ones, on a cluster once every live member has them, and the ones before are dropped | Nothing |
 | Recovery shares | Shamir shares of a 256-bit key | Open the seal; authorize `rekey` and `rotate-root` | Not replaced by either command; made once at `init`, or at a `rekey` off the `dev` seal | - |
 | `entity-facade@crypt-pass`, `@crypt-pass-old` | A pass | Field encryption on a server with no seal; with one, the `field` purpose does it | By hand, with `--force`; the one replaced becomes `crypt-pass-old`, which only opens | Nothing, once the rewrap has run |
 | `entity-facade/datasource@password`, the embedded database's superuser with it | A secret | Signing in to the database | At the database, then by hand | The server until both match |

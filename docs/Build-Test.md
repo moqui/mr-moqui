@@ -752,8 +752,8 @@ logs each difference, and `moqui embedded extract` writes them out
 ([Built-in runtime files](Run-Deploy.md#built-in-runtime-files)). With no
 `MOQUI_CONF`, it merges `<runtime>/MoquiConf.xml`, else `<runtime>/conf/MoquiDevConf.xml`. `--tgz` needs GNU or BSD tar.
 The embedded database, OpenSearch and Chromium go in when they are in `runtime/`, so the embedded Postgres must be
-stopped; `--no-data` leaves out the database, OpenSearch data, `.env`, `cert/` and the local models (`models/`) for a
-fresh instance, and `--no-downloads` OpenSearch, Chromium and the models. A binary runs on the OS and CPU it was built
+stopped; `--no-data` takes of `runtime/` only `components/`, `conf/` and the downloaded programs for a fresh instance,
+and names what it left out ([Archive](Run-Deploy.md#from-an-archive)), and `--no-downloads` OpenSearch, Chromium and the models. A binary runs on the OS and CPU it was built
 for.
 
 A production archive carries no tests, plans or dev tools by default: it leaves out each component's `test/` (the
@@ -1164,7 +1164,7 @@ with the release proposal ([Releasing](#releasing)); a customized build runs the
 its own version:
 
 - `./moq release-audit` writes `release-audit-<version>.md`, in seconds: the dependency advisories (cargo deny for the
-  workspace and the apps' targets, `./moq audit-js`); each repository's state; each commit author of each repository
+  workspace, the apps' targets and the GPL helper's crates, `./moq audit-js`); each repository's state; each commit author of each repository
   against both lists of its `AUTHORS.md` ([Contributions, At a release](dev/Contributions.md#at-a-release)); the
   versions (the framework, the app crates, each `component.xml` and its `depends-on`, `addons.xml`); the licenses
   (each repository's, cargo deny's licenses, bans and sources, and every crate of the locks and library of the
@@ -1174,8 +1174,11 @@ its own version:
 - `./moq advisories --release` fails when any advisory is left; without `--release`, as CI's nightly pipeline runs it, it
   lists each vulnerability with the day that is the goal for its fix (critical 14 days, high 30, from its publication) and
   fails, as a reminder, on one past it (`crates/moqui-release/src/advisories.rs`). The times are goals of a volunteer
-  project, not commitments. It sees the crates, and `./moq audit-js` the JavaScript libraries; the programs the packages
-  carry (Postgres, OpenSearch, the browser engine) and the crates taken from git forks are in no advisory check.
+  project, not commitments. It sees the crates of the workspace, the apps and the GPL helper (`helpers/mr-gpl-helper`,
+  cloned when it is not there; without it they are reported as not checked, and it fails), and `./moq audit-js` the
+  JavaScript libraries; the programs the packages carry (Postgres, OpenSearch, the browser engine, the GPL helper's FFmpeg
+  and codecs) and the crates taken from git forks are in no advisory check, so look for newer versions of them before a
+  release (FFmpeg's and the codecs' are pinned in the helper's `scripts/build-ffmpeg.sh`).
 - `./moq release-test` runs steps 1 to 5 and 7 below, with the source archive and its offline check, and writes
   `release-test-<version>.md`: the security proofs first (the ASVS proofs of `test/proofs`, the clients' MASVS tests),
   then each step's result, time and counts, each failure with its message and log, the budget lines, the steps not run
@@ -1355,7 +1358,11 @@ them again, writes `SHA256SUMS` of them all and signs it with the release's SSH 
 
 - **Ready.** Each repository of the release (mr-moqui, the add-ons `addons.xml` names and `helpers/mr-gpl-helper`, all
   git clones: an unpacked zip has no tag to be checked by) is clean and at its tag `v<version>`; `--untagged` makes a rehearsal, with those as warnings and `DOWNLOADS.md`
-  marked. `--skip source,server,desktop,android` leaves parts out.
+  marked. `--skip source,server,desktop,android` leaves parts out. The archives pack all of `runtime/components` and
+  `runtime/conf`, and the binaries link the crate of every component there, so the task also refuses, and names, what
+  lies there and is not of the release: a component `addons.xml` does not list, and any file git ignores (a copy of
+  `.env`, an instance's settings) but the build's output. A checkout used for other work usually has some: make the
+  release from fresh clones at the tag.
 - **The Linux binaries** are built in the build image, `localhost/moqui-build` (`podman/build.sh --build-image
   --desktop`, which adds GTK 4's headers, patchelf and the Tauri CLI), through `podman/build.sh --run-in-build-image`:
   its target directory is `target/build-image`, with the host's cargo registry and git dependencies, Postgres archives, CEF and embed
