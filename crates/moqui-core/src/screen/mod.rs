@@ -344,6 +344,8 @@ fn handle(
     json_list: Option<&[Value]>,
     sink: Option<Box<dyn web::stream::OutputSink>>,
 ) -> Result<WebResponse, Error> {
+    // a page looking for changes leaves nothing behind (watch/check.rs), in its session either
+    let _check = crate::watch::check::begin(request);
     let session_cookie = web::session_cookie_of(request);
     let visitor_cookie = web::visitor_cookie_of(request);
     let presented = session_cookie
@@ -432,6 +434,7 @@ fn handle(
     // What the last response saved for this request sits under the request's own parameters.
     let saved = user::session::take_saved_parameters();
     let error_parameters = user::session::take_error_parameters();
+    let once = !saved.is_empty() || !error_parameters.is_empty();
     let own = parameters;
     let merged;
     // the parameter a device's registration fixed (a wall display's playlist) is the request's, whatever was sent
@@ -455,6 +458,7 @@ fn handle(
         web::stream::offer(sink);
     }
     web::set_multipart(multipart.clone());
+    web::set_once(once);
     web::set_error_parameters(error_parameters);
     web::set_host(request.header("host").unwrap_or(""));
     web::set_request_info(request);
@@ -569,6 +573,12 @@ fn handle(
     };
     // so that the page can tell Assist that its act would have written
     let mut response = response;
+    if crate::watch::check::refused() {
+        let named = |name: &str| name.eq_ignore_ascii_case(crate::watch::WATCHED_HEADER);
+        response.headers.retain(|(name, _)| !named(name));
+        let refused = (crate::watch::WATCHED_HEADER.to_string(), "refused".to_string());
+        response.headers.push(refused);
+    }
     if let Some(fence) = assist_act {
         let found = if fence.violations().is_empty() {
             "read"

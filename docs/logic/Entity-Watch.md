@@ -16,6 +16,32 @@ The design and what is still to come are in [plans/Entity-Watch.md](../../plans/
 The registry holds a 64-bit hash of the entity's name and the key values, not the values: about 48 bytes for each record
 of each tab. With no tab open a write costs one atomic load.
 
+### Between the tab and the server
+
+The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
+nothing for, which it reads again: so nothing is missed over a restart, a dropped socket or a part put out by the limits.
+News are joined and sent at most twice a second. A message names the part, whether something in it changed, and for the
+records the screen is about their id and whether it was the user, another user or the system; no value, no name and no
+field.
+
+An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it shows something the session gives only once
+(a saved message, the values of a failed form), which reading it again would lose.
+
+A request with the header `X-Moqui-Watch-Check: 1` is a **check**: the tab looks whether what it shows is still so. It may
+only read, does not keep the session from going idle, takes nothing the session gives once, is no page in the user's
+history, and is not counted by the tarpit when the server told the tab to look. It reads the primary
+database. A page that writes as it is made answers a check with `X-Moqui-Watch: refused`.
+
+The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
+after its socket is gone.
+
+### In a cluster
+
+Each server holds the watches of the tabs whose sockets it has. While it has any it says so to the others on the topic
+`entity-watch`, and they send it the keys of what is committed on them, joined into one message twice a second. With no
+tab open on any other server nothing is sent. A request that another server answers sends what it read to the one with the
+tab's socket. After a gap in the messages every tab looks again.
+
 ## What is watched
 
 Every entity but those that are cached (`cache="true"`), configuration (`use="configuration"`) or logs
@@ -54,4 +80,5 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 | `max-find-rows` | `250` | The rows of one find that are watched |
 | `co-edit` | `true` | Whether forms may be edited together |
 
-At the limit the user with the most watches loses their oldest.
+At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
+and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)).

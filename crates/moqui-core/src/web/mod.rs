@@ -286,6 +286,8 @@ struct WebSlot {
     saved: Option<crate::user::session::SavedForPage>,
     /// The failed-submit inputs the last response saved, taken from the session when the request started.
     error_parameters: BTreeMap<String, String>,
+    /// See [`shows_once`].
+    once: bool,
     /// The `Host` header of the request.
     host: String,
     /// The full URL of the request and its `Referer`, for an artifact hit. Empty with no socket.
@@ -364,6 +366,7 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
             multipart: BTreeMap::new(),
             saved: None,
             error_parameters: BTreeMap::new(),
+            once: false,
             host: String::new(),
             request_url: String::new(),
             request_details: String::new(),
@@ -426,6 +429,9 @@ pub(crate) fn saved_for_page() -> crate::user::session::SavedForPage {
         return saved;
     }
     let mut taken = crate::user::session::take_saved_for_page();
+    if !taken.is_empty() {
+        crate::watch::note_once();
+    }
     WEB.with(|slot| {
         if let Some(web) = slot.borrow_mut().as_mut() {
             if taken.error_parameters.is_empty() {
@@ -435,6 +441,20 @@ pub(crate) fn saved_for_page() -> crate::user::session::SavedForPage {
         }
     });
     taken
+}
+
+/// Note that the last response saved parameters or failed-submit inputs for this request.
+pub(crate) fn set_once(once: bool) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.once = once;
+        }
+    });
+}
+
+/// Whether this request has what the last response saved for it, which the same request would not have again.
+pub(crate) fn shows_once() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.once))
 }
 
 /// Keep the failed-submit inputs this request took from the session when it started

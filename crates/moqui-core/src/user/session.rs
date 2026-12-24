@@ -2156,11 +2156,13 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
                 lock_sessions(&factory).note_limited(id, limit);
             }
             drop_live(&factory, id);
+            crate::watch::session_ended(&factory, id, text("movedTo").filter(|_| ending.follows));
         }
         // the server that sent it ended its own
         if message.origin_id != crate::notify::origin_id() {
             for id in live_sessions_of(&factory, &message.body) {
                 drop_live(&factory, &id);
+                crate::watch::session_ended(&factory, &id, None);
                 // its row may have been written after the other server looked for it
                 let gone = factory.entity().map(|facade| delete_session_row(&facade, &id));
                 if let Some(Err(err)) = gone {
@@ -2755,6 +2757,15 @@ pub struct SavedForPage {
     pub errors: Vec<String>,
     pub validation_errors: Vec<BTreeMap<String, String>>,
     pub error_parameters: BTreeMap<String, String>,
+}
+
+impl SavedForPage {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+            && self.errors.is_empty()
+            && self.validation_errors.is_empty()
+            && self.error_parameters.is_empty()
+    }
 }
 
 pub fn take_saved_for_page() -> SavedForPage {
@@ -3764,6 +3775,9 @@ fn end_oldest_over(
 
 /// Record a request on a bound session. `lastUpdatedStamp` is rewritten at most every quarter timeout.
 fn touch_session(factory: &ExecutionContextFactory, id: &str) {
+    if crate::watch::check::checking() {
+        return;
+    }
     let timeout = session_timeout_millis(factory);
     let now = now_millis();
     let mut table = lock_sessions(factory);
@@ -3862,7 +3876,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
     }
     let now = now_millis();
     let listening = factory.webapp_scripts().has_listeners();
-    let (purge, spent, limited) = {
+    let (purge, spent, limited, expired) = {
         let mut table = lock_sessions(factory);
         let mut expired = Vec::new();
         let mut spent = Vec::new();
@@ -3874,7 +3888,7 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
                 spent.push(id.clone());
                 limited.push(live.columns.clone());
             }
-            if ends && listening {
+            if ends {
                 expired.push(id.clone());
             }
             !ends
@@ -3883,13 +3897,18 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
             table.note_limited(id, BY_HOURS);
         }
         table.limited.retain(|_, (_, at)| now - *at < ENDED_BY_MILLIS);
-        table.expired.extend(expired);
+        if listening {
+            table.expired.extend(expired.iter().cloned());
+        }
         let purge = now.saturating_sub(table.last_purge) > 60_000;
         if purge {
             table.last_purge = now;
         }
-        (purge, spent, limited)
+        (purge, spent, limited, expired)
     };
+    for id in &expired {
+        crate::watch::session_ended(factory, id, None);
+    }
     let Some(facade) = factory.entity() else {
         return Ok(());
     };
@@ -4489,6 +4508,10 @@ fn unbind_current() {
 /// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep; one whose row is gone by the
 /// time it is written had ended, and ends here too ([`flush_id`]).
 fn store_view(table: &mut SessionTable, id: &str, view: &ThreadView) {
+    // a page looking for changes changes nothing of the session, nor uses up what it gives once
+    if crate::watch::check::checking() {
+        return;
+    }
     if let Some(live) = table.sessions.get_mut(id) {
         if !live.retired {
             apply_thread(live, view);

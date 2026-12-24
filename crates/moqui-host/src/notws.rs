@@ -48,6 +48,7 @@ pub(crate) mod calc;
 #[path = "notws/calc_off.rs"]
 pub(crate) mod calc;
 pub(crate) mod collab;
+pub(crate) mod watch;
 #[cfg(feature = "rtc")]
 pub(crate) mod rtc;
 #[cfg(not(feature = "rtc"))]
@@ -136,6 +137,14 @@ enum Credential {
 }
 
 impl Credential {
+    /// The credential as Entity Watch keeps it, whose end ends the watches.
+    fn watched(&self) -> moqui_core::watch::Credential {
+        match self {
+            Self::Session(id) => moqui_core::watch::Credential::Session(Arc::from(id.as_str())),
+            Self::LoginKeyHash(hash) => moqui_core::watch::Credential::LoginKey(Arc::from(hash.as_str())),
+        }
+    }
+
     /// Stand on the id the session has now, when a re-authentication gave it a new one
     /// ([`moqui_core::user::session::current_id`]).
     fn follow(&mut self, factory: &ExecutionContextFactory) {
@@ -591,6 +600,7 @@ async fn run_socket(
     ping.tick().await;
     let mut pinged = tokio::time::Instant::now();
     let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut signed_out = false;
     loop {
         tokio::select! {
             biased;
@@ -616,6 +626,7 @@ async fn run_socket(
                         code: 1008,
                         reason: "authentication is no longer valid".into(),
                     }))).await;
+                    signed_out = current.is_ok();
                     break;
                 }
             }
@@ -623,7 +634,7 @@ async fn run_socket(
                 if matches!(incoming, Some(Ok(Message::Text(_) | Message::Binary(_)))) {
                     last_heard = tokio::time::Instant::now();
                 }
-                if !handle_incoming(&mut socket, &factory, &slot, incoming).await {
+                if !handle_incoming(&mut socket, &factory, &slot, &mut credential, incoming).await {
                     break;
                 }
             }
@@ -655,6 +666,7 @@ async fn run_socket(
     }
     tracing::debug!(session_id = %slot.session_id, user_id = %slot.user_id, "notification socket closed");
     end_socket(&factory, id, &mut rx);
+    watch::socket_closed(&factory, id, signed_out);
     offline_when_gone(&factory, &slot.user_id);
 }
 
@@ -683,6 +695,7 @@ async fn handle_incoming(
     socket: &mut WebSocket,
     factory: &Arc<ExecutionContextFactory>,
     slot: &Arc<Slot>,
+    credential: &mut Credential,
     incoming: Option<Result<Message, axum::Error>>,
 ) -> bool {
     match incoming {
@@ -697,6 +710,10 @@ async fn handle_incoming(
             }
             // a call signaling frame (JSON with `rtc`)
             if rtc::handle(factory, slot, &text) {
+                return true;
+            }
+            // what the page of this tab shows (JSON with `watch`)
+            if watch::handle(factory, slot, credential, &text) {
                 return true;
             }
             // A topic change is a set update on this socket; it needs no execution context or worker.

@@ -59,7 +59,7 @@ impl Plan {
             return None;
         }
         let watches = facade.watches();
-        let key = watches.hash_key();
+        let key = watches.hash_key()?;
         let maker = KeyMaker::new(key, entity, dialect, model)?;
         let full = entity.watch_use() == WatchUse::Full;
         let mut owners = Vec::new();

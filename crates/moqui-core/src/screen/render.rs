@@ -1010,6 +1010,9 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
             return Ok(());
         }
         let reading = reading.filter(|_| info.transition(Some(job.method)).is_some_and(|found| found.read_only));
+        if let Some(reading) = &reading {
+            reading.announce(web::shows_once());
+        }
         run_transition(factory, job, info)?;
         watch(reading);
         return Ok(());
@@ -1075,6 +1078,9 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     if !bundle {
         arm_stream(job, &facade, &state);
     }
+    if let Some(reading) = &reading {
+        reading.announce(web::shows_once());
+    }
     let begin = state.url_info.begin_transaction;
     let timeout = state.url_info.transaction_timeout;
     in_transaction(begin, timeout, || render_screens(&state, &facade))?;
@@ -1108,6 +1114,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
 /// when the head goes.
 fn arm_stream(job: &Job<'_>, facade: &ScreenFacade, state: &Rc<RenderState>) {
     let streams = job.render_mode.is_none()
+        && !crate::watch::check::checking()
         && !state.binary
         && matches!(state.output_kind, OutputKind::Html | OutputKind::Text)
         && !matches!(state.render_mode.as_str(), "qvue" | "qjs")
@@ -1263,6 +1270,7 @@ fn record_history(job: &Job<'_>, state: &RenderState) {
         || !target.history
         || matches!(state.render_mode.as_str(), "qjs" | "qvue")
         || web::output_status() != 200
+        || crate::watch::check::checking()
     {
         return;
     }

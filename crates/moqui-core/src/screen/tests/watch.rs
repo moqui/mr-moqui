@@ -22,7 +22,8 @@ use moqui_lib::object::Value;
 
 use super::{header_value, request, webroot, World};
 use crate::screen::serve_at;
-use crate::watch::{record_key, Credential, Live, TabKey, TabNews, TAB_HEADER};
+use crate::watch::check::CHECK_HEADER;
+use crate::watch::{record_key, Credential, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
 use crate::web::{WebRequest, WebResponse};
 
 const JOB: &str = "moqui.basic.print.PrintJob";
@@ -50,11 +51,23 @@ fn fixture(name: &str) -> PathBuf {
              point.jobName = ec.web.parameters.jobName; ec.entity.find(\"{JOB}\").disableAuthz();\
              ec.artifactExecution.disableAuthz(); point.update();</script></actions>\
              <default-response type=\"none\"/></transition>\
+             <transition name=\"note\"><actions><script>ec.message.addMessage(\"saved note\");</script></actions>\
+             <default-response url=\"/Notes\"/></transition>\
              <actions><script>context.point = {find}; printJobId = point.printJobId;</script></actions>\
              <widgets><context record-entity=\"{JOB}\" record-id=\"${{printJobId}}\"/><label text=\"x\"/></widgets></screen>"
         );
         std::fs::write(dir.join(format!("Root/{file}.xml")), screen).unwrap();
     }
+    let writes = format!(
+        "<screen {anyone}><actions><script>ec.artifactExecution.disableAuthz(); const job = {find}; job.jobName = \"x\";\
+         job.update();</script></actions><widgets><label text=\"x\"/></widgets></screen>"
+    );
+    std::fs::write(dir.join("Root/Writes.xml"), writes).unwrap();
+    let notes = format!(
+        "<screen {anyone}><widgets><render-mode><text type=\"qvt\">${{ec.web.savedMessages.map((one) =&gt; one.message).join()}}</text></render-mode>\
+         </widgets></screen>"
+    );
+    std::fs::write(dir.join("Root/Notes.xml"), notes).unwrap();
     dir
 }
 
@@ -68,7 +81,11 @@ struct Page {
 
 impl Page {
     fn open(name: &str) -> Self {
-        let world = World::open("");
+        Self::with_conf(name, "")
+    }
+
+    fn with_conf(name: &str, conf: &str) -> Self {
+        let world = World::open(conf);
         world.user("ada", None);
         for id in ["P1", "P2"] {
             let mut point = world.facade.make_value(JOB).unwrap();
@@ -109,6 +126,14 @@ impl Page {
         self.send(asked, tab)
     }
 
+    /// The same request again, to look for changes.
+    fn check(&self, path: &str, tab: &str) -> WebResponse {
+        let mut asked = request("GET", path);
+        asked.query = vec![("id".to_string(), "P1".to_string())];
+        asked.set_header(CHECK_HEADER, "1");
+        self.send(asked, tab)
+    }
+
     fn save(&self, id: &str, tab: &str) {
         let mut asked = request("POST", "/Point/save");
         asked.set_header("content-type", "application/x-www-form-urlencoded");
@@ -131,6 +156,7 @@ impl Page {
             editing: false,
             scopes: vec![(Arc::from(scope), load)],
             up_to: load,
+            heard: None,
         };
         assert_eq!(
             watches.show(key, Credential::Session(Arc::from("")), 7, live),
@@ -220,4 +246,97 @@ fn a_request_that_shows_no_records_registers_nothing() {
     page.world.facade.watches().configure(&off);
     assert_eq!(page.get("/Point.qvt", "tab1;;page;1").status, 200);
     assert_eq!(sets(), 0, "switched off");
+}
+
+/// A check answers the page as the request did, and leaves nothing behind: no write goes through it, and what the session
+/// gives once is there for the page after it. The answer of a page that shows such a thing says so.
+#[test]
+fn a_page_looking_for_changes_leaves_nothing_behind() {
+    let page = Page::open("check");
+    let watched = |answer: &WebResponse| header_value(answer, WATCHED_HEADER);
+    let first = page.get("/Point.qvt", "tab1;;page;1");
+    assert_eq!(watched(&first).as_deref(), Some("1"));
+    let checked = page.check("/Point.qvt", "tab1;;page;2");
+    assert_eq!((checked.status, checked.body_text()), (200, first.body_text()));
+
+    let refused = page.check("/Writes.qvt", "tab1;;writes;3");
+    assert_eq!(watched(&refused).as_deref(), Some("refused"), "{}", refused.body_text());
+    let name = page.get("/Point/read", "tab1").body_text();
+    assert!(name.contains("first"), "{name}");
+
+    let mut note = request("POST", "/Point/note");
+    note.set_header("content-type", "application/x-www-form-urlencoded");
+    page.send(note, "tab1");
+    for path in ["/Notes.qvt", "/Notes.qvt"] {
+        let checked = page.check(path, "tab1;;notes;4");
+        assert!(checked.body_text().contains("saved note"), "{}", checked.body_text());
+    }
+    let shown = page.get("/Notes.qvt", "tab1;;notes;5");
+    assert!(shown.body_text().contains("saved note"), "{}", shown.body_text());
+    assert_eq!(watched(&shown).as_deref(), Some("once"));
+    let after = page.get("/Notes.qvt", "tab1;;notes;6");
+    assert!(!after.body_text().contains("saved note"), "{}", after.body_text());
+    assert_eq!(watched(&after).as_deref(), Some("1"));
+}
+
+/// The watches of a session end with it.
+#[test]
+fn a_logout_ends_the_watches_of_its_tabs() {
+    let page = Page::open("logout");
+    page.get("/Point.qvt", "tab1;;page;1");
+    let watches = page.world.facade.watches();
+    assert_eq!(watches.stats().tabs, 1);
+    let mut logout = request("POST", "/rest/logout");
+    logout.session_cookie = Some(page.cookie.clone());
+    logout.set_header("x-csrf-token", page.token.clone());
+    let answer = serve_at(&page.world.factory, logout, &webroot().to_string_lossy());
+    assert_eq!(answer.status, 200, "{}", answer.body_text());
+    assert_eq!(watches.stats().tabs, 0);
+}
+
+/// The check a tab was told to make is no hit of its user's at the tarpit; any other one is, so that the mark is no way
+/// around it.
+#[test]
+fn only_a_check_the_server_asked_for_is_no_tarpit_hit() {
+    let conf = "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_XML_SCREEN_TRANS\" \
+                authz-enabled=\"false\" tarpit-enabled=\"true\"/></artifact-execution-facade></moqui-conf>";
+    let page = Page::with_conf("tarpit", conf);
+    let row = |entity: &str, fields: &[(&str, Value)]| {
+        let mut row = page.world.facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, value.clone());
+        }
+        row.create(&page.world.facade).unwrap();
+    };
+    let group = ("artifactGroupId", Value::string("WATCH_TP"));
+    row("moqui.security.ArtifactGroup", std::slice::from_ref(&group));
+    let named = [
+        group.clone(),
+        ("artifactName", Value::string(".*")),
+        ("nameIsPattern", Value::string("Y")),
+        ("artifactTypeEnumId", Value::string("AT_XML_SCREEN_TRANS")),
+    ];
+    row("moqui.security.ArtifactGroupMember", &named);
+    let tarpit = [
+        group,
+        ("userGroupId", Value::string("ALL_USERS")),
+        ("maxHitsCount", Value::I64(50)),
+        ("maxHitsDuration", Value::I64(60)),
+        ("tarpitDuration", Value::I64(60)),
+    ];
+    row("moqui.security.ArtifactTarpit", &tarpit);
+
+    let name = format!("{}/read", page.root.replace("Root.xml", "Root/Point.xml"));
+    let key = format!("ada@AT_XML_SCREEN_TRANS:{name}");
+    let hits = || page.world.factory.tarpit_times(&key).len();
+    page.get("/Point/read", "tab1;;row;1");
+    page.check("/Point/read", "tab1;;row;2");
+    assert_eq!(hits(), 2, "nobody told it to look");
+    page.news("tab1", "row", 2);
+    page.save("P1", "");
+    assert_eq!(page.news("tab1", "row", 2).len(), 1);
+    assert_eq!(page.check("/Point/read", "tab1;;row;3").status, 200);
+    assert_eq!(hits(), 2, "told to look");
+    page.check("/Point/read", "tab1;;row;4");
+    assert_eq!(hits(), 3, "told once, and looked");
 }

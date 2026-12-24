@@ -1,0 +1,278 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! Entity Watch in a cluster. Each member keeps the watches of the tabs whose sockets it has. A member with tabs says so
+//! to the others, who then send it the keys of what is committed on them, joined into one message at each turn; with no
+//! tabs anywhere else nothing is sent. A request of a tab whose socket is on another member sends what its render read
+//! there. No message holds a record's values.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use moqui_lib::sync::lock;
+use serde_json::{json, Value as Json};
+
+use super::{Change, Credential, Focus, Interest, Origin, Part, Shared, SharedChange, TabKey, Watches};
+use crate::cluster;
+use crate::context::ExecutionContextFactory;
+use crate::entity::EntityFacade;
+use crate::notify::{self, TopicMessage, ENTITY_WATCH};
+
+/// A member with tabs says so again this often,
+const SAY_EVERY: Duration = Duration::from_secs(30);
+/// and is taken to have none when it was not heard for this long.
+const HEARD_WITHIN: Duration = Duration::from_secs(95);
+
+/// What this member knows of the others.
+#[derive(Default)]
+struct Others {
+    /// Those with tabs: when each last said so, and the writes noted here for it.
+    with_tabs: HashMap<String, (Instant, Interest)>,
+    /// What this member last said of its own tabs.
+    said: Option<(bool, Instant)>,
+}
+
+/// Kept with the factory, as its listener is.
+struct Sharing {
+    others: Mutex<Others>,
+    _subscription: Option<notify::Subscription>,
+}
+
+/// Listen to the other members of the factory's cluster.
+pub(crate) fn install(factory: &Arc<ExecutionContextFactory>) {
+    let weak = Arc::downgrade(factory);
+    let listener: notify::Listener = Arc::new(move |message| {
+        if message.origin_id == notify::origin_id() {
+            return;
+        }
+        if let Some(factory) = weak.upgrade() {
+            if let Some(facade) = factory.entity() {
+                take(&factory, &facade, message);
+            }
+        }
+    });
+    let subscription = notify::subscribe(ENTITY_WATCH, listener)
+        .map_err(|err| tracing::error!("Entity Watch hears no other member: {}", err.message()))
+        .ok();
+    factory.extension(move |_| Sharing {
+        others: Mutex::default(),
+        _subscription: subscription,
+    });
+}
+
+fn sharing(factory: &ExecutionContextFactory) -> Option<Arc<Sharing>> {
+    factory.extension_if_present::<Sharing>()
+}
+
+fn publish(facade: &EntityFacade, body: Json) {
+    let message = TopicMessage {
+        origin_id: notify::origin_id().to_string(),
+        message_id: String::new(),
+        body,
+    };
+    if let Err(err) = cluster::publish(facade, ENTITY_WATCH, &message) {
+        tracing::warn!("Entity Watch: not told to the cluster: {}", err.message());
+    }
+}
+
+/// Tell the other members what there is to tell. For the host's turn, each time something waits and every few seconds.
+pub fn turn(factory: &ExecutionContextFactory) {
+    let (Some(facade), Some(sharing)) = (factory.entity(), sharing(factory)) else {
+        return;
+    };
+    let watches = facade.watches();
+    let Some(own) = cluster::member_id(&facade).filter(|_| cluster::has_live_peers(factory)) else {
+        let mut others = lock(&sharing.others);
+        if others.said.is_some() || !others.with_tabs.is_empty() {
+            *others = Others::default();
+            watches.share(false);
+        }
+        return;
+    };
+    let tabs = watches.has_tabs();
+    let say = {
+        let mut others = lock(&sharing.others);
+        others.with_tabs.retain(|_, (heard, _)| heard.elapsed() < HEARD_WITHIN);
+        watches.share(!others.with_tabs.is_empty());
+        let say = match others.said {
+            Some((said, at)) => said != tabs || (tabs && at.elapsed() >= SAY_EVERY),
+            None => tabs,
+        };
+        if say {
+            others.said = Some((tabs, Instant::now()));
+        }
+        say
+    };
+    if say {
+        publish(&facade, json!({ "from": own, "tabs": tabs }));
+    }
+    if let Some(shared) = watches.take_shared() {
+        publish(&facade, shared_body(&own, &shared));
+    }
+}
+
+/// Send what a render here read to the member `member`, which has the tab's socket. False when it is this one, or the
+/// factory is in no cluster: then it is registered here.
+pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: &super::read::Seen) -> bool {
+    if member.is_empty() || cluster::member_id(facade).is_none_or(|own| own == member) {
+        return false;
+    }
+    let watches = facade.watches();
+    let mut records: HashMap<u32, Vec<u64>> = HashMap::new();
+    for (key, entity) in seen.records() {
+        records.entry(*entity).or_default().push(*key);
+    }
+    let records: Vec<Json> = records
+        .into_iter()
+        .map(|(entity, keys)| json!([&*watches.name(entity), keys]))
+        .collect();
+    let (session, key) = match &part.credential {
+        Credential::Session(id) => (Some(&**id), None),
+        Credential::LoginKey(hash) => (None, Some(&**hash)),
+    };
+    let body = json!({
+        "target": member, "user": &*part.key.user, "tab": &*part.key.tab, "session": session, "key": key,
+        "scope": &*part.scope, "load": part.load, "age": watches.age_of(seen), "records": records,
+        "focus": seen.focus().iter()
+            .map(|focus| json!([&*focus.entity, &*focus.id, focus.key, focus.viewers]))
+            .collect::<Vec<Json>>(),
+    });
+    let message = TopicMessage {
+        origin_id: notify::origin_id().to_string(),
+        message_id: crate::entity::uuid_v4().unwrap_or_default(),
+        body,
+    };
+    // one that is not there: the tab's next socket is with another member, which finds the part missing
+    if let Err(err) = cluster::send_to(facade, member, ENTITY_WATCH, &message) {
+        tracing::debug!(
+            "Entity Watch: a tab's records were not sent to {member}: {}",
+            err.message()
+        );
+    }
+    true
+}
+
+fn shared_body(own: &str, shared: &Shared) -> Json {
+    let changes: Vec<Json> = shared
+        .changes
+        .iter()
+        .map(|one| {
+            let Change { origin, fields } = &*one.change;
+            let names = |names: &[Arc<str>]| names.iter().map(|name| Json::from(&**name)).collect::<Vec<Json>>();
+            json!({
+                "user": origin.user.as_deref(), "tab": origin.tab.as_deref(), "document": origin.document.as_deref(),
+                "fields": names(fields), "keys": one.keys, "entities": names(&one.entities),
+            })
+        })
+        .collect();
+    json!({ "from": own, "all": shared.all, "changes": changes })
+}
+
+fn text(body: &Json, name: &str) -> Option<Arc<str>> {
+    body.get(name).and_then(Json::as_str).map(Arc::from)
+}
+
+fn list<'a>(body: &'a Json, name: &str) -> &'a [Json] {
+    body.get(name).and_then(Json::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn names(body: &Json, name: &str) -> Vec<Arc<str>> {
+    list(body, name)
+        .iter()
+        .filter_map(Json::as_str)
+        .map(Arc::from)
+        .collect()
+}
+
+fn keys(values: &[Json]) -> impl Iterator<Item = u64> + '_ {
+    values.iter().filter_map(Json::as_u64)
+}
+
+/// Take another member's message.
+fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &TopicMessage) {
+    let body = &message.body;
+    let watches = facade.watches();
+    if body.get("target").is_some() {
+        if cluster::for_this_member(factory, message) {
+            take_part(watches, body);
+        }
+        return;
+    }
+    let Some(from) = text(body, "from") else {
+        return;
+    };
+    if let (Some(tabs), Some(sharing)) = (body.get("tabs").and_then(Json::as_bool), sharing(factory)) {
+        let mut others = lock(&sharing.others);
+        if tabs {
+            let heard = (Instant::now(), watches.take_interest());
+            others.with_tabs.insert(from.to_string(), heard);
+        } else {
+            others.with_tabs.remove(&*from);
+        }
+        watches.share(!others.with_tabs.is_empty());
+        return;
+    }
+    let changes = list(body, "changes").iter().map(|one| SharedChange {
+        change: Arc::new(Change {
+            origin: Origin {
+                user: text(one, "user"),
+                tab: text(one, "tab"),
+                document: text(one, "document"),
+            },
+            fields: names(one, "fields"),
+        }),
+        keys: keys(list(one, "keys")).collect(),
+        entities: names(one, "entities"),
+    });
+    watches.receive(&Shared {
+        changes: changes.collect(),
+        all: body.get("all").and_then(Json::as_bool).unwrap_or_default(),
+    });
+}
+
+/// Register what a render on another member read for a tab whose socket is here.
+fn take_part(watches: &Watches, body: &Json) {
+    let number = |name: &str| body.get(name).and_then(Json::as_u64);
+    let credential = match (text(body, "session"), text(body, "key")) {
+        (Some(id), _) => Credential::Session(id),
+        (None, Some(hash)) => Credential::LoginKey(hash),
+        (None, None) => return,
+    };
+    let (Some(user), Some(tab), Some(scope)) = (text(body, "user"), text(body, "tab"), text(body, "scope")) else {
+        return;
+    };
+    let mut records = Vec::new();
+    for one in list(body, "records") {
+        if let (Some(name), Some(Json::Array(found))) = (one.get(0).and_then(Json::as_str), one.get(1)) {
+            let entity = watches.number(name);
+            records.extend(keys(found).map(|key| (key, entity)));
+        }
+    }
+    let focus = list(body, "focus").iter().filter_map(|one| {
+        Some(Focus {
+            entity: Arc::from(one.get(0)?.as_str()?),
+            id: Arc::from(one.get(1)?.as_str()?),
+            key: one.get(2)?.as_u64()?,
+            viewers: one.get(3)?.as_bool()?,
+        })
+    });
+    let seen = watches.seen_elsewhere(records, focus.collect(), number("age").unwrap_or_default());
+    let part = Part {
+        key: TabKey { user, tab },
+        credential,
+        scope,
+        load: number("load").unwrap_or_default(),
+    };
+    watches.register(part, seen);
+}

@@ -137,8 +137,8 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 |---|---|---|
 | P0 | This document | Done 2026-12-24 |
 | P1 Registry | `entity/watch/`, the conf element (default, `mr-moqui-conf.xsd`, `conf_schema.rs`, merge in `conf.rs`), the entity attribute, an opt-in `watch_scale` test (`moqui-entity`) | Done 2026-12-24 |
-| P2 Read and write hooks | `find.rs`, `query_rest.rs`, `cache.rs`, `value.rs`, `hooks.rs`, `render.rs`; the entity and service speed tests before and after | Open |
-| P3 Delivery | `notws/watch.rs`, topic, clears in `user/session.rs` and `login.rs`, `REQUEST_HEADERS` in `moqui-client/src/proxy.rs`, check requests, gauges, a status block | Open |
+| P2 Read and write hooks | `find.rs`, `query_rest.rs`, `cache.rs`, `value.rs`, `hooks.rs`, `render.rs`; the entity and service speed tests before and after | Done 2026-12-24 |
+| P3 Delivery | `notws/watch.rs`, topic, clears in `user/session.rs` and `login.rs`, `REQUEST_HEADERS` in `moqui-client/src/proxy.rs`, check requests, gauges, a status block | Done 2026-12-24 |
 | P4 Notices | `WebrootWatch.js`, scopes, check, notice, merge, conflict dialog, preference, the volatile texts and lint | Open |
 | P5 People | viewers, names and the hook in mr-mantle, `viewers` on `<context>`, chat | Open |
 | P6 Forms together | form keys (`ScreenQvt.js`, `ScreenQvtStatic.js`, `statics.rs`), the room, the client, the declared forms | Open |
@@ -157,6 +157,14 @@ P1, `watch_scale`, release build, the Linux desktop, 2026-12-24: 1.2M watches of
 | A change one tab watches | 247 ns |
 | Collecting the news of all 10,000 tabs | 3.1 ms |
 | Closing a tab | 6.9 us |
+
+P2, `entity_speed` and `service_speed` before and after, release builds on the same desktop with a load of about 11, best of four and of three runs:
+
+- **Allocations**, which do not vary: the same in every row with no tab open. With a tab open a write in a transaction makes 3 more (create 50 to 53, update 63 to 66, delete 32 to 35), one in its own
+  transaction 4 to 6. A find that is watched makes none for each row.
+- **Times:** with no tab open and with one, the rows differ by up to about 10% both ways, with no direction; two runs of the same program differ as much. The 2% of the target cannot be told apart on this machine.
+
+P3, over a real server and socket on one machine: a save elsewhere reaches the tab within the half second its news are joined for.
 
 ## Verification
 

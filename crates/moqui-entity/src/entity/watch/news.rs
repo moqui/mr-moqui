@@ -83,6 +83,20 @@ impl ScopeNews {
         }
     }
 
+    /// Add what `other` says of the same part.
+    pub(super) fn join(&mut self, other: Self) {
+        self.changed |= other.changed;
+        self.own |= other.own;
+        self.lapsed |= other.lapsed;
+        for document in other.documents {
+            if !self.documents.contains(&document) {
+                self.documents.push(document);
+            }
+        }
+        let room = FOCUS_CHANGES.saturating_sub(self.focus.len());
+        self.focus.extend(other.focus.into_iter().take(room));
+    }
+
     /// Add `change`, of the record `focus` when it is one the screen is about, for the tab `tab` of `user`.
     pub(super) fn add(&mut self, user: &str, tab: &str, change: &Arc<Change>, focus: Option<&Focus>) {
         let origin = &change.origin;
@@ -120,5 +134,7 @@ pub struct TabNews {
     pub user: Arc<str>,
     pub tab: Arc<str>,
     pub socket: u64,
+    /// Counts the tab's messages, so one that was lost is noticed ([`super::Live::heard`]).
+    pub number: u64,
     pub scopes: Vec<ScopeNews>,
 }

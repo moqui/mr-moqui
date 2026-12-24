@@ -134,6 +134,7 @@ fn live(scopes: &[(&str, u64)], up_to: u64) -> Live {
         editing: false,
         scopes: scopes.iter().map(|(scope, load)| (Arc::from(*scope), *load)).collect(),
         up_to,
+        heard: None,
     }
 }
 
@@ -632,6 +633,109 @@ fn the_settings_come_from_the_conf_with_their_defaults() {
     assert_eq!(settings.record_limit(Some(64 << 30)), 2_000_000);
     assert_eq!(settings.record_limit(Some(256 << 20)), 55_924);
     assert_eq!(settings.record_limit(None), 50_000);
+}
+
+/// Changes of made up records, as a commit leaves them.
+fn change(watches: &Watches, keys: impl IntoIterator<Item = u64>) {
+    let change = Arc::new(super::Change::default());
+    let changes: Vec<_> = keys
+        .into_iter()
+        .map(|key| (super::Record::Key(made_up_key(key)), Arc::clone(&change)))
+        .collect();
+    watches.publish(&changes);
+}
+
+/// News that were sent and not heard before the socket closed are made up for: the tab, back on another socket, is told
+/// to look at all it shows again. One that heard them is told nothing, and news that could not be sent wait.
+#[test]
+fn news_lost_with_a_socket_are_made_up_for() {
+    let watches = Watches::default();
+    let key = tab("ada", "t1");
+    let shown = |heard| Live {
+        heard,
+        ..live(&[("s1", 1)], 1)
+    };
+    assert!(watches.register(part(&key, "s1", 1), made_up(&watches, 0, 3)));
+    assert!(watches.show(key.clone(), session("s"), 1, shown(None)).is_empty());
+    change(&watches, [1]);
+    let news = watches.take_news();
+    assert_eq!((news.len(), news[0].number), (1, 1));
+    // the same socket has it on its way
+    assert!(watches.show(key.clone(), session("s"), 1, shown(None)).is_empty());
+    watches.socket_closed(1, false);
+    let missing = watches.show(key.clone(), session("s"), 2, shown(None));
+    assert_eq!(missing, [Arc::from("s1")]);
+    watches.socket_closed(2, false);
+    assert!(watches.show(key.clone(), session("s"), 3, shown(Some(1))).is_empty());
+
+    change(&watches, [2]);
+    let mut news = watches.take_news();
+    watches.put_back(news.remove(0));
+    change(&watches, [2]);
+    let again = watches.take_news();
+    assert_eq!((again.len(), again[0].scopes.len(), again[0].number), (1, 1, 3));
+}
+
+/// A check is the server's doing once for each time the tab was told, and only for the part it was told of.
+#[test]
+fn a_tab_may_check_what_it_was_told_of_once() {
+    let watches = Watches::default();
+    let key = tab("ada", "t1");
+    assert!(watches.register(part(&key, "s1", 1), made_up(&watches, 0, 3)));
+    let missing = watches.show(key.clone(), session("s"), 1, live(&[("s1", 1), ("s2", 1)], 1));
+    assert_eq!(missing, [Arc::from("s2")]);
+    assert!(!watches.may_check(&key, "s1"), "it was told nothing of it");
+    assert!(watches.may_check(&key, "s2") && !watches.may_check(&key, "s2"));
+    change(&watches, [1]);
+    assert!(!watches.may_check(&key, "s1"), "not told yet");
+    let _news = watches.take_news();
+    assert!(!watches.may_check(&tab("bob", "t1"), "s1"), "another user's tab");
+    assert!(watches.may_check(&key, "s1") && !watches.may_check(&key, "s1"));
+}
+
+/// Two members of a cluster: what is committed on one is told to the tabs of the other, when it was read before; too many
+/// changes at once become one word that anything may have changed.
+#[test]
+fn a_change_on_another_member_is_told_to_the_tabs_here() {
+    let (here, there) = (Watches::default(), Watches::default());
+    let key = tab("ada", "t1");
+    assert!(here.register(part(&key, "s1", 1), made_up(&here, 0, 3)));
+    here.show(key.clone(), session("s"), 1, live(&[("s1", 1)], 1));
+    change(&there, [1]);
+    assert_eq!(there.take_shared(), None, "nobody asked for them");
+    there.share(true);
+    change(&there, [1, 7]);
+    let shared = there.take_shared().unwrap();
+    assert_eq!(
+        (shared.changes.len(), shared.changes[0].keys.len(), shared.all),
+        (1, 2, false)
+    );
+    assert_eq!(there.take_shared(), None);
+    here.receive(&shared);
+    assert_eq!(here.take_news().len(), 1);
+    change(&there, [9]);
+    here.receive(&there.take_shared().unwrap());
+    assert!(here.take_news().is_empty(), "a record no tab shows");
+
+    // read on the other member before the change came here, and registered here after it
+    let read = there.seen_now(vec![(made_up_key(20), 0)], Vec::new());
+    change(&there, [20]);
+    here.receive(&there.take_shared().unwrap());
+    let seen = here.seen_elsewhere(read.records().to_vec(), Vec::new(), there.age_of(&read));
+    assert!(here.register(part(&key, "s1", 2), seen));
+    assert_eq!(here.take_news().len(), 1);
+
+    for from in 0..9 {
+        change(&there, from * 1_000 + 100..from * 1_000 + 1_100);
+    }
+    let shared = there.take_shared().unwrap();
+    assert!(shared.all && shared.changes.is_empty());
+    here.receive(&shared);
+    let news = here.take_news();
+    assert!(news[0].scopes[0].changed, "{news:?}");
+    there.share(false);
+    change(&there, [1]);
+    assert_eq!(there.take_shared(), None);
 }
 
 /// The process's memory in use, in bytes.

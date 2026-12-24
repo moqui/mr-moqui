@@ -33,10 +33,11 @@ pub mod read;
 mod ring;
 pub(crate) mod rows;
 mod settings;
+mod share;
 mod tabs;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 
@@ -49,10 +50,12 @@ pub use note::note_changed;
 pub use plan::record_key;
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
+pub use share::{Shared, SharedChange};
 pub use tabs::{Counters, Credential, Live, TabKey};
 
 use index::Index;
 use ring::{Record, Ring};
+use share::Outgoing;
 use tabs::{Limits, NewSet, Tabs};
 
 /// How long a change is kept for a render that began before it: longer than any transaction or request runs.
@@ -139,7 +142,8 @@ pub struct Watches {
     in_force: RwLock<Arc<InForce>>,
     /// Tabs, collectors at work and cluster members with tabs: with none, writes note nothing.
     interest: AtomicUsize,
-    hash_key: OnceLock<HashKey>,
+    /// None: nothing is watched.
+    hash_key: OnceLock<Option<HashKey>>,
     entities: RwLock<Entities>,
     index: Index,
     // the order of the locks: tabs, then a shard of the index, or the ring; never the other way
@@ -148,6 +152,9 @@ pub struct Watches {
     /// Entities of which some records changed and which ones is not known, resolved when the news are taken.
     wide: Mutex<HashMap<u32, Arc<Change>>>,
     waker: RwLock<Option<Waker>>,
+    /// The changes committed here, for the members of the cluster that have tabs ([`Watches::share`]).
+    outgoing: Mutex<Option<Outgoing>>,
+    sharing: AtomicBool,
 }
 
 impl Default for Watches {
@@ -162,6 +169,8 @@ impl Default for Watches {
             ring: Mutex::default(),
             wide: Mutex::default(),
             waker: RwLock::new(None),
+            outgoing: Mutex::new(None),
+            sharing: AtomicBool::new(false),
         }
     }
 }
@@ -196,10 +205,10 @@ impl Watches {
 
     /// Set the key the records are hashed with, before the first is: one for the cluster. Later it changes nothing.
     pub fn set_hash_key(&self, key: HashKey) {
-        let _ = self.hash_key.set(key);
+        let _ = self.hash_key.set(Some(key));
     }
 
-    fn hash_key(&self) -> HashKey {
+    fn hash_key(&self) -> Option<HashKey> {
         *self.hash_key.get_or_init(HashKey::random)
     }
 
@@ -239,7 +248,17 @@ impl Watches {
         } else {
             self.interest.fetch_sub(before - after, Ordering::SeqCst);
         }
+        drop(tabs);
+        if before == 0 && after > 0 {
+            // the first tab: the other members of the cluster are to send their changes
+            self.wake();
+        }
         out
+    }
+
+    #[must_use]
+    pub fn has_tabs(&self) -> bool {
+        lock(&self.tabs).tabs.len() > 0
     }
 
     /// The number of `entity` (its full name) in this process.
@@ -340,6 +359,14 @@ impl Watches {
 
     /// Say that these records changed, each with its change, after the commit.
     fn publish(&self, changes: &[(Record, Arc<Change>)]) {
+        if self.sharing.load(Ordering::Relaxed) {
+            self.put_out(changes);
+        }
+        self.apply(changes);
+    }
+
+    /// Tell the tabs of this server of `changes`, committed here or on another member of its cluster.
+    fn apply(&self, changes: &[(Record, Arc<Change>)]) {
         if changes.is_empty() {
             return;
         }
@@ -404,10 +431,13 @@ impl Watches {
                     let tab = tabs.tabs.get_mut(place)?;
                     let mut scopes: Vec<ScopeNews> = std::mem::take(&mut tab.news).into_values().collect();
                     scopes.sort_by(|one, other| one.scope.cmp(&other.scope));
+                    tab.may_check(scopes.iter().map(|scope| &scope.scope));
+                    tab.sent += 1;
                     Some(TabNews {
                         user: Arc::clone(&tab.key.user),
                         tab: Arc::clone(&tab.key.tab),
                         socket: tab.socket?,
+                        number: tab.sent,
                         scopes,
                     })
                 })
@@ -415,8 +445,45 @@ impl Watches {
         })
     }
 
+    /// Keep news that could not be sent for the next time they are taken.
+    pub fn put_back(&self, news: TabNews) {
+        self.with_tabs(|tabs| {
+            let key = TabKey {
+                user: news.user,
+                tab: news.tab,
+            };
+            let Some(tab) = tabs.find(&key).and_then(|place| tabs.tabs.get_mut(place)) else {
+                return;
+            };
+            for scope in news.scopes {
+                match tab.news.get_mut(&scope.scope) {
+                    Some(held) => held.join(scope),
+                    None => {
+                        tab.news.insert(Arc::clone(&scope.scope), scope);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Whether the tab `key` was told to read `scope` again and has not since: the check it then makes is the server's
+    /// doing, and is not counted as the user's own requests are. True once for each time it was told.
+    #[must_use]
+    pub fn may_check(&self, key: &TabKey, scope: &str) -> bool {
+        let mut tabs = lock(&self.tabs);
+        let Some(tab) = tabs.find(key).and_then(|place| tabs.tabs.get_mut(place)) else {
+            return false;
+        };
+        let told = tab.told.iter().position(|held| &**held == scope);
+        told.is_some_and(|at| {
+            tab.told.swap_remove(at);
+            true
+        })
+    }
+
     /// Take what the tab `key` says it shows, over its socket `socket`: its watches for anything else go. Answers the
-    /// parts it shows that no watches are held for, which it is to read again.
+    /// parts it is to read again: those no watches are held for, and all of them when it opened a new socket and did not
+    /// hear the last news sent over the one before.
     pub fn show(&self, key: TabKey, credential: Credential, socket: u64, live: Live) -> Vec<Arc<str>> {
         let in_force = Arc::clone(&read_lock(&self.in_force));
         if !in_force.settings.enabled {
@@ -425,10 +492,7 @@ impl Watches {
         self.with_tabs(|tabs| {
             let now = now();
             let place = tabs.tab(key, credential, now, &in_force.limits, &self.index);
-            if let Some(tab) = tabs.tabs.get_mut(place) {
-                tab.socket = Some(socket);
-            }
-            tabs.show(place, live, now, &self.index)
+            tabs.show(place, socket, live, now, &self.index)
         })
     }
 

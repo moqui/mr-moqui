@@ -51,6 +51,8 @@ pub struct Live {
     pub scopes: Vec<(Arc<str>, u64)>,
     /// The last load the tab started: an earlier one that is not in `scopes` belongs to a screen it left.
     pub up_to: u64,
+    /// The number of the last news it got; none before the first.
+    pub heard: Option<u64>,
 }
 
 pub(super) struct Tab {
@@ -62,6 +64,21 @@ pub(super) struct Tab {
     /// When it was last heard of, in milliseconds of [`super::now`].
     pub(super) seen: u64,
     pub(super) news: HashMap<Arc<str>, ScopeNews>,
+    /// The number of the last news taken for it.
+    pub(super) sent: u64,
+    /// The parts it was told to look at again and has not yet ([`super::Watches::may_check`]).
+    pub(super) told: Vec<Arc<str>>,
+}
+
+impl Tab {
+    /// The tab is told to read `scopes` again.
+    pub(super) fn may_check<'a>(&mut self, scopes: impl IntoIterator<Item = &'a Arc<str>>) {
+        for scope in scopes {
+            if !self.told.contains(scope) {
+                self.told.push(Arc::clone(scope));
+            }
+        }
+    }
 }
 
 pub(super) struct WatchSet {
@@ -215,6 +232,8 @@ impl Tabs {
             live: None,
             seen: now,
             news: HashMap::new(),
+            sent: 0,
+            told: Vec::new(),
         });
         self.by_key.insert(key, place);
         self.users.entry(user).or_default().1.push(place);
@@ -430,12 +449,13 @@ impl Tabs {
         places.len()
     }
 
-    /// Take the tab's word for what it shows: its sets for anything else go. Answers the scopes it shows that no set is
-    /// held for.
-    pub(super) fn show(&mut self, place: u32, live: Live, now: u64, index: &Index) -> Vec<Arc<str>> {
+    /// Take the tab's word for what it shows, over the socket `socket`: its sets for anything else go. Answers the scopes
+    /// it is to read again: those no set is held for, and all of them when news were lost with the socket before.
+    pub(super) fn show(&mut self, place: u32, socket: u64, live: Live, now: u64, index: &Index) -> Vec<Arc<str>> {
         let Some(tab) = self.tabs.get(place) else {
             return Vec::new();
         };
+        let lost = tab.socket != Some(socket) && tab.sent > live.heard.unwrap_or(0);
         let mut missing: Vec<Arc<str>> = live.scopes.iter().map(|(scope, _)| Arc::clone(scope)).collect();
         let mut left = Vec::new();
         for held in &tab.sets {
@@ -446,9 +466,9 @@ impl Tabs {
                 .scopes
                 .iter()
                 .any(|(scope, load)| *scope == set.scope && *load <= set.load);
-            if shown {
+            if shown && !lost {
                 missing.retain(|scope| *scope != set.scope);
-            } else if set.load <= live.up_to {
+            } else if !shown && set.load <= live.up_to {
                 left.push(*held);
             }
         }
@@ -457,9 +477,13 @@ impl Tabs {
         }
         if let Some(tab) = self.tabs.get_mut(place) {
             tab.seen = now;
+            tab.socket = Some(socket);
             tab.news
                 .retain(|scope, _| live.scopes.iter().any(|(shown, _)| shown == scope));
+            tab.told
+                .retain(|scope| live.scopes.iter().any(|(shown, _)| shown == scope));
             tab.live = Some(live);
+            tab.may_check(&missing);
         }
         missing
     }

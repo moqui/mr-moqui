@@ -66,6 +66,12 @@ impl Seen {
         self.records.is_empty()
     }
 
+    /// Each record's key and its entity's number.
+    #[must_use]
+    pub fn records(&self) -> &[(u64, u32)] {
+        &self.records
+    }
+
     #[must_use]
     pub fn focus(&self) -> &[Focus] {
         &self.focus

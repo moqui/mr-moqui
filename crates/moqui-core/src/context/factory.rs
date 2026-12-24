@@ -540,6 +540,7 @@ impl ExecutionContextFactory {
         crate::outbound::install_conf();
         install_session_flush(&factory);
         crate::user::session::install_session_end(&factory);
+        crate::watch::cluster::install(&factory);
         crate::live_settings::install(&factory);
         Ok(factory)
     }
@@ -2533,6 +2534,7 @@ impl ExecutionContextFactory {
         });
         factory.pools.attach(&factory);
         crate::user::session::install_session_end(&factory);
+        crate::watch::cluster::install(&factory);
         crate::live_settings::install(&factory);
         factory.new_context()
     }

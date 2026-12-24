@@ -39,12 +39,16 @@ const END: u8 = 0xff;
 pub struct HashKey([u8; 16]);
 
 impl HashKey {
-    /// One of this process alone.
-    pub(super) fn random() -> Self {
+    /// One of this process alone. None when the system has no random bytes to give.
+    pub(super) fn random() -> Option<Self> {
         let mut bytes = [0u8; 16];
-        // with no system randomness the keys are only easier to guess, which costs a needless check at most
-        let _ = getrandom::fill(&mut bytes);
-        Self(bytes)
+        match getrandom::fill(&mut bytes) {
+            Ok(()) => Some(Self(bytes)),
+            Err(err) => {
+                tracing::error!("Entity Watch is off: could not read random bytes: {err}");
+                None
+            }
+        }
     }
 
     /// The one every holder of `secret` works out.

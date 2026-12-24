@@ -1378,6 +1378,17 @@ fn register_resource_gauges(factory: &Arc<ExecutionContextFactory>, telemetry: &
             Some(if which == 0 { status.active } else { status.queued } as f64)
         });
     }
+    for (name, which) in [
+        ("moqui.entity.watch.tabs", 0),
+        ("moqui.entity.watch.records", 1),
+        ("moqui.entity.watch.memory", 2),
+    ] {
+        let weak = Arc::downgrade(factory);
+        telemetry.observe_gauge(name, move || {
+            let stats = weak.upgrade()?.entity()?.watches().stats();
+            Some([stats.tabs, stats.watches, stats.bytes][which] as f64)
+        });
+    }
     let weak = Arc::downgrade(factory);
     telemetry.observe_gauge("moqui.request.pool.busy", move || {
         Some(weak.upgrade()?.request_pool().status().busy as f64)

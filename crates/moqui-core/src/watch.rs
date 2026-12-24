@@ -16,6 +16,9 @@
 //! reads, registered as the watches of the part of the page it is for. The registry is the entity facade's
 //! ([`moqui_entity::entity::watch`]).
 
+pub(crate) mod check;
+pub mod cluster;
+
 use std::sync::Arc;
 
 use moqui_lib::object::Value;
@@ -31,6 +34,11 @@ use crate::{user, web};
 /// made up; the member is the cluster member its socket is with, empty when not known; the scope is the part of the
 /// page the request loads and the load its number, both left out for a request that loads none.
 pub const TAB_HEADER: &str = "X-Moqui-Tab";
+
+/// The response header of a request whose reads are watched: `1`; `once` when the page shows something the session gave
+/// it once (a saved message, the values of a failed form), which reading it again would not show; or `refused` for a
+/// check of a page that writes as it is made, whose answer is not the page.
+pub const WATCHED_HEADER: &str = "X-Moqui-Watch";
 
 /// The label of the key the records are hashed with, derived from the session cookie's, which a cluster shares.
 const HASH_LABEL: &str = "moqui entity watch v1";
@@ -125,6 +133,8 @@ pub(crate) fn origin() -> Origin {
 #[must_use = "what is read is noted only while this lives"]
 pub(crate) struct Reading {
     facade: EntityFacade,
+    /// The cluster member with the tab's socket.
+    member: String,
     part: Part,
     reader: read::Reader,
 }
@@ -151,15 +161,51 @@ pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -
         scope: Arc::from(scope),
         load,
     };
+    if check::checking() && facade.watches().may_check(&part.key, scope) {
+        check::set_uncounted();
+    }
     let reader = read::start(&facade)?;
-    Some(Reading { facade, part, reader })
+    Some(Reading {
+        facade,
+        member: tab.member.to_string(),
+        part,
+        reader,
+    })
+}
+
+/// The answer being made shows something the session gives once ([`WATCHED_HEADER`]).
+pub(crate) fn note_once() {
+    if read::on() && !check::checking() {
+        web::set_header(WATCHED_HEADER, Some("once"));
+    }
+}
+
+/// The web session `id` ended, or goes on as `to` for the same user: its tabs' watches end, or go with it.
+pub(crate) fn session_ended(factory: &ExecutionContextFactory, id: &str, to: Option<&str>) {
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    match to {
+        Some(to) => facade.watches().move_session(id, to),
+        None => {
+            facade.watches().clear_session(id);
+        }
+    }
 }
 
 impl Reading {
+    /// Say in the answer that it is watched, before any of it goes out.
+    pub(crate) fn announce(&self, once: bool) {
+        web::set_header(WATCHED_HEADER, Some(if once { "once" } else { "1" }));
+    }
+
     /// Register what was read, once the answer is whole. A refused or failed one, and a redirect, watches nothing.
     pub(crate) fn done(self) {
         let seen = self.reader.finish();
-        if web::output_status() == 200 {
+        if web::output_status() != 200 || check::refused() {
+            return;
+        }
+        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen) {
             self.facade.watches().register(self.part, seen);
         }
     }
