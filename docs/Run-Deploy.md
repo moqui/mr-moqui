@@ -2186,7 +2186,9 @@ System › Security › Keys shows the inventory: each purpose's versions, the a
 `seal@key-rotation-days`, 365 by default), the values sealed under each version of an encryption key (warned of at a
 quarter of the nonce limit), the conf's other generated keys, which are replaced by hand, and the credentials issued
 elsewhere. Rotate and Emergency there need the sealed `KEY_ROTATE` (seeded on `ADMIN_ADV`) and a recent sign-in, and
-write an audit row with no value. `component-deploy@attestation-secret-previous` takes attestations under the secret
+write an audit row with no value. System › Operations › Health warns of the same, and of a secret in the server's own store past
+the time its class has ([Key policy](security/Key-Policy.md#when-each-is-replaced)). With `seal@rotate-due-keys` set to `true`
+(it ships `false`) a daily job rotates each keyring key past its age and tells the administrators. `component-deploy@attestation-secret-previous` takes attestations under the secret
 before while the source changes to the new one; empty it once the source has. The keys the keyring does not hold yet
 (the TURN secret, the chat store key, the edge link keys, the cluster's TLS pair) are rotated by hand as the key
 inventory in docs/security/Attack-Surface-Data.md says. The DKIM key is rolled under a second selector:

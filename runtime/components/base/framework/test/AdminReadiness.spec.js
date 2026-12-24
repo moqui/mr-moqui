@@ -498,7 +498,8 @@ feature("a refusal of the readiness services and of their providers is a 403, an
             presenter: provider("org.moqui.agent.PresenterServices.check#PresenterReadiness", "agent.presenterWorkers"),
             localModels: provider("org.moqui.agent.AgentAdminServices.check#LocalModelReadiness", "llm.localModels"),
             media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper"),
-            malwareScan: provider("org.moqui.resource.MalwareServices.check#ScannerReadiness", "admin.malwareScan")
+            malwareScan: provider("org.moqui.resource.MalwareServices.check#ScannerReadiness", "admin.malwareScan"),
+            keyAges: provider("org.moqui.admin.OperationServices.check#KeyAges", "admin.keyAges")
         }
     },
     then({
@@ -516,7 +517,8 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         presenter,
         localModels,
         media,
-        malwareScan
+        malwareScan,
+        keyAges
     }) {
         overview == 403
         instanceSetup == 403
@@ -533,6 +535,32 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         localModels == 403
         media == 403
         malwareScan == 403
+        keyAges == 403
+    }
+})
+
+// v5.0.0-13.1.4 (docs/security/proofs/V13-Configuration.md): what warns of a key past its age. That one past it is named is
+// `a_kept_secret_is_past_its_age_by_its_class` (service/key_age_tests.rs); the keys of a test runtime are of today.
+feature("the age of the server's keys is a check, ready while none is past it, and the daily rotation is off as shipped", {
+    when() {
+        const check = days =>
+            withConf("seal@key-rotation-days", days, () =>
+                call("org.moqui.admin.OperationServices.check#KeyAges", {providerKey: "admin.keyAges"})
+            ).checks[0]
+        return {
+            year: check("365"),
+            none: check("0"),
+            setting: ec.factory.getConfValue("seal@rotate-due-keys"),
+            job: call("org.moqui.admin.OperationServices.rotate#DueKeys"),
+            refused: as(users.reader, () => invoke("org.moqui.admin.OperationServices.rotate#DueKeys"))
+        }
+    },
+    then({year, none, setting, job, refused}) {
+        year.state == "ready" && year.checkKey == "admin.keyAges"
+        none.state == "ready" && none.message.startsWith("No age is set")
+        setting == "false"
+        job.rotatedList.length == 0 && job.failedList.length == 0
+        refused.error.length > 0
     }
 })
 

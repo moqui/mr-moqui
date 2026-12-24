@@ -70,6 +70,7 @@ mod initial_admin;
 mod inline_tests;
 mod job_lease;
 mod jobs;
+pub mod key_age;
 pub mod keys;
 mod listeners;
 pub mod mail_capture;

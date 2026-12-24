@@ -38,7 +38,7 @@ pub const ROTATE_PERMISSION: &str = "KEY_ROTATE";
 /// A version of an encryption key past this many writes is warned of: a quarter of the nonce limit of a random
 /// 96-bit nonce (about 2^32 values under one key, plans/archive/Sealed-Secrets.md §6).
 pub const WRITE_WARNING: u64 = 1 << 30;
-const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+pub(super) const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -59,12 +59,12 @@ fn require_any(permissions: &[&str]) -> Result<(), LibError> {
     }
 }
 
-fn now_millis() -> i64 {
+pub(super) fn now_millis() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
 /// `seal@key-rotation-days`: the age past which an active version is warned of; 0 warns of none.
-fn policy_days() -> i64 {
+pub(super) fn policy_days() -> i64 {
     crate::context::conf_env::setting("seal@key-rotation-days")
         .trim()
         .parse()

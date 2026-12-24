@@ -485,9 +485,11 @@ pub static CATALOG: &[Unit] = &[
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),
     )
-    // the Keys screen's rotation policy, read at each view; the decrypt log's retention, read at each purge
+    // the rotation policy, read at each view of the Keys screen, and whether the daily job acts on it, read at each run; the
+    // decrypt log's retention, read at each purge
     .attrs(&[
         ("key-rotation-days", Class::Live),
+        ("rotate-due-keys", Class::Live),
         ("secret-access-retention-days", Class::Live),
     ]),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),

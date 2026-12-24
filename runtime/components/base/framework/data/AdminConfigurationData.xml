@@ -754,6 +754,17 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org.moqui.resource.MalwareServices.check#ScannerReadiness"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MalwareScanReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MalwareScanReadiness"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- The age of the keyring's keys and of the secrets the server keeps, org.moqui.admin.OperationServices.check#KeyAges
+        (crates/moqui-core/src/service/key_age.rs), which checks ADMIN_OPERATION_VIEW itself -->
+    <moqui.server.ReadinessProvider providerKey="admin.keyAges" version="1" ownerApp="System" title="Age of keys and secrets"
+            description="No key of the keyring and no secret the server keeps is past the age of the key policy (seal@key-rotation-days)"
+            healthGroupEnumId="AdmHgIdentity" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.OperationServices.check#KeyAges"
+            requiredPermission="ADMIN_OPERATION_VIEW" fixRoute="adminKeys" sequenceNum="55"/>
+    <moqui.security.ArtifactGroup artifactGroupId="KeyAgeReadiness" description="Age of keys and secrets: its readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="KeyAgeReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.admin.OperationServices.check#KeyAges"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="KeyAgeReadinessALL" userGroupId="ALL_USERS" artifactGroupId="KeyAgeReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminTopic" fixId="ReportAlert" sequenceNum="40"/>
