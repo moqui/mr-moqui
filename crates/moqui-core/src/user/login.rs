@@ -2329,7 +2329,7 @@ pub const RENEWED_MARK: &str = "renewed:";
 
 /// The user's keys of the device whose key is `hashed` (a stored hash): that key, those it replaced and those that
 /// replaced it, the oldest first, or none when the user has no such key. A renewal always replaces the newest key
-/// ([`renew_device_key`]), so a device's keys are one line. The row of a key in date is locked for the caller's
+/// in date ([`renew_device_key`]), so a device's keys are one line. The row of a key in date is locked for the caller's
 /// transaction before its mark is read, oldest first as every caller does: a renewal under way is waited for and its new
 /// key is in the line. One that ended is replaced by nothing more, and is left for the clean-up of [`make_key_signed_in`].
 fn device_key_chain(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Vec<EntityValue>, Error> {
@@ -2401,8 +2401,10 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
 
 /// [`renew_device_key`] of the user's key `hashed` (its stored hash), in the caller's transaction, which holds the
 /// device's keys until the new one is in their line: a revoke at the same time ends the new key too, or comes first and
-/// the key is not renewed. A client that did not get the answer renews again with the key it has: the key the first
-/// answer gave, which nothing may hold, is then the one replaced, so the device goes on with one key.
+/// the key is not renewed. The new key is made in that transaction too, so the database sees who waits for whom, and a
+/// rollback leaves no key. A client that did not get the answer renews again with the key it has: the key the first
+/// answer gave, which nothing may hold, is then the one replaced, so the device goes on with one key. Where that newest
+/// key ended by itself (a password change keeps the key of its own request alone), the newest in date is replaced.
 fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Option<(String, i64)>, Error> {
     let mut chain = device_key_chain(facade, user_id, hashed)?;
     // the time once the rows are held: a key ended while they were waited for is ended
@@ -2414,22 +2416,28 @@ fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Op
     // A key made for one service alone (an MCP access token, a gateway key) is not a device's: it is renewed by its own
     // service, or not at all
     let device = text_field(old, "deviceName");
-    if device.is_empty() || KeyScope::of(old) != KeyScope::Account || ended(old) || chain.last().is_some_and(ended) {
+    if device.is_empty() || KeyScope::of(old) != KeyScope::Account || ended(old) {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
     // the device goes on from the sign-in that made its first key: a renewal is no sign-in
     let signed_in = key_signed_in(old);
-    let renewed = make_login_key_for(user_id, hours, Some(device.as_str()), signed_in)?;
+    let since = Some(signed_in.unwrap_or(now));
+    let (renewed, row) = new_login_key(user_id, hours, Some(device.as_str()), None, None, since, None)?;
+    row.create(facade)?;
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
-    let renewed_hash = password::hash_login_key(&renewed)?;
-    if let Some(last) = chain.last_mut() {
+    let renewed_hash = text_field(&row, "loginKey");
+    if let Some(last) = chain.iter_mut().rfind(|row| !ended(row)) {
         let thru = key_end(last).map_or(grace, |thru| thru.min(grace));
         last.set("thruDate", stamp_value(thru));
         // marked as replaced by the new key: the same device, not listed apart, and ended with it (RENEWED_MARK)
         last.set("description", Value::string(format!("{RENEWED_MARK}{renewed_hash}")));
         last.update(facade)?;
     }
+    // the keys for one service made on it are its keys still
+    let line = chain.iter().map(|row| Value::string(text_field(row, "loginKey")));
+    move_made_keys(facade, user_id, line.collect(), &renewed_hash)?;
+    clear_ended_keys(facade, user_id)?;
     // what the device registered by any of its keys goes on by the new one
     for row in &chain {
         let replaced = text_field(row, "loginKey");
@@ -2443,12 +2451,6 @@ fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Op
         move_key_app_passwords(facade, &replaced, &renewed_hash);
         // and the record of the offline maps it downloaded, which the account's Devices list shows by the device's key
         move_map_package_downloads(facade, &replaced, &renewed_hash);
-        // the keys for one service made on it are its keys still
-        facade
-            .find(USER_LOGIN_KEY)?
-            .eq("userId", Value::string(user_id))
-            .eq("madeByLoginKey", Value::string(&replaced))
-            .update_all([("madeByLoginKey".to_string(), Value::string(&renewed_hash))])?;
     }
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
@@ -2648,6 +2650,28 @@ fn make_key_signed_in(
     signed_in: Option<i64>,
     made_by: Option<&str>,
 ) -> Result<String, Error> {
+    let (login_key, row) = new_login_key(user_id, hours, device, scope, description, signed_in, made_by)?;
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    // Java creates the key with requireNewTransaction, so a caller's rollback does not lose it.
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+        row.create(&facade)
+    })?;
+    clear_ended_keys(&facade, user_id)?;
+    Ok(login_key)
+}
+
+/// A new login key of `user_id`: the key, which is returned once, and its row to create, which has its hash.
+fn new_login_key(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    scope: Option<&str>,
+    description: Option<&str>,
+    signed_in: Option<i64>,
+    made_by: Option<&str>,
+) -> Result<(String, EntityValue), Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
     let from = now_millis();
@@ -2683,30 +2707,47 @@ fn make_key_signed_in(
             row.set("strongAuthDate", stamp_value(at));
         }
     }
-    // Java creates the key with requireNewTransaction, so a caller's rollback does not lose it.
-    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
-    tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-        row.create(&facade)
-    })?;
-    // an MCP access token's ended keys stay a day, each naming its grant, so a device list read before a refresh still
-    // revokes it (`moqui_llm::mcp::oauth` `clean` removes them)
+    Ok((login_key, row))
+}
+
+/// Delete the user's login keys that ended, as each new key is made. An MCP access token's stay a day, each naming its
+/// grant, so a device list read before a refresh still revokes it (`moqui_llm::mcp::oauth` `clean` removes them).
+fn clear_ended_keys(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     let expired = facade
         .find(USER_LOGIN_KEY)?
         .eq("userId", Value::string(user_id))
-        .condition(moqui_db::sql::Condition::less("thruDate", stamp_value(from)))
-        .condition(moqui_db::sql::Condition::or(vec![
-            moqui_db::sql::Condition::is_null("scope"),
-            moqui_db::sql::Condition::not_equals("scope", Value::string(MCP_KEY_SCOPE)),
+        .condition(Condition::less("thruDate", stamp_value(now_millis())))
+        .condition(Condition::or(vec![
+            Condition::is_null("scope"),
+            Condition::not_equals("scope", Value::string(MCP_KEY_SCOPE)),
         ]))
+        .order_by("fromDate", false)
         .list()?;
     for old in expired.iter() {
+        let key = text_field(old, "loginKey");
+        // one that a renewal replaced: the keys for one service made with it in its last minutes are its successor's, the
+        // oldest first, so that they reach the newest key of the device
+        if let Some(renewed) = text_field(old, "description").strip_prefix(RENEWED_MARK) {
+            move_made_keys(facade, user_id, vec![Value::string(&key)], renewed)?;
+        }
         facade
             .find(USER_LOGIN_KEY_USE)?
-            .eq("loginKey", Value::string(text_field(old, "loginKey")))
+            .eq("loginKey", Value::string(&key))
             .delete_all()?;
-        old.delete(&facade)?;
+        old.delete(facade)?;
     }
-    Ok(login_key)
+    Ok(())
+}
+
+/// The keys for one service made on a device by its keys `replaced` (stored hashes) are its key `renewed`'s
+/// (`madeByLoginKey`).
+fn move_made_keys(facade: &EntityFacade, user_id: &str, replaced: Vec<Value>, renewed: &str) -> Result<(), Error> {
+    facade
+        .find(USER_LOGIN_KEY)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_in("madeByLoginKey", replaced))
+        .update_all([("madeByLoginKey".to_string(), Value::string(renewed))])?;
+    Ok(())
 }
 
 /// The scope of a presenter's one-time sign-in key (plans/archive/Assist-Presenter.md §2.3): every key login refuses it
