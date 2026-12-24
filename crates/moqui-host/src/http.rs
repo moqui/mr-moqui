@@ -439,7 +439,18 @@ pub(crate) async fn listen(
     let app = app
         .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible))
         .with_state(state);
+    let otlp = {
+        let factory = Arc::clone(&link_factory);
+        let switches = carried::switches(&link_factory);
+        move |host: &str, grpc: bool| {
+            let which = if grpc { Carried::OtlpGrpc } else { Carried::Otlp };
+            which.built()
+                && switches.serves(&factory, which)
+                && !moqui_core::screen::info::host_refuses_framework_routes(&factory, host)
+        }
+    };
     let web = WebApp {
+        otlp: Some(Arc::new(otlp)),
         allowed_hosts: serve::allowed_hosts_property(),
         security_headers: Some(security_headers(&factory)),
         ..WebApp::new(app, limits, Arc::clone(&guard))
