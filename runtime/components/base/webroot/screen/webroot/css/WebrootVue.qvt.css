@@ -160,6 +160,8 @@ body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:va
    q-ma-sm, 8px) lets the content breathe the way the consumer apps do. The dashboard's 8px sides are the q-mx-sm class
    the template writes, so its cards stay flush with the boxes, which carry q-ma-sm. */
 .m-container-box { margin-top:12px; margin-bottom:12px; }
+/* a container a screen gives the look of a box has no dark class of its own */
+.body--dark .q-card.m-container-box { background:var(--m-panel-bg); color:#fff; }
 /* Opt-in section jumps leave the heading below the fixed 50px shell toolbar. */
 .m-anchor-section { scroll-margin-top:66px; }
 .m-dashboard { margin-top:12px; margin-bottom:0; }
