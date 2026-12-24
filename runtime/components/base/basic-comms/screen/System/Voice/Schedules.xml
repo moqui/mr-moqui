@@ -20,25 +20,25 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Schedules" default-menu-index="9">
 
-    <transition name="storeSchedule">
+    <transition name="storeSchedule" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.store#CommsSchedule" in-map="{commsScheduleId:commsScheduleId || null, name:name || '',
                 timeZone:timeZone || '', description:description || '', shared:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Schedule saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteSchedule">
+    <transition name="deleteSchedule" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.delete#CommsSchedule" in-map="{commsScheduleId:commsScheduleId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Schedule removed</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="storeRule">
+    <transition name="storeRule" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.store#CommsScheduleRule" in-map="{commsScheduleId:commsScheduleId, ruleTypeEnumId:ruleTypeEnumId,
                 dayOfWeek:dayOfWeek || null, fromTime:fromTime || '', thruTime:thruTime || '', onDate:onDate || '', thruDate:thruDate || '',
                 repeatYearly:repeatYearly || 'N', description:description || ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Hours saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteRule">
+    <transition name="deleteRule" method="post">
         <service-call name="org.moqui.call.CallHandlingServices.delete#CommsScheduleRule" in-map="{commsScheduleId:commsScheduleId, ruleSeqId:ruleSeqId}"/>
         <default-response url="."/>
     </transition>

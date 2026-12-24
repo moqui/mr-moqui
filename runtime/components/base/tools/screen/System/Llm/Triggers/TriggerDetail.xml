@@ -20,14 +20,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="triggerId"/>
 
-    <transition name="storeTrigger"><service-call name="org.moqui.agent.AgentTriggerServices.store#AgentTrigger"/>
+    <transition name="storeTrigger" method="post"><service-call name="org.moqui.agent.AgentTriggerServices.store#AgentTrigger"/>
         <default-response url="." parameter-map="{triggerId:triggerId}"/></transition>
-    <transition name="fireTrigger"><service-call name="org.moqui.agent.AgentTriggerServices.fire#AgentTrigger"
+    <transition name="fireTrigger" method="post"><service-call name="org.moqui.agent.AgentTriggerServices.fire#AgentTrigger"
             in-map="{triggerId: triggerId, cause: 'manual'}"/>
         <default-response url="." parameter-map="{triggerId:triggerId}"/></transition>
-    <transition name="resetBreaker"><service-call name="org.moqui.agent.AgentTriggerServices.reset#AgentTriggerBreaker"/>
+    <transition name="resetBreaker" method="post"><service-call name="org.moqui.agent.AgentTriggerServices.reset#AgentTriggerBreaker"/>
         <default-response url="." parameter-map="{triggerId:triggerId}"/></transition>
-    <transition name="runDetail"><default-response url="../../Runs/RunDetail"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../../Runs/RunDetail"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentTrigger" value-field="trigger"/>

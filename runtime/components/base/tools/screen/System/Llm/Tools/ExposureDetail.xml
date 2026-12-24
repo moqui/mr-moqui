@@ -20,10 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="toolName" required="true"/>
 
-    <transition name="exposureList"><default-response url="../ExposureList"/></transition>
-    <transition name="storeExposure"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentToolExposure"/>
+    <transition name="exposureList" method="get"><default-response url="../ExposureList"/></transition>
+    <transition name="storeExposure" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentToolExposure"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="deleteExposure"><service-call name="delete#moqui.agent.AgentToolExposure"/>
+    <transition name="deleteExposure" method="post"><service-call name="delete#moqui.agent.AgentToolExposure"/>
         <default-response url="../ExposureList"/></transition>
 
     <actions>

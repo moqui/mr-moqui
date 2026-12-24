@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="pickerData" location="component://basic-comms/template/FilePickerTransitions.xml"/>
     <transition-include name="pickerFolder" location="component://basic-comms/template/FilePickerTransitions.xml"/>
     <!-- Save to Files: a copy of an attachment in a drive folder; the message keeps its own -->
-    <transition name="saveFiles">
+    <transition name="saveFiles" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'save#MessageFiles', parameters: {store: store || '', id: id || null,
                 emailMessageId: emailMessageId || null, communicationEventId: communicationEventId || null, driveId: driveId || '', path: path || ''}})
@@ -110,8 +110,9 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the records to link a message to (the LinkToRecord drop-down) -->
-    <transition name="searchRecords" read-only="true">
+    <!-- the records to link a message to (the LinkToRecord drop-down): a POST, as that drop-down sends it, also in the installed
+        apps' copy of Mail.qvue -->
+    <transition name="searchRecords" method="post" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'search#LinkRecords', parameters: {term: term || ''}}).call()?.result || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? [] : (out.optionList || []))
@@ -131,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- an action on threads or messages: read, unread, flag, archive, trash, spam, snooze, move, labels, close, by store; a
         client that queued it offline gives each target the state it saw (seen: a target changed on the server since is in
         failedList with reason conflict) and the request its clientRef (once: sent again it answers duplicate true) -->
-    <transition name="state">
+    <transition name="state" method="post">
         <actions><script><![CDATA[
             const list = (text) => text ? String(text).split(',').map((id) => id.trim()).filter((id) => id) : []
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'set#ThreadState', parameters: {targetsJson: targetsJson || '[]', action: action || '',
@@ -143,7 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- an action on every thread of the view; once per clientRef, as state -->
-    <transition name="viewAction">
+    <transition name="viewAction" method="post">
         <actions><script><![CDATA[
             const list = (text) => text ? String(text).split(',').map((id) => id.trim()).filter((id) => id) : []
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'apply#ViewAction', parameters: {view: view || null, emailAccountId: account || null,
@@ -156,7 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="linkRecord">
+    <transition name="linkRecord" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'link#ThreadRecord', parameters: {emailMessageId: emailMessageId || null,
                 communicationEventId: communicationEventId || null, recordEntityName: recordEntityName || '', recordId: recordId || ''}}).call()?.result || {}
@@ -166,7 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="unlinkRecord">
+    <transition name="unlinkRecord" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'unlink#ThreadRecord', parameters: {emailMessageId: emailMessageId || null,
                 communicationEventId: communicationEventId || null, recordEntityName: recordEntityName || '', recordId: recordId || ''}}).call()?.result || {}
@@ -175,7 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- a task, request or event from a message: the QuickCreate screen with the prefill -->
-    <transition name="createFrom">
+    <transition name="createFrom" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'prepare#CreateFromMessage', parameters: {kind: kind || '',
                 emailMessageId: emailMessageId || null, communicationEventId: communicationEventId || null}}).call()?.result || {}
@@ -185,7 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a record made from a message by an app's create-from provider (kind: an app's, such as lead), which answers its link; an
         app offers it with an ext-action on message-actions (hook="create-from"), as Chat's createFrom on chat-message-actions -->
-    <transition name="createRecord">
+    <transition name="createRecord" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: 'create-from', mutation: true,
                 parameters: {kind: kind || '', emailMessageId: emailMessageId || null, communicationEventId: communicationEventId || null}}).call()
@@ -197,14 +198,14 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="syncNow">
+    <transition name="syncNow" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.sync#UserAccounts').parameter('emailAccountId', emailAccountId || null).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {startedList: out.startedList, failedList: out.failedList})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="trustSender">
+    <transition name="trustSender" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.store#TrustedSender').parameters({emailAddress: emailAddress || '',
                 remove: String(remove) === 'true'}).call()
@@ -212,7 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="unsubscribe">
+    <transition name="unsubscribe" method="post">
         <actions><script><![CDATA[
             // a message to the list's address is answered first, for the page to show, and sent when it asks again with sendMail
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.unsubscribe#Message').parameters({emailMessageId: emailMessageId || '',
@@ -224,7 +225,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="blockSender">
+    <transition name="blockSender" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.block#Sender').parameter('emailMessageId', emailMessageId || '').call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {emailRuleId: out.emailRuleId, movedCount: out.movedCount,
@@ -232,7 +233,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="respondInvite">
+    <transition name="respondInvite" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'respond#Invitation', parameters: {emailMessageId: emailMessageId || '',
                 response: response || ''}}).call()?.result || {}
@@ -242,7 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="saveSearch">
+    <transition name="saveSearch" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.store#EmailSearch').parameters({emailSearchId: emailSearchId || null,
                 searchName: searchName || '', queryText: queryText || ''}).call()
@@ -250,14 +251,14 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="deleteSearch">
+    <transition name="deleteSearch" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.mail.EmailClientServices.delete#EmailSearch').parameter('emailSearchId', emailSearchId || '').call()
             ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="createLabel">
+    <transition name="createLabel" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.create#EmailLabel').parameters({emailAccountId: emailAccountId || '',
                 labelName: labelName || ''}).call()
@@ -265,7 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="createFolder">
+    <transition name="createFolder" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.mail.EmailClientServices.create#EmailFolder').parameters({emailAccountId: emailAccountId || '',
                 folderName: folderName || ''}).call()

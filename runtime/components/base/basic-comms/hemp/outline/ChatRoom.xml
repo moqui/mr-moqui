@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Invite back chosen for one of them</interaction>
             <response>they are sent an invitation and may join again; the join is theirs</response>
             <link type="designs" ref="story/TalkInRooms#apxld"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#inviteBack:any"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#inviteBack:post"/>
         </element>
         <element id="ebknu" kind="table" label="Media, Files, Voice, Links, Pinned, Search in the room">
             <shows>what was sent, by kind, and the messages that hold searched words; in an encrypted room only what
@@ -50,8 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Rename, Add, Not this person, or Undo my changes</interaction>
             <response>the change is the user's own; nobody else sees it</response>
             <link type="designs" ref="story/TalkInRooms#amz9e"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#renamePerson:any"/>
-            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#separatePerson:any"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#renamePerson:post"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#separatePerson:post"/>
         </element>
     </section>
     <section id="stau7" title="The user's own choices">

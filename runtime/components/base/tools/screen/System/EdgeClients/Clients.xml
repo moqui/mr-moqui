@@ -38,13 +38,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Clients" default-menu-index="1">
 
-    <transition name="makePairingCode">
+    <transition name="makePairingCode" method="post">
         <service-call name="org.moqui.edge.EdgeServices.create#PairingCode" in-map="{validMinutes:validMinutes, pairedNodeId:pairedNodeId}" out-map="codeOut"/>
         <actions><!-- shown once, after the redirect -->
             <script>if (!ec.message.hasError()) { ec.web.sessionAttributes.newEdgePairingCode = codeOut.code ?? ''; ec.web.sessionAttributes.newEdgePairingExpire = codeOut.expireDate ? ec.l10n.format(codeOut.expireDate, '') : '' }</script></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="revokeClient">
+    <transition name="revokeClient" method="post">
         <service-call name="org.moqui.edge.EdgeServices.revoke#EdgeClient" in-map="{pairedNodeId:pairedNodeId}" out-map="revokeOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="revokeOut?.revoked"><then><message type="success">Revoked: the node's link is closed</message></then>
@@ -53,31 +53,31 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="pingClient">
+    <transition name="pingClient" method="post">
         <service-call name="org.moqui.edge.EdgeServices.ping#EdgeClient" in-map="{pairedNodeId:pairedNodeId}" out-map="pingOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Round trip to ${pairedNodeId}: ${ec.l10n.format(pingOut.rttMs, '#,##0.0')} ms</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="pingMember">
+    <transition name="pingMember" method="post">
         <service-call name="org.moqui.edge.EdgeServices.ping#EdgeClient" in-map="{pairedNodeId:pairedNodeId, instanceId:instanceId}" out-map="pingOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Round trip to ${instanceId} of ${pairedNodeId}: ${ec.l10n.format(pingOut.rttMs, '#,##0.0')} ms</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="drainMember">
+    <transition name="drainMember" method="post">
         <service-call name="org.moqui.edge.EdgeServices.drain#EdgeMember" in-map="{pairedNodeId:pairedNodeId, instanceId:instanceId, drain:drain}" out-map="drainOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${instanceId} of ${pairedNodeId} is ${drainOut.state} now</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="approveMember">
+    <transition name="approveMember" method="post">
         <service-call name="org.moqui.edge.EdgeServices.approve#EdgeMember" in-map="{pairedNodeId:pairedNodeId, instanceId:instanceId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${instanceId} may take ${pairedNodeId} over at its next link</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="forgetMember">
+    <transition name="forgetMember" method="post">
         <service-call name="org.moqui.edge.EdgeServices.forget#EdgeMember" in-map="{pairedNodeId:pairedNodeId, instanceId:instanceId}" out-map="forgetOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="forgetOut?.forgotten"><then><message type="success">The key of ${instanceId} is forgotten: its next link is a new node's</message></then>
@@ -86,13 +86,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="clearTakeover">
+    <transition name="clearTakeover" method="post">
         <service-call name="org.moqui.edge.EdgeServices.clear#EdgeTakeover" in-map="{pairedNodeId:pairedNodeId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The node displaced from ${pairedNodeId} may link again</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="holdNewMembers">
+    <transition name="holdNewMembers" method="post">
         <service-call name="org.moqui.edge.EdgeServices.hold#NewMembers" in-map="{pairedNodeId:pairedNodeId, hold:hold}" out-map="holdOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="holdOut?.hold"><then><message type="success">A new node taking ${pairedNodeId} over is held for your approval</message></then>
@@ -101,13 +101,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deliverAgain">
+    <transition name="deliverAgain" method="post">
         <service-call name="org.moqui.edge.EdgeServices.deliver#ItemsAgain" in-map="{pairedNodeId:pairedNodeId, sinceDate:sinceDate}" out-map="deliverOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${deliverOut.itemCount} items queued again for ${pairedNodeId}</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="resumeClient">
+    <transition name="resumeClient" method="post">
         <service-call name="org.moqui.edge.EdgeServices.resume#EdgeClient" in-map="{pairedNodeId:pairedNodeId}" out-map="resumeOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="resumeOut?.resumed"><then><message type="success">${pairedNodeId} is resumed: it pauses again if it still passes a cap</message></then>
@@ -116,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="setQueueCap">
+    <transition name="setQueueCap" method="post">
         <service-call name="org.moqui.edge.EdgeServices.update#EdgeClient" in-map="{pairedNodeId:pairedNodeId, queueMaxMegabytes:queueMaxMegabytes, replicaMaxRows:replicaMaxRows}" out-map="capOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="capOut?.queueMaxMegabytes"><then><message type="success">${pairedNodeId}'s queue holds up to ${capOut.queueMaxMegabytes} MB</message></then>

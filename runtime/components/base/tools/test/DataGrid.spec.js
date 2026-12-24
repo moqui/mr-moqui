@@ -58,7 +58,7 @@ feature("opening an entity in the grid puts it first in the user's recent entiti
         const recent = ec.resource.script("component://tools/template/ToolsRecent.js")
         const before = ec.user.getPreference(recent.KEY)
         const open = entityName => {
-            const result = tools().render("Data/Grid/gridColumns", {sourceJson: JSON.stringify({type: "entity", entityName})}, null)
+            const result = tools().render("Data/Grid/gridColumns", {sourceJson: JSON.stringify({type: "entity", entityName})}, "post")
             return {status: result.status, text: String(result.output || "")}
         }
         // a full list of other names, so the cap and the order are both seen

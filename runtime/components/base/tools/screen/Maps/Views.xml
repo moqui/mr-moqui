@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Saved views" default-menu-index="2" menu-image="sym_o_bookmarks" menu-image-type="icon">
 
-    <transition name="deleteView">
+    <transition name="deleteView" method="post">
         <service-call name="org.moqui.maps.MapServices.delete#SavedView" in-map="{savedViewId:savedViewId}" out-map="deleted"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="shareView">
+    <transition name="shareView" method="post">
         <service-call name="org.moqui.maps.MapServices.store#SavedView" in-map="{savedViewId:savedViewId, isShared:isShared}" out-map="stored"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
-    <transition name="removeOverlay">
+    <transition name="removeOverlay" method="post">
         <service-call name="org.moqui.maps.MapServices.delete#Overlay" in-map="{overlayId:overlayId}" out-map="removed"/>
         <actions>
             <if condition="!ec.message.hasError()">

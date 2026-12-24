@@ -2692,7 +2692,7 @@ dropped link resumes each terminal by the count of what it drew ([Terminal](ui/T
       or server each mail row had is kept (`edgePriorSmtpHost`, `edgePriorServerId`), and unpairing puts it back.
       Every replicated set is sent whole again. An area turned off is left as it is. Then the DNS records to set, each
       looked up live (Check again looks again).
-   5. **Test.** Each area a pass, fail or not-checked line, with round trips on the queue and no outside mail or
+   5. **Test.** Next of Apply runs it. Each area a pass, fail or not-checked line, with round trips on the queue and no outside mail or
       provider: the link, mail in (the edge node takes mail for a hosted account's address), mail out (the system's
       and the accounts' servers are on `edge:`, and the edge node can send: its DKIM key, or its Postfix relay
       answering), the webhooks, PASS, XMPP, calls and phones (the last three as their guides say). Test again runs it again; Continue anyway goes on with a failure; Finish shows the status.

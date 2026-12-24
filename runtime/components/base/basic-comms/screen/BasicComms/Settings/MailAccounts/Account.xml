@@ -19,7 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     signs it in again and then tests it; an account signed in with its provider says so in Sign-in and servers, with Sign
     out (org.moqui.mail.EmailClientServices.revoke#OAuthSignIn), and a password account at a provider this server is set up
     for may sign in with it instead; the test of both
-    servers (runTest=Y) with what to try; Send a test message to the account's own address (send#AccountTestMessage, which
+    servers, by a POST (Test the connection, Test again, a save of the sign-in or the servers, a new sign-in at the provider;
+    template/MailTest.js) and shown once, with what to try; Send a test message to the account's own address (send#AccountTestMessage, which
     says when the sync brings it back); the server settings with the outgoing server's own sign-in (a user and password
     for a provider whose SMTP takes another user, tried before it is saved); the folders as the sync maps them, where a
     manager chooses what a folder is used as (Sent, Drafts, Archive, Spam, Trash; the Inbox is the server's INBOX) and
@@ -38,31 +39,35 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="emailAccountId"/>
     <parameter name="setup"/>
     <parameter name="fix"/>
-    <parameter name="runTest"/>
 
-    <transition name="signOut">
+    <transition name="signOut" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.revoke#OAuthSignIn" in-map="{emailAccountId:emailAccountId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Signed out: the account waits for a new sign-in</message></if></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="savePassword">
-        <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
-                mailPassword:mailPassword, passwordOnly:true}"/>
-        <actions><set field="runTest" value="Y"/></actions>
-        <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
+    <transition name="testConnection" method="post" begin-transaction="false">
+        <actions><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></actions>
+        <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="saveServers">
+    <transition name="savePassword" method="post" begin-transaction="false">
+        <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
+                mailPassword:mailPassword, passwordOnly:true}"/>
+        <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
+        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <transition name="saveServers" method="post" begin-transaction="false">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
                 storeKind:storeKind, storeSecurity:storeSecurity, storeHost:storeHost, storePort:storePort,
                 smtpHost:smtpHost, smtpPort:smtpPort, smtpSecurity:smtpSecurity, mailUsername:mailUsername, mailPassword:mailPassword,
                 smtpUsername:(smtpUsername ?? null), smtpPassword:(smtpPassword ?? null)}"/>
-        <actions><set field="runTest" value="Y"/></actions>
-        <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
+        <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
+        <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="saveOptions">
+    <transition name="saveOptions" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountOptions" in-map="{emailAccountId:emailAccountId, accountName:accountName,
                 syncWindowDays:(syncWindowDays == 'all' ? '' : (syncWindowDays ?? null)), recordFilingEnumId:recordFilingEnumId,
                 accountKindEnumId:(accountKindEnumId || null)}"/>
@@ -71,14 +76,14 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a folder's use (Sent, Drafts, Archive, Spam, Trash or a folder of its own) and whether the sync reads it -->
-    <transition name="saveFolder">
+    <transition name="saveFolder" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailFolder" out-map="folderOut"
                 in-map="{emailFolderId:emailFolderId, folderKindEnumId:(folderKindEnumId || null), subscribed:(subscribed || null)}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${folderOut?.formerFolderDeleted ? 'Folder saved; the empty one kept only here for it is gone' : 'Folder saved'}</message></if></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="addMembers">
+    <transition name="addMembers" method="post">
         <actions><script><![CDATA[
             if (!memberUserIds) { ec.message.addValidationError(null, 'memberUserIds', null, ec.l10n.localize('Choose who to add'), null); return }
             const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.save#AccountOptions').parameters({emailAccountId: emailAccountId,
@@ -89,46 +94,46 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="setMemberPermission">
+    <transition name="setMemberPermission" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.add#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId,
                 permissionEnumId:permissionEnumId}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="removeMember">
+    <transition name="removeMember" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.remove#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="leaveAccount">
+    <transition name="leaveAccount" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.remove#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:ec.user.userId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">You left the account</message></if></actions>
         <default-response url="../List"/>
         <error-response url="."/>
     </transition>
-    <transition name="sendTestMessage">
+    <transition name="sendTestMessage" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.send#AccountTestMessage" in-map="{emailAccountId:emailAccountId}" out-map="testMessageOut"/>
         <actions><script>if (!ec.message.hasError() &amp;&amp; testMessageOut?.resultText) ec.message.addMessage(testMessageOut.resultText, testMessageOut.sent ? 'success' : 'danger')</script></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="syncNow">
+    <transition name="syncNow" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.sync#UserAccounts" in-map="{emailAccountId:emailAccountId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Syncing now; new mail shows in the Inbox as it arrives</message></if></actions>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="pause">
+    <transition name="pause" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.set#AccountPaused" in-map="{emailAccountId:emailAccountId, paused:true}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="resume">
+    <transition name="resume" method="post">
         <service-call name="org.moqui.comms.MailSettingsServices.set#AccountPaused" in-map="{emailAccountId:emailAccountId, paused:false}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="importMail">
+    <transition name="importMail" method="post">
         <actions><script><![CDATA[
             if (!mailFile) { ec.message.addValidationError(null, 'mailFile', null, ec.l10n.localize('Choose a .eml or .mbox file'), null); return }
             if (!emailFolderId) { ec.message.addValidationError(null, 'emailFolderId', null, ec.l10n.localize('Choose the folder'), null); return }
@@ -141,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="removeAccount">
+    <transition name="removeAccount" method="post">
         <service-call name="org.moqui.mail.EmailClientServices.delete#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 deleteLocalCopies:(deleteLocalCopies == 'Y')}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${deleteLocalCopies == 'Y' ? 'Account removed; its mail here is being deleted' : 'Account removed; its mail is kept here'}</message></if></actions>
@@ -150,7 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a mailbox delivered here: its quota, set by a mail administrator (update#EmailAccount, SEC-MAIL-07); in GB, empty
         for the server's default -->
-    <transition name="saveQuota">
+    <transition name="saveQuota" method="post">
         <actions><script><![CDATA[
             const text = String(quotaGb ?? '').trim()
             if (text !== '' && !(Number(text) > 0)) { ec.message.addValidationError(null, 'quotaGb', null, ec.l10n.localize('A number of GB, or empty for the default'), null); return }
@@ -164,14 +169,14 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a plain imap or pop3 store's sign-in without TLS when the server offers no STARTTLS or STLS (storeAllowPlain): a mail
         administrator's to allow (update#EmailAccount refuses others), with the password entered again, since it changes how the
         password is sent (SEC-MAIL-84) -->
-    <transition name="savePlainSignIn">
+    <transition name="savePlainSignIn" method="post" begin-transaction="false">
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 storeAllowPlain:(storeAllowPlain == 'Y' ? 'Y' : 'N'), mailPassword:(mailPassword || null), refuseClearing:['mailPassword']}"/>
-        <actions><if condition="!ec.message.hasError()"><set field="runTest" value="Y"/></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
+        <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
+        <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="get" read-only="true">
         <actions>
             <service-call name="org.moqui.comms.CommsServices.search#Users" in-map="{term:term}" out-map="found"/>
             <script>ec.web.sendJsonResponse(Array.from(found.userList || []).filter((user) =&gt; user.value !== ec.user.userId).map((user) =&gt; ({value: user.value, label: user.label})))</script>
@@ -258,16 +263,18 @@ along with this software (see the LICENSE.md file). If not, see
         importForm = {emailAccountId: emailAccountId, emailFolderId: (folderRows.find((folder) => folder.kindLabel === L('Archive')) || folderRows[0] || {}).emailFolderId || ''}
         canImport = account.canSend === true && importFolderOptions.length > 0
         statusChip = '<q-chip dense square class="m-tonal text-' + account.statusColor + '">' + (account.syncing ? '<q-spinner size="12px" class="q-mr-xs"></q-spinner>' : '')
-        // the test of both servers, when asked for (after a save, or Test the connection)
+        // the test of both servers that a POST just ran (a save, or Test the connection), shown once
         testRan = false
         testError = null
         testPassed = false
         testSteps = []
         testAdvice = ''
         testFolderNotes = []
-        if (runTest === 'Y' && canManage && account.hasServer) {
-            const out = ec.service.sync().name('org.moqui.comms.MailSettingsServices.test#MailAccount').parameter('emailAccountId', emailAccountId).call()
-            if (ec.message.hasError()) { testError = ec.message.getErrorsString(); ec.message.clearErrors() }
+        const mailTest = ec.resource.script('component://basic-comms/template/MailTest.js')
+        const lastTest = canManage && account.hasServer ? mailTest.take(mailTest.ACCOUNT, emailAccountId) : null
+        if (lastTest) {
+            const out = lastTest.result
+            if (lastTest.error) testError = lastTest.error
             else {
                 testRan = true
                 testPassed = out?.success === true
@@ -384,7 +391,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- the test of both servers -->
             <section name="TestResult" condition="testRan"><widgets>
                 <container-box type="${testPassed ? 'success' : 'danger'}"><box-header title="${testPassed ? 'The connection works' : 'The connection did not work'}"/>
-                    <box-toolbar><link url="." text="Test again" icon="sym_o_refresh" parameter-map="{emailAccountId:emailAccountId, runTest:'Y'}"/></box-toolbar>
+                    <box-toolbar><link url="testConnection" link-type="hidden-form" text="Test again" icon="sym_o_refresh" parameter-map="{emailAccountId:emailAccountId}"/></box-toolbar>
                     <box-body>
                         <render-mode><text type="qvt"><![CDATA[<q-list dense>]]></text><text type="tui" template="false">[]</text></render-mode>
                         <section-iterate name="AccountTestSteps" list="testSteps" entry="step"><widgets>
@@ -436,7 +443,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                         <label type="p" text="The last sync said: ${account.lastSyncError}" style="text-caption text-negative q-mt-sm q-mb-none" condition="account.lastSyncError &amp;&amp; !needsSignIn"/>
                         <container style="row q-gutter-sm q-mt-sm">
-                            <link url="." text="Test the connection" icon="sym_o_network_check" condition="canManage &amp;&amp; account.hasServer" parameter-map="{emailAccountId:emailAccountId, runTest:'Y'}"/>
+                            <link url="testConnection" link-type="hidden-form" text="Test the connection" icon="sym_o_network_check" condition="canManage &amp;&amp; account.hasServer" parameter-map="{emailAccountId:emailAccountId}"/>
                             <link url="sendTestMessage" link-type="hidden-form" text="Send a test message" icon="sym_o_send" condition="account.canSend &amp;&amp; account.hasServer"
                                     parameter-map="{emailAccountId:emailAccountId}"/>
                             <link url="../../../Inbox" text="Open in the Inbox" icon="sym_o_inbox" parameter-map="{account:emailAccountId}"/>

@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="runId" required="true"/>
 
     <!-- the error file (every failed row) as CSV -->
-    <transition name="errorFile" read-only="true" begin-transaction="false">
+    <transition name="errorFile" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.dev.EtlServices.get#EtlRun').parameters({runId: String(context.runId || ''), includeErrorFile: true}).call() || {}
             if (!ec.message.hasError()) {

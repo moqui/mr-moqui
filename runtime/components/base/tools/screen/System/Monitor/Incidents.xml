@@ -5,8 +5,8 @@
 <!-- hemp: tools:outline/Incidents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Incidents" default-menu-index="15" default-menu-group="Health" menu-image="sym_o_warning" menu-image-type="icon">
     <parameter name="statusId"/><parameter name="serviceName"/>
-    <transition name="incidentDetail"><default-response url="../IncidentDetail"/></transition>
-    <transition name="createIncident">
+    <transition name="incidentDetail" method="get"><default-response url="../IncidentDetail"/></transition>
+    <transition name="createIncident" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.create#Incident" out-map="created"/>
         <default-response url="../IncidentDetail" parameter-map="{incidentId:created?.incidentId}"/>
         <error-response url="."/>

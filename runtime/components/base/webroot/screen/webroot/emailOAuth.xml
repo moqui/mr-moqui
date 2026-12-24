@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
 
     <!-- A GET from the provider: no session token (the state is the check), and the user is the session's -->
-    <transition name="callback" read-only="true" require-session-token="false" begin-transaction="false">
+    <transition name="callback" method="get" read-only="true" require-session-token="false" begin-transaction="false">
         <path-parameter name="oauthProviderEnumId"/>
         <actions><script><![CDATA[
             const params = ec.web.parameters

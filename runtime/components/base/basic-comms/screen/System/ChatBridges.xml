@@ -38,24 +38,24 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
 
-    <transition name="setDisabled">
+    <transition name="setDisabled" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.store#Bridge" in-map="{chatBridgeId:chatBridgeId, disabled:disabled}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Bridge changed</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="replayRefused">
+    <transition name="replayRefused" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.replay#RefusedWebhooks" in-map="{chatBridgeId:chatBridgeId}"
                 out-map="replayed"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${replayed.appliedCount} applied, ${replayed.refusedCount} still refused</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="retryDelivery">
+    <transition name="retryDelivery" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.retry#Delivery" in-map="{chatBridgeDeliveryId:chatBridgeDeliveryId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Sending again</message></if></actions>
         <default-response url="."/>
     </transition>
 
-    <transition name="storeRadio">
+    <transition name="storeRadio" method="post">
         <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, networkEnumId:networkEnumId, name:name,
                 connectionKind:connectionKind, serialPath:serialPath, tcpHost:tcpHost, tcpPort:tcpPort, strangersEnabled:strangersEnabled,
                 trustNetwork:trustNetwork}"/>
@@ -63,21 +63,21 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeRadioBudget">
+    <transition name="storeRadioBudget" method="post">
         <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, airtimeBudgetPct:airtimeBudgetPct || '',
                 airtimeWindowMinutes:airtimeWindowMinutes || '', queueCap:queueCap || ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Airtime budget saved: the radio takes it within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="sendRadioTest">
+    <transition name="sendRadioTest" method="post">
         <service-call name="org.moqui.chat.MeshServices.send#RadioTest" in-map="{meshRadioId:meshRadioId, toKey:toKey, text:text}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio sends it within a few seconds</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <!-- a radio's clock set from this server's even while that is not synchronized (CM15, org.moqui.chat.MeshClockServices) -->
-    <transition name="storeRadioClock">
+    <transition name="storeRadioClock" method="post">
         <service-call name="org.moqui.chat.MeshClockServices.store#RadioClock" in-map="{meshRadioId:meshRadioId, clockAnyway:clockAnyway}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: the radio takes it within a minute</message></if></actions>
         <default-response url="."/>
@@ -85,32 +85,32 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a radio's custody (CM8, org.moqui.chat.MeshRadioServices): its key kept sealed, given to a replacement, deleted;
         the position its advert carries -->
-    <transition name="keepRadioKey">
+    <transition name="keepRadioKey" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.keep#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio's key is read within a few seconds</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="giveRadioKey">
+    <transition name="giveRadioKey" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.give#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The kept key goes to the radio within a few seconds</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="forgetRadioKey">
+    <transition name="forgetRadioKey" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.forget#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The kept key was deleted</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="setRadioPosition">
+    <transition name="setRadioPosition" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.set#RadioPosition" in-map="{meshRadioId:meshRadioId, latitude:latitude,
                 longitude:longitude, clear:(clear == 'true')}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio's advert carries it within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addRadioToRoom">
+    <transition name="addRadioToRoom" method="post">
         <service-call name="org.moqui.chat.MeshServices.add#ExternalMember" in-map="{chatBridgeId:chatBridgeId, externalKey:externalKey,
                 displayName:displayName, chatRoomId:chatRoomId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio follows the room</message></if></actions>

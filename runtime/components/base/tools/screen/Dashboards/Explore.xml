@@ -28,10 +28,10 @@
             if (String(queryString || '').trim()) ec.user.setPreference('REPORT_HISTORY_'+dataset,JSON.stringify([queryString,...history.filter(query=>query!==queryString)].slice(0,20)))
         ]]></script></actions><default-response url="." parameter-map="{datasetId:datasetId,from:from,thru:thru,queryString:queryString,filtersJson:filtersJson}"/>
     </transition>
-    <transition name="trace"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
-    <transition name="user"><default-response url="//apps/system/Security/UserAccount/UserAccountDetail"/></transition>
-    <transition name="context"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('logContext')}"/></transition>
-    <transition name="visit"><default-response url="//apps/system/Visit/VisitList"/></transition>
+    <transition name="trace" method="get"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
+    <transition name="user" method="get"><default-response url="//apps/system/Security/UserAccount/UserAccountDetail"/></transition>
+    <transition name="context" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('logContext')}"/></transition>
+    <transition name="visit" method="get"><default-response url="//apps/system/Visit/VisitList"/></transition>
     <transition name="tail" method="get" read-only="true">
         <actions><script><![CDATA[
             const options = {datasetId:datasetId || 'otel_logs',from:from || ec.resource.script('component://tools/template/ReportMount.js').state().policy.range.from,thru:'now',queryString:queryString || '',filters:JSON.parse(filtersJson || '[]'),pageSize:100,
@@ -69,8 +69,8 @@
             }
         ]]></script></actions><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('dashboard')}"><parameter name="definitionId" from="dashboardId"/><parameter name="from"/><parameter name="thru"/></default-response><error-response url="."/>
     </transition>
-    <transition name="split"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('split')}"/></transition>
-    <transition name="analysis"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('analysis')}"><parameter name="datasetId"/><parameter name="from"/><parameter name="thru"/></default-response></transition>
+    <transition name="split" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('split')}"/></transition>
+    <transition name="analysis" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('analysis')}"><parameter name="datasetId"/><parameter name="from"/><parameter name="thru"/></default-response></transition>
     <actions><script><![CDATA[
         // The mount (template/ReportMount.js): its default range, and its links: saving where it has a definition editor,
         // Compare and surrounding entries where mounted. Then the datasets the viewer may read: with none of them and none

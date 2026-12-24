@@ -7,15 +7,15 @@
 <!-- hemp: tools:outline/TelemetrySources -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Settings" default-menu-index="18" default-menu-group="Setup" menu-image="sym_o_tune" menu-image-type="icon">
     <parameter name="changeKey"/>
-    <transition name="setSetting">
+    <transition name="setSetting" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.set#RuntimeSetting"/>
         <default-response url="."/>
     </transition>
-    <transition name="revertSetting">
+    <transition name="revertSetting" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.revert#RuntimeSetting"/>
         <default-response url="."/>
     </transition>
-    <transition name="revertAll">
+    <transition name="revertAll" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.revert#AllRuntimeSettings"/>
         <default-response url="."/>
     </transition>

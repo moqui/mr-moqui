@@ -23,16 +23,16 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: webroot:outline/TerminalPage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="true" default-menu-title="Terminal UI" default-menu-include="false" render-modes="qvue,tui,html,qvt" server-static="qvue">
-    <transition name="options" read-only="true" begin-transaction="false">
+    <transition name="options" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('web', {verb: 'get#TerminalOptions', names: []})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sessions" read-only="true" begin-transaction="false">
+    <transition name="sessions" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('web', {verb: 'find#TerminalSessions', names: []})</script></actions>
         <default-response type="none"/>
     </transition>
     <!-- a session's last lines, for the list's preview (plans/archive/Terminal-Fancy2.md §4.3): get#TerminalScreen -->
-    <transition name="screen" read-only="true" begin-transaction="false">
+    <transition name="screen" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('web', {verb: 'get#TerminalScreen', names: ['sessionId', 'scope', 'lines', 'format']})</script></actions>
         <default-response type="none"/>
     </transition>
@@ -49,11 +49,11 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the user's recordings (plans/archive/Terminal-Fancy2.md §4.5): the list, and one's file to play or download, theirs alone -->
-    <transition name="recordings" read-only="true" begin-transaction="false">
+    <transition name="recordings" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('web', {verb: 'find#TerminalRecordings', names: []})</script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="recording" read-only="true" begin-transaction="false">
+    <transition name="recording" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('cast', {})</script></actions>
         <default-response type="none"/>
     </transition>

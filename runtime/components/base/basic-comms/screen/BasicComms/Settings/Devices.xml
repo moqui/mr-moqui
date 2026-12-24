@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="rename">
+    <transition name="rename" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.update#ChatDevice').parameters({deviceId: deviceId || '',
                 displayName: displayName || ''}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="revoke">
+    <transition name="revoke" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.revoke#ChatDevice').parameter('deviceId', deviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeKeySettings">
+    <transition name="storeKeySettings" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.store#ChatKeySettings')
                 .parameter('verifiedDevicesOnly', String(verifiedDevicesOnly) === 'true').requireNewTransaction(true).disableAuthz().call() || {}

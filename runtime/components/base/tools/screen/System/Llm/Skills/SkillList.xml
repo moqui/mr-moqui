@@ -19,15 +19,15 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Skills" default-menu-index="1">
 
-    <transition name="skillDetail"><default-response url="../SkillDetail"/></transition>
-    <transition name="syncSkills" begin-transaction="false">
+    <transition name="skillDetail" method="get"><default-response url="../SkillDetail"/></transition>
+    <transition name="syncSkills" method="post" begin-transaction="false">
         <actions>
             <service-call name="org.moqui.agent.AgentAdminServices.sync#AgentSkills" out-map="synced"/>
             <message>Synced: ${synced.added ?? 0} added, ${synced.changed ?? 0} changed, ${synced.unchanged ?? 0} unchanged, ${synced.retired ?? 0} retired.</message>
             <iterate list="synced.problemList ?? []" entry="problem"><message type="warning">${problem}</message></iterate>
         </actions>
         <default-response url="."/></transition>
-    <transition name="createSkill"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentSkill"/>
+    <transition name="createSkill" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentSkill"/>
         <default-response url="../SkillDetail" parameter-map="{skillId:skillId}"/>
         <error-response url="."/></transition>
 

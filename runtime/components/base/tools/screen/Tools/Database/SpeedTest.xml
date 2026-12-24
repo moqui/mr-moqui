@@ -17,17 +17,20 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Speed Test" default-menu-index="8" begin-transaction="true">
 
-    <transition name="speedTest"><default-response url="."/></transition>
-
-    <actions>
-        <script><![CDATA[
+    <!-- the test runs here, on the Run button's POST, never as the page is loaded: it is seconds of work and writes rows -->
+    <transition name="speedTest" method="post">
+        <actions><script><![CDATA[
             // The Java test is @CompileStatic Groovy against the JVM caches, EntityFacadeImpl.fastFindOne, ScreenTest,
             // and RestClient. This runs the same operations through the script host: the timings measure a call from
             // JavaScript, not from compiled code. fastFindOne has no script call, so those rows are the find one again.
-            beginTime = Date.now()
-
-            baseCalls = baseCalls || '1000'
-            const baseCallsNum = parseInt(baseCalls, 10) || 1000
+            const beginTime = Date.now()
+            const MOST_CALLS = 2000
+            const baseCallsNum = Number(String(baseCalls || 1000).replace(/,/g, ''))
+            if (!(Number.isInteger(baseCallsNum) && baseCallsNum >= 1 && baseCallsNum <= MOST_CALLS)) {
+                ec.message.addValidationError(null, 'baseCalls', null, ec.resource.expand('Enter a number of calls from 1 to ${most}', '',
+                    {most: ec.l10n.format(MOST_CALLS, '#,##0')}), null)
+                return
+            }
 
             const results = []
             const timed = (operation, entity, calls, body) => {
@@ -137,25 +140,39 @@ along with this software (see the LICENSE.md file). If not, see
                     renderMode: "html", parameters: {"var-artifactType": "AT_XML_SCREEN"}})
             })
             // The Java test also calls the REST API through RestClient; there is no RestClient in the script host.
-            performanceList = results
+            ec.web.sessionAttributes.speedTestResults = JSON.stringify({baseCalls: baseCallsNum, seconds: (Date.now() - beginTime) / 1000, results})
+        ]]></script></actions>
+        <default-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            // the last run's results, shown once
+            const kept = JSON.parse(ec.web?.sessionAttributes.speedTestResults || 'null')
+            if (kept) ec.web.sessionAttributes.remove('speedTestResults')
+            baseCalls = String(kept?.baseCalls || baseCalls || 1000)
+            performanceList = kept?.results || []
+            totalTimeText = kept ? ec.l10n.format(kept.seconds, '0.00') : null
         ]]></script>
     </actions>
     <widgets>
         <!-- hemp: tools:outline/DatabaseServer#eptpa -->
         <form-single name="SelectBaseCalls" transition="speedTest">
-            <field name="baseCalls"><default-field><text-line size="10"/></default-field></field>
+            <field name="baseCalls"><default-field title="Calls" tooltip="Of each kind, 2,000 at most"><text-line size="10"/></default-field></field>
             <field name="submitButton"><default-field title="Run"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="baseCalls"/><field-ref name="submitButton"/></field-row-big></field-layout>
         </form-single>
-        <!-- hemp: tools:outline/DatabaseServer#eptpa -->
-        <form-list name="PerformanceResults" list="performanceList" skip-form="false">
-            <field name="operation"><default-field><display/></default-field></field>
-            <field name="entity"><default-field><display/></default-field></field>
-            <field name="calls"><default-field><display/></default-field></field>
-            <field name="milliseconds"><default-field><display format="0.000"/></default-field></field>
-            <field name="msPerCall"><default-field><display format="0.000000"/></default-field></field>
-            <field name="callsPerSecond"><default-field><display format="#,##0.00"/></default-field></field>
-        </form-list>
-        <label text="Total Time ${ec.l10n.format((Date.now() - beginTime)/1000, '0.00')}s" type="strong"/>
+        <section name="Results" condition="totalTimeText"><widgets>
+            <!-- hemp: tools:outline/DatabaseServer#eptpa -->
+            <form-list name="PerformanceResults" list="performanceList" skip-form="false">
+                <field name="operation"><default-field><display/></default-field></field>
+                <field name="entity"><default-field><display/></default-field></field>
+                <field name="calls"><default-field><display/></default-field></field>
+                <field name="milliseconds"><default-field><display format="0.000"/></default-field></field>
+                <field name="msPerCall"><default-field><display format="0.000000"/></default-field></field>
+                <field name="callsPerSecond"><default-field><display format="#,##0.00"/></default-field></field>
+            </form-list>
+            <label text="Total Time ${totalTimeText}s" type="strong"/>
+        </widgets></section>
     </widgets>
 </screen>

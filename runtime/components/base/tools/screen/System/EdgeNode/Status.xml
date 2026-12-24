@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Status" default-menu-index="1" default-menu-include="false">
 
-    <transition name="pauseDelivery">
+    <transition name="pauseDelivery" method="post">
         <service-call name="org.moqui.edge.EdgeServices.pause#QueueDelivery" in-map="{paused:paused}" out-map="pauseOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="pauseOut?.paused"><then><message type="warning">Queue delivery is paused until you resume it</message></then>
@@ -50,13 +50,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="resyncReplication">
+    <transition name="resyncReplication" method="post">
         <service-call name="org.moqui.edge.EdgeServices.resync#Replication" out-map="resyncOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Every replicated set goes to the edge node whole again</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="drainSelf">
+    <transition name="drainSelf" method="post">
         <service-call name="org.moqui.edge.EdgeServices.drain#EdgeMember" in-map="{drain:drain}" out-map="drainOut"/>
         <actions><if condition="!ec.message.hasError()"><then>
             <if condition="drainOut?.state == 'draining'"><then><message type="warning">This node is draining: the edge node sends it no new work until you resume it</message></then>
@@ -65,13 +65,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="unpair">
+    <transition name="unpair" method="post">
         <service-call name="org.moqui.edge.EdgeServices.unpair#EdgeNode"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Unpaired: the link to the edge node is closed</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="unpairFront">
+    <transition name="unpairFront" method="post">
         <service-call name="org.moqui.edge.EdgeServices.unpair#EdgeNode" in-map="{front: true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Unpaired: the link to the front node is closed</message></if></actions>
         <default-response url="."/>

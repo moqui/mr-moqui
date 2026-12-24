@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Components" default-menu-index="20" default-menu-group="Server" menu-image="sym_o_extension" menu-image-type="icon">
 
-    <transition name="loadComponent" authz-action="update">
+    <transition name="loadComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.load#Component"
                 in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes}" out-map="loadOut"/>
         <actions><if condition="!ec.message.hasError()">
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="previewDeploy" authz-action="update">
+    <transition name="previewDeploy" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.preview#ComponentDeploy" out-map="deployOut"
                 in-map="{url:url, branch:branch, storage:storage, directory:directory, username:username, accessToken:accessToken}"/>
         <actions><if condition="!ec.message.hasError()">
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deployComponent" authz-action="update">
+    <transition name="deployComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.deploy#Component"
                 in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes}" out-map="deployOut"/>
         <actions><if condition="!ec.message.hasError()">
@@ -63,12 +63,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="discardDeploy" authz-action="update">
+    <transition name="discardDeploy" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.discard#ComponentDeploy" in-map="{componentName:componentName}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="checkUpdate" authz-action="update">
+    <transition name="checkUpdate" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.preview#ComponentUpdate" in-map="{componentName:componentName}" out-map="updateOut"/>
         <actions><script><![CDATA[
             const preview = updateOut.preview || {}
@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateComponent" authz-action="update">
+    <transition name="updateComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.update#Component" in-map="{componentName:componentName, mode:mode}" out-map="updateOut"/>
         <actions><if condition="!ec.message.hasError()">
             <message type="success">${componentName} updated${updateOut.restarting ? ', the server is restarting' : ''}: ${(updateOut.report?.problems || []).join('; ') || 'no problems'}</message>
@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeComponent" authz-action="update">
+    <transition name="removeComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.remove#Component" in-map="{componentName:componentName, confirmDirty:confirmDirty}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()">
             <if condition="(removeOut.dirty || []).length"><then>
@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="dirtyChanges" from="(removeOut?.dirty || []).slice(0, 20).join('\n') || null"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="loadData" authz-action="update">
+    <transition name="loadData" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.load#ComponentData"
                 in-map="{componentName:componentName, dataTypes:dataTypes}" out-map="dataOut"/>
         <actions><if condition="!ec.message.hasError()">

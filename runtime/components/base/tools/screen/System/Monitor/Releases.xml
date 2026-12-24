@@ -8,8 +8,8 @@
     <parameter name="serviceName"/>
     <!-- one instance's versions (System › Instances › Fleet): the releases it reports now -->
     <parameter name="instanceId"/>
-    <transition name="releaseDetail"><default-response url="../ReleaseDetail"/></transition>
-    <transition name="compare"><default-response url="../Split"/></transition>
+    <transition name="releaseDetail" method="get"><default-response url="../ReleaseDetail"/></transition>
+    <transition name="compare" method="get"><default-response url="../Split"/></transition>
     <actions><script><![CDATA[
         incidentAllowed = ec.user.hasPermission('MONITOR_INCIDENT')
         releaseList = []

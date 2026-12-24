@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="entitySyncId" required="true"/>
 
-    <transition name="resetNotStarted">
+    <transition name="resetNotStarted" method="post">
         <service-call name="update#moqui.entity.sync.EntitySync" in-map="{entitySyncId:entitySyncId, statusId:'EsNotStarted'}"/>
         <default-response url="."/></transition>
 

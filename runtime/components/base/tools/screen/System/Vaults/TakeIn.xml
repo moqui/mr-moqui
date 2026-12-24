@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the caller's wrapped personal key, after a strong, recent sign-in (get#WrappedPersonalKey refuses otherwise) -->
-    <transition name="wrappedKey">
+    <transition name="wrappedKey" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.security.VaultServices.get#WrappedPersonalKey').requireNewTransaction(true).call()
             if (ec.message.hasError()) { const errors = ec.message.getErrorsString(); ec.message.clearErrors(); ec.web.sendJsonResponse({errors}) }
@@ -77,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- one item's key the worker wrapped by the vault key -->
-    <transition name="take">
+    <transition name="take" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.security.VaultServices.take#VaultDeposit').requireNewTransaction(true)
                 .parameters({vaultItemId, expectedRevision, keyVersion, wrappedItemKey}).call()
