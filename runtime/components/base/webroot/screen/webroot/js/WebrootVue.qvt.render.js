@@ -11626,7 +11626,7 @@
               ], 2))
             }
         } },
-        "m-list-views": { hash: "184cb533", make: function (Vue) {
+        "m-list-views": { hash: "96984d80", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createElementVNode: _createElementVNode, normalizeProps: _normalizeProps, guardReactiveProps: _guardReactiveProps, createSlots: _createSlots, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
             return function render(_ctx, _cache) {
@@ -11791,6 +11791,7 @@
                             key: 4,
                             "model-value": _ctx.current,
                             "onUpdate:modelValue": _ctx.setView,
+                            onClick: _ctx.pressView,
                             dense: "",
                             unelevated: "",
                             "no-caps": "",
@@ -11831,7 +11832,7 @@
                               })
                             ]),
                             _: 1
-                          }, 8, ["model-value", "onUpdate:modelValue", "options"]))
+                          }, 8, ["model-value", "onUpdate:modelValue", "onClick", "options"]))
                         : _createCommentVNode("", true)
                     ]))
                   : _createCommentVNode("", true),

@@ -28,10 +28,13 @@ use moqui_lib::object::{to_plain_string, Value};
 use super::render::RenderState;
 use super::sri;
 use crate::context::ExecutionContext;
-use crate::web;
+use crate::{script, web};
 
 /// The request parameter: `<form id>.<view>`.
 pub(super) const PARAMETER: &str = "moquiListRows";
+
+/// The views a form-list may have (mr-xml-form.xsd, `views`).
+const VIEWS: [&str; 4] = ["list", "board", "calendar", "tree"];
 
 /// The form and the view a request asks the rows of.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,11 +44,11 @@ pub(crate) struct Asked {
     pub view: String,
 }
 
-/// What a request asks for, None for any other render.
+/// What a request asks for, None for any other render and for a view there is none of.
 pub(super) fn asked(parameters: &BTreeMap<String, Value>) -> Option<Asked> {
     let text = to_plain_string(parameters.get(PARAMETER)?);
     let (form_id, view) = text.rsplit_once('.')?;
-    (!form_id.is_empty() && !view.is_empty()).then(|| Asked {
+    (!form_id.is_empty() && VIEWS.contains(&view)).then(|| Asked {
         form_id: form_id.to_string(),
         view: view.to_string(),
     })
@@ -91,8 +94,9 @@ impl ListRows {
 
     /// Whether the form-list `name` is not the one asked for, so its rows are not read.
     pub fn skips(&self, name: &str) -> bool {
-        self.asked()
-            .is_some_and(|asked| self.done() || !asked.form_id.starts_with(name))
+        self.asked().is_some_and(|asked| {
+            self.done() || !script::expand(name).is_ok_and(|name| asked.form_id.starts_with(name.as_str()))
+        })
     }
 }
 

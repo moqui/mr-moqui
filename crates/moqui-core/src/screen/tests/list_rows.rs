@@ -14,6 +14,8 @@
 
 //! A list's views in a signed-in user's page, and the requests for the rows of one ([`crate::screen::list_rows`]).
 
+use std::cell::RefCell;
+
 use moqui_lib::object::Value;
 
 use super::{request, World};
@@ -45,10 +47,14 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
                     ec.artifactExecution.disableAuthz()
                     ec.entity.makeValue("moqui.basic.EnumerationType").setFields({enumTypeId: "RowsSpec" + ec.web.parameters.write, description: "x"}, true, null, null).create()
                 }</script>
+                <set field="part" value="Two"/>
                 <set field="itemList" from="[{itemId: 'I1', parentId: null, stage: 'todo'}, {itemId: 'I2', parentId: 'I1', stage: 'done'}]"/>
             </actions>
             <widgets><form-list name="Items" list="itemList" skip-form="true" paginate="false">
                 <view-board group-field="stage"/><view-tree parent-field="parentId"/>
+                <field name="itemId"><default-field><display/></default-field></field>
+            </form-list><form-list name="Items${part}" list="itemList" skip-form="true" paginate="false">
+                <view-board group-field="stage"/>
                 <field name="itemId"><default-field><display/></default-field></field>
             </form-list></widgets>
         </screen>"#,
@@ -89,6 +95,19 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
         }
         serve_at(&world.factory, asked, &root)
     };
+    // as the client sends a find too long for an address
+    let post = |body: &str| {
+        let mut asked = request("POST", "/Items.qvt");
+        asked.session_cookie = Some(ann.clone());
+        let token = RefCell::new(String::new());
+        in_session(&|| {
+            token.replace(crate::user::session::csrf_token().unwrap());
+        });
+        asked.set_header("content-type", "application/x-www-form-urlencoded");
+        asked.set_header("x-csrf-token", token.into_inner());
+        asked.body = body.as_bytes().to_vec();
+        serve_at(&world.factory, asked, &root)
+    };
     let written = |id: &str| {
         let context = world.factory.new_context();
         let _entered = context.enter();
@@ -111,6 +130,14 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
     assert_eq!(refused.status, 400, "{}", refused.body_text());
     assert!(refused.body_text().contains("tree view"), "{}", refused.body_text());
     assert!(!written("RowsSpecA"));
+    let refused = post("moquiListRows=Items.tree&write=A");
+    assert_eq!(refused.status, 400, "{}", refused.body_text());
+    assert!(!written("RowsSpecA"));
+    let posted = post("moquiListRows=Items.tree");
+    assert_eq!((posted.status, posted.body_text()), (200, rows.body_text()));
+    // a list is known by the name it has in the page
+    let named = get(&ann, &[("moquiListRows", "ItemsTwo.board")]).body_text();
+    assert!(named.contains("I1") && named.contains("v-slot:card_1"), "{named}");
     let denied = get(&bob, &[("moquiListRows", "Items.tree")]);
     assert_eq!(denied.status, get(&bob, &[]).status);
     assert!(!denied.body_text().contains("I1"), "{}", denied.body_text());
@@ -121,6 +148,8 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
 
     let opened = |query: &[(&str, &str)]| {
         let page = get(&ann, query).body_text();
+        // the first list of the page
+        let page = page[..page.find("ItemsTwo_views").unwrap()].to_string();
         let shown = ["list", "board", "tree"]
             .into_iter()
             .find(|view| page.contains(&format!("shown=\"{view}\"")))
@@ -139,6 +168,19 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
     assert_eq!(opened(&[]), ("tree", 0, 2, false));
     // a view parameter of the screen's own, and a choice of a view the list has no more
     assert_eq!(opened(&[("view", "all")]), ("tree", 0, 2, false));
+    // the list's own parameter before the one the lists of a page share
+    assert_eq!(
+        opened(&[("view", "board"), ("Items_view", "list")]),
+        ("list", 0, 0, true)
+    );
+    // a view there is none of asks for no rows: the page, and no error that has its text
+    let page = get(&ann, &[("moquiListRows", "Items.<b>"), ("write", "C")]);
+    assert!(
+        page.status == 200 && page.body_text().contains("shown=\"tree\""),
+        "{}",
+        page.body_text()
+    );
+    assert!(written("RowsSpecC"));
     prefer("calendar");
     assert_eq!(opened(&[]), ("list", 0, 0, false));
     let _ = std::fs::remove_dir_all(&dir);

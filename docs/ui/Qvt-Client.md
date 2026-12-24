@@ -1203,8 +1203,10 @@ is an `m-list-views` around the list. The views show the rows of the list's page
 head, a sort, a saved find, another page or page size change what each shows; the list's nav row (and a head with find fields) stays
 above the board and calendar, its rows are hidden. The switch (`q-btn-toggle`, list, board and calendar icons) is above the list; the view
 is the URL's `view` parameter, else the one chosen for the form in this tab, else the user's `LIST_VIEW_{screen path}#{form}` preference
-(set through `$root.setPreference` on a switch), else the first of `views`; a view the list does not have counts as none. Back to the list after a move or an in-place edit, the screen is loaded again
-(`reloadContainer` of the screen's container, else `reloadSubscreens`; an m-static-form-list fetches its rows), so the list has what changed.
+(set through `$root.setPreference` on a switch), else the first of `views`; a view the list does not have counts as none. A
+`{form id}_view` parameter comes before `view`, for one of the lists of a page. Back to the list after a move or an in-place edit, the
+screen is loaded again (`reloadContainer` of the screen's container, else `reloadSubscreens`; an m-static-form-list fetches its
+rows), so the list has what changed.
 A board or tree without `transition` does not move; the macros leave it out when the view has no `transition`, when the user may not
 use it, or when the view's `move-condition` (mr-xml-form.xsd) is false for the render (a server-static template binds `transition` to
 the condition over the scope). The same way a form-list's `row-selection` `condition` that is false leaves out the selection: the
@@ -1240,29 +1242,33 @@ numbers and minutes, so the browser's own zone never counts. The pure part is `m
 
 ### The rows of a view
 
-The server-merged macros write the list and the rows of the view the page opens with (the `view` parameter, else the preference, else
-the first): the `card_{index}` slots of a board or a calendar, or the `tree_{index}` slots of a tree. When the user picks another view
-for the first time, `m-list-views` asks the screen's address again with the parameters it has now and `moquiListRows={form id}.{view}`,
-and the answer (`merged-fragment`, `private, no-store`) is that view's `m-list-view-rows` alone. The page's print, html, terminal and
-server-static renders have no such request.
+The server-merged macros write the list and the rows of the view the page opens with (the `view` parameter, else the preference,
+else the first): the `card_{index}` slots of a board or a calendar, or the `tree_{index}` slots of a tree. When the user picks
+another view for the first time, `m-list-views` asks the screen's address again with the parameters it has now and
+`moquiListRows={form id}.{view}` (posted when they are longer than an address may be), and the answer (`merged-fragment`, `private,
+no-store`) is that view's `m-list-view-rows` alone. The page's print, html, terminal and server-static renders have no such request.
 
-- **The switch.** The view before stays in use until the rows are here (`aria-busy`, and the page's loading bar).
-  Picking another view meanwhile drops the request. When it fails, the view stays and the reason is shown. A view shown for this tab
-  that differs from the one the server wrote (`sessionStorage`) is asked for once the page has loaded.
+- **The switch.** The view before stays in use until the rows are here (`aria-busy`, and the page's loading bar). Picking another
+  view meanwhile, or pressing the one shown, drops the request. When it fails, the view stays and the reason is shown. A view shown
+  for this tab that differs from the one the server wrote (`sessionStorage`) is asked for once the page has loaded.
 - **Which rows.** A view draws the rows of its own answer, values and cells, so a record added since the page shows in it. They are
-  kept for the page: a second switch asks nothing. A move or an in-place edit in a view makes the rows of the others old, and each is read again when it is
-  picked next; back to the list the screen is loaded again.
-- **Selected rows.** A row-selection belongs to the list. While another view shows, a chip says how many rows are selected in the list:
-  a click on it goes back to the list, its remove button clears the selection. A selection that ends because the list is read again
-  is told.
-- **Focus, announcement and address.** The focus stays on the switch, and a `role="status"` element says the view's name once it shows. A page whose address or screen
-  names a view has the one picked put in its address in place (`replaceState`), so a reload, a copied address and the way back show it,
-  and Back does not step through views. A screen's own parameter named `view` whose value is not one of the list's views is left as it is.
+  kept for the page: a second switch asks nothing. A move or an in-place edit in a view makes the rows of the others old, and each
+  is read again when it is picked next; back to the list the screen is loaded again. A request for rows waits for a change still
+  being saved, and a view that shows when a change made in another is saved is read again then.
+- **Selected rows.** A row-selection belongs to the list. While another view shows, a chip says how many rows are selected in the
+  list: a click on it goes back to the list, its remove button clears the selection. A selection that ends because the list is read
+  again is told.
+- **Focus, announcement and address.** The focus stays on the switch, and a `role="status"` element says the view's name once it
+  shows. A page whose address or screen names a view has the one picked put in its address in place (`replaceState`), so a reload, a
+  copied address and the way back show it, and Back does not step through views. On a page with more than one list with views the
+  pick goes in `{form id}_view`, so the others stay as they are. A screen's own parameter named `view` whose value is not one of the
+  list's views is left as it is.
 - **What the screen does.** The request is a render of the screen (`crates/moqui-core/src/screen/list_rows.rs`): the same login,
   authorization, entity filters, screen actions and find. It only reads. It runs in the firm write fence, so a screen whose actions
   write is refused with that error when a view is picked, where the write would else happen twice: put such a write in a transition.
-  It is not put on the screen history, and messages saved for the next page stay for it. The lists before the one asked for do not run
-  their finds, and the render ends when the rows are written.
+  It is not put on the screen history, and messages saved for the next page stay for it. The fence is about records: a session
+  attribute that a screen action sets or removes is set or removed by this request too, as when the page is loaded again. The lists
+  before the one asked for do not run their finds, and the render ends when the rows are written.
 
 **Group by and all rows.** A `view-board` with `group-fields` has `groups` (`{field, label, columns, flow}`, the default field first):
 a Group by menu in the bar while the board shows, the choice kept for the form in this tab (`moqui.listViews.boardFor` is the board as

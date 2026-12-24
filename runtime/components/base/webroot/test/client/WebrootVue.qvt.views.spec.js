@@ -16,53 +16,63 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.htmlview.page.js",
 })
 
-// The rows of a view (docs/ui/Qvt-Client.md, "The rows of a view"): the page has the list, and a view's rows come when it is picked.
+// The rows of a view (docs/ui/Qvt-Client.md, "The rows of a view"): the page has the list, and a view's rows come when it is picked. A
+// request for rows waits for answers[n](html), and a save, while window.hold, for held[n]().
+const viewsPage = () => {
+    const page = browser.newPage({ settleAfterAction: false })
+    page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
+        <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app">
+            <m-list-views v-if="here" ref="views" id="Items_views" form-name="Items" form-location="/Items#Items" :views="['list','board','tree']"
+                    :rows="[{id:'I1',name:'One',stage:'todo'},{id:'I2',name:'Two',stage:'todo'}]"
+                    :board="{groupField:'stage',titleField:'name',keyFields:['id'],transition:'/apps/x/move',columns:[{value:'todo',label:'To do'},{value:'done',label:'Done'}]}"
+                    :tree="{parentField:'parentId',keyFields:['id'],columns:[{fields:['name'],label:'Name'}],rollups:[]}"
+                    :reload="() => { reloads++; }" shown="list" chosen="list" rows-url="/apps/x/Items" rows-form="Items">
+                <m-checkbox-set :key="reloads" :checkbox-count="2" :checkbox-values="['I1','I2']" checkbox-parameter="ids" v-slot="set">
+                    <q-checkbox v-for="n in 2" :key="n" v-model="set.checkboxStates[n - 1]" :label="'Row ' + n" :class="'pick-' + n"></q-checkbox></m-checkbox-set>
+                <m-editable id="Edit" url="/apps/x/edit" parameter-name="name" widget-type="text-line" label-value="One"></m-editable>
+            </m-list-views>
+            <m-list-views v-if="two" id="Others_views" form-name="Others" form-location="/Items#Others" :views="['list','board']" :rows="[]" :board="{groupField:'stage',columns:[]}"
+                shown="board" chosen="board" rows-url="/apps/x/Items" rows-form="Others"></m-list-views>
+        </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+        <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+        window.sent=[]; window.answers=[]; window.links=[]; window.held=[]; window.hold=false; window.signals=[];
+        const json={'Content-Type':'application/json'};
+        window.fetch=(url,init)=>{const [path,query]=String(url).split('?');const params=Object.fromEntries(new URLSearchParams(query||(path.endsWith('.qvt')&&init.body)||''));
+            sent.push({path,params,method:init.method});
+            const saved=()=>new Response('{}',{status:200,headers:json});
+            if(!path.endsWith('.qvt')) return hold?new Promise((done)=>held.push(()=>done(saved()))):Promise.resolve(saved());
+            signals.push(init.signal);
+            return new Promise((done)=>answers.push((text)=>done(text?new Response(text,{status:200,headers:{'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'}})
+                :new Response(JSON.stringify({errorCode:404,errors:'The list is gone'}),{status:404,headers:json}))));};
+        // the cards of the names, a row's title and a cell only the server's slot has
+        window.cards=(names)=>'<m-list-view-rows view="board" :rows="['+names.map((name)=>"{id:'"+name+"',name:'"+name+"',stage:'todo'}").join(',')+
+            ']" :board="{groupField:\\'stage\\',titleField:\\'name\\',keyFields:[\\'id\\'],transition:\\'/apps/x/move\\',columns:[{value:\\'todo\\',label:\\'To do\\'},{value:\\'done\\',label:\\'Done\\'}]}">'+
+            names.map((name,index)=>'<template v-slot:card_'+index+'><b>'+name+' cell</b></template>').join('')+'</m-list-view-rows>';
+        window.tree='<m-list-view-rows view="tree" :rows="[]" :tree="{parentField:\\'parentId\\',keyFields:[\\'id\\'],columns:[{fields:[\\'name\\'],label:\\'Name\\'}],rollups:[]}"></m-list-view-rows>';
+        window.look=()=>{const views=document.getElementById('Items_views');return {view:views.dataset.view,
+            cards:Array.from(views.querySelectorAll('.m-board-col .m-board-card'),(card)=>card.textContent.trim()),busy:!!views.querySelector('[aria-busy=true]'),
+            said:views.querySelector('.m-list-views-said').textContent,chip:(/[0-9]+ selected in the list/.exec(views.textContent)||[''])[0],
+            focus:(document.activeElement.closest('button')||{}).id};};
+        history.replaceState=(state,title,url)=>{links.push(url);};
+        const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,here:true,two:false,currentParameters:{view:'list',stage:'open'}};},
+            computed:{currentLinkUrl(){return '/qapps/x/Items?'+new URLSearchParams(this.currentParameters);}},methods:{getCsrfToken(){},addNotify(){}}});
+        app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
+        window.vm=moqui.webrootVue=app.mount('#app');
+        </script></body></html>`)
+    page.waitFor(() => !!(window.vm && document.getElementById("Items_views_board")))
+    return page
+}
+
 feature("a list's other view is read when it is picked, and the view before it stays until then and when that fails", {
     expect() {
-        const page = browser.newPage({ settleAfterAction: false })
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
-            <style>.q-icon{width:1em;overflow:hidden}</style></head><body><div id="app">
-                <m-list-views ref="views" id="Items_views" form-name="Items" form-location="/Items#Items" :views="['list','board','tree']"
-                        :rows="[{id:'I1',name:'One',stage:'todo'},{id:'I2',name:'Two',stage:'todo'}]"
-                        :board="{groupField:'stage',titleField:'name',keyFields:['id'],transition:'/apps/x/move',columns:[{value:'todo',label:'To do'},{value:'done',label:'Done'}]}"
-                        :tree="{parentField:'parentId',keyFields:['id'],columns:[{fields:['name'],label:'Name'}],rollups:[]}"
-                        :reload="() => { reloads++; }" shown="list" chosen="list" rows-url="/apps/x/Items" rows-form="Items">
-                    <m-checkbox-set :checkbox-count="2" :checkbox-values="['I1','I2']" checkbox-parameter="ids" v-slot="set">
-                        <q-checkbox v-for="n in 2" :key="n" v-model="set.checkboxStates[n - 1]" :label="'Row ' + n" :class="'pick-' + n"></q-checkbox></m-checkbox-set>
-                    <m-editable id="Edit" url="/apps/x/edit" parameter-name="name" widget-type="text-line" label-value="One"></m-editable>
-                </m-list-views>
-            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
-            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            window.sent=[]; window.answers=[]; window.links=[];
-            const json={'Content-Type':'application/json'};
-            window.fetch=(url,init)=>{const [path,query]=String(url).split('?');const params=Object.fromEntries(new URLSearchParams(query||''));
-                sent.push({path,params});
-                if(!path.endsWith('.qvt')) return Promise.resolve(new Response('{}',{status:200,headers:json}));
-                return new Promise((done)=>answers.push((text)=>done(text?new Response(text,{status:200,headers:{'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'}})
-                    :new Response(JSON.stringify({errorCode:404,errors:'The list is gone'}),{status:404,headers:json}))));};
-            // the cards of the names, a row's title and a cell only the server's slot has
-            window.cards=(names)=>'<m-list-view-rows view="board" :rows="['+names.map((name)=>"{id:'"+name+"',name:'"+name+"',stage:'todo'}").join(',')+
-                ']" :board="{groupField:\\'stage\\',titleField:\\'name\\',keyFields:[\\'id\\'],transition:\\'/apps/x/move\\',columns:[{value:\\'todo\\',label:\\'To do\\'},{value:\\'done\\',label:\\'Done\\'}]}">'+
-                names.map((name,index)=>'<template v-slot:card_'+index+'><b>'+name+' cell</b></template>').join('')+'</m-list-view-rows>';
-            window.tree='<m-list-view-rows view="tree" :rows="[]" :tree="{parentField:\\'parentId\\',keyFields:[\\'id\\'],columns:[{fields:[\\'name\\'],label:\\'Name\\'}],rollups:[]}"></m-list-view-rows>';
-            window.look=()=>{const views=document.getElementById('Items_views');return {view:views.dataset.view,
-                cards:Array.from(views.querySelectorAll('.m-board-col .m-board-card'),(card)=>card.textContent.trim()),busy:!!views.querySelector('[aria-busy=true]'),
-                said:views.querySelector('.m-list-views-said').textContent,chip:(/[0-9]+ selected in the list/.exec(views.textContent)||[''])[0],
-                focus:(document.activeElement.closest('button')||{}).id};};
-            history.replaceState=(state,title,url)=>{links.push(url);};
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,reloads:0,currentParameters:{view:'list',stage:'open'}};},
-                computed:{currentLinkUrl(){return '/qapps/x/Items?'+new URLSearchParams(this.currentParameters);}},methods:{getCsrfToken(){},addNotify(){}}});
-            app.use(Quasar);Object.keys(moqui.qvt.components).forEach((name)=>app.component(name,moqui.qvt.components[name]));
-            window.vm=moqui.webrootVue=app.mount('#app');
-            </script></body></html>`)
+        const page = viewsPage()
         const look = () => page.evaluate(() => look())
-        page.waitFor(() => !!(window.vm && document.getElementById("Items_views_board")))
         page.locator(".pick-2").click()
 
         // the list stays until the board's rows are here; a row added since the page is in them
         page.locator("#Items_views_board").click()
         page.waitFor(() => answers.length === 1)
-        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/Items.qvt", params: { view: "list", stage: "open", moquiListRows: "Items.board" } })
+        assert.deepEqual(page.evaluate(() => sent[0]), { path: "/apps/x/Items.qvt", params: { view: "list", stage: "open", moquiListRows: "Items.board" }, method: "GET" })
         const waiting = look()
         assert.deepEqual([waiting.view, waiting.busy, waiting.cards], ["list", true, []])
         page.evaluate(() => { answers[0](cards(["One", "Two", "New"])); return true })
@@ -109,5 +119,97 @@ feature("a list's other view is read when it is picked, and the view before it s
         page.evaluate(() => { answers[3](cards(["Late"])); answers[4](tree); return true })
         page.waitFor(() => look().view === "tree")
         assert.deepEqual(look().cards, [])
+    },
+})
+
+feature("a change saved after another view was picked is in that view, and pressing the shown view ends the read of another", {
+    expect() {
+        const page = viewsPage()
+        const pick = (name) => page.locator("#Items_views_" + name).click()
+        const answer = (count, view) => {
+            page.waitFor((count) => answers.length === count, { arg: count })
+            page.evaluate(({ count, view }) => { answers[count - 1](view === "tree" ? tree : cards(["One"])); return true }, { count, view })
+            page.waitFor((view) => look().view === view && !look().busy, { arg: view })
+        }
+        const move = () => page.evaluate(() => { held.length = 0; hold = true; vm.$refs.views.moveCard(0, "done"); return true })
+        const saved = () => page.evaluate(() => { hold = false; held[0](); return true })
+        const last = () => page.evaluate(() => sent[sent.length - 1])
+
+        // a card moved, then the list picked: read again once the move is saved, and its selection is gone with its rows
+        page.locator(".pick-2").click()
+        pick("board")
+        answer(1, "board")
+        move()
+        pick("list")
+        page.waitFor(() => look().view === "list")
+        assert.equal(page.evaluate(() => vm.reloads), 0)
+        saved()
+        page.waitFor(() => vm.reloads === 1)
+        pick("board")
+        answer(2, "board")
+        assert.equal(page.evaluate(() => look().chip), "")
+
+        // a view never read waits for the move, so its rows have it
+        move()
+        pick("tree")
+        page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 100)))
+        assert.equal(page.evaluate(() => answers.length), 2)
+        saved()
+        answer(3, "tree")
+        // one already read shows at once, and is read again once the move is saved
+        pick("board")
+        answer(4, "board")
+        pick("tree")
+        answer(4, "tree")
+        pick("board")
+        move()
+        pick("tree")
+        page.waitFor(() => look().view === "tree" && !look().busy)
+        saved()
+        answer(5, "tree")
+        // a value edited in the list while the board is read, and saved before its rows come: they are read once more
+        pick("list")
+        pick("board")
+        page.waitFor(() => answers.length === 6)
+        page.locator("#Edit").click()
+        page.locator(".q-popup-edit input").fill("Edited")
+        page.keyboard.press("Enter")
+        page.waitFor(() => document.getElementById("Edit").textContent === "Edited")
+        page.evaluate(() => { answers[5](cards(["One"])); return true })
+        answer(7, "board")
+        pick("tree")
+        answer(8, "tree")
+
+        // the shown view pressed while another is read: the read ends, and nothing of the other is kept
+        const kept = () => page.evaluate(() => [sessionStorage.getItem("moqui.LIST_VIEW_/Items#Items"), links.length, vm.loading])
+        const before = kept()
+        page.evaluate(() => { vm.$refs.views.rowsChanged("tree"); return true })
+        pick("board")
+        page.waitFor(() => answers.length === 9)
+        pick("tree")
+        page.waitFor(() => signals[8].aborted && !look().busy)
+        page.evaluate(() => { answers[8](cards(["Late"])); return new Promise((done) => setTimeout(() => done(true), 100)) })
+        assert.equal(page.evaluate(() => look().view), "tree")
+        assert.deepEqual([kept(), before[0]], [before, "tree"])
+
+        // a find longer than an address may be is posted
+        page.evaluate(() => { vm.currentParameters = { view: "tree", stage: "x".repeat(9000) }; return true })
+        pick("board")
+        answer(10, "board")
+        assert.deepEqual([last().method, last().path, last().params.moquiListRows, last().params.stage.length], ["POST", "/apps/x/Items.qvt", "Items.board", 9000])
+
+        // with another list on the page the view goes in a parameter of this list's own
+        page.evaluate(() => { vm.currentParameters = { view: "board" }; vm.two = true; return true })
+        page.waitFor(() => !!document.getElementById("Others_views"))
+        pick("list")
+        page.waitFor(() => look().view === "list")
+        assert.equal(page.evaluate(() => links[links.length - 1]), "/qapps/x/Items?view=board&Items_view=list")
+
+        // the page left while a view is read: the request ends, and the loading bar with it
+        page.evaluate(() => { vm.$refs.views.rowsChanged("list"); return true })
+        pick("tree")
+        page.waitFor(() => answers.length === 11 && vm.loading === 1)
+        page.evaluate(() => { vm.here = false; return true })
+        page.waitFor(() => signals[10].aborted && vm.loading === 0)
     },
 })

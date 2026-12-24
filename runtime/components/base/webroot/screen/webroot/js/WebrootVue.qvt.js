@@ -2905,7 +2905,7 @@
                 if (text === this.startValue) { editor.hide(); return; }
                 const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
-                moqui.request(this.url, { method: "POST", params }).then((result) => {
+                const saved = moqui.request(this.url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     this.current = text;
                     if (editor) editor.hide();
@@ -2915,11 +2915,11 @@
                     const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
                     this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
-                    if (this.mListViews) this.mListViews.rowsChanged();
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
                     const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
                     if (answer.screenUrl && !shown) this.$root.setUrl(answer.screenUrl);
+                    return true;
                 }, (err) => {
                     this.saving = false;
                     this.refused = true;
@@ -2927,7 +2927,9 @@
                     moqui.handleAjaxError(err);
                     if (this.open) this.beforeShow();
                     else if (editor) editor.show();
+                    return false;
                 });
+                if (this.mListViews) this.mListViews.saving(saved);
             }
         }
     });
@@ -3086,7 +3088,8 @@
                 this.checkboxAllState = states.length > 0 && states.every((state) => state);
                 if (this.mListViews) this.mListViews.rowsSelected(this);
             } }
-        }
+        },
+        beforeUnmount() { if (this.mListViews) this.mListViews.selectionGone(this); }
     };
     moqui.checkboxSetMixin = checkboxSetMixin;
 
@@ -7891,6 +7894,8 @@
     };
     let listViewsCount = 0;
     let listViewReads = 0;
+    // The lists with views on the page itself, none of them in a container or a dialog: they share its address
+    const pageListViews = new Set();
     // The answer to a request for the rows of a view: their values and settings, and a card_{index} or tree_{index} slot for each, as
     // m-list-views has them in the page. It hands them to the m-list-views that asked and draws nothing.
     component("m-list-view-rows", {
@@ -7941,7 +7946,7 @@
                             ' :remove-aria-label="labels.clear" @click="toSelection" @remove="clearSelection">{{selectedText}}</q-chip>' +
                     '<q-btn v-if="peekAvailable" flat dense no-caps icon="sym_o_right_panel_open" class="m-peek-toggle q-mr-sm" :class="{\'text-primary\': peekOn}"' +
                             ' :label="labels.peek" :aria-pressed="peekOn ? \'true\' : \'false\'" @click="setPeek(!peekOn)"><q-tooltip>{{labels.peekTip}}</q-tooltip></q-btn>' +
-                    '<q-btn-toggle v-if="viewOptions.length > 1" :model-value="current" @update:model-value="setView" dense unelevated no-caps toggle-color="primary" class="m-list-views-toggle" :options="viewOptions">' +
+                    '<q-btn-toggle v-if="viewOptions.length > 1" :model-value="current" @update:model-value="setView" @click="pressView" dense unelevated no-caps toggle-color="primary" class="m-list-views-toggle" :options="viewOptions">' +
                         '<template v-slot:list><q-tooltip>{{labels.list}}</q-tooltip></template>' +
                         '<template v-slot:board><q-tooltip>{{labels.board}}</q-tooltip></template>' +
                         '<template v-slot:calendar><q-tooltip>{{labels.calendar}}</q-tooltip></template>' +
@@ -8324,6 +8329,7 @@
             this.loadInfo();
         },
         mounted() {
+            if (!(this.mScreen && this.mScreen.containerId)) pageListViews.add(this);
             this.nowTimer = setInterval(() => { this.nowAbs = Date.now(); }, 60000);
             this.afterViewChange();
             if (this.picked !== this.current) this.askView(this.picked, false);
@@ -8336,6 +8342,8 @@
         },
         updated() { if (this.current === "board") this.bindSortables(); },
         beforeUnmount() {
+            this.gone = true;
+            pageListViews.delete(this);
             clearInterval(this.nowTimer);
             this.stopAsking();
             this.unbindSortables();
@@ -8347,10 +8355,16 @@
             // a view the user picks: at once when its rows are here, else once they are read; until then the view before it stays
             setView(name) {
                 if (!name || name === this.asking || !this.viewList.includes(name)) return;
+                if (this.asking === this.current) this.old = true;
                 this.stopAsking();
-                if (name === this.current) return;
-                if (this.hasRows(name)) this.openView(name, true);
+                if (name === this.current) this.freshen();
+                else if (this.hasRows(name)) this.openView(name, true);
                 else this.askView(name, true);
+            },
+            // the shown view pressed while another is read: the user stays (the switch tells no change of value)
+            pressView(event) {
+                const button = this.asking && event.target.closest("[data-view]");
+                if (button && button.dataset.view === this.current) this.setView(this.current);
             },
             // picked: the user's choice, kept for the tab and as the preference, and told to a screen reader
             openView(name, picked) {
@@ -8358,12 +8372,15 @@
                 const reloadList = name === "list" && this.dirty;
                 if (this.current === name) this.afterViewChange();
                 this.current = name;
+                this.old = false;
                 if (!picked) return;
                 this.keepView(name);
                 this.said = this.labels.view.replace("{view}", this.labels[name]);
-                if (!reloadList) return;
+                if (reloadList) this.listAgain();
+            },
+            listAgain() {
                 if (this.selected) moqui.notifyMessages([{ message: this.labels.cleared, type: "info" }]);
-                focusDrawnAgain(this.buttonId(name));
+                focusDrawnAgain(this.buttonId("list"));
                 this.reloadRows();
             },
             keepView(name) {
@@ -8374,12 +8391,15 @@
                 this.viewUrlParam(name);
             },
             // a page opened at a view (its URL's view parameter, or the screen's) is at the one picked now: the page loaded again, a
-            // copied address and the way back to it show that. A screen's own parameter named view, whose value is no view, is left
+            // copied address and the way back to it show that. A screen's own parameter named view, whose value is no view, is left. With
+            // another list on the page, which view names too, the view goes in a parameter of this list alone
             viewUrlParam(name) {
                 const rootVm = this.$root;
                 const params = rootVm && rootVm.currentParameters;
-                if (!params || (this.mScreen && this.mScreen.containerId) || !(this.chosen || this.viewList.includes(params.view)) || params.view === name) return;
-                this.replaceParams(Object.assign({}, params, { view: name }));
+                if (!params || (this.mScreen && this.mScreen.containerId) || !(this.chosen || this.viewList.includes(params.view))) return;
+                const own = this.rowsForm + "_view";
+                if ((params[own] || params.view) === name) return;
+                this.replaceParams(Object.assign({}, params, { [this.rowsForm && (params[own] || pageListViews.size > 1) ? own : "view"]: name }));
             },
             replaceParams(params) {
                 const rootVm = this.$root;
@@ -8392,8 +8412,9 @@
             // ---- the rows of a view ----
             // The server writes the list and the rows of the view it shows: the cards of the board and the calendar, or the tree's.
             // Another view asks the screen's own address for its rows (moquiListRows) when it is first picked, and they are kept until
-            // something is moved or edited in a view: then each other view reads them again, so none shows what was before. A view draws from the rows
-            // of its own answer, their values and their cells, since the list may have changed since the page.
+            // something is moved or edited in a view: then each other view reads them again, so none shows what was before, and one that
+            // shows by the time the change is saved reads them then. A view draws from the rows of its own answer, their values and their
+            // cells, since the list may have changed since the page.
             kindOf(name) { return name === "tree" ? "tree" : name === "list" ? "" : "card"; },
             hasRows(name) {
                 const kind = this.kindOf(name);
@@ -8408,11 +8429,12 @@
                 this.asking = name;
                 if (ask.counted) rootVm.loading++;
                 const load = moqui.loadFor(this);
-                // a move still being saved is in the rows
+                // a move or an edit still being saved is in the rows
                 Promise.resolve(this.posting).then(() => {
                     if (this.ask !== ask) return null;
                     ask.changes = this.changes;
-                    return moqui.request(this.viewRowsUrl(), Object.assign(this.viewRowsOptions(name), { signal: ask.controller.signal, load }));
+                    const url = this.viewRowsUrl();
+                    return moqui.request(url, Object.assign(this.viewRowsOptions(url, name), { signal: ask.controller.signal, load }));
                 }).then((result) => {
                     if (this.ask !== ask) return null;
                     if (result.status === 205) { this.stopAsking(); rootVm.setUrl(result.headers.get("X-Redirect-To")); return null; }
@@ -8424,6 +8446,7 @@
                     if (this.ask !== ask) return;
                     this.stopAsking();
                     if (err instanceof Error) { console.error(err); moqui.notifyMessages(null, err.message); } else moqui.handleLoadError(err);
+                    if (name !== this.current) this.freshen();
                 });
             },
             stopAsking() {
@@ -8441,12 +8464,13 @@
                 const extra = !(this.mScreen && this.mScreen.containerId) && rootVm.extraPathList && rootVm.extraPathList.length ? "/" + rootVm.extraPathList.join("/") : "";
                 return (rootVm.appRootPath || "") + this.rowsUrl + "." + moqui.urlExtensions.qvt + extra;
             },
-            viewRowsOptions(name) {
+            viewRowsOptions(url, name) {
                 const rootVm = this.$root || {};
                 const inPage = !(this.mScreen && this.mScreen.containerId);
                 const params = Object.assign({}, (this.mScreen && this.mScreen.parameters) || rootVm.currentParameters, inPage ? rootVm.bodyParameters : null,
                     moqui.mobileUi() ? { _uiType: "mobile" } : null, { moquiListRows: this.rowsForm + "." + name });
-                return { method: inPage && !moqui.isEmptyObject(rootVm.bodyParameters || {}) ? "POST" : "GET", params, accept: "text/html" };
+                const post = (inPage && !moqui.isEmptyObject(rootVm.bodyParameters || {})) || moqui.uriTooLong(url + "?" + moqui.objToSearch(params));
+                return { method: post ? "POST" : "GET", params, accept: "text/html" };
             },
             // the rows of an answer, from its m-list-view-rows as it is made: the view asked for shows them
             takeRows(rows) {
@@ -8463,6 +8487,8 @@
                     this.all = { key: "", seq: this.all.seq + 1, rows: null };
                 }
                 this.openView(coming.name, ask.picked);
+                // something was saved after they were asked for
+                if (ask.changes !== this.changes) { this.old = true; this.freshen(); }
             },
             // ---- the list's selected rows, told while another view hides them ----
             rowsSelected(set) {
@@ -8471,6 +8497,7 @@
                 this.selection_ = set;
                 this.selected = set.checkboxStates.filter((state) => state).length;
             },
+            selectionGone(set) { if (this.selection_ === set) { this.selection_ = null; this.selected = 0; } },
             toSelection() { this.focusView("list"); this.setView("list"); },
             clearSelection() { this.focusView(this.current); this.selection_.setCheckboxAllState(false); },
             // the chip that had the focus goes: the switch has it
@@ -8533,10 +8560,26 @@
                     moqui.handleAjaxError(err);
                 });
             },
-            // a row changed in the view shown: the other views read it again when they are picked
-            rowsChanged() {
+            // a change made in the view shown, until its answer (true once it is saved)
+            saving(answered) {
+                const from = this.current;
+                const saved = answered.then((ok) => { if (ok && !this.gone) this.rowsChanged(from); return ok; });
+                this.posting = Promise.all([this.posting, saved]);
+                return saved;
+            },
+            // a row changed in a view: the others read it again when they are picked, and one that shows by now at once
+            rowsChanged(from) {
                 this.changes++;
-                if (this.current !== "list") this.dirty = true;
+                if (from !== "list") this.dirty = true;
+                if (from !== this.current) this.old = true;
+                this.freshen();
+            },
+            // the shown view's rows are from before a change: they are read again, unless the user waits for another view
+            freshen() {
+                if (!this.old || this.asking) return;
+                this.old = false;
+                if (this.current === "list") { if (this.dirty) this.listAgain(); }
+                else if (!this.hasRows(this.current)) this.askView(this.current, false);
             },
             reloadRows() {
                 this.dirty = false;
@@ -8581,11 +8624,9 @@
                     const json = result.json;
                     if (json && moqui.responseHasErrors(json)) { moqui.notifyMessages(json.messageInfos, json.errors, json.validationErrors); return false; }
                     if (json) moqui.notifyMessages(json.messageInfos);
-                    this.rowsChanged();
                     return true;
                 }, (err) => { moqui.handleAjaxError(err); return false; });
-                this.posting = Promise.all([this.posting, answered]);
-                return answered;
+                return this.saving(answered);
             },
             cardTitle(row) { const field = (this.conf.board && this.conf.board.titleField) || (this.conf.calendar && this.conf.calendar.titleField); return moqui.listViews.text(row, field); },
             sumText(sum) {

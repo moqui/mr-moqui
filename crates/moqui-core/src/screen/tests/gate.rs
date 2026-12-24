@@ -447,3 +447,19 @@ fn the_observer_sees_held_and_run_transitions_and_an_http_request_is_a_browser_w
     assert_eq!(seen[1].location.as_deref(), Some("/Done"), "{:?}", seen[1]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What is approved covers every parameter but those the transport adds; a request for a list's rows is no write.
+#[test]
+fn only_the_parameters_of_the_transport_are_left_out_of_an_approval() {
+    let parameters = [
+        "moquiSessionToken",
+        "lastStandalone",
+        "renderMode",
+        "moquiFormName",
+        "moquiListRows",
+        "mark",
+    ]
+    .map(|name| (name.to_string(), Value::string("x")));
+    let shown = crate::screen::gate::gate_parameters(&BTreeMap::from(parameters));
+    assert_eq!(shown.keys().collect::<Vec<_>>(), ["mark", "moquiListRows"]);
+}

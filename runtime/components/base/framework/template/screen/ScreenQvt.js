@@ -2230,8 +2230,9 @@
             Array.from(out.flow || []).forEach((step) => { const from = String(step.statusId); (flow[from] = flow[from] || []).push(String(step.toStatusId)); });
             return { columns, flow };
         };
-        // the views offered, as moqui.listViews.views gives them, and the one of them the page opens with: the view parameter (a view
-        // of the list; a screen may have a parameter of that name for a choice of its own), else the user's last choice, else the first
+        // the views offered, as moqui.listViews.views gives them, and the one of them the page opens with: the list's own parameter
+        // {form id}_view (the client's, on a page with more lists), else the view parameter (a view of the list; a screen may have a
+        // parameter of that name for a choice of its own), else the user's last choice, else the first
         const viewNames = (n, v) => {
             const has = { list: true, board: !!v.board, calendar: !!v.calendar, tree: !!v.tree };
             const named = listOf(at(n, "views")).filter((name, index, all) => has[name] === true && all.indexOf(name) === index);
@@ -2241,7 +2242,7 @@
             const names = viewNames(n, v);
             const rowsAsked = sri.getListRows();
             if (rowsAsked && !names.includes(rowsAsked.view)) return;
-            const chosen = names.includes(String(ctx("view") || "")) ? String(ctx("view")) : null;
+            const chosen = [formId + "_view", "view"].map((name) => String(ctx(name) || "")).find((name) => names.includes(name)) || null;
             const kept = rowsAsked || chosen ? null : ec.user.getPreference("LIST_VIEW_" + viewsKey(n));
             const shown = rowsAsked ? rowsAsked.view : chosen || (names.includes(kept) ? kept : names[0]);
             const board = v.board;
