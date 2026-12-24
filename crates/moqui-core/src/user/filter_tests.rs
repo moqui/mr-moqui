@@ -48,6 +48,11 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="toProductId" entity-alias="TO" field="productId"/>
         <alias name="toOwnerPartyId" entity-alias="TO" field="ownerPartyId"/>
     </view-entity>
+    <view-entity entity-name="ProductCount" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="ownerCount" entity-alias="PROD" field="ownerPartyId" function="count"/>
+        <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
+    </view-entity>
     <entity entity-name="ProductBook" package="test.product">
         <field name="productId" type="id" is-pk="true"/>
         <field name="organizationPartyId" type="id" is-pk="true"/>
@@ -199,6 +204,20 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
         })
         .unwrap();
     assert_eq!(single, Some(held("ownerPartyId")));
+}
+
+/// A view that counts a field and also names it is held by the field, not by its count.
+#[test]
+fn a_view_that_counts_a_field_is_held_by_the_field() {
+    let (facade, _model_dir) = product_facade();
+    let filter = [("ownerPartyId".to_string(), Value::string("ME"))].into();
+    let model = facade.shared_model();
+    let condition = facade
+        .with_entity("test.product.ProductCount", |entity, _, _| {
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
+        })
+        .unwrap();
+    assert_eq!(condition, Some(Condition::equals("ownerPartyId", Value::string("ME"))));
 }
 
 /// A member filtered through another (`filter-through`, a shared header listed through its organization records) is held
