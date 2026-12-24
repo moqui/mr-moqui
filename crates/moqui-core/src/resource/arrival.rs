@@ -32,6 +32,7 @@
 //! shown. Other kinds (gif, tiff, heic, avif, svg, video, sound, PDF and Office files) are kept as they came.
 
 mod links;
+pub(crate) use links::OneRequest;
 
 use std::sync::Arc;
 

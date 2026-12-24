@@ -347,6 +347,7 @@ impl Parsed {
     /// Hold each file to `rules` ([`UploadedFile::arrive`]) up to the first that is refused, as [`Self::scan`] does; a piece
     /// of one ([`is_piece`] of the request's `path`) waits for the rest.
     pub fn arrive(&mut self, rules: Rules, spool: &Spool, path: &str) {
+        let _one = crate::resource::arrival::OneRequest::enter();
         for at in 0..self.files.len() {
             if is_piece(&self.files[at].field_name, path) {
                 continue;

@@ -16,6 +16,7 @@
 //! archive says of itself, no more than a block, a name or a pax header of it is held at a time. Where two readers of an
 //! archive may see different files in it, it counts as unreadable, so nothing is hidden behind the difference.
 
+use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
@@ -40,6 +41,28 @@ const KIND: u32 = 0o170_000;
 const SYMLINK: u32 = 0o120_000;
 const REPARSE_POINT: u32 = 0x400;
 
+thread_local! {
+    /// What the files of the request being read on this thread may still unpack to ([`OneRequest`]).
+    static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// While this is held, the archives read on this thread unpack to [`MAX_UNPACKED`] together, not each: a request may have
+/// thousands of small ones, and others wait for its place. Puts back the one before when dropped.
+pub(crate) struct OneRequest(Option<u64>);
+
+impl OneRequest {
+    #[must_use = "the limit ends when it is dropped"]
+    pub(crate) fn enter() -> Self {
+        Self(LEFT.replace(Some(MAX_UNPACKED)))
+    }
+}
+
+impl Drop for OneRequest {
+    fn drop(&mut self) {
+        LEFT.set(self.0);
+    }
+}
+
 /// Whether `content` is an archive that holds a link: false for a file that is none, an error for one that cannot be read
 /// (or is too large to look through).
 pub(super) fn holds_links(head: &[u8], content: &Arc<dyn ByteSource>) -> Result<bool, String> {
@@ -60,12 +83,16 @@ pub(super) fn holds_links(head: &[u8], content: &Arc<dyn ByteSource>) -> Result<
         if unpacked().take(BLOCK as u64).read_to_end(&mut start).is_err() || !is_tar(&start) {
             return Ok(false);
         }
-        let mut limited = unpacked().take(MAX_UNPACKED);
-        let links = tar_holds_links(&mut limited)?;
+        let left = LEFT.get();
+        let mut limited = unpacked().take(left.unwrap_or(MAX_UNPACKED));
+        let links = tar_holds_links(&mut limited);
+        if left.is_some() {
+            LEFT.set(Some(limited.limit()));
+        }
         return if limited.limit() == 0 {
             Err("it unpacks to too much".to_string())
         } else {
-            Ok(links)
+            links
         };
     }
     zip_holds_links(head, content, reader)
@@ -109,13 +136,15 @@ fn tar_holds_links(from: &mut dyn Read) -> Result<bool, String> {
             if size > MAX_PAX {
                 return Err("a pax header is too large".to_string());
             }
-            for record in entry.pax_extensions().map_err(text)?.into_iter().flatten() {
-                let record = record.map_err(text)?;
-                if record.key_bytes() != b"size" {
+            let mut records = Vec::new();
+            entry.read_to_end(&mut records).map_err(text)?;
+            let mut records = records.as_slice();
+            while !records.is_empty() {
+                let (key, value) = pax_record(&mut records).ok_or("a pax header that cannot be read")?;
+                if key != b"size" {
                     continue;
                 }
-                let value: u64 = record
-                    .value()
+                let value: u64 = std::str::from_utf8(value)
                     .ok()
                     .and_then(|value| value.parse().ok())
                     .ok_or("a pax header's size is no number")?;
@@ -147,6 +176,18 @@ fn tar_holds_links(from: &mut dyn Read) -> Result<bool, String> {
         }
     }
     Ok(false)
+}
+
+/// The next record of a pax header, `<length> <key>=<value>` and a line break, taken off `records`: by its length, which counts
+/// all of it, since a value may hold line breaks (macOS keeps a file's color so). None when it is not one.
+fn pax_record<'a>(records: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let all = *records;
+    let space = all.iter().position(|byte| *byte == b' ')?;
+    let length: usize = std::str::from_utf8(&all[..space]).ok()?.parse().ok()?;
+    let record = all.get(space + 1..length)?.strip_suffix(b"\n")?;
+    let equals = record.iter().position(|byte| *byte == b'=')?;
+    *records = &all[length..];
+    Some((&record[..equals], &record[equals + 1..]))
 }
 
 /// A zip is read from its end, so one that follows something else (a program that unpacks itself, a picture) is found too.

@@ -119,6 +119,9 @@ fn a_tar_two_readers_see_differently_is_unreadable() {
         ("a size for all", tar(&[pax(b'g', "10 size=1\n"), file(1)])),
         ("a directory's size", tar(&[entry(b'5', "d", 512, &link())])),
         ("a sparse map", tar(&[sparse, link()])),
+        // of two readers one may stop at a record that ends where its length does not say, and the other go on
+        ("a record cut short", tar(&[pax(b'x', "99 size=0\n"), file(1)])),
+        ("a record with no line break", tar(&[pax(b'x', "10 size=1 "), file(1)])),
         ("cut short in a header", tar(&[file(1), link()])[..1100].to_vec()),
     ] {
         assert!(links(&bytes).is_err(), "{what}: {:?}", links(&bytes));
@@ -128,6 +131,11 @@ fn a_tar_two_readers_see_differently_is_unreadable() {
         (
             "another key",
             tar(&[pax(b'x', "11 path=aa\n"), file(1), entry(b'5', "d", 0, b"")]),
+        ),
+        // as macOS writes a file's color
+        (
+            "a value with a line break",
+            tar(&[pax(b'x', "22 SCHILY.xattr.x=a\nb\n10 size=1\n"), file(1)]),
         ),
     ] {
         assert_eq!(links(&bytes), Ok(false), "{what}");
@@ -200,4 +208,25 @@ fn a_zip_after_something_else_is_read_too() {
     let mut held = Vec::new();
     held.write_all(&tar_of(None)).unwrap();
     assert_eq!(links(&held), Ok(false));
+}
+
+/// The archives of one request unpack to a gigabyte together, so that a request of many small ones does not hold its place for
+/// minutes; each request has its own. The control is the same archives, each alone.
+#[test]
+fn the_archives_of_a_request_unpack_to_a_limit_together() {
+    let zeros = |size: u64| gzip(&[entry(b'0', "a", 0, b""), vec![0; usize::try_from(size).unwrap()]].concat());
+    let one = zeros(8 * 1024 * 1024);
+    let request = OneRequest::enter();
+    LEFT.set(Some(20 * 1024 * 1024));
+    // a tar ends at its first empty blocks, so what is counted is what was read of each
+    let read = || {
+        let before = LEFT.get().unwrap();
+        assert_eq!(links(&one), Ok(false));
+        before - LEFT.get().unwrap()
+    };
+    assert!(read() > 0, "nothing was counted");
+    LEFT.set(Some(BLOCK as u64));
+    assert!(links(&one).is_err(), "past the request's limit");
+    drop(request);
+    assert_eq!(links(&one), Ok(false), "a request of its own");
 }
