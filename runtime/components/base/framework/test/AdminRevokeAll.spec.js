@@ -114,10 +114,12 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
         const staleKept = one("moqui.security.UserLoginKey", {loginKey: "SPEC_RVA_KEY"}).thruDate == null
         // the containment, in a transaction rolled back after its effects are read
         const began = ec.transaction.begin(null)
-        let revoked, after
+        let revoked, after, counted, countKept
         try {
             revoked = as(operator, () => {
                 confirm()
+                counted = invoke(S + "revoke#AllAccess", {reason: "Spec incident", countOnly: true})
+                countKept = one("moqui.security.UserLoginKey", {loginKey: "SPEC_RVA_KEY"}).thruDate == null
                 return invoke(S + "revoke#AllAccess", {reason: "Spec incident"})
             })
             after = {
@@ -138,15 +140,18 @@ feature("revoke#AllAccess needs both permissions and a recent sign-in, then ends
         } finally {
             ec.transaction.rollback(began, "Spec revoke-all rolled back", null)
         }
-        return {manager, stale, staleKept, revoked, after}
+        return {manager, stale, staleKept, revoked, after, counted, countKept}
     },
-    then({manager, stale, staleKept, revoked, after}) {
+    then({manager, stale, staleKept, revoked, after, counted, countKept}) {
         manager.error.includes("ADMIN_IDENTITY_GLOBAL is required")
         stale.reasonCode == "reauthRequired" && staleKept
         revoked.error == ""
         revoked.failedKinds.length == 0
         ["sessions", "loginKeys", "appPasswords", "sshKeys", "sipDevices", "meshRadios", "fastTokens", "deviceCredentials", "passDelegations",
-            "ciTokens", "ingestKeys", "shareLinks", "callLinks", "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
+            "ciTokens", "ingestKeys", "shareLinks", "callLinks", "codes", "invitations", "portalLinks", "otherLinks", "mcpTokens",
+            "agents", "jobs"].every(kind => revoked.revokedCounts[kind] != null)
+        counted.error == "" && countKept && counted.revokedCounts.loginKeys == revoked.revokedCounts.loginKeys
+        counted.revokedCounts.jobs == revoked.revokedCounts.jobs && counted.pausedJobNames.length == 0
         revoked.revokedCounts.loginKeys >= 1 && revoked.revokedCounts.jobs >= 1
         revoked.pausedJobNames.includes(JOB)
         after.key && after.grant && after.app && after.push && after.ssh && after.radio && after.fast && after.ingest && after.delegation && after.job

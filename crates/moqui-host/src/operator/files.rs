@@ -15,7 +15,7 @@
 //! `moqui operator` on a runtime's files, with no server (plans/archive/Sealed-Secrets.md §3.3): the commands that need
 //! only `seal.json` (`status`, `init`, `rekey`, `rotate-root`, `export-seal`) run in this process on the keeper of the
 //! runtime in the working directory, under the seal file's lock, by the same handler the operator socket runs
-//! ([`super::commands::run`]). The others act on a running server and say so. When a server answers on a socket of the
+//! ([`super::commands::run`]), and `end-links` works on the runtime's database ([`super::end_links::stopped`]). The others act on a running server and say so. When a server answers on a socket of the
 //! runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the files are
 //! not touched: that server holds the seal, and `--socket` reaches it.
 
@@ -39,6 +39,7 @@ const WRITES: &[&str] = &["init", "rekey", "rotate-root"];
 pub(crate) struct Files {
     keeper: Arc<Keeper>,
     runtime: PathBuf,
+    framework: PathBuf,
 }
 
 impl Files {
@@ -78,7 +79,11 @@ impl Files {
                 serving.display()
             )));
         }
-        Ok(Self { keeper, runtime })
+        Ok(Self {
+            keeper,
+            runtime,
+            framework: framework.to_path_buf(),
+        })
     }
 
     /// The seal file worked on.
@@ -94,6 +99,12 @@ impl Files {
     /// command (its error text).
     pub(crate) fn call(&self, mut request: Value) -> Result<Value, Error> {
         let command = request["command"].as_str().unwrap_or_default().to_string();
+        let uid = rustix::process::getuid().as_raw();
+        if command == "end-links" {
+            let ask = super::end_links::Ask::of(&request)?;
+            self.check_owner()?;
+            return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
+        }
         let refused = if !ON_FILES.contains(&command.as_str()) || request["take_shares"] == Value::Bool(true) {
             Some(Error::new(format!(
                 "`{}` acts on a running server, and none answers: start it (`moqui` in {}; it waits sealed), then \
@@ -115,7 +126,6 @@ impl Files {
         if let Some(refused) = refused {
             return Err(refused);
         }
-        let uid = rustix::process::getuid().as_raw();
         let mut answer = super::commands::run(&self.keeper, Access::All, uid, &line);
         if answer["ok"] == Value::Bool(true) {
             // open only in this process, which ends now: to a server the seal on disk is closed
@@ -147,7 +157,7 @@ impl Files {
         }
         let owner = user_name(owned.uid()).unwrap_or_else(|| owned.uid().to_string());
         Err(Error::new(format!(
-            "{} belongs to {owner}, not to this user (uid {me}): a seal written here would not be the server's to \
+            "{} belongs to {owner}, not to this user (uid {me}): what is written here would not be the server's to \
              read; run it as that user (`sudo -u {owner} moqui operator ...`)",
             dir.display()
         )))

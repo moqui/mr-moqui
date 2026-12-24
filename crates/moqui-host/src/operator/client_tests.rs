@@ -14,7 +14,7 @@
 
 use serde_json::json;
 
-use super::{answer_lines, listener_lines, listener_request, surface_lines};
+use super::{answer_lines, end_links_lines, end_links_request, listener_lines, listener_request, surface_lines};
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
@@ -178,4 +178,76 @@ fn the_surface_report_prints_every_section() {
             "Not read: privileged accounts: no database",
         ]
     );
+}
+
+/// `end-links` asks for the links by default and adds a kind of key by its option; the reason is required.
+#[test]
+fn an_end_links_command_names_its_kinds_and_its_reason() {
+    let links = [
+        "sessions",
+        "passDelegations",
+        "shareLinks",
+        "callLinks",
+        "codes",
+        "invitations",
+        "portalLinks",
+        "otherLinks",
+        "mcpTokens",
+    ];
+    assert_eq!(
+        end_links_request(&["--reason", "restored a backup"]).unwrap(),
+        json!({"command": "end-links", "kinds": links, "dry_run": false, "reason": "restored a backup"})
+    );
+    let more = end_links_request(&["--dry-run", "--apps", "--jobs", "--jobs", "--reason", "copy"]).unwrap();
+    let kinds: Vec<&str> = links
+        .into_iter()
+        .chain(["appPasswords", "fastTokens", "jobs"])
+        .collect();
+    assert_eq!(
+        more,
+        json!({"command": "end-links", "kinds": kinds, "dry_run": true, "reason": "copy"})
+    );
+    assert!(end_links_request(&["--dry-run"]).is_err(), "a reason");
+    assert!(
+        end_links_request(&["--reason", " "]).is_err(),
+        "a reason that says something"
+    );
+    assert!(end_links_request(&["--reason"]).is_err(), "a value missing");
+    assert!(
+        end_links_request(&["--all", "--reason", "x"]).is_err(),
+        "a known option"
+    );
+}
+
+#[test]
+fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
+    let answer = json!({"ok": true, "dryRun": false, "ended": {
+        "revokedCounts": {"codes": 2, "sessions": 5, "jobs": 1},
+        "failedKinds": ["codes", "portalLinks"],
+        "pausedJobNames": ["clean_ArtifactData_daily"],
+    }});
+    let (lines, failed) = end_links_lines(&answer);
+    assert_eq!(
+        lines[..6],
+        [
+            "Ended:",
+            "  Sessions: 5",
+            "  Codes and mailed passwords: 2 (not all)",
+            "  Service jobs (paused): 1",
+            "Paused jobs, to resume after: clean_ArtifactData_daily",
+            "Not ended by this command:",
+        ]
+    );
+    assert!(lines.iter().any(|line| line.contains("passwords and second factors")));
+    assert_eq!(
+        failed,
+        [
+            "Codes and mailed passwords",
+            "Links to one record (orders, invoices, quotes, cases)"
+        ]
+    );
+    let counted = json!({"ok": true, "dryRun": true, "ended": {"revokedCounts": {"sessions": 0}, "failedKinds": []}});
+    let (lines, failed) = end_links_lines(&counted);
+    assert_eq!(lines[..2], ["Would end (nothing was changed):", "  Sessions: 0"]);
+    assert!(failed.is_empty());
 }
