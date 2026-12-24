@@ -288,3 +288,13 @@ fn slots_take_new_limits_while_held() {
     let _more = [slots.take(a).unwrap(), slots.take(a).unwrap()];
     drop(first);
 }
+
+/// A trusted proxy's connections are those of its clients: its share does not hold, the most in all does.
+#[test]
+fn slots_of_a_trusted_proxy_have_no_share() {
+    let slots = SourceSlots::new(3, 1);
+    let proxy: IpAddr = "198.51.100.1".parse().unwrap();
+    let held: Vec<_> = (0..3).map_while(|_| slots.take_proxied(proxy).ok()).collect();
+    assert_eq!((held.len(), slots.held_by(proxy)), (3, 3));
+    assert_eq!(slots.take_proxied(proxy).err(), Some(SlotRefused::Full));
+}

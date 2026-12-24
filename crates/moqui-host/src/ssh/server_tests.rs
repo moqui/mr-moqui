@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    conf_listen_target, dialog_closed, dialog_expired_within, for_log, git_allowed, listen_target, Counts, GitAccess,
-    GitLogin, SessionRefused, Slot, SlotRefused, Who, MAX_LOGGED_NAME, MAX_PREAUTH, PREAUTH_PER_SOURCE,
+    conf_listen_target, dialog_closed, dialog_expired_within, for_log, git_allowed, listen_target, Counts, Credential,
+    GitAccess, GitLogin, SessionRefused, Slot, SlotRefused, Who, MAX_LOGGED_NAME, MAX_PREAUTH, PREAUTH_PER_SOURCE,
 };
 use crate::ssh::live::SshLimits;
 
@@ -363,4 +363,44 @@ async fn a_dialog_ends_when_the_access_mode_leaves_open() {
     assert!(ends(&at_dialog, seen.clone()).await);
     assert!(!ends(&signed_in, seen.clone()).await);
     assert!(!ends(&by_key, seen.clone()).await);
+}
+
+/// A login in the dialog is kept with its user and the standing of the password it was made with, which the connection is
+/// rechecked by, as a login by password is; at the dialog there is none.
+#[cfg(feature = "tui")]
+#[test]
+fn a_login_in_the_dialog_is_rechecked_by_its_user_and_password() {
+    use crate::term::DialogLogin as _;
+
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    for (name, value) in [
+        ("userId", "ann"),
+        ("username", "ann"),
+        ("currentPassword", "stored-hash"),
+    ] {
+        account.set(name, moqui_lib::object::Value::string(value));
+    }
+    account.create(&facade).unwrap();
+    let standing = moqui_core::user::PasswordStanding::of("ann").unwrap().unwrap();
+
+    let counts = Arc::new(Counts::new(8, 0, 0));
+    let client = std::net::IpAddr::from([198, 51, 100, 9]);
+    let slot = Arc::new(Slot::preauth(&counts, client).unwrap());
+    slot.dialog.store(true, Ordering::SeqCst);
+    assert_eq!(slot.signed_in(), None);
+    let login = super::SlotLogin {
+        slot: Arc::downgrade(&slot),
+        client,
+        factory: Arc::downgrade(context.factory()),
+    };
+    login.done("ann", standing.clone());
+    assert_eq!(
+        slot.signed_in(),
+        Some(("ann".to_string(), Credential::Password(standing)))
+    );
+    assert!(!slot.at_dialog());
 }

@@ -88,6 +88,8 @@ struct TestAdapter {
     network: Mutex<Network>,
     /// Its start fails: settings it refuses.
     start_fails: std::sync::atomic::AtomicBool,
+    /// It signs in with its owner's own account.
+    owners: std::sync::atomic::AtomicBool,
     /// Its own retry schedule, else the default.
     schedule: Mutex<Option<RetrySchedule>>,
 }
@@ -111,6 +113,7 @@ impl TestAdapter {
             },
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
+            owners: std::sync::atomic::AtomicBool::new(false),
             schedule: Mutex::new(None),
         })
     }
@@ -125,6 +128,7 @@ impl TestAdapter {
             caps,
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
+            owners: std::sync::atomic::AtomicBool::new(false),
             schedule: Mutex::new(None),
         })
     }
@@ -161,6 +165,10 @@ impl ChatBridgeAdapter for TestAdapter {
 
     fn capabilities(&self, _bridge: &BridgeInfo) -> Capabilities {
         self.caps.clone()
+    }
+
+    fn signs_in_as_owner(&self) -> bool {
+        self.owners.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn retry_schedule(&self) -> RetrySchedule {
@@ -676,6 +684,63 @@ fn a_bridge_whose_start_failed_sends_nothing() {
     bed.b.start_fails.store(false, std::sync::atomic::Ordering::SeqCst);
     bed.round(1_000);
     assert_eq!(bed.delivery(one, "MB").0, "CdsAccepted", "sent once it starts");
+}
+
+/// A person's own bridge is held while their account is closed: its messages wait, its status says why, and it goes on by
+/// itself once the account is open again. Another bridge delivers meanwhile.
+#[test]
+fn a_persons_own_bridge_waits_while_their_account_is_closed() {
+    let bed = bed("owners", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    bed.b.owners.store(true, std::sync::atomic::Ordering::SeqCst);
+    let set = |entity: &str, key: &str, id: &str, field: &str, value: Value| {
+        let _authz = bed.ctx.disable_authz();
+        let find = bed.facade.find(entity).unwrap().eq(key, text(id));
+        find.update_all(vec![(field.to_string(), value)]).unwrap();
+    };
+    set(
+        "moqui.chat.ChatBridge",
+        "chatBridgeId",
+        "BB",
+        "ownerUserId",
+        text("dave"),
+    );
+    let one = bed.send("<p>one</p>");
+    bed.round(0);
+    assert_eq!(bed.delivery(one, "MB").0, "CdsAccepted");
+    set("moqui.security.UserAccount", "userId", "dave", "disabled", text("Y"));
+    let two = bed.send("<p>two</p>");
+    bed.round(1_000);
+    assert_eq!(bed.delivery(two, "MA").0, "CdsAccepted");
+    let waiting = bed.delivery(two, "MB");
+    assert_eq!((waiting.0.as_str(), waiting.2), ("CdsPending", 0));
+    let status = {
+        let _authz = bed.ctx.disable_authz();
+        let row = bed
+            .facade
+            .find("moqui.chat.ChatBridge")
+            .unwrap()
+            .eq("chatBridgeId", text("BB"))
+            .one()
+            .unwrap()
+            .unwrap();
+        ["statusId", "lastError"].map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
+    };
+    assert_eq!(status, ["CbsNotConnected", super::HELD]);
+    set("moqui.security.UserAccount", "userId", "dave", "disabled", text("N"));
+    bed.round(2_000);
+    assert_eq!(bed.delivery(two, "MB").0, "CdsAccepted");
+}
+
+/// A job that ran out of time is gone on with after the room it stopped at, so every room has its turn.
+#[test]
+fn the_rooms_of_a_bridge_are_served_in_turn() {
+    let rooms = || ["a", "b", "c"].map(str::to_string).into_iter().collect();
+    assert_eq!(super::in_turn(rooms(), None), ["a", "b", "c"]);
+    assert_eq!(super::in_turn(rooms(), Some("a")), ["b", "c", "a"]);
+    assert_eq!(super::in_turn(rooms(), Some("bb")), ["c", "a", "b"]);
+    assert_eq!(super::in_turn(rooms(), Some("c")), ["a", "b", "c"]);
 }
 
 /// SEC-COM-90: the hourly cleanup removes inbound batches done more than 30 days ago, and keeps a keyword's once-only

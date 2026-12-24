@@ -31,8 +31,10 @@
 //! is a member through a [`LinkFrames`] sink beside the sockets', which takes the same frames with the same checks
 //! (the room open for the link's user, the same presence caps) and is given the same frames a socket member is.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use moqui_calc::together::{self, Presence};
 use moqui_core::context::ExecutionContextFactory;
@@ -541,8 +543,57 @@ fn select(factory: &ExecutionContextFactory, out: &dyn Out, room: &str, client: 
     Presence::of(factory).set(&member.doc, client, &member.user_id, &member.name, sheet, area.clone());
     let frame = json!({"type": "select", "client": client, "userId": member.user_id, "name": member.name,
         "sheet": sheet, "area": area});
-    broadcast(&member.doc, Some(client), None, &frame);
-    publish(factory, &member.doc, &frame);
+    tell_place(factory, &member, frame);
+}
+
+/// A view's place goes to the others at once, and while it moves on this often: the latest of those between.
+const PLACE_EVERY: Duration = Duration::from_millis(100);
+
+/// When a view's place went to the others last, and its latest since (the document and the frame), which waits.
+struct Place {
+    sent: Instant,
+    waiting: Option<(String, Json)>,
+}
+
+/// The places of this server's views, by socket and client, kept until the view leaves.
+fn places() -> &'static Mutex<HashMap<(u64, String), Place>> {
+    static PLACES: OnceLock<Mutex<HashMap<(u64, String), Place>>> = OnceLock::new();
+    PLACES.get_or_init(Mutex::default)
+}
+
+/// Told when a place waits ([`install`]'s task sends it).
+static PLACE_WAITS: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// `member`'s new place, `frame`, for the other views of its document: now, or in a moment when one went just now.
+fn tell_place(factory: &ExecutionContextFactory, member: &Member, frame: Json) {
+    let mut places = lock(places());
+    let place = places.get_mut(&(member.slot_id, member.client.clone()));
+    if let Some(place) = place.filter(|place| place.sent.elapsed() < PLACE_EVERY) {
+        place.waiting = Some((member.doc.clone(), frame));
+        PLACE_WAITS.notify_one();
+        return;
+    }
+    let sent = Place {
+        sent: Instant::now(),
+        waiting: None,
+    };
+    places.insert((member.slot_id, member.client.clone()), sent);
+    send_place(factory, &member.doc, &member.client, &frame);
+}
+
+/// Send the places that wait. Under the lock, so none goes after its view left.
+fn send_waiting_places(factory: &ExecutionContextFactory) {
+    for ((_, client), place) in lock(places()).iter_mut() {
+        if let Some((doc, frame)) = place.waiting.take() {
+            place.sent = Instant::now();
+            send_place(factory, &doc, client, &frame);
+        }
+    }
+}
+
+fn send_place(factory: &ExecutionContextFactory, doc: &str, client: &str, frame: &Json) {
+    broadcast(doc, Some(client), None, frame);
+    publish(factory, doc, frame);
 }
 
 /// A client leaves its document: `client`, or every client of the socket.
@@ -565,6 +616,7 @@ fn gone_peer(factory: &ExecutionContextFactory, member: &Member) {
     if member.watch {
         return;
     }
+    lock(places()).remove(&(member.slot_id, member.client.clone()));
     Presence::of(factory).leave(&member.doc, &member.client);
     let frame = json!({"type": "peer", "client": member.client, "userId": member.user_id, "name": member.name,
         "joined": false});
@@ -729,6 +781,22 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>, mut shutdown: toki
             return;
         }
     };
+    let (weak, mut stop) = (Arc::downgrade(factory), shutdown.clone());
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = PLACE_WAITS.notified() => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(PLACE_EVERY).await;
+            let Some(factory) = weak.upgrade() else { break };
+            send_waiting_places(&factory);
+        }
+    });
     let weak = Arc::downgrade(factory);
     tokio::spawn(async move {
         let _subscriptions = subscriptions;
@@ -810,6 +878,21 @@ mod tests {
         assert_eq!(refused["code"], 409);
         assert!(otto_rx.try_recv().is_err());
         assert_eq!(Presence::of(&factory).peers(doc, "o1")[0]["name"], "Ann");
+        // while it moves on, Otto is told where Ann is now, a moment later
+        for column in 4..8 {
+            select(
+                &factory,
+                &*ann,
+                "d-west",
+                "a1",
+                &json!({"sheet": 1, "area": {"row": 2, "column": column, "width": 1, "height": 1}}),
+            );
+        }
+        send_waiting_places(&factory);
+        let told: Vec<Json> = std::iter::from_fn(|| otto_rx.try_recv().ok())
+            .map(|push| serde_json::from_str(&push.text).unwrap())
+            .collect();
+        assert_eq!(told.last().unwrap()["area"]["column"], 7);
         // the socket closed: Ann leaves, and Otto is told
         socket_closed(&factory, ann.id);
         let left: Json = serde_json::from_str(&otto_rx.try_recv().unwrap().text).unwrap();

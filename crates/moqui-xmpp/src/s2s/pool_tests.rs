@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use minidom::Element;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{make_room, Cmd, Handle};
+use super::{make_room, Cmd, Handle, Held, Queued, Waiting};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 fn address(last: u8) -> IpAddr {
     IpAddr::from([192, 0, 2, last])
@@ -34,11 +36,13 @@ fn handle(used: Instant, verifying: Option<IpAddr>) -> Handle {
         _kept: kept,
         used,
         verifying,
+        starter: None,
+        waiting: Waiting::default(),
     }
 }
 
 fn stanza() -> Cmd {
-    Cmd::Stanza(Element::bare("message", crate::ns::CLIENT), Instant::now())
+    Cmd::Stanza(Queued::new(Element::bare("message", crate::ns::CLIENT)))
 }
 
 fn verify(source: IpAddr) -> Cmd {
@@ -80,6 +84,47 @@ fn one_parents_domains_keep_to_their_share() {
     make_room(&mut streams, "s2.example.org", &stanza(), 8).expect("room");
     assert!(streams.contains_key("friend.net") && streams.contains_key("s1.example.org"));
     assert!(!streams.contains_key("s0.example.org"));
+}
+
+/// A JID of ours that had a quarter of the streams started keeps to them, once every place is taken.
+#[test]
+fn one_senders_streams_keep_to_their_share() {
+    let start = Instant::now();
+    let mut streams: HashMap<String, Handle> = (0..8_u64)
+        .map(|n| (format!("host{n}.net"), handle(start + Duration::from_secs(n), None)))
+        .collect();
+    for n in [4, 5] {
+        streams.get_mut(&format!("host{n}.net")).unwrap().starter = Some("ann@ours.example".to_string());
+    }
+    let from = |jid: &str| {
+        let mut message = Element::bare("message", crate::ns::CLIENT);
+        crate::session::xml::set_attr(&mut message, "from", jid);
+        Cmd::Stanza(Queued::new(message))
+    };
+    make_room(&mut streams, "new.org", &from("ann@ours.example/phone"), 8).expect("room");
+    assert!(streams.contains_key("host0.net") && !streams.contains_key("host4.net"));
+    streams.insert("new.org".to_string(), handle(start + Duration::from_secs(9), None));
+    make_room(&mut streams, "other.org", &from("bob@ours.example/phone"), 8).expect("room");
+    assert!(
+        !streams.contains_key("host0.net"),
+        "another's is the one unused the longest"
+    );
+}
+
+/// The memory of a waiting stanza counts for its domain and for all until it is gone.
+#[test]
+fn a_waiting_stanzas_memory_counts_until_it_is_gone() {
+    let (domain, all) = (Waiting::default(), Waiting::default());
+    let held = |bytes: usize| Held::new(bytes, [Arc::clone(&domain), Arc::clone(&all)]);
+    let (one, two) = (held(100), held(50));
+    assert_eq!(
+        (domain.load(Ordering::Relaxed), all.load(Ordering::Relaxed)),
+        (150, 150)
+    );
+    drop(one);
+    assert_eq!(all.load(Ordering::Relaxed), 50);
+    drop(two);
+    assert_eq!(domain.load(Ordering::Relaxed), 0);
 }
 
 /// Streams started only to verify a key are held to a share by source, and leave the others' places alone.

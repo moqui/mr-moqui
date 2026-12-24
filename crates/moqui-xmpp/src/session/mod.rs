@@ -651,12 +651,31 @@ impl Session {
             .store(detached, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Whether the user may send one more stanza to `to`, a JID of another server
+    /// ([`crate::registry::Registry::may_send_remote`]).
+    pub(crate) fn may_send_remote(&self, to: &str) -> bool {
+        let reached = jids::parse(to).is_none_or(|to| self.server.outbound.reaches(&to.domain));
+        self.server.registry.may_send_remote(&self.user_id(), reached)
+    }
+
     /// Send a stanza to another server (federation), from this session's full JID; one that cannot go is refused
-    /// `remote-server-not-found` to the session.
+    /// `remote-server-not-found` to the session, and one past the user's allowance `resource-constraint`.
     pub(crate) fn send_remote(&mut self, stanza: Element) {
         let mut stanza = stanza;
         xml::set_attr(&mut stanza, "from", self.my_full());
         let kind = attr(&stanza, "type");
+        if !self.may_send_remote(&attr(&stanza, "to")) {
+            tracing::debug!("XMPP: a stanza to {} past its sender's allowance", attr(&stanza, "to"));
+            if kind != "result" {
+                self.refuse(
+                    &stanza,
+                    "wait",
+                    "resource-constraint",
+                    Some("too many stanzas to other servers"),
+                );
+            }
+            return;
+        }
         if let Err(err) = self.server.outbound.send(stanza.clone()) {
             tracing::debug!("XMPP: a stanza to {} did not go: {err}", attr(&stanza, "to"));
             if kind != "error" && kind != "result" {

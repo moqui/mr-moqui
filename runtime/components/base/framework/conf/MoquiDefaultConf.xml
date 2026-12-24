@@ -271,7 +271,8 @@
         of names that are no user's, so they stay the same across restarts and nodes (generated when unset). A stanza one user
         sends another's session (Jingle, a PEP notification, a presence or message to a full JID) is held to
         xmpp-server@routed-rate a second and xmpp-server@routed-burst at once from that user to that one; past them, or past the
-        target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued.
+        target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued. What a user
+        sends other servers is held to the same rate and 10 times the burst.
         Federation (server to server, C3b; plans/archive/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
         connect on xmpp-server@s2s-port (5269) on xmpp-server@s2s-host (else xmpp-server@host), TLS always, authenticated by
         SASL EXTERNAL with a certificate that proves their domain, else by dialback keyed by xmpp-server@dialback-secret
@@ -281,7 +282,7 @@
         xmpp-server@s2s-hosts (domain=host:port, comma separated) names a domain's server before its SRV records; peers' certificates
         are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
         xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once (4 times that for one parent domain or source
-        address, 20 times for all); at most xmpp-server@s2s-max-domains remote domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
+        address, 20 times for all), past which its stream is read no faster; at most xmpp-server@s2s-max-domains remote domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
         s2s setting starts the node again. Behind an edge node (plans/archive/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
         federates through it: no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut), and the
         edge node takes 5269 for its paired nodes' domains on edge@xmpp-s2s-port (on edge@xmpp-s2s-host), with its own

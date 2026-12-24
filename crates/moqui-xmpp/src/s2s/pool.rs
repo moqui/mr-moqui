@@ -23,12 +23,16 @@
 //!   the answer. Such streams have a quarter of the places, and one source address or parent domain a small share of
 //!   those; past either, the key is not verified.
 //! - A stanza always gets a stream. The domains of one parent have at most a quarter of the places, and when those or
-//!   all places are taken the stream unused the longest is let go. A stream in use, by our users above all, is used
-//!   lately, so it stays; one let go is opened again when it is needed.
+//!   all places are taken the stream unused the longest is let go: with all taken, one of those the stanza's sender had
+//!   started while it has a quarter or more of them, so nobody who writes to many servers takes the others' streams. A
+//!   stream in use, by our users above all, is used lately, so it stays; one let go is opened again when it is needed.
+//!
+//! What waits is bounded by its memory as well as its count ([`QUEUE_BYTES`], [`ALL_BYTES`]), so a server that takes
+//! nothing costs this one a known amount.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -39,14 +43,65 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::limits::parent;
 use super::S2s;
+use crate::session::xml::attr;
+use crate::{framing, jids};
 
-/// How many stanzas may wait for one remote domain's stream; past this a stanza is refused.
-pub const QUEUE: usize = 1024;
+/// How many stanzas may wait for one remote domain's stream; past this a stanza is refused. A room's answer to a join has
+/// one for each occupant (`XmppFederation.js` holds them to 2000).
+pub const QUEUE: usize = 2048;
+/// About how much memory the stanzas waiting for one remote domain may take ([`framing::weight`]).
+const QUEUE_BYTES: usize = 16 * 1024 * 1024;
+/// The same for every remote domain together; once half of it is taken, the domains of one parent have a quarter.
+const ALL_BYTES: usize = 128 * 1024 * 1024;
+
+/// The memory of the stanzas that wait, for one domain or for all.
+type Waiting = Arc<AtomicUsize>;
+
+/// A stanza for a stream, in the client namespace, and when it was queued.
+pub(crate) struct Queued {
+    pub(crate) stanza: Element,
+    pub(crate) at: Instant,
+    /// Its memory, counted until it is sent or returned.
+    pub(super) held: Option<Held>,
+}
+
+impl Queued {
+    pub(crate) fn new(stanza: Element) -> Queued {
+        Queued {
+            stanza,
+            at: Instant::now(),
+            held: None,
+        }
+    }
+}
+
+/// A waiting stanza's memory, counted for its domain and for all.
+pub(super) struct Held {
+    bytes: usize,
+    counted: [Waiting; 2],
+}
+
+impl Held {
+    fn new(bytes: usize, counted: [Waiting; 2]) -> Held {
+        for waiting in &counted {
+            waiting.fetch_add(bytes, Ordering::Relaxed);
+        }
+        Held { bytes, counted }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        for waiting in &self.counted {
+            waiting.fetch_sub(self.bytes, Ordering::Relaxed);
+        }
+    }
+}
 
 /// What an outbound stream is asked to do.
 pub(crate) enum Cmd {
-    /// Send a stanza in the client namespace; when it was queued.
-    Stanza(Element, Instant),
+    /// Send a stanza.
+    Stanza(Queued),
     /// Ask whether `key` is the dialback key of the remote domain for our `from` and the stream `id`, which `source`
     /// opened.
     Verify {
@@ -67,6 +122,10 @@ struct Handle {
     used: Instant,
     /// The source address that had it started to verify a key, until it carries a stanza.
     verifying: Option<IpAddr>,
+    /// The bare JID of ours whose stanza started it; none for one started to verify a key.
+    starter: Option<String>,
+    /// The memory of the stanzas waiting for it.
+    waiting: Waiting,
 }
 
 /// The outbound streams by remote domain.
@@ -74,6 +133,8 @@ struct Handle {
 pub(crate) struct Pool {
     streams: Mutex<HashMap<String, Handle>>,
     next_id: AtomicU64,
+    /// The memory of the stanzas waiting for any of them.
+    waiting: Waiting,
 }
 
 /// The places of `max_domains` that the domains of one parent, and the streams that only verify, may have.
@@ -84,6 +145,29 @@ fn share(max_domains: usize) -> usize {
 /// The streams one source address, and the domains of one parent, may have started only to verify.
 fn verify_share(max_domains: usize) -> usize {
     (share(max_domains) / 8).max(1)
+}
+
+/// The bare JID of ours a stanza is from.
+fn starter(cmd: &Cmd) -> Option<String> {
+    match cmd {
+        Cmd::Stanza(queued) => jids::parse(&attr(&queued.stanza, "from")).map(|from| from.bare()),
+        Cmd::Verify { .. } => None,
+    }
+}
+
+/// Whether the domains of `domain`'s parent have room for `bytes` more waiting for their `streams`, while all have
+/// `all` waiting ([`ALL_BYTES`]).
+fn family_has_room(streams: &HashMap<String, Handle>, domain: &str, bytes: usize, all: usize) -> bool {
+    if all <= ALL_BYTES / 2 {
+        return true;
+    }
+    let family = parent(domain);
+    let theirs: usize = streams
+        .iter()
+        .filter(|(other, _)| parent(other) == family)
+        .map(|(_, handle)| handle.waiting.load(Ordering::Relaxed))
+        .sum();
+    theirs + bytes <= ALL_BYTES / 4
 }
 
 /// Make room among `streams` for a stream to `domain` to carry `cmd`: none for a verification past its shares, and
@@ -109,18 +193,21 @@ fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max
             ));
         }
     }
-    let longest_unused = |streams: &HashMap<String, Handle>, among: &dyn Fn(&str) -> bool| {
+    let longest_unused = |streams: &HashMap<String, Handle>, among: &dyn Fn(&str, &Handle) -> bool| {
         streams
             .iter()
-            .filter(|(other, _)| among(other))
+            .filter(|(other, handle)| among(other, handle))
             .min_by_key(|(_, handle)| handle.used)
             .map(|(other, _)| other.clone())
     };
     let of_family = streams.keys().filter(|other| parent(other) == family).count();
     let gone = if of_family >= share(max_domains) {
-        longest_unused(streams, &|other| parent(other) == family)
+        longest_unused(streams, &|other, _| parent(other) == family)
     } else if streams.len() >= max_domains {
-        longest_unused(streams, &|_| true)
+        let starter = starter(cmd);
+        let theirs = |handle: &Handle| starter.is_some() && handle.starter == starter;
+        let many = streams.values().filter(|handle| theirs(handle)).count() >= share(max_domains);
+        longest_unused(streams, &|_, handle| !many || theirs(handle))
     } else {
         None
     };
@@ -133,9 +220,23 @@ fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max
 
 impl Pool {
     /// Give `cmd` to `domain`'s stream, starting one when there is none ([`make_room`]).
-    pub(crate) fn submit(&self, s2s: &Arc<S2s>, domain: &str, cmd: Cmd) -> Result<(), String> {
+    pub(crate) fn submit(&self, s2s: &Arc<S2s>, domain: &str, mut cmd: Cmd) -> Result<(), String> {
         let mut streams = lock(&self.streams);
         let carries = matches!(cmd, Cmd::Stanza(..));
+        let waiting = streams
+            .get(domain)
+            .map_or_else(Waiting::default, |handle| Arc::clone(&handle.waiting));
+        if let Cmd::Stanza(queued) = &mut cmd {
+            queued.held = None;
+            let bytes = framing::weight(&queued.stanza);
+            let (theirs, all) = (waiting.load(Ordering::Relaxed), self.waiting.load(Ordering::Relaxed));
+            // one stanza always fits a queue with nothing in it
+            let fits = theirs == 0 || theirs + bytes <= QUEUE_BYTES;
+            if !fits || all + bytes > ALL_BYTES || !family_has_room(&streams, domain, bytes, all) {
+                return Err(format!("too much waits for {domain}"));
+            }
+            queued.held = Some(Held::new(bytes, [Arc::clone(&waiting), Arc::clone(&self.waiting)]));
+        }
         let cmd = match streams.get_mut(domain) {
             Some(handle) => match handle.tx.try_send(cmd) {
                 Ok(()) => {
@@ -161,6 +262,7 @@ impl Pool {
             Cmd::Verify { source, .. } => Some(source_key(*source)),
             Cmd::Stanza(..) => None,
         };
+        let starter = starter(&cmd);
         let (tx, rx) = mpsc::channel(QUEUE);
         if tx.try_send(cmd).is_err() {
             return Err(format!("{domain} not reached"));
@@ -173,6 +275,8 @@ impl Pool {
             _kept: kept,
             used: Instant::now(),
             verifying,
+            starter,
+            waiting,
         };
         streams.insert(domain.to_string(), handle);
         s2s.runtime.spawn(super::stream::outbound(
@@ -191,6 +295,11 @@ impl Pool {
         if streams.get(domain).is_some_and(|handle| handle.id == id) {
             streams.remove(domain);
         }
+    }
+
+    /// Whether `domain` has a stream, open or opening.
+    pub(crate) fn has(&self, domain: &str) -> bool {
+        lock(&self.streams).contains_key(domain)
     }
 
     pub(crate) fn domains(&self) -> Vec<String> {

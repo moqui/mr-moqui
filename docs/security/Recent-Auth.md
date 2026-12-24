@@ -3,11 +3,12 @@
 Some actions need the user to have signed in a moment ago, not just to hold a signed-in session: resetting their chat
 identity, starting or deleting a key backup (or its keys, or giving it another public key), removing a device that
 holds encryption keys, issuing single use codes, adding or ending a second factor, making an SSH key, an access token
-or an app password, getting a code that links a mesh radio, and changing the account's own email address (where a password reset is mailed) or its provider
-link (`externalUserId`). An administrator's actions on another account need it too: setting its password, issuing its
-codes, adding or ending its factors, changing its email address or provider link, revoking its keys and Login as. A
-stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is reusable for any
-sensitive action.
+or an app password, connecting their iMessage or a JMP account on another server, starting a command on their JMP
+account, getting a code that links a mesh radio, and changing the account's own email address (where a password reset is
+mailed) or its provider link (`externalUserId`). An administrator's actions on another account need it too: setting its
+password, issuing its codes, adding or ending its factors, changing its email address or provider link, revoking its keys
+and Login as. A stolen session (a cookie taken from a browser left signed in) then cannot do them alone. The check is
+reusable for any sensitive action.
 
 ## What counts as a sign-in
 

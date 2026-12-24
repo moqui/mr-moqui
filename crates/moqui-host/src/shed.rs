@@ -552,8 +552,12 @@ fn select_targets<K: Eq + Hash + Clone>(actors: &HashMap<K, ActorTraffic>, targe
     if target_count == 0 || actors.is_empty() {
         return HashSet::new();
     }
-    let total_reqs: u64 = actors.values().map(|traffic| traffic.current.requests).sum();
-    let total_bytes: u64 = actors.values().map(|traffic| traffic.current.bytes).sum();
+    // the bytes are as each request declared them
+    let total = |of: fn(&Bucket) -> u64| {
+        let counts = actors.values().map(|traffic| of(&traffic.current));
+        counts.fold(0, u64::saturating_add)
+    };
+    let (total_reqs, total_bytes) = (total(|bucket| bucket.requests), total(|bucket| bucket.bytes));
     let req_denom = total_reqs.max(1) as f64;
     let byte_denom = total_bytes.max(1) as f64;
 

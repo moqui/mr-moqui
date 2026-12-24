@@ -338,6 +338,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="userId"/><parameter name="chatRoomId"/>
             <parameter name="reply"/><parameter name="show"/>
             <parameter name="occupantList" type="List"/><parameter name="subject"/><parameter name="nick"/>
+            <parameter name="body" allow-html="any"><description>With outcome reflect: the text and file links the room passes on</description></parameter>
+            <parameter name="oobList" type="List"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('receiveRemote', context))</script></actions>
     </service>
