@@ -1155,9 +1155,14 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
             notEnded("an MCP OAuth grant of " + grant.userId + " was not revoked", error)
         )
         const ended = []
-        // read again until none is new: a renewal under way as its device's key was ended made one more
+        // read again until none is new: a renewal under way as its device's key was ended made one more. The devices' keys
+        // first, the oldest of them first, as a renewal takes them (heldLoginKeys)
         const tried = new Set()
-        const left = () => rows(LOGIN_KEY, {}).filter(row => before("thruDate")(row) && !tried.has(row.loginKey))
+        const devices = row => ((row.scope || "account") === "account" ? 0 : 1)
+        const left = () =>
+            rows(LOGIN_KEY, {})
+                .filter(row => before("thruDate")(row) && !tried.has(row.loginKey))
+                .sort((a, b) => devices(a) - devices(b) || (ms(a.fromDate) ?? 0) - (ms(b.fromDate) ?? 0))
         for (let keys = left(); keys.length; keys = left())
             for (const row of keys) {
                 tried.add(row.loginKey)
