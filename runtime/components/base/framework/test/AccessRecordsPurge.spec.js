@@ -192,6 +192,7 @@ feature("the event records' job ships paused, and each kind goes past its days w
             make(CALL + "CallSession", {callSessionId, kindEnumId: "CskPhone", statusId: "CssEnded", endedDate: ago(days)})
             make(CALL + "CallParticipant", {callParticipantId: callSessionId, callSessionId})
             make(CALL + "CallLeg", {callLegId: callSessionId, callSessionId, callParticipantId: callSessionId})
+            make(CALL + "CallConnection", {callConnectionId: callSessionId, callLegId: callSessionId, statusId: "CcsClosed"})
             make(CALL + "CallUserLog", {callSessionId, userId: "ACR_NONE", logDate: ago(days)})
         }
         call("OLD", 800)
@@ -238,7 +239,8 @@ feature("the event records' job ships paused, and each kind goes past its days w
             ["moqui.etl.EtlRunError", "etlRunId"],
             ["moqui.etl.EtlRun", "etlRunId"],
             ["moqui.agent.AgentAuditLog", "auditLogId"],
-            ["moqui.server.DeployedComponentHistory", "deployedComponentHistoryId"]
+            ["moqui.server.DeployedComponentHistory", "deployedComponentHistoryId"],
+            [CALL + "CallConnection", "callConnectionId"]
         ]
         const like = ([entityName, key]) => ec.entity.find(entityName).condition(key, "like", "ACR_%").useCache(false).disableAuthz()
         const left = () => rows.map(row => Array.from(like(row).orderBy(row[1]).list()).map(found => found[row[1]].slice(4)).join())
@@ -257,7 +259,7 @@ feature("the event records' job ships paused, and each kind goes past its days w
         const person = as("john.doe", () => run({callDays: 1}))
         // what is left of the spec's own, the parts first
         like([CALL + "Voicemail", "voicemailId"]).deleteAll()
-        for (const row of [rows[2], rows[1], rows[3], rows[0], rows[5], rows[6], rows[7], rows[8], rows[4], ...rows.slice(9)])
+        for (const row of [rows[13], rows[2], rows[1], rows[3], rows[0], rows[5], rows[6], rows[7], rows[8], rows[4], ...rows.slice(9, 13)])
             like(row).deleteAll()
         return {job, before, none, kept, all, after, person}
     },
@@ -268,7 +270,9 @@ feature("the event records' job ships paused, and each kind goes past its days w
         all.error == ""
         after.slice(0, 4) == ["LIVE,NEW,VOICE", "NEW,VOICE", "NEW,VOICE", "NEW,VOICE"]
         after.slice(4, 9).every(ids => ids == "AGAIN,NEW")
-        after.slice(9).every(ids => ids == "NEW")
+        after.slice(9, 13).every(ids => ids == "NEW")
+        // a call's sockets, which name its legs
+        before[13] == "NEW,OLD,VOICE" && after[13] == "NEW,VOICE"
         person.error.includes("purge_EventRecords_daily")
     }
 })

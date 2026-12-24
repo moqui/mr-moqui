@@ -26,6 +26,9 @@ const ACCESS = {
         {parameter: "vaultDays", entityName: "moqui.security.vault.VaultEvent", dateField: "eventDate"}
     ]
 }
+// The `key` of the rows of an entity whose `by` is one of `values`.
+const idsOf = (entityName, by, values, key) =>
+    values.length ? Array.from(find(entityName, {}).condition(by, "in", values).list()).map(row => row[key]) : []
 // `key` with `parts`: a record goes with its parts, the ones that name it by the key, in this order. `keptBy`: it stays while a row of
 // these names it, whose own period is another. `before`: what else goes first, by the records' ids.
 const EVENTS = {
@@ -43,7 +46,12 @@ const EVENTS = {
                 "CallNoticeConsent", "CallTransfer", "CallQueueEntry", "CallIvrState", "CallRoute", "CallLeg", "CallParticipant",
                 "CallUserLog", "CallGuest", "CallBoard"
             ].map(name => "moqui.call." + name),
-            keptBy: ["moqui.call.CallRecording", "moqui.call.CallTranscript", "moqui.call.Voicemail"]
+            keptBy: ["moqui.call.CallRecording", "moqui.call.CallTranscript", "moqui.call.Voicemail"],
+            // a leg's sockets name the leg, not the call
+            before(ids) {
+                const legs = idsOf("moqui.call.CallLeg", "callSessionId", ids, "callLegId")
+                if (legs.length) find("moqui.call.CallConnection", {}).condition("callLegId", "in", legs).deleteAll()
+            }
         },
         {
             // one still open, or open again, has no date or another status
@@ -56,12 +64,8 @@ const EVENTS = {
                 name => "moqui.monitor." + name
             ),
             before(ids) {
-                const idsOf = (entityName, by, values, key) =>
-                    values.length
-                        ? Array.from(find("moqui.monitor." + entityName, {}).condition(by, "in", values).list()).map(row => row[key])
-                        : []
-                const decisions = idsOf("RecoveryDecision", "monitorIncidentId", ids, "recoveryDecisionId")
-                const actions = idsOf("RecoveryAction", "recoveryDecisionId", decisions, "recoveryActionId")
+                const decisions = idsOf("moqui.monitor.RecoveryDecision", "monitorIncidentId", ids, "recoveryDecisionId")
+                const actions = idsOf("moqui.monitor.RecoveryAction", "recoveryDecisionId", decisions, "recoveryActionId")
                 if (!actions.length) return
                 for (const entityName of ["RecoveryVerification", "RecoveryAction"])
                     find("moqui.monitor." + entityName, {}).condition("recoveryActionId", "in", actions).deleteAll()
