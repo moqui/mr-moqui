@@ -126,6 +126,25 @@ along with this software (see the LICENSE.md file). If not, see
             ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
                 .check("ArtifactGroupMember", entityValue, originalValue, eecaOperation)</script></actions>
     </eeca>
+    <!-- a row filter that ends, or lets more through, gives access too -->
+    <eeca id="RecentAuthGrantArtifactAuthzFilter" entity="moqui.security.ArtifactAuthzFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("ArtifactAuthzFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantEntityFilterSet" entity="moqui.security.EntityFilterSet"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("EntityFilterSet", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="RecentAuthGrantEntityFilter" entity="moqui.security.EntityFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantRecentAuth.js")
+                .check("EntityFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
     <!-- the username's canonical form (NFKC, trimmed, case folded; plans/archive/Sealed-Secrets.md §3.6, S7b), which every sign-in
         finds the account by: set on each write of the username, and a name whose form another account has is refused. A
         seed or install load keeps such a name, with no form on any account of it (each then signs in by its exact
