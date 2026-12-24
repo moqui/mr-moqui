@@ -96,7 +96,8 @@ has no per-client limit.
   each for up to 5 seconds (SEC-COM-04). Another socket is answered 503. A socket refused for its first frame (none,
   not a credential, or one that does not work) counts as a failed sign-in of its client for web protection.
 - A leg, a guest's or a member's, joins at most 20 times a minute, and sends 600 offers, answers, candidates, tracks and
-  layer choices a minute; past that they are answered `rateLimited`. The media node keeps at most 256 candidates and 512
+  layer choices a minute; a person's pages together join at most 240 times a minute and leave 60, whatever legs they
+  name. Each count is of the person who sends, and past it they are answered `rateLimited`. The media node keeps at most 256 candidates and 512
   layer choices of a leg. A guest's credential has at most 4 sockets on a node: the oldest closes for a new one.
 - `guestState` shows a waiting guest nothing but their admission. Once admitted, a guest sees the names of those in the
   call. They never see the room, its members or its history.

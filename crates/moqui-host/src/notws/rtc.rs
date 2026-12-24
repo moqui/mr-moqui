@@ -24,8 +24,8 @@
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a `join` with `direct` (no offer) binds the leg for a
 //! one-to-one call whose media goes peer to peer (`bind#Connection` refuses it, `notDirect`, unless the call is on that
 //! path), and only such a binding sends `peer` frames, which the call's media node passes to the other direct leg.
-//! A leg's joins, and its frames the media node negotiates for (offers, candidates, tracks, layers), each have a rate,
-//! answered `rateLimited` past it ([`within_rate`]).
+//! A leg's joins, its frames the media node negotiates for (offers, candidates, tracks, layers), and its user's joins and
+//! leaves of any leg, each have a rate, answered `rateLimited` past it ([`within_rate`]).
 //! While a socket carries a call it is pinged every 10 seconds instead of 30 (`notws.rs`).
 //!
 //! A `join` runs `CallServices.bind#Connection` as the socket's user on a request worker: the leg must be theirs and in
@@ -70,6 +70,10 @@ const MAX_FRAME: usize = 128 * 1024;
 const MAX_BINDINGS: usize = 4;
 /// The joins a leg sends a minute, and at once: a page joins again at most every few seconds while its network fails.
 const JOINS_A_MINUTE: u32 = 20;
+/// The joins a user (or a guest) sends a minute over all their pages, whatever legs they name, and the leaves: each is
+/// a service call, of a leg this server may know nothing of.
+const USER_JOINS_A_MINUTE: u32 = 240;
+const USER_LEAVES_A_MINUTE: u32 = 60;
 /// The frames of [`is_media_frame`] a leg sends a minute, and at once: a join's candidates, and the layers of every
 /// tile of a large call chosen again and again, are a few hundred.
 const MEDIA_FRAMES_A_MINUTE: u32 = 600;
@@ -109,22 +113,26 @@ fn is_media_frame(op: &str) -> bool {
     matches!(op, "offer" | "answer" | "candidate" | "publish" | "subscribe")
 }
 
-/// Whether a leg may send the frame `op` now: its joins, and its frames of [`is_media_frame`], each have a rate over
-/// all the sockets it has. The other frames have theirs at the media node.
-fn within_rate(call: &str, leg: &str, op: &str) -> bool {
-    type Buckets = OnceLock<Mutex<HashMap<(String, String), super::Bucket>>>;
+/// Whether `user` (a socket's `user_id`: an account, or a guest's own call and leg) may send the frame `op` of a leg
+/// now: a leg's joins, and its frames of [`is_media_frame`], each have a rate over all the sockets the user has, and so
+/// have the user's joins and leaves of any leg. The frame names its leg before anything asked whether it is the
+/// user's, so each rate is counted by the user too, never against the leg of another. The other frames have theirs at
+/// the media node.
+fn within_rate(user: &str, call: &str, leg: &str, op: &str) -> bool {
+    type Buckets = OnceLock<Mutex<HashMap<(String, String, String), super::Bucket>>>;
     static JOINS: Buckets = OnceLock::new();
+    static LEAVES: Buckets = OnceLock::new();
     static MEDIA: Buckets = OnceLock::new();
-    let (buckets, a_minute) = match op {
-        "join" => (&JOINS, JOINS_A_MINUTE),
-        op if is_media_frame(op) => (&MEDIA, MEDIA_FRAMES_A_MINUTE),
-        _ => return true,
+    let within = |buckets: &Buckets, call: &str, leg: &str, a_minute: u32| {
+        let key = (user.to_string(), call.to_string(), leg.to_string());
+        super::take(buckets.get_or_init(Default::default), &key, a_minute)
     };
-    super::take(
-        buckets.get_or_init(Default::default),
-        &(call.to_string(), leg.to_string()),
-        a_minute,
-    )
+    match op {
+        "join" => within(&JOINS, "", "", USER_JOINS_A_MINUTE) && within(&JOINS, call, leg, JOINS_A_MINUTE),
+        "leave" => within(&LEAVES, "", "", USER_LEAVES_A_MINUTE),
+        op if is_media_frame(op) => within(&MEDIA, call, leg, MEDIA_FRAMES_A_MINUTE),
+        _ => true,
+    }
 }
 
 fn rate_error(slot: &Slot, call: &str, leg: &str, id: &Json) {
@@ -201,7 +209,7 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
         return true;
     }
     match op.as_str() {
-        "join" if !within_rate(&call, &leg, &op) => rate_error(slot, &call, &leg, &id),
+        "join" | "leave" if !within_rate(&slot.user_id, &call, &leg, &op) => rate_error(slot, &call, &leg, &id),
         "join" => join(factory, slot, Who::User(slot.user_id.clone()), call, leg, id, frame),
         "leave" => leave(factory, slot, Who::User(slot.user_id.clone()), call, leg, id, frame),
         "release" => release_binding(factory, slot, &call, &leg),
@@ -228,7 +236,7 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
                 );
                 return true;
             }
-            if !within_rate(&call, &leg, &op) {
+            if !within_rate(&slot.user_id, &call, &leg, &op) {
                 rate_error(slot, &call, &leg, &id);
                 return true;
             }
@@ -1382,7 +1390,7 @@ fn guest_frame(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, scope: 
         );
         return;
     }
-    if !within_rate(&scope.call, &scope.leg, &op) {
+    if !within_rate(&slot.user_id, &scope.call, &scope.leg, &op) {
         return rate_error(slot, &scope.call, &scope.leg, &id);
     }
     let who = Who::Guest(scope.credential.clone());
@@ -1421,8 +1429,10 @@ mod tests {
     /// them its frames wait, and another leg's do not.
     #[test]
     fn a_legs_joins_and_media_frames_have_a_rate_of_their_own() {
-        let take =
-            |leg: &str, op: &str, times: usize| (0..times).filter(|_| super::within_rate("rate", leg, op)).count();
+        let take_as = |user: &str, leg: &str, op: &str, times: usize| {
+            (0..times).filter(|_| super::within_rate(user, "rate", leg, op)).count()
+        };
+        let take = |leg: &str, op: &str, times: usize| take_as("rate-ann", leg, op, times);
         for _ in 0..3 {
             assert_eq!(take("a", "join", 1), 1);
             assert_eq!(take("a", "candidate", 40), 40);
@@ -1431,7 +1441,11 @@ mod tests {
         }
         assert!(take("a", "join", 40) <= super::JOINS_A_MINUTE as usize);
         assert_eq!(take("b", "join", 5), 5);
-        assert_eq!(take("a", "leave", 1), 1);
+        // each user's joins of a leg are their own count, and so are their leaves
+        assert_eq!(take_as("rate-bob", "a", "join", 1), 1);
+        assert_eq!(take("a", "leave", 5), 5);
+        assert!(take("a", "leave", 100) <= super::USER_LEAVES_A_MINUTE as usize);
+        assert_eq!(take_as("rate-bob", "b", "leave", 1), 1);
     }
 
     /// A guest's newest sockets stay: their page's, after its connection was lost and came back.
