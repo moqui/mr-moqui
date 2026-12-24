@@ -11,13 +11,15 @@ const recovery = ["emailAddress", "externalUserId", "externalAuthFlowId"]
 const indicators = ["disabled", "requirePasswordChange", "displayAccount"]
 const minute = 60000
 
-// Whether given is what is stored. No flag is N, and a form gives a time without its seconds.
+// Whether given is what is stored. No flag is N; a date is the time it names in any form, and a form gives it without its
+// seconds.
 function same(name, given, stored) {
     if (indicators.includes(name)) return (given || "N") === (stored || "N")
     if (String(given ?? "") === String(stored ?? "")) return true
     if (!name.endsWith("Date") && !name.endsWith("DateTime")) return false
     const [givenTime, storedTime] = [given, stored].map(value => ec.user.timestampMillis(value))
-    return givenTime != null && storedTime != null && givenTime % minute === 0 && givenTime === storedTime - (storedTime % minute)
+    if (givenTime == null || storedTime == null) return false
+    return givenTime === storedTime || (givenTime % minute === 0 && givenTime === storedTime - (storedTime % minute))
 }
 // The fields that given (the service's context) changes in account. One given empty clears a stored value: a change too.
 const changed = (account, given) =>
