@@ -15,12 +15,15 @@
 //! What a sign-in by the account's password stands on, for a connection that stays open after it (SSH, and the terminal's
 //! sign-in dialog over it) and asks again: a digest of the stored password and when the account's access was last ended
 //! (`UserAccount.accessEndedDate`, set by the revoke services that sign the account out everywhere, and by an emergency
-//! key rotation that ends every session). An ordinary sign-out changes neither.
+//! key rotation that ends every session). An ordinary sign-out changes neither. The sign-in itself asks it once, after the
+//! password compare.
+
+use moqui_lib::object::Value;
 
 use super::login::{self, text_field};
 use super::{canonical, password};
 use crate::context::Error;
-use crate::entity::EntityValue;
+use crate::entity::{EntityFacade, EntityValue};
 
 /// The standing of an account's password at one moment.
 #[derive(Clone, PartialEq, Eq)]
@@ -47,18 +50,27 @@ impl PasswordStanding {
     /// The account cannot be read.
     pub fn of(username: &str) -> Result<Option<Self>, Error> {
         let _authz = login::without_authz();
-        let Some(account) = canonical::find_account(&login::entity_facade()?, username, false)? else {
-            return Ok(None);
-        };
-        let stored = text_field(&account, "currentPassword");
+        match canonical::find_account(&login::entity_facade()?, username, false)? {
+            Some(account) => Self::of_account(&account),
+            None => Ok(None),
+        }
+    }
+
+    /// The one of `account`, its row as it was read; `None` for one with no password.
+    ///
+    /// # Errors
+    ///
+    /// The stored password cannot be digested.
+    pub(super) fn of_account(account: &EntityValue) -> Result<Option<Self>, Error> {
+        let stored = text_field(account, "currentPassword");
         if stored.is_empty() {
             return Ok(None);
         }
         Ok(Some(Self {
             password: password::hash_login_key(&stored)?,
-            hashed_by: hashed_by(&stored, &text_field(&account, "passwordHashType")),
-            set_at: millis(&account, "passwordSetDate"),
-            access_ended: millis(&account, "accessEndedDate"),
+            hashed_by: hashed_by(&stored, &text_field(account, "passwordHashType")),
+            set_at: millis(account, "passwordSetDate"),
+            access_ended: millis(account, "accessEndedDate"),
         }))
     }
 
@@ -69,10 +81,31 @@ impl PasswordStanding {
     ///
     /// The account cannot be read.
     pub fn holds(&self, username: &str) -> Result<bool, Error> {
-        Ok(Self::of(username)?.is_some_and(|now| {
-            self.access_ended == now.access_ended
-                && (self.password == now.password || (self.set_at == now.set_at && self.hashed_by != now.hashed_by))
-        }))
+        Ok(Self::of(username)?.is_some_and(|now| self.is_still(&now)))
+    }
+
+    /// [`Self::holds`] for the account of `user_id`, by its key: for a sign-in that has compared the password and is
+    /// about to be made. The row is read from the database, whatever this transaction has read of it.
+    ///
+    /// # Errors
+    ///
+    /// The account cannot be read.
+    pub(super) fn holds_for(&self, facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
+        crate::entity::cache::forget_frame_reads(facade, login::USER_ACCOUNT);
+        let account = facade
+            .find(login::USER_ACCOUNT)?
+            .eq("userId", Value::string(user_id))
+            .use_cache(false)
+            .one()?;
+        let Some(account) = account else {
+            return Ok(false);
+        };
+        Ok(Self::of_account(&account)?.is_some_and(|now| self.is_still(&now)))
+    }
+
+    fn is_still(&self, now: &Self) -> bool {
+        self.access_ended == now.access_ended
+            && (self.password == now.password || (self.set_at == now.set_at && self.hashed_by != now.hashed_by))
     }
 }
 

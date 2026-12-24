@@ -1629,6 +1629,27 @@ fn change_password_stores_argon2_and_rejects_history() {
     session::reset_session();
 }
 
+/// A service that sets a password and signs its user in does both in one transaction: the sign-in finds the password
+/// that transaction holds.
+#[test]
+fn a_sign_in_in_the_transaction_that_set_the_password_stands() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    let tx = facade.transactions_for(USER_ACCOUNT).unwrap();
+    tx.run(crate::transaction::TransactionAttribute::ForceCache, None, || {
+        change_password("ada", "Secret2!").unwrap();
+        login_user("ada", "Secret2!").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(session::current_user_id().unwrap().as_deref(), Some("ada"));
+    logout().unwrap();
+    login_user("ada", "Secret2!").unwrap();
+    logout().unwrap();
+    session::reset_session();
+}
+
 #[test]
 fn a_user_with_a_factor_or_a_requiring_group_is_pre_authenticated_not_logged_in() {
     let (ctx, facade) = open_ctx();

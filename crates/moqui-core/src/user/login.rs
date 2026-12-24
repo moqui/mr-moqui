@@ -26,12 +26,13 @@ use super::policy::{self, password_acceptable};
 use super::pre_authc::{self, Proof, AUTHC_FACTOR_REQUIRED, EXPIRED_CREDENTIALS, PASSWORD_CHANGE_REQUIRED};
 use super::session;
 use super::signin_core::{self, Credential};
+use super::standing::PasswordStanding;
 use crate::context::{Error, ExecutionContext};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::security_events::{self, SignIn, SignInResult};
 
-const USER_ACCOUNT: &str = "moqui.security.UserAccount";
+pub(super) const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
 const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 /// What each use of a device's key writes, kept off the key's row (D4).
@@ -658,6 +659,16 @@ fn authenticate(facade: &EntityFacade, account: &EntityValue, password: &str, no
         pre_authc::note(account, &stored, Proof::SignIn)?;
         session::set_session_attribute(AUTHC_FACTOR_REQUIRED, Some("true"));
         return Ok(Checked::SecondFactor);
+    }
+    // The compare takes a while. A password change, or an end of the account's access, that came meanwhile ended the
+    // sessions there were, and this sign-in is not one yet: it does not stand. The password was right when it was sent,
+    // so this counts no failed login. (A second factor's code asks the same, `pre_authc::pre_authenticated`.)
+    let stands = match PasswordStanding::of_account(account)? {
+        Some(standing) => standing.holds_for(facade, &user_id)?,
+        None => false,
+    };
+    if !stands {
+        return Err(Error::new(INVALID_LOGIN));
     }
     finish_login(
         facade,
@@ -3086,23 +3097,44 @@ fn post_password(account: &EntityValue, now: i64, credential: Credential) -> Res
 }
 
 /// A legacy stored hash becomes argon2, and an argon2 one under the conf's cost one at it, once the password has been
-/// checked against it. The hash stored now.
+/// checked against it. The hash of that password in the account now: the one that was checked when the account has
+/// another password meanwhile.
 fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> Result<String, Error> {
+    let checked = text_field(account, "currentPassword");
     if !stale_hash(account) {
-        return Ok(text_field(account, "currentPassword"));
+        return Ok(checked);
     }
     let hashed = hash_password(plain)?;
-    update_user(
-        facade,
-        &text_field(account, "userId"),
-        &[
-            ("currentPassword", Value::string(&hashed)),
-            ("passwordHashType", Value::string("argon2")),
-            ("passwordSalt", Value::string("")),
-            ("passwordBase64", Value::string("N")),
-        ],
-    )?;
-    Ok(hashed)
+    let user_id = text_field(account, "userId");
+    let written = session::in_cache_frame(facade, USER_ACCOUNT, || {
+        let same = hash_is_the_checked_one(facade, &user_id, &checked)?;
+        if same {
+            update_user(facade, &user_id, &rehashed(&hashed))?;
+        }
+        Ok(same)
+    })?;
+    Ok(if written { hashed } else { checked })
+}
+
+/// The fields of a password hashed again.
+fn rehashed(hashed: &str) -> [(&'static str, Value); 4] {
+    [
+        ("currentPassword", Value::string(hashed)),
+        ("passwordHashType", Value::string("argon2")),
+        ("passwordSalt", Value::string("")),
+        ("passwordBase64", Value::string("N")),
+    ]
+}
+
+/// Whether the account still has the hash `checked`, its row locked until the transaction ends: the password is hashed
+/// again only over the one it was checked against, so a password set meanwhile stays.
+fn hash_is_the_checked_one(facade: &EntityFacade, user_id: &str, checked: &str) -> Result<bool, Error> {
+    let account = facade
+        .find(USER_ACCOUNT)?
+        .eq("userId", Value::string(user_id))
+        .for_update(true)
+        .one()?;
+    Ok(account.is_some_and(|account| text_field(&account, "currentPassword") == checked))
 }
 
 /// The login of `account`. `person`: a person signs in interactively (a password, the code of a second factor, an SSH
@@ -3131,15 +3163,10 @@ fn finish_login(
     // `internal_login_user`, which checks the address too.
     check_ip_allowed(account, &client_ip(), address)?;
     let mut fields = Vec::new();
-    if rehash && stale_hash(account) {
-        if let Some(plain) = plain {
-            let hashed = hash_password(plain)?;
-            fields.push(("currentPassword", Value::string(hashed)));
-            fields.push(("passwordHashType", Value::string("argon2")));
-            fields.push(("passwordSalt", Value::string("")));
-            fields.push(("passwordBase64", Value::string("N")));
-        }
-    }
+    let hashed = match plain.filter(|_| rehash && stale_hash(account)) {
+        Some(plain) => Some(hash_password(plain)?),
+        None => None,
+    };
     let logged_out = text_field(account, "hasLoggedOut") == "Y";
     // only a sign-in that proved the password ends a lock window and the count; a key or an app password that works
     // during one leaves it (Sealed-Secrets §3.6)
@@ -3153,6 +3180,11 @@ fn finish_login(
     }
     // The account's update and the visit's link to it in one transaction-cache frame (plans/archive/TX-Cache.md F3).
     session::in_cache_frame(facade, USER_ACCOUNT, || {
+        if let Some(hashed) = &hashed {
+            if hash_is_the_checked_one(facade, &user_id, &text_field(account, "currentPassword"))? {
+                fields.extend(rehashed(hashed));
+            }
+        }
         if !fields.is_empty() {
             update_user(facade, &user_id, &fields)?;
         }
