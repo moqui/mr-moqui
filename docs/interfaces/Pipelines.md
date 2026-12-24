@@ -119,15 +119,15 @@ not.
   `${matrix.NAME}` is expanded in the image, env values, step commands, cache keys, artifact names and service
   images, and the job has `MATRIX_NAME`. A job that needs a matrix job waits for all of them.
 - **`cache`**: a directory kept between runs by key. `${hash:FILE}` in the key is the SHA-256 of a file of the
-  checkout. It is restored before the first step (at most `git-ci` `max-unpack-bytes`, 16 GiB, and a million entries;
-  regular files, directories and
-  links that stay in the workspace, resolved through the links already restored; past a limit it stops and the log says
-  it was not restored), and saved after the last when the job succeeded and nothing is
-  stored under the key. Caches are per repository and apart for protected refs: a run for a protected ref reads only
-  caches such a run wrote, an untrusted run never reads them (a build with secrets may have filled one), and another
-  trusted run reads both. A cache of a job that was given secrets (an environment whose `allowedRefs` names a branch
-  no rule protects) is of the protected class too. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each
-  hash is its 16 digits, is an error of the file.
+  checkout. It is restored before the first step, into its `path` alone (at most `git-ci` `max-unpack-bytes`, 16 GiB,
+  and a million entries; regular files, directories and links that stay in the workspace, resolved through the links
+  already restored; past a limit it stops and the log says it was not restored), and saved after the last when the job
+  succeeded and nothing is stored under the key. Caches are per repository, each with two marks. `protectedRef`: a run for a protected ref wrote
+  it; such a run reads only these, since its steps work on what they restore. `mayHoldSecrets`: a run for a protected
+  ref wrote it, or a job that was given secrets on a branch no rule protects (an environment whose `allowedRefs` names
+  it); an untrusted run never reads these. Any other trusted run reads all, and each kind has its own cache under a
+  key. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
+  is an error of the file.
 - **`artifact`**: files uploaded when the steps have run, also of a failed job, as one tar.gz download with a size, a
   checksum and an expiry (`retention-days`).
 - **`report`**: JUnit XML files. Each is a download, and each failed test becomes a row with its suite, name, file,
@@ -702,7 +702,7 @@ In `moqui.resource` (`framework/entity/GitCiEntities.xml`). States are plain cod
 | `GitJobRun` | A job of a run: `jobName`, `matrixKey`, `attempt`, `superseded`, `needs`, `poolName`, `runnerPoolId`, `runnerId`, `image`, `statusId` (waiting, queued, running, success, failure, error, cancelled, skipped), `statusMessage`, `exitCode`, `timeoutMinutes`, `jobSpecJson`, `instanceHostId`, `instanceRef`, `tokenHash`, `tokenExpireDate`, `logBlobId`, `logBytes`, `nextChunkSeq`, `minutesUsed`, `testCount`, `testFailedCount`, `commitStatusId`, dates |
 | `GitJobStep` | A step: `stepSeq`, `stepName`, `command`, `statusCode` (pending, running, success, failure, skipped), `exitCode`, `firstChunkSeq`, dates |
 | `GitRunLogChunk` | Log lines of a running job: `chunkSeq`, `stepSeq`, `byteOffset`, `chunkText`. Removed when the job ends and the log becomes one content blob. |
-| `GitRunArtifact` | An upload: `artifactKind` (artifact, report, cache), `name`, `path`, `blobId`, `sizeBytes`, `sha256`, `cacheKey`, `protectedRef`, `keep`, `expireDate`, `lastUsedDate` |
+| `GitRunArtifact` | An upload: `artifactKind` (artifact, report, cache), `name`, `path`, `blobId`, `sizeBytes`, `contentHash`, `cacheKey`, `protectedRef` and `mayHoldSecrets` (a cache's), `keep`, `expireDate`, `lastUsedDate` |
 | `GitRunTestFailure` | A failed test: `suiteName`, `testName`, `filePath`, `lineNumber`, `message`, `durationMillis` |
 | `GitCiSecret` | `repositoryId` or `ownerId`, `name`, `secretValue` (encrypted), `scope`, `environmentId`; its last use is `GitCiSecretUse.lastUsedDate` |
 | `GitCiEnvironment` | `repositoryId` or `ownerId`, `name`, `allowedRefs`, and for deployments `instanceEnvironmentId`, or `targetUrl`, `vaultId` (the vault of the target's token item) and `machineAccess`; `cloneUrl`, `requiredPipeline`, `approvalRequired`, `approverGroupId`, `dataTypes`, `lastCommitId`, `lastDeploymentId`, `lastDeployDate` |

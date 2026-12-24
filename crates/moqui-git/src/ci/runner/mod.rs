@@ -1063,7 +1063,13 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
         let scratch = Scratch::new(&options.workspace, "cache.tar.gz");
         match transport.download(&format!("caches?{}", query(&[("key", &key)])), &scratch.0) {
             Ok(200) => {
-                match archive::unpack_within(&scratch.0, &options.workspace, max_unpack, archive::MAX_UNPACK_ENTRIES) {
+                match archive::unpack_within(
+                    &scratch.0,
+                    &options.workspace,
+                    Path::new(path),
+                    max_unpack,
+                    archive::MAX_UNPACK_ENTRIES,
+                ) {
                     Ok(count) => log.line(None, &format!("Cache {key} restored to {path} ({count} entries)"))?,
                     Err(err) => log.line(None, &format!("Cache {key} was not restored: {err}"))?,
                 }

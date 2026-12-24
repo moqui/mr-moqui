@@ -100,9 +100,10 @@ fn days(name: &str, default: u64) -> i64 {
     i64::try_from(super::number_setting(name, default)).unwrap_or(i64::MAX / DAY_MILLIS)
 }
 
-/// The cache a run reads for `key`: one a run of its own class wrote, and for a trusted run that is not for a
-/// protected ref, one a protected run wrote when there is no other. An untrusted run never reads a protected run's
-/// cache, which a build with secrets may have filled.
+/// The cache a run reads for `key`, by its two marks: `protectedRef`, a protected run wrote it, and `mayHoldSecrets`, the
+/// job that wrote it may have had secrets. A run for a protected ref reads only what such a run wrote: its steps work on
+/// what they restore, with the ref's secrets, and another branch's job is whoever may push there. An untrusted run reads
+/// none that may hold secrets. Any other trusted run reads all, those no protected run wrote first.
 pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result<Option<EntityValue>, Error> {
     let _rows = crate::rows_guard();
     let protected = is_yes(run, "protectedRef");
@@ -117,7 +118,7 @@ pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result
     let mut rows: Vec<&EntityValue> = rows
         .iter()
         .filter(|row| !protected || is_yes(row, "protectedRef"))
-        .filter(|row| trusted || !is_yes(row, "protectedRef"))
+        .filter(|row| trusted || !is_yes(row, "mayHoldSecrets"))
         .collect();
     rows.sort_by_key(|row| is_yes(row, "protectedRef") != protected);
     Ok(rows.first().map(|row| (*row).clone()))
@@ -190,9 +191,10 @@ pub fn store(
 ) -> Result<Option<String>, Error> {
     let _rows = crate::rows_guard();
     let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
-    // a cache of a job that was given secrets (an environment's allowedRefs on a branch no rule protects) is of the
-    // protected class too: a build with secrets may have left them in it, and no untrusted run reads it (find_cache)
-    let protected = is_yes(run, "protectedRef")
+    // a cache's two marks (find_cache): who wrote it, and whether secrets may be in it, as a protected run's or that of
+    // a job given secrets on a branch no rule protects (an environment's allowedRefs) may have left them
+    let protected = is_yes(run, "protectedRef");
+    let may_hold_secrets = protected
         || (upload.kind == Kind::Cache && {
             let spec: serde_json::Value =
                 serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
@@ -211,6 +213,7 @@ pub fn store(
             .eq("artifactKind", Value::string("cache"))
             .eq("cacheKey", Value::string(key))
             .eq("protectedRef", yes_no(protected))
+            .eq("mayHoldSecrets", yes_no(may_hold_secrets))
             .limit(1)
             .list()?;
         if !stored.is_empty() {
@@ -321,6 +324,7 @@ pub fn store(
     row.set("contentHash", Value::string(&info.id));
     row.set("cacheKey", opt(upload.cache_key.map(str::to_string)));
     row.set("protectedRef", yes_no(protected));
+    row.set("mayHoldSecrets", yes_no(may_hold_secrets));
     row.set("keep", Value::string("N"));
     row.set(
         "expireDate",

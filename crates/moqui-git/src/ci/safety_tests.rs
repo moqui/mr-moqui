@@ -705,8 +705,26 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     let stored = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &id)
         .unwrap()
         .unwrap();
-    assert_eq!(text(&stored, "protectedRef"), "Y", "the class of a run given secrets");
+    // it may hold secrets, and no protected run wrote it: the branch's own runs read it
+    assert_eq!(
+        (text(&stored, "protectedRef"), text(&stored, "mayHoldSecrets")),
+        ("N".into(), "Y".into())
+    );
+    let found = |run: &EntityValue| {
+        artifact::find_cache(&entity, run, "deps-1")
+            .unwrap()
+            .map(|row| text(&row, "gitRunArtifactId"))
+    };
+    assert_eq!(found(&run), Some(id));
     let mut untrusted = run.clone();
     untrusted.set("trusted", s("N"));
-    assert!(artifact::find_cache(&entity, &untrusted, "deps-1").unwrap().is_none());
+    assert_eq!(found(&untrusted), None);
+    // a protected run writes one of its own under the key, and reads that
+    let mut protected = run.clone();
+    protected.set("protectedRef", s("Y"));
+    protected.set("refName", s("refs/heads/main"));
+    let own = artifact::store(&entity, &protected, &job, &upload, &mut &b"its own"[..])
+        .unwrap()
+        .expect("stored beside the branch's");
+    assert_eq!(found(&protected), Some(own));
 }
