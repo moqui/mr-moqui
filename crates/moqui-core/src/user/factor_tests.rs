@@ -135,18 +135,18 @@ fn a_code_belongs_to_the_attempt_it_was_sent_for() {
     account(&facade, "ada", "");
     let account = facade.find("moqui.security.UserAccount").unwrap();
     let account = account.eq("userId", Value::string("ada")).one().unwrap().unwrap();
-    pre_authc::note(&account, "stored", Proof::SignIn).unwrap();
+    pre_authc::note(&account, Proof::SignIn).unwrap();
     let first = code_attempt().unwrap();
     assert_eq!(code_attempt().unwrap(), first);
     let named = pre_authc::attempt().unwrap();
     assert!(!first.contains(&named), "the digest, not the attempt");
-    pre_authc::note(&account, "stored", Proof::SignIn).unwrap();
+    pre_authc::note(&account, Proof::SignIn).unwrap();
     assert_ne!(code_attempt().unwrap(), first, "the sign-in started again");
     // the terminal's dialog proves the password again to give the code sent before
     pre_authc::resume_attempt(&named);
     assert_eq!(code_attempt().unwrap(), first);
     session::reset_session();
-    pre_authc::note(&account, "stored", Proof::SignIn).unwrap();
+    pre_authc::note(&account, Proof::SignIn).unwrap();
     assert_ne!(code_attempt().unwrap(), first, "another session");
     // with no attempt it is the session: the same while it lasts, another's not
     session::reset_session();

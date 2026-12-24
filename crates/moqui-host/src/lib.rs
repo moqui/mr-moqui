@@ -1466,14 +1466,17 @@ fn dispatch_lint(path: Option<&str>) -> Result<(), moqui_lib::error::Error> {
         Ok(factory) => {
             let context = factory.new_context();
             let _entered = context.enter();
-            moqui_core::service::check(&paths)
+            moqui_core::service::check_with_notes(&paths)
         }
         Err(err) => {
             tracing::warn!("Linting without a factory, so only built-in rust service locations resolve: {err}");
-            moqui_core::service::check(&paths)
+            moqui_core::service::check_with_notes(&paths)
         }
     };
-    let failures = checked.map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let (failures, notes) = checked.map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    for note in &notes {
+        println!("{note}");
+    }
     for failure in &failures {
         println!("{failure}");
     }

@@ -52,8 +52,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <service-call name="org.moqui.impl.UserServices.validate#ExternalUserAuthcCode"
                             in-map="{code:code}" out-map="validateOut"/>
                     <if condition="validateOut.verified"><then>
-                        <script>ec.user.internalLoginUser(validateOut.username, true)</script>
-                        <script>ec.web.sendJsonResponse({loggedIn:true})</script>
+                        <script>
+                            if (ec.user.internalLoginUser(validateOut.username, true)) ec.web.sendJsonResponse({loggedIn:true})
+                            else ec.web.sendJsonError(401, ec.message.errorsString, null)
+                        </script>
                         <return/>
                     </then><else>
                         <message type="danger" public="true">Authentication code is not valid</message>
@@ -94,8 +96,10 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError() || !validateOut?.verified"><then>
                 <script>ec.web.sendJsonError(403, (ec.message.hasError() ? ec.message.errorsString : ec.l10n.localize("Authentication code is not valid")), null)</script>
             </then><else>
-                <set field="loggedIn" from="ec.user.internalLoginUser(validateOut.username, true)"/>
-                <script>ec.web.sendJsonResponse({loggedIn:loggedIn})</script>
+                <script>
+                    if (ec.user.internalLoginUser(validateOut.username, true)) ec.web.sendJsonResponse({loggedIn:true})
+                    else ec.web.sendJsonError(401, ec.message.errorsString, null)
+                </script>
             </else></if>
         </actions>
         <default-response type="none"/>
