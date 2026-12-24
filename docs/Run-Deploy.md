@@ -820,7 +820,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `webapp-list/webapp[webroot]@allow-origins` | empty (`localhost,127.0.0.1` in the dev conf) | Other origins allowed for CORS; `*` allows any origin without credentials |
 | `webapp-list/webapp[webroot]@trusted-proxies` | empty | Address ranges of the proxies in front ([proxies](#behind-a-proxy-or-load-balancer)) |
 | `webapp-list/webapp[webroot]@client-ip-header` | empty | The header those proxies put the client address in |
-| `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too |
+| `webapp-list/webapp[webroot]@status-ips` | `127.0.0.1` | Addresses, besides loopback, that `/health`, `/metrics` and `/status` answer; a pattern such as `10.0.0.*` too. Monitors only: never the address of a proxy or a container bridge, which all of its clients come from |
 | `client-lan@enabled` | `true` | The apps' LAN path: on the HTTPS listener a client offering the ALPN `moqui-lan/1` gets the certificate of `edge@link-key`, whose pin and the local addresses `/qapps/clientConfig` gives a signed-in app, so the desktop and mobile apps reach this server on the LAN when its name cannot be reached ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan)); `false` keeps them on the name. Read when HTTPS starts |
 | `client-lan@discovery` | `dev` | The DNS-SD responder for `_moqui._tcp` (this server's name and its link key's fingerprint): `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log. The apps also try the addresses they remember and those announced or entered, which need no multicast. Read when HTTPS starts |
 | `client-lan@addresses` | empty | Local addresses the client config announces to the apps (a request signed in by a device key): host or host:port (the HTTPS listen port when none), comma or space separated, for a routed site network or a name on its DNS. The host's own interface addresses follow (loopback, link-local and container or VM bridges left out) only when this is set or `client-lan@discovery` is on; with neither, none is announced. The nodes behind one name may present different `edge@link-key`s (an app keeps up to eight pins) or share one |
@@ -1523,9 +1523,11 @@ for SASL EXTERNAL; without one they fall back to dialback, which `s2s-require-va
 `/health` answers `{"ready":true}` to loopback and to the addresses in `webapp-list/webapp[webroot]@status-ips`, and 404 to everyone else.
 Through a reverse proxy whose client-ip header is believed, the client it names must be in `webapp-list/webapp[webroot]@status-ips` too:
 list a monitor that probes through the proxy, or have it probe the port directly.
-While no `client-ip-header` is set, a request a proxy on this machine passed on (one with an `X-Forwarded-For`,
-`Forwarded` or like header) is answered 404: set the header, and list the monitor, for `/health` or `/metrics` through
-that proxy. `/status` is answered by the same rule.
+While no believed `client-ip-header` names its client, a request a proxy passed on (one with an `X-Forwarded-For`,
+`Forwarded` or like header) is answered 404, wherever the proxy is: set the header, and list the monitor, for `/health` or
+`/metrics` through that proxy. Never list the address of a proxy, or of a container network's bridge: every client behind
+it has that address, and a proxy or a port mapping that adds no header does not show that it passed a request on.
+`/status` is answered by the same rule.
 
 The gRPC listener (webroot `grpc-listen-port`, default 4317, at `grpc-listen-bind` or the web bind address) and the edge tunnel
 ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured, and each

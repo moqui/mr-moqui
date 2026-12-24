@@ -900,7 +900,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="qvt-static-only" type="boolean" default="false"><xs:annotation><xs:documentation>true sends the qvt pages with the Vue build that has no template compiler, for a deployment whose pages are all server-static and whose CSP has no unsafe-eval.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="status-ips" type="xs:string"><xs:annotation><xs:documentation>
                 Comma separated addresses, or patterns such as 10.0.0.*, that may read /health, /metrics and /status, besides
-                loopback. Java's webapp_status_ips, for /status only.
+                loopback. The monitors' own, never that of a proxy or a container bridge, which all of its clients come
+                from. Java's webapp_status_ips, for /status only.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="transfer-workers" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>
                 A file response over 256 KiB streams, read a window at a time as the client takes it; at most this many
