@@ -471,6 +471,12 @@ fn apply(
     if files.len() > MAX_FILES {
         return Err(LibError::new(format!("at most {MAX_FILES} files are replaced at once")));
     }
+    // conf among them is asked about before the first file is written
+    for file in files {
+        if let Ok(resolved) = context.resolve(root, &file.path) {
+            context.confirm_conf(root, &resolved)?;
+        }
+    }
     let mut replaced = Vec::new();
     let mut refused = Vec::new();
     for file in files {

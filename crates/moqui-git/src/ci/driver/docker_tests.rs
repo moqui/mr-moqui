@@ -643,6 +643,7 @@ fn the_run_services_speak_the_docker_api() {
     );
     assert!(errors.is_empty(), "{errors}");
     assert!(api.seen()[0].1.contains("moqui.ci.server%3Dthis"), "{:?}", api.seen());
+    assert!(api.seen()[0].1.contains("moqui.ci.runtime%3D"), "{:?}", api.seen());
 
     // cleanup: this server's containers whose job run is not kept
     api.seen.lock().unwrap().clear();

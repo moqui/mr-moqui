@@ -33,72 +33,73 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- group servers (21.2) -->
     <!-- a server with identity providers answers them first: the page lists them (and the server's own login) to choose -->
-    <transition name="startConnect"><service-call name="org.moqui.devaide.HostingServices.start#Connect" out-map="started"/>
+    <transition name="startConnect" method="post"><service-call name="org.moqui.devaide.HostingServices.start#Connect" out-map="started"/>
         <conditional-response url="."><condition><expression>!started.authorizeUrl</expression></condition>
             <parameter name="serverId" from="started.serverId"/><parameter name="chooseSignIn" value="true"/></conditional-response>
         <default-response url="${started.authorizeUrl}" url-type="plain"/>
         <error-response url="."/></transition>
-    <transition name="serverSignedIn" require-session-token="false">
+    <transition name="serverSignedIn" method="get" require-session-token="false">
         <parameter name="code"/><parameter name="state"/><parameter name="error"/>
         <service-call name="org.moqui.devaide.HostingServices.finish#Connect" in-map="{code: code, state: state, error: error}" out-map="finished"/>
         <actions><message type="success">Connected: confirm what to set from the server</message></actions>
         <default-response url="." parameter-map="{serverId: finished.serverId}"/>
         <error-response url="."/></transition>
-    <transition name="storeServerToken"><service-call name="org.moqui.devaide.HostingServices.store#ServerToken" out-map="stored"/>
+    <transition name="storeServerToken" method="post"><service-call name="org.moqui.devaide.HostingServices.store#ServerToken" out-map="stored"/>
         <actions><message type="success">Token saved</message></actions>
         <default-response url="." parameter-map="{serverId: stored.serverId}"/>
         <error-response url="."/></transition>
-    <transition name="refreshServer"><service-call name="org.moqui.devaide.HostingServices.refresh#Server"/>
+    <transition name="refreshServer" method="post"><service-call name="org.moqui.devaide.HostingServices.refresh#Server"/>
         <default-response url="."/></transition>
-    <transition name="applyServerSetup"><service-call name="org.moqui.devaide.HostingServices.apply#ServerSetup" out-map="applied"/>
+    <transition name="applyServerSetup" method="post"><service-call name="org.moqui.devaide.HostingServices.apply#ServerSetup" out-map="applied"/>
         <actions><message type="success">Set: ${(applied.done || []).join('; ') || 'nothing'}</message></actions>
         <default-response url="."/>
         <error-response url="."/></transition>
-    <transition name="removeServer"><service-call name="org.moqui.devaide.HostingServices.remove#Server" out-map="removed"/>
+    <transition name="removeServer" method="post"><service-call name="org.moqui.devaide.HostingServices.remove#Server" out-map="removed"/>
         <actions><message type="success">Removed the connection${removed.removed &amp;&amp; removed.removed.length ? ' and ' + removed.removed.join(', ') : ''}</message></actions>
         <default-response url="."/></transition>
 
     <!-- the task apps added here (14, 16: DevAideTaskApp), beside the conf's task-app elements: added by the extend tier,
         removed by who added it or the full tier (the services check) -->
-    <transition name="storeTaskApp"><service-call name="org.moqui.devaide.TaskServices.store#TaskApp"/>
+    <transition name="storeTaskApp" method="post"><service-call name="org.moqui.devaide.TaskServices.store#TaskApp"/>
         <actions><message type="success">Task app saved: Tasks › Open in offers it</message></actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="deleteTaskApp"><service-call name="org.moqui.devaide.TaskServices.delete#TaskApp"/>
+    <transition name="deleteTaskApp" method="post"><service-call name="org.moqui.devaide.TaskServices.delete#TaskApp"/>
         <default-response url="."/><error-response url="."/></transition>
 
     <!-- the editor (5.1): the user's DEV_AIDE_EDITOR preference, its keys a row each -->
-    <transition name="setEditorSettings"><service-call name="org.moqui.devaide.WorkspaceServices.store#EditorSettings"/>
+    <transition name="setEditorSettings" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.store#EditorSettings"/>
         <actions><message type="success">Editor settings saved: the Workspace's next page load takes them</message></actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="setEditorKey"><service-call name="org.moqui.devaide.WorkspaceServices.store#EditorKey"/>
+    <transition name="setEditorKey" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.store#EditorKey"/>
         <actions><message type="success">Keys saved</message></actions>
         <default-response url="."/><error-response url="."/></transition>
 
-    <transition name="setSiteComponents"><service-call name="org.moqui.devaide.WorkspaceServices.set#Setting"
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+    <transition name="setSiteComponents" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.set#Setting"
             in-map="{settingName: 'siteComponents', settingValue: siteComponents}"/>
         <actions><message type="success">Site components saved</message></actions>
         <default-response url="."/></transition>
-    <transition name="setUpstreamEdits"><service-call name="org.moqui.devaide.WorkspaceServices.set#UpstreamEdits"
+    <transition name="setUpstreamEdits" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.set#UpstreamEdits"
             in-map="{enabled: upstreamEdits == 'true'}"/>
         <default-response url="."/></transition>
-    <transition name="setNetworkGit"><service-call name="org.moqui.devaide.WorkspaceServices.set#Setting"
+    <transition name="setNetworkGit" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.set#Setting"
             in-map="{settingName: 'networkGit', settingValue: networkGit == 'Y' ? 'Y' : 'N'}"/>
         <default-response url="."/></transition>
-    <transition name="storeCredential"><service-call name="org.moqui.devaide.WorkspaceServices.store#Credential"/>
+    <transition name="storeCredential" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.store#Credential"/>
         <actions><message type="success">Token saved</message></actions>
         <default-response url="."/></transition>
-    <transition name="deleteCredential"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Credential"/>
+    <transition name="deleteCredential" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Credential"/>
         <default-response url="."/></transition>
-    <transition name="storeRoot"><service-call name="org.moqui.devaide.WorkspaceServices.store#Root"/>
+    <transition name="storeRoot" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.store#Root"/>
         <actions><message type="success">Saved</message></actions>
         <default-response url="."/></transition>
-    <transition name="deleteRoot"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Root"/>
+    <transition name="deleteRoot" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Root"/>
         <default-response url="."/></transition>
     <!-- whether agents' specs and commands run in a container here: the image asked now -->
-    <transition name="checkAgentContainer"><service-call name="org.moqui.devaide.LocalRunServices.get#AgentContainer"
+    <transition name="checkAgentContainer" method="post"><service-call name="org.moqui.devaide.LocalRunServices.get#AgentContainer"
             in-map="{check: true}"/>
         <default-response url="."/></transition>
-    <transition name="initRepository"><service-call name="org.moqui.devaide.VcsServices.init#Repository"/>
+    <transition name="initRepository" method="post"><service-call name="org.moqui.devaide.VcsServices.init#Repository"/>
         <actions><message type="success">Initialized a git repository</message></actions>
         <default-response url="."/></transition>
 
@@ -137,6 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
         </if>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-box id="DevAideServersBox"><box-header title="Group servers"/><box-body>
             <label type="p" text="A group server hosts the team's repositories, work items and LLM gateway. Connect signs you in there in the browser, as the desktop app does, and this instance keeps the key it gets, sent only to that server. Then confirm what to set from it: the addons repository, the task source, the gateway and git's credential."/>
             <!-- hemp: dev-aide:outline/DevSettings#ex6qo -->
@@ -282,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box id="DevAideSiteBox"><box-header title="Site components"/><box-body>
             <label type="p" text="The components this site owns, comma separated, the first the default target of an extension. A component in a root not developed here (Roots, below) is upstream: read only, and extended from the site component instead of edited."/>
             <!-- hemp: dev-aide:outline/DevSettings#e8zm5 -->
-            <form-single name="SiteComponentsForm" transition="setSiteComponents">
+            <form-single name="SiteComponentsForm" transition="setSiteComponents" recent-auth="true">
                 <field name="siteComponents"><default-field title="Site components"><text-line size="50"/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
@@ -340,7 +342,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box id="DevAideSharedBox"><box-header title="Shared dev server"/><box-body>
                 <label type="p" text="On a shared dev server fetch, pull and push are off until an admin enables them; the server's git then uses its own credentials."/>
                 <!-- hemp: dev-aide:outline/DevSettings#ec19d -->
-                <form-single name="NetworkGitForm" transition="setNetworkGit">
+                <form-single name="NetworkGitForm" transition="setNetworkGit" recent-auth="true">
                     <field name="networkGit"><default-field title="Network git commands">
                         <radio><option key="N" text="Off"/><option key="Y" text="On"/></radio></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>

@@ -289,7 +289,7 @@ pub const NOT_CONFIRMED_ON_DEVICE: &str =
 #[derive(Default)]
 pub struct MemoryAsking {
     pub showing: AtomicBool,
-    pub declined: Mutex<HashMap<String, Instant>>,
+    declined: Mutex<HashMap<String, Instant>>,
 }
 
 /// The longest username the dialog shows, in characters; more is cut with an ellipsis.

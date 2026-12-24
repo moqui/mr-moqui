@@ -41,300 +41,300 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="pageIndex"/>
     <parameter name="diff"/>
 
-    <transition name="libraries" read-only="true"><service-call name="org.moqui.devaide.LibraryServices.get#Libraries" in-map="true" web-send-json-response="true"/>
+    <transition name="libraries" method="get" read-only="true"><service-call name="org.moqui.devaide.LibraryServices.get#Libraries" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="manageLibrary" method="post" begin-transaction="false"><service-call name="org.moqui.devaide.LibraryServices.manage#Library" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="roots" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" in-map="true" web-send-json-response="true"/>
+    <transition name="roots" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the reload log (plans/Dev-HEMP.md H16), for the rail's Reloads -->
-    <transition name="reloads" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Reloads" web-send-json-response="true"/>
+    <transition name="reloads" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Reloads" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="list" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.list#Directory" in-map="true" web-send-json-response="true"/>
+    <transition name="list" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.list#Directory" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="file" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#File" in-map="true" web-send-json-response="true"/>
+    <transition name="file" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#File" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="save"><service-call name="org.moqui.devaide.WorkspaceServices.save#File" in-map="true" web-send-json-response="true"/>
+    <transition name="save" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.save#File" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createFile"><service-call name="org.moqui.devaide.WorkspaceServices.create#File" in-map="true" web-send-json-response="true"/>
+    <transition name="createFile" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.create#File" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createDirectory"><service-call name="org.moqui.devaide.WorkspaceServices.create#Directory" in-map="true" web-send-json-response="true"/>
+    <transition name="createDirectory" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.create#Directory" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="rename"><service-call name="org.moqui.devaide.WorkspaceServices.rename#Path" in-map="true" web-send-json-response="true"/>
+    <transition name="rename" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.rename#Path" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="delete"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Path" in-map="true" web-send-json-response="true"/>
+    <transition name="delete" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Path" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="search" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.search#Files" in-map="true" web-send-json-response="true"/>
+    <transition name="search" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.search#Files" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="replaceFiles"><service-call name="org.moqui.devaide.WorkspaceServices.replace#Files" in-map="true" web-send-json-response="true"/>
+    <transition name="replaceFiles" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.replace#Files" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="files" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.find#Files" in-map="true" web-send-json-response="true"/>
+    <transition name="files" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.find#Files" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="editorSettings" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#EditorSettings" in-map="true" web-send-json-response="true"/>
+    <transition name="editorSettings" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#EditorSettings" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="check"><service-call name="org.moqui.devaide.WorkspaceServices.check#File" in-map="true" web-send-json-response="true"/>
+    <transition name="check" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.check#File" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="typeDeclarations" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#TypeDeclarations" in-map="true" web-send-json-response="true"/>
+    <transition name="typeDeclarations" method="get" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#TypeDeclarations" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="presence"><service-call name="org.moqui.devaide.WorkspaceServices.set#Presence" in-map="true" web-send-json-response="true"/>
+    <transition name="presence" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.set#Presence" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="setUpstreamEdits"><service-call name="org.moqui.devaide.WorkspaceServices.set#UpstreamEdits" in-map="true" web-send-json-response="true"/>
+    <transition name="setUpstreamEdits" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.set#UpstreamEdits" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="status" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Status" in-map="true" web-send-json-response="true"/>
+    <transition name="status" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Status" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="diff" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Diff" in-map="true" web-send-json-response="true"/>
+    <transition name="diff" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Diff" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="log" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Log" in-map="true" web-send-json-response="true"/>
+    <transition name="log" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Log" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="commitInfo" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Commit" in-map="true" web-send-json-response="true"/>
+    <transition name="commitInfo" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Commit" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="stage"><service-call name="org.moqui.devaide.VcsServices.stage#Files" in-map="true" web-send-json-response="true"/>
+    <transition name="stage" method="post"><service-call name="org.moqui.devaide.VcsServices.stage#Files" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="unstage"><service-call name="org.moqui.devaide.VcsServices.unstage#Files" in-map="true" web-send-json-response="true"/>
+    <transition name="unstage" method="post"><service-call name="org.moqui.devaide.VcsServices.unstage#Files" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="discard"><service-call name="org.moqui.devaide.VcsServices.discard#Files" in-map="true" web-send-json-response="true"/>
+    <transition name="discard" method="post"><service-call name="org.moqui.devaide.VcsServices.discard#Files" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="commit"><service-call name="org.moqui.devaide.VcsServices.commit#Changes" in-map="true" web-send-json-response="true"/>
+    <transition name="commit" method="post"><service-call name="org.moqui.devaide.VcsServices.commit#Changes" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="fetch"><service-call name="org.moqui.devaide.VcsServices.fetch#Remote" in-map="true" web-send-json-response="true"/>
+    <transition name="fetch" method="post"><service-call name="org.moqui.devaide.VcsServices.fetch#Remote" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="pull"><service-call name="org.moqui.devaide.VcsServices.pull#Remote" in-map="true" web-send-json-response="true"/>
+    <transition name="pull" method="post"><service-call name="org.moqui.devaide.VcsServices.pull#Remote" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="push"><service-call name="org.moqui.devaide.VcsServices.push#Remote" in-map="true" web-send-json-response="true"/>
+    <transition name="push" method="post"><service-call name="org.moqui.devaide.VcsServices.push#Remote" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="switchBranch"><service-call name="org.moqui.devaide.VcsServices.switch#Branch" in-map="true" web-send-json-response="true"/>
+    <transition name="switchBranch" method="post"><service-call name="org.moqui.devaide.VcsServices.switch#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createBranch"><service-call name="org.moqui.devaide.VcsServices.create#Branch" in-map="true" web-send-json-response="true"/>
+    <transition name="createBranch" method="post"><service-call name="org.moqui.devaide.VcsServices.create#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="publish"><service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="true" web-send-json-response="true"/>
+    <transition name="publish" method="post"><service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the activities Publish offers from what changed (plans/Dev-HEMP.md H21) -->
-    <transition name="publishActivities" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="true" web-send-json-response="true"/>
+    <transition name="publishActivities" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the hosted repository on a group server and its merge requests (21.3, 21.4) -->
-    <transition name="hosting"><service-call name="org.moqui.devaide.HostingServices.resolve#RootHosting" in-map="true" web-send-json-response="true"/>
+    <transition name="hosting" method="post"><service-call name="org.moqui.devaide.HostingServices.resolve#RootHosting" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="mergeRequests" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#MergeRequests" in-map="true" web-send-json-response="true"/>
+    <transition name="mergeRequests" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#MergeRequests" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="openMergeRequest"><service-call name="org.moqui.devaide.HostingServices.open#MergeRequest" in-map="true" web-send-json-response="true"/>
+    <transition name="openMergeRequest" method="post"><service-call name="org.moqui.devaide.HostingServices.open#MergeRequest" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="propose"><service-call name="org.moqui.devaide.HostingServices.propose#Changes" in-map="true" web-send-json-response="true"/>
+    <transition name="propose" method="post"><service-call name="org.moqui.devaide.HostingServices.propose#Changes" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="checkoutMergeRequest"><service-call name="org.moqui.devaide.HostingServices.checkout#MergeRequest" in-map="true" web-send-json-response="true"/>
+    <transition name="checkoutMergeRequest" method="post"><service-call name="org.moqui.devaide.HostingServices.checkout#MergeRequest" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="fork"><service-call name="org.moqui.devaide.HostingServices.fork#Repository" in-map="true" web-send-json-response="true"/>
+    <transition name="fork" method="post"><service-call name="org.moqui.devaide.HostingServices.fork#Repository" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- review, checks and the agreement (21.4, 21.5, 21.7) -->
-    <transition name="mergeRequestChanges" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#MergeRequestChanges" in-map="true" web-send-json-response="true"/>
+    <transition name="mergeRequestChanges" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#MergeRequestChanges" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="mergeRequestFile" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#MergeRequestFile" in-map="true" web-send-json-response="true"/>
+    <transition name="mergeRequestFile" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#MergeRequestFile" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="reviewThreads" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#ReviewThreads" in-map="true" web-send-json-response="true"/>
+    <transition name="reviewThreads" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#ReviewThreads" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="fileThreads" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#FileThreads" in-map="true" web-send-json-response="true"/>
+    <transition name="fileThreads" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#FileThreads" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="reviewComment"><service-call name="org.moqui.devaide.HostingServices.create#ReviewComment" in-map="true" web-send-json-response="true"/>
+    <transition name="reviewComment" method="post"><service-call name="org.moqui.devaide.HostingServices.create#ReviewComment" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="resolveThread"><service-call name="org.moqui.devaide.HostingServices.resolve#ReviewThread" in-map="true" web-send-json-response="true"/>
+    <transition name="resolveThread" method="post"><service-call name="org.moqui.devaide.HostingServices.resolve#ReviewThread" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="submitReview"><service-call name="org.moqui.devaide.HostingServices.submit#Review" in-map="true" web-send-json-response="true"/>
+    <transition name="submitReview" method="post"><service-call name="org.moqui.devaide.HostingServices.submit#Review" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="commitStates" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#CommitStates" in-map="true" web-send-json-response="true"/>
+    <transition name="commitStates" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#CommitStates" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="checks" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#Checks" in-map="true" web-send-json-response="true"/>
+    <transition name="checks" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#Checks" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="job" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#Job" in-map="true" web-send-json-response="true"/>
+    <transition name="job" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#Job" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="rerunCheck"><service-call name="org.moqui.devaide.HostingServices.rerun#Check" in-map="true" web-send-json-response="true"/>
+    <transition name="rerunCheck" method="post"><service-call name="org.moqui.devaide.HostingServices.rerun#Check" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="agreement" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#Agreement" in-map="true" web-send-json-response="true"/>
+    <transition name="agreement" method="get" read-only="true"><service-call name="org.moqui.devaide.HostingServices.get#Agreement" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="signAgreement"><service-call name="org.moqui.devaide.HostingServices.sign#Agreement" in-map="true" web-send-json-response="true"/>
+    <transition name="signAgreement" method="post"><service-call name="org.moqui.devaide.HostingServices.sign#Agreement" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- Run locally (21.5, P13): a job of the working tree's ci.xml in a host session of the Terminal -->
-    <transition name="localJobs" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#LocalJobs" in-map="true" web-send-json-response="true"/>
+    <transition name="localJobs" method="get" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#LocalJobs" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="startLocalRun"><service-call name="org.moqui.devaide.LocalRunServices.start#LocalRun" in-map="true" web-send-json-response="true"/>
+    <transition name="startLocalRun" method="post"><service-call name="org.moqui.devaide.LocalRunServices.start#LocalRun" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="localRun" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#LocalRun" in-map="true" web-send-json-response="true"/>
+    <transition name="localRun" method="get" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#LocalRun" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="stopLocalRun"><service-call name="org.moqui.devaide.LocalRunServices.stop#LocalRun" in-map="true" web-send-json-response="true"/>
+    <transition name="stopLocalRun" method="post"><service-call name="org.moqui.devaide.LocalRunServices.stop#LocalRun" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- worktrees for agents' sessions (21.8, P13) -->
-    <transition name="hostedRoot" read-only="true"><service-call name="org.moqui.devaide.HostedRootServices.get#HostedRoot" in-map="true" web-send-json-response="true"/>
+    <transition name="hostedRoot" method="get" read-only="true"><service-call name="org.moqui.devaide.HostedRootServices.get#HostedRoot" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="worktrees" read-only="true"><service-call name="org.moqui.devaide.WorktreeServices.get#Worktrees" in-map="true" web-send-json-response="true"/>
+    <transition name="worktrees" method="get" read-only="true"><service-call name="org.moqui.devaide.WorktreeServices.get#Worktrees" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createWorktree"><service-call name="org.moqui.devaide.WorktreeServices.create#Worktree" in-map="true" web-send-json-response="true"/>
+    <transition name="createWorktree" method="post"><service-call name="org.moqui.devaide.WorktreeServices.create#Worktree" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="removeWorktree"><service-call name="org.moqui.devaide.WorktreeServices.remove#Worktree" in-map="true" web-send-json-response="true"/>
+    <transition name="removeWorktree" method="post"><service-call name="org.moqui.devaide.WorktreeServices.remove#Worktree" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the task panel (14) -->
-    <transition name="tasks" read-only="true"><service-call name="org.moqui.devaide.TaskServices.get#Tasks" in-map="true" web-send-json-response="true"/>
+    <transition name="tasks" method="get" read-only="true"><service-call name="org.moqui.devaide.TaskServices.get#Tasks" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="taskBranch"><service-call name="org.moqui.devaide.TaskServices.create#TaskBranch" in-map="true" web-send-json-response="true"/>
+    <transition name="taskBranch" method="post"><service-call name="org.moqui.devaide.TaskServices.create#TaskBranch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createIssue"><service-call name="org.moqui.devaide.HostingServices.create#RootIssue" in-map="true" web-send-json-response="true"/>
+    <transition name="createIssue" method="post"><service-call name="org.moqui.devaide.HostingServices.create#RootIssue" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- git depth (P8) -->
-    <transition name="setCurrentTask"><service-call name="org.moqui.devaide.VcsServices.set#CurrentTask" in-map="true" web-send-json-response="true"/>
+    <transition name="setCurrentTask" method="post"><service-call name="org.moqui.devaide.VcsServices.set#CurrentTask" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="hunks" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Hunks" in-map="true" web-send-json-response="true"/>
+    <transition name="hunks" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Hunks" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="stageHunks"><service-call name="org.moqui.devaide.VcsServices.stage#Hunks" in-map="true" web-send-json-response="true"/>
+    <transition name="stageHunks" method="post"><service-call name="org.moqui.devaide.VcsServices.stage#Hunks" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="unstageHunks"><service-call name="org.moqui.devaide.VcsServices.unstage#Hunks" in-map="true" web-send-json-response="true"/>
+    <transition name="unstageHunks" method="post"><service-call name="org.moqui.devaide.VcsServices.unstage#Hunks" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="discardHunks"><service-call name="org.moqui.devaide.VcsServices.discard#Hunks" in-map="true" web-send-json-response="true"/>
+    <transition name="discardHunks" method="post"><service-call name="org.moqui.devaide.VcsServices.discard#Hunks" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="branches" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Branches" in-map="true" web-send-json-response="true"/>
+    <transition name="branches" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Branches" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="renameBranch"><service-call name="org.moqui.devaide.VcsServices.rename#Branch" in-map="true" web-send-json-response="true"/>
+    <transition name="renameBranch" method="post"><service-call name="org.moqui.devaide.VcsServices.rename#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="deleteBranch"><service-call name="org.moqui.devaide.VcsServices.delete#Branch" in-map="true" web-send-json-response="true"/>
+    <transition name="deleteBranch" method="post"><service-call name="org.moqui.devaide.VcsServices.delete#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="startCleanBuild"><service-call name="org.moqui.devaide.LocalRunServices.start#CleanBuild" in-map="true" web-send-json-response="true"/>
+    <transition name="startCleanBuild" method="post"><service-call name="org.moqui.devaide.LocalRunServices.start#CleanBuild" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="cleanBuild" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#CleanBuild" in-map="true" web-send-json-response="true"/>
+    <transition name="cleanBuild" method="get" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#CleanBuild" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="stopCleanBuild"><service-call name="org.moqui.devaide.LocalRunServices.stop#CleanBuild" in-map="true" web-send-json-response="true"/>
+    <transition name="stopCleanBuild" method="post"><service-call name="org.moqui.devaide.LocalRunServices.stop#CleanBuild" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="mergeBranch"><service-call name="org.moqui.devaide.VcsServices.merge#Branch" in-map="true" web-send-json-response="true"/>
+    <transition name="mergeBranch" method="post"><service-call name="org.moqui.devaide.VcsServices.merge#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="compareRefs" read-only="true"><service-call name="org.moqui.devaide.VcsServices.compare#Refs" in-map="true" web-send-json-response="true"/>
+    <transition name="compareRefs" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.compare#Refs" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="tags" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Tags" in-map="true" web-send-json-response="true"/>
+    <transition name="tags" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Tags" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createTag"><service-call name="org.moqui.devaide.VcsServices.create#Tag" in-map="true" web-send-json-response="true"/>
+    <transition name="createTag" method="post"><service-call name="org.moqui.devaide.VcsServices.create#Tag" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="deleteTag"><service-call name="org.moqui.devaide.VcsServices.delete#Tag" in-map="true" web-send-json-response="true"/>
+    <transition name="deleteTag" method="post"><service-call name="org.moqui.devaide.VcsServices.delete#Tag" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="pushTag"><service-call name="org.moqui.devaide.VcsServices.push#Tag" in-map="true" web-send-json-response="true"/>
+    <transition name="pushTag" method="post"><service-call name="org.moqui.devaide.VcsServices.push#Tag" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="stashes" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Stashes" in-map="true" web-send-json-response="true"/>
+    <transition name="stashes" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Stashes" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createStash"><service-call name="org.moqui.devaide.VcsServices.create#Stash" in-map="true" web-send-json-response="true"/>
+    <transition name="createStash" method="post"><service-call name="org.moqui.devaide.VcsServices.create#Stash" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="applyStash"><service-call name="org.moqui.devaide.VcsServices.apply#Stash" in-map="true" web-send-json-response="true"/>
+    <transition name="applyStash" method="post"><service-call name="org.moqui.devaide.VcsServices.apply#Stash" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="popStash"><service-call name="org.moqui.devaide.VcsServices.pop#Stash" in-map="true" web-send-json-response="true"/>
+    <transition name="popStash" method="post"><service-call name="org.moqui.devaide.VcsServices.pop#Stash" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="dropStash"><service-call name="org.moqui.devaide.VcsServices.drop#Stash" in-map="true" web-send-json-response="true"/>
+    <transition name="dropStash" method="post"><service-call name="org.moqui.devaide.VcsServices.drop#Stash" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="revertCommit"><service-call name="org.moqui.devaide.VcsServices.revert#Commit" in-map="true" web-send-json-response="true"/>
+    <transition name="revertCommit" method="post"><service-call name="org.moqui.devaide.VcsServices.revert#Commit" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="cherryPick"><service-call name="org.moqui.devaide.VcsServices.cherryPick#Commit" in-map="true" web-send-json-response="true"/>
+    <transition name="cherryPick" method="post"><service-call name="org.moqui.devaide.VcsServices.cherryPick#Commit" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="tree" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Tree" in-map="true" web-send-json-response="true"/>
+    <transition name="tree" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Tree" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="fileAt" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#FileAt" in-map="true" web-send-json-response="true"/>
+    <transition name="fileAt" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#FileAt" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="blame" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Blame" in-map="true" web-send-json-response="true"/>
+    <transition name="blame" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#Blame" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="conflictSides" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#ConflictSides" in-map="true" web-send-json-response="true"/>
+    <transition name="conflictSides" method="get" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#ConflictSides" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="resolveConflict"><service-call name="org.moqui.devaide.VcsServices.resolve#Conflict" in-map="true" web-send-json-response="true"/>
+    <transition name="resolveConflict" method="post"><service-call name="org.moqui.devaide.VcsServices.resolve#Conflict" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="abortOperation"><service-call name="org.moqui.devaide.VcsServices.abort#Operation" in-map="true" web-send-json-response="true"/>
+    <transition name="abortOperation" method="post"><service-call name="org.moqui.devaide.VcsServices.abort#Operation" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="addRemote"><service-call name="org.moqui.devaide.VcsServices.add#Remote" in-map="true" web-send-json-response="true"/>
+    <transition name="addRemote" method="post"><service-call name="org.moqui.devaide.VcsServices.add#Remote" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="setRemoteUrl"><service-call name="org.moqui.devaide.VcsServices.set#RemoteUrl" in-map="true" web-send-json-response="true"/>
+    <transition name="setRemoteUrl" method="post"><service-call name="org.moqui.devaide.VcsServices.set#RemoteUrl" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="removeRemote"><service-call name="org.moqui.devaide.VcsServices.remove#Remote" in-map="true" web-send-json-response="true"/>
+    <transition name="removeRemote" method="post"><service-call name="org.moqui.devaide.VcsServices.remove#Remote" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="pruneRemote"><service-call name="org.moqui.devaide.VcsServices.prune#Remote" in-map="true" web-send-json-response="true"/>
+    <transition name="pruneRemote" method="post"><service-call name="org.moqui.devaide.VcsServices.prune#Remote" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="cancelGit"><service-call name="org.moqui.devaide.VcsServices.cancel#GitOperation" in-map="true" web-send-json-response="true"/>
+    <transition name="cancelGit" method="post"><service-call name="org.moqui.devaide.VcsServices.cancel#GitOperation" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="xmlOp"><service-call name="org.moqui.dev.DevToolsServices.apply#XmlOps" in-map="true" web-send-json-response="true"/>
+    <transition name="xmlOp" method="post"><service-call name="org.moqui.dev.DevToolsServices.apply#XmlOps" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="outline" read-only="true"><service-call name="org.moqui.dev.DevToolsServices.get#XmlOutline" in-map="true" web-send-json-response="true"/>
+    <transition name="outline" method="post" read-only="true"><service-call name="org.moqui.dev.DevToolsServices.get#XmlOutline" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="schema" read-only="true"><service-call name="org.moqui.dev.DevToolsServices.get#SchemaDigest" in-map="true" web-send-json-response="true"/>
+    <transition name="schema" method="get" read-only="true"><service-call name="org.moqui.dev.DevToolsServices.get#SchemaDigest" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="definition" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Definition" in-map="true" web-send-json-response="true"/>
+    <transition name="definition" method="get" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Definition" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="refs" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Refs" in-map="true" web-send-json-response="true"/>
+    <transition name="refs" method="get" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Refs" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- Designed by on the entity, service and screen views: the design items that name an artifact (HempServices) -->
-    <transition name="designedBy" read-only="true"><service-call name="org.moqui.devaide.HempServices.get#HempDesignedBy" in-map="true" web-send-json-response="true"/>
+    <transition name="designedBy" method="get" read-only="true"><service-call name="org.moqui.devaide.HempServices.get#HempDesignedBy" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="artifactDetail" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactDetail" in-map="true" web-send-json-response="true"/>
+    <transition name="artifactDetail" method="get" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactDetail" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the Artifact Browser's groups by the links' flow for a HEMP item, Designed by for any other (plans/Dev-HEMP.md H9) -->
-    <transition name="artifactFlow" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactFlow" in-map="true" web-send-json-response="true"/>
+    <transition name="artifactFlow" method="get" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactFlow" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="artifacts" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.search#Artifacts" in-map="true" web-send-json-response="true"/>
+    <transition name="artifacts" method="get" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.search#Artifacts" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="artifactDoc" read-only="true"><service-call name="org.moqui.devaide.DocServices.get#ArtifactDoc" in-map="true" web-send-json-response="true"/>
+    <transition name="artifactDoc" method="get" read-only="true"><service-call name="org.moqui.devaide.DocServices.get#ArtifactDoc" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="changeSet" read-only="true"><service-call name="org.moqui.devaide.ChangeSetServices.get#ChangeSet" in-map="true" web-send-json-response="true"/>
+    <transition name="changeSet" method="get" read-only="true"><service-call name="org.moqui.devaide.ChangeSetServices.get#ChangeSet" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="completeReview"><service-call name="org.moqui.devaide.ChangeSetServices.complete#Review" in-map="true" web-send-json-response="true"/>
+    <transition name="completeReview" method="post"><service-call name="org.moqui.devaide.ChangeSetServices.complete#Review" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the entity view (EntityServices) -->
-    <transition name="entityView" read-only="true"><service-call name="org.moqui.devaide.EntityServices.get#EntityView" in-map="true" web-send-json-response="true"/>
+    <transition name="entityView" method="get" read-only="true"><service-call name="org.moqui.devaide.EntityServices.get#EntityView" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="planDdl" read-only="true"><service-call name="org.moqui.devaide.EntityServices.plan#EntityDdl" in-map="true" web-send-json-response="true"/>
+    <transition name="planDdl" method="get" read-only="true"><service-call name="org.moqui.devaide.EntityServices.plan#EntityDdl" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="runDdl"><service-call name="org.moqui.devaide.EntityServices.run#EntityDdl" in-map="true" web-send-json-response="true"/>
+    <transition name="runDdl" method="post"><service-call name="org.moqui.devaide.EntityServices.run#EntityDdl" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="checkData"><service-call name="org.moqui.devaide.EntityServices.check#DataFile" in-map="true" web-send-json-response="true"/>
+    <transition name="checkData" method="post"><service-call name="org.moqui.devaide.EntityServices.check#DataFile" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="exportRecords" read-only="true"><service-call name="org.moqui.devaide.EntityServices.export#Records" in-map="true" web-send-json-response="true"/>
+    <transition name="exportRecords" method="get" read-only="true"><service-call name="org.moqui.devaide.EntityServices.export#Records" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="planDataLoad" read-only="true"><service-call name="org.moqui.devaide.EntityServices.plan#DataLoad" in-map="true" web-send-json-response="true"/>
+    <transition name="planDataLoad" method="post" read-only="true"><service-call name="org.moqui.devaide.EntityServices.plan#DataLoad" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="loadChanged"><service-call name="org.moqui.devaide.EntityServices.load#ChangedRecords" in-map="true" web-send-json-response="true"/>
+    <transition name="loadChanged" method="post"><service-call name="org.moqui.devaide.EntityServices.load#ChangedRecords" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="viewSql" read-only="true"><service-call name="org.moqui.devaide.EntityServices.get#ViewSql" in-map="true" web-send-json-response="true"/>
+    <transition name="viewSql" method="get" read-only="true"><service-call name="org.moqui.devaide.EntityServices.get#ViewSql" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="loadSeed"><service-call name="org.moqui.devaide.EntityServices.load#SeedFile" in-map="true" web-send-json-response="true"/>
+    <transition name="loadSeed" method="post"><service-call name="org.moqui.devaide.EntityServices.load#SeedFile" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the screen view (ScreenServices) -->
-    <transition name="screenChildren" read-only="true"><service-call name="org.moqui.devaide.ScreenServices.get#ScreenChildren" in-map="true" web-send-json-response="true"/>
+    <transition name="screenChildren" method="get" read-only="true"><service-call name="org.moqui.devaide.ScreenServices.get#ScreenChildren" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="screenView" read-only="true"><service-call name="org.moqui.devaide.ScreenServices.get#ScreenView" in-map="true" web-send-json-response="true"/>
+    <transition name="screenView" method="get" read-only="true"><service-call name="org.moqui.devaide.ScreenServices.get#ScreenView" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="canvasBuffer"><service-call name="org.moqui.devaide.ScreenServices.put#CanvasBuffer" in-map="true" web-send-json-response="true"/>
+    <transition name="canvasBuffer" method="post"><service-call name="org.moqui.devaide.ScreenServices.put#CanvasBuffer" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="stamps"><service-call name="org.moqui.devaide.ScreenServices.resolve#Stamps" in-map="true" web-send-json-response="true"/>
+    <transition name="stamps" method="post"><service-call name="org.moqui.devaide.ScreenServices.resolve#Stamps" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="createSubscreen"><service-call name="org.moqui.devaide.ScreenServices.create#Subscreen" in-map="true" web-send-json-response="true"/>
+    <transition name="createSubscreen" method="post"><service-call name="org.moqui.devaide.ScreenServices.create#Subscreen" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <!-- the service view, the ECA view and the composer (ServiceWriterServices) -->
-    <transition name="serviceView" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.get#ServiceView" in-map="true" web-send-json-response="true"/>
+    <transition name="serviceView" method="post" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.get#ServiceView" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="tryService"><service-call name="org.moqui.devaide.ServiceWriterServices.try#Service" in-map="true" web-send-json-response="true"/>
+    <transition name="tryService" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.try#Service" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="trySnippet"><service-call name="org.moqui.devaide.ServiceWriterServices.try#Snippet" in-map="true" web-send-json-response="true"/>
+    <transition name="trySnippet" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.try#Snippet" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="saveTrySpec"><service-call name="org.moqui.devaide.ServiceWriterServices.save#TrySpec" in-map="true" web-send-json-response="true"/>
+    <transition name="saveTrySpec" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.save#TrySpec" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="runSpec"><service-call name="org.moqui.devaide.ServiceWriterServices.run#Spec" in-map="true" web-send-json-response="true"/>
+    <transition name="runSpec" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.run#Spec" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="generatedJs"><service-call name="org.moqui.devaide.ServiceWriterServices.get#GeneratedJs" in-map="true" web-send-json-response="true"/>
+    <transition name="generatedJs" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.get#GeneratedJs" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="pushContexts" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.get#PushContexts" in-map="true" web-send-json-response="true"/>
+    <transition name="pushContexts" method="get" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.get#PushContexts" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="evalCondition"><service-call name="org.moqui.devaide.ServiceWriterServices.eval#Condition" in-map="true" web-send-json-response="true"/>
+    <transition name="evalCondition" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.eval#Condition" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="ruleFixtures" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.list#RuleFixtures" in-map="true" web-send-json-response="true"/>
+    <transition name="ruleFixtures" method="get" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.list#RuleFixtures" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="ruleFixture"><service-call name="org.moqui.devaide.ServiceWriterServices.save#RuleFixture" in-map="true" web-send-json-response="true"/>
+    <transition name="ruleFixture" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.save#RuleFixture" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="tryRule"><service-call name="org.moqui.devaide.ServiceWriterServices.try#Rule" in-map="true" web-send-json-response="true"/>
+    <transition name="tryRule" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.try#Rule" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="ruleSpec"><service-call name="org.moqui.devaide.ServiceWriterServices.save#RuleSpec" in-map="true" web-send-json-response="true"/>
+    <transition name="ruleSpec" method="post"><service-call name="org.moqui.devaide.ServiceWriterServices.save#RuleSpec" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="ecaRules" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.list#EcaRules" in-map="true" web-send-json-response="true"/>
+    <transition name="ecaRules" method="get" read-only="true"><service-call name="org.moqui.devaide.ServiceWriterServices.list#EcaRules" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="restart"><service-call name="org.moqui.dev.DevToolsServices.restart#Server" in-map="true" web-send-json-response="true"/>
+    <transition name="restart" method="post"><service-call name="org.moqui.dev.DevToolsServices.restart#Server" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="rebuild"><service-call name="org.moqui.devaide.LocalRunServices.rebuild#Server" in-map="true" web-send-json-response="true"/>
+    <transition name="rebuild" method="post"><service-call name="org.moqui.devaide.LocalRunServices.rebuild#Server" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="rebuildStatus" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#Rebuild" in-map="true" web-send-json-response="true"/>
+    <transition name="rebuildStatus" method="get" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#Rebuild" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
 
     <widgets>

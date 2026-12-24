@@ -272,6 +272,33 @@ feature("another account's sign-in fields, and enabling or disabling it, need AD
     }
 })
 
+feature("a null for a sign-in field is a change of it, held to the same rule as an empty value", {
+    when() {
+        const fields = () => {
+            const {disabled, ipAllowed, terminateDate} = one("moqui.security.UserAccount", {userId: OWNER})
+            return [disabled, ipAllowed, terminateDate == null ? null : "set"].join()
+        }
+        sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", OWNER).one()
+            account.setFields({disabled: "Y", ipAllowed: "10.9.9.9", terminateDate: ec.user.nowTimestamp}, true, null, null)
+            account.update()
+        })
+        // OTHER may call the account services, without ADMIN_IDENTITY_MANAGE
+        signIn(OTHER)
+        const tried = ["disabled", "ipAllowed", "terminateDate"].map((name) => [call("update#UserAccount", {userId: OWNER, [name]: null}).errors, fields()])
+        const named = call("update#UserAccount", {userId: OWNER, userFullName: "Guard Owner"}).errors
+        signIn(ADMIN)
+        confirm()
+        const cleared = ["disabled", "ipAllowed", "terminateDate"].map((name) => call("update#UserAccount", {userId: OWNER, [name]: null}).errors)
+        return {tried, named, cleared, after: fields()}
+    },
+    then({tried, named, cleared, after}) {
+        tried.every(([errors, kept]) => errors != "" && kept == "Y,10.9.9.9,set")
+        named == ""
+        cleared.join("") == "" && after == "N,,"
+    }
+})
+
 feature("one's own name, locale and username are one's own to change; an administrator sets an end date and address rule", {
     when() {
         const account = () => one("moqui.security.UserAccount", {userId: OTHER})
@@ -279,25 +306,25 @@ feature("one's own name, locale and username are one's own to change; an adminis
         ec.user.logoutUser()
         signIn(ADMIN)
         // an end date with seconds, which a form shows and posts without them
-        const byAdmin = call("update#UserAccount", {userId: OTHER, terminateDate: "2099-12-31 17:30:45", ipAllowed: "*", requirePasswordChange: "N"})
+        const byAdmin = call("update#UserAccount", {userId: OTHER, terminateDate: "2099-12-31 17:30:45", ipAllowed: "*.*.*.*", requirePasswordChange: "N"})
         const decided = account()
         ec.user.logoutUser()
         signIn(OTHER)
         // the user's form posts what it shows beside what the user changed
         const own = call("update#UserAccount", {userId: OTHER, locale: "en_GB", timeZone: "Europe/London", username: "credguard.spec.other2",
-            terminateDate: "2099-12-31 17:30", ipAllowed: "*", requirePasswordChange: "", disabled: "N", emailAddress: before.emailAddress})
+            terminateDate: "2099-12-31 17:30", ipAllowed: "*.*.*.*", requirePasswordChange: "", disabled: "N", emailAddress: before.emailAddress})
         const changed = account()
         ec.user.logoutUser()
         signIn(ADMIN)
         const back = call("update#UserAccount", {userId: OTHER, username: before.username, locale: "", timeZone: "", terminateDate: "", ipAllowed: ""})
-        const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*"})
+        const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*.*.*.*"})
         call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
         const restored = account()
         return {byAdmin, decided, own, changed, back, ownByAdmin, restored, username: before.username}
     },
     then({byAdmin, decided, own, changed, back, ownByAdmin, restored, username}) {
         byAdmin.errors == ""
-        decided.ipAllowed == "*"
+        decided.ipAllowed == "*.*.*.*"
         own.errors == ""
         changed.locale == "en_GB"
         changed.username == "credguard.spec.other2"
@@ -397,5 +424,69 @@ feature("a session changes its own email address or provider link only after a r
         afterConfirm == "guard-other-new@example.com"
         byAdmin.errors == ""
         restored == before.emailAddress
+    }
+})
+
+// OWASP ASVS v5.0.0-6.4.6 (Configuration: user-facade/password@admin-reset-only, off as it ships). The same administrator,
+// after the same recent sign-in, may and may not. Does not prove: that nobody writes the row in the database or by an import.
+feature("with password@admin-reset-only an administrator has a reset mailed and chooses no password, for a new account either", {
+    when() {
+        const stamp = Date.now()
+        const passwordOf = (password) => ({newPassword: password, newPasswordVerify: password})
+        const person = (name) => ({username: name + stamp, emailAddress: name + stamp + "@example.com", userFullName: "Guard " + name})
+        const set = (password) => call("update#Password", {userId: OTHER, oldPassword: "ignored", ...passwordOf(password)})
+        const account = (name) => one("moqui.security.UserAccount", {username: name + stamp})
+        signIn(ADMIN)
+        confirm()
+        const allowed = set("Harbor-cedar-41!")
+        const on = withConf("user-facade/password@admin-reset-only", "true", () => {
+            const refused = set("Harbor-cedar-42!")
+            const created = call("create#UserAccount", {...person("guardchosen"), ...passwordOf("Harbor-cedar-43!")})
+            const forReset = call("create#UserAccountForReset", person("guardreset"))
+            const reset = call("reset#Password", {userId: OTHER})
+            // the administrator's own, with the old one, and a visitor's registration are as before
+            const own = call("update#Password", {oldPassword: PASSWORD, ...passwordOf("Harbor-cedar-44!")})
+            ec.user.logoutUser()
+            const registered = call("create#UserAccount", {...person("guardvisitor"), ...passwordOf("Harbor-cedar-45!")})
+            return {refused, created, forReset, reset, own, registered}
+        })
+        return {allowed, on, stands: passwordIs(OTHER, "Harbor-cedar-41!"), other: one("moqui.security.UserAccount", {userId: OTHER}),
+            chosen: account("guardchosen"), invited: account("guardreset"), visitor: account("guardvisitor")}
+    },
+    then({allowed, on, stands, other, chosen, invited, visitor}) {
+        // the control: off, the administrator sets it
+        allowed.updateSuccessful == true
+        on.refused.errors.includes("Administrators choose no password here") && on.refused.updateSuccessful != true
+        stands
+        on.reset.errors == "" && other.resetPassword != null
+        on.created.errors.includes("Administrators choose no password here") && chosen == null
+        on.forReset.errors == "" && invited.resetPassword != null
+        on.own.updateSuccessful == true
+        on.registered.errors == "" && visitor != null
+    }
+})
+
+// ASVS 8.2.4: the allowed addresses hold for open sessions, so a list that no sign-in reads would shut the account out. The
+// caller's own address is asked in proofs/V8Authorization, whose requests have one (here there is none, which checks nothing).
+feature("an account's allowed addresses are patterns a sign-in reads, whether it is changed or made", {
+    when() {
+        const listOf = (userId) => one("moqui.security.UserAccount", {userId}).ipAllowed ?? null
+        signIn(ADMIN)
+        confirm()
+        const set = (ipAllowed) => {
+            const {errors} = call("update#UserAccount", {userId: OTHER, ipAllowed})
+            return {errors, list: listOf(OTHER)}
+        }
+        const taken = set("10.1.*.*, 192.168.0.1-9,fd00::1")
+        const refused = ["10.1.0.0/16", "my office", "10.1.0", "10.1.0.1,", "999.1.1.1", "10.1.0.9-1", ":::", "1::2::3", "fd00"].map(set)
+        const made = call("create#UserAccount", {username: "guardlist" + Date.now(), newPassword: "Harbor-cedar-46!",
+            newPasswordVerify: "Harbor-cedar-46!", ipAllowed: "10.1.0.0/16"})
+        return {taken, refused, made, cleared: set("")}
+    },
+    then({taken, refused, made, cleared}) {
+        taken.errors == "" && taken.list == "10.1.*.*, 192.168.0.1-9,fd00::1"
+        refused.every((one) => one.errors.includes("Allowed IPs are comma separated") && one.list == taken.list)
+        made.errors.includes("Allowed IPs are comma separated")
+        cleared.errors == "" && cleared.list == null
     }
 })

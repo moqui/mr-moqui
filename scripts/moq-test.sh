@@ -859,11 +859,7 @@ check "reload-save" 0 'Restored t1' -- "$M" reload-save t1
 check "reload-save restored db" 0 'dump of' -- cat "$R/runtime/db/embedded/data/restored"
 check "reload-save restored opensearch" 0 'index' -- cat "$R/runtime/opensearch/data/nodes/x"
 check "reload-save missing" 1 'no save named nope' -- "$M" reload-save nope
-# ========== tidy-cargo ==========
-# Two generations of one unit, an older unit with the same features and a different profile, an
-# unreadable fingerprint, an incremental crate with no deps file, and build-script runs whose
-# fingerprints carry no profile. Stamps are the mtimes tidy compares.
-
+# ========== reuse-build, one-build ==========
 # Hold a lock file of cargo's as a running build does, in the background: LOCK_PID.
 hold_lock() {
     touch "$1"
@@ -877,6 +873,106 @@ release_lock() {
     wait "$LOCK_PID" 2>/dev/null
     rm -f "$1"
 }
+
+# Another checkout with a build of Cargo 1.100's layout: a third-party crate in two units, and a crate of the workspace.
+# cp is a stub that copies where the file system of the temp directory cannot clone (ext4 on CI).
+WARM=$FIX/warm
+mkdir -p "$WARM" "$FIX/clone" "$FIX/noclone"
+printf '#!/bin/sh\n[ "$1" != -a ] || shift\nshift\nexec /bin/cp -Rp "$@"\n' >"$FIX/clone/cp"
+printf '#!/bin/sh\necho "cp: clone failed: not supported" >&2\nexit 1\n' >"$FIX/noclone/cp"
+chmod +x "$FIX/clone/cp" "$FIX/noclone/cp"
+reuse_unit() {
+    mkdir -p "$1/target/debug/build/$2/$3/out" && echo "$4" >"$1/target/debug/build/$2/$3/out/lib$2.rlib"
+}
+reuse_lock() {
+    printf '[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://example.org"\n\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$2" >"$1/Cargo.lock"
+}
+[ ! -e "$R/Cargo.lock" ] || cp "$R/Cargo.lock" "$FIX/cargo.lock.kept"
+[ ! -e "$R/target" ] || mv "$R/target" "$FIX/target-kept"
+mkdir -p "$R/target"
+reuse_lock "$WARM" warm-only
+reuse_lock "$R" moqui-core
+check "reuse-build of a checkout with no build" 1 'has no build of Cargo 1.100' -- "$M" reuse-build "$WARM"
+reuse_unit "$WARM" serde 1111111111111111 warm
+reuse_unit "$WARM" serde 2222222222222222 warm
+reuse_unit "$WARM" moqui-core 3333333333333333 warm
+reuse_unit "$WARM" warm-only 4444444444444444 warm
+mkdir -p "$WARM/target/release/build/serde/5555555555555555/out" "$WARM/target/lite/build/serde/6666666666666666/out" "$WARM/target/js/build"
+touch "$WARM/target/debug/.cargo-build-lock"
+check "help reuse-build" 0 'never taken' -- "$M" help reuse-build
+check "reuse-build of this checkout" 1 'is this checkout' -- "$M" reuse-build "$R"
+check "reuse-build of no directory" 1 'no directory' -- "$M" reuse-build "$FIX/none"
+check "reuse-build takes one argument" 1 'one argument' -- "$M" reuse-build a b
+check "reuse-build dry run" 0 'would clone .*warm/target/debug' -- dry "$M" reuse-build "$WARM"
+check "reuse-build dry run cloned nothing" 1 '' -- test -e "$R/target/debug/build"
+PATH="$FIX/noclone:$PATH" check "reuse-build where files cannot be cloned" 1 'could not clone .*not supported' -- "$M" reuse-build "$WARM"
+check "reuse-build that failed leaves no part of a crate" 1 '' -- test -e "$R/target/debug/build/serde"
+check "reuse-build that failed leaves nothing in target" 1 '' -- grep -q . <(ls -d "$R"/target/.reuse-build.* 2>/dev/null)
+reuse_unit "$R" serde 1111111111111111 here
+PATH="$FIX/clone:$PATH" check "reuse-build" 0 'cloned 3 third-party' -- "$M" reuse-build "$WARM"
+check "reuse-build brought the unit that was missing" 0 warm -- cat "$R/target/debug/build/serde/2222222222222222/out/libserde.rlib"
+check "reuse-build took each profile" 0 '' -- test -d "$R/target/release/build/serde/5555555555555555" -a -d "$R/target/lite/build/serde"
+check "reuse-build kept the unit that was here" 0 here -- cat "$R/target/debug/build/serde/1111111111111111/out/libserde.rlib"
+check "reuse-build took no crate of this workspace" 1 '' -- test -e "$R/target/debug/build/moqui-core"
+check "reuse-build took no crate of the other's workspace" 1 '' -- test -e "$R/target/debug/build/warm-only"
+PATH="$FIX/clone:$PATH" check "reuse-build again has nothing to do" 0 'cloned 0 third-party' -- "$M" reuse-build "$WARM"
+hold_lock "$WARM/target/debug/.cargo-build-lock"
+rm -rf "${R:?}/target/debug/build"
+PATH="$FIX/clone:$PATH" "$M" reuse-build "$WARM" >"$FIX/reuse-out" 2>&1 &
+reuse_pid=$!
+sleep 1
+check "reuse-build waits for a build there" 0 'waiting for the build in .*/warm' -- cat "$FIX/reuse-out"
+check "reuse-build cloned nothing while it waits" 1 '' -- test -e "$R/target/debug/build/serde"
+release_lock "$WARM/target/debug/.cargo-build-lock"
+wait "$reuse_pid"
+check "reuse-build goes on when that build ends" 0 'cloned 1 third-party' -- cat "$FIX/reuse-out"
+rm -rf "${R:?}/target" "$R/Cargo.lock"
+[ ! -e "$FIX/target-kept" ] || mv "$FIX/target-kept" "$R/target"
+[ ! -e "$FIX/cargo.lock.kept" ] || mv "$FIX/cargo.lock.kept" "$R/Cargo.lock"
+
+# cargo is a stub that says what it was given and whether the lock is held
+mkdir -p "$FIX/onebuild"
+cat >"$FIX/onebuild/cargo" <<'SH'
+#!/bin/sh
+perl -MFcntl=:flock -e 'open(my $f, "<", $ARGV[0]) or exit 0; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' "$XDG_CACHE_HOME/moqui/one-build.lock" \
+    && held=free || held=held
+echo "cargo $* [$held]"
+[ "$1" != fail ] || exit 7
+SH
+chmod +x "$FIX/onebuild/cargo"
+one() {
+    XDG_CACHE_HOME="$FIX/cache" PATH="$FIX/onebuild:$PATH" "$M" one-build "$@"
+}
+check "help one-build" 0 'one at a time on this machine' -- "$M" help one-build
+check "one-build needs a command" 1 'needs a command' -- one
+check "one-build holds the lock" 0 '^cargo lint -p demo \[held\]$' -- one cargo lint -p demo
+check "one-build gives the command's status" 7 'cargo fail .held.' -- one cargo fail
+check "one-build of a command that is not there" 127 'no-such-command' -- one no-such-command
+check "one-build compiles a test under the lock" 0 '^cargo test -p demo --no-run \[held\]$' -- one cargo test -p demo -- user:: --nocapture
+check "one-build runs a test without the lock" 0 '^cargo test -p demo -- user:: --nocapture \[free\]$' -- one cargo test -p demo -- user:: --nocapture
+check "one-build of a test that is only compiled" 0 '^cargo test --no-run \[held\]$' -- one cargo test --no-run
+lacks "one-build compiles it once" '\[free\]' -- one cargo test --no-run
+check "one-build builds, then runs a program" 0 '^cargo build -p demo \[held\]$' -- one cargo run -p demo -- serve
+check "one-build runs the program without the lock" 0 '^cargo run -p demo -- serve \[free\]$' -- one cargo run -p demo -- serve
+check "one-build in a one-build does not wait for itself" 0 'cargo build .held.' -- one "$M" one-build cargo build
+check "one-build dry run" 0 'cargo build' -- dry "$M" one-build cargo build
+one sleep 3 &
+one_pid=$!
+sleep 1
+check "one-build waits for the one before it and names it" 0 "waiting for sleep 3 in $R" -- one cargo build
+wait "$one_pid"
+one sh -c 'trap "echo ended >\"$1\"; exit 0" TERM; sleep 30 & wait' sh "$FIX/one-ended" &
+sleep 1
+kill "$(pgrep -f "one-build.lock $R sh -c" | head -1)"
+wait
+check "one-build passes a signal to its command" 0 ended -- cat "$FIX/one-ended"
+check "one-build is free after it was ended" 0 'cargo build .held.' -- one cargo build
+lacks "one-build after that waits for nobody" 'waiting for' -- one cargo build
+
+# ========== tidy-cargo ==========
+# Two generations of one unit, an older unit with the same features and a different profile, an
+# unreadable fingerprint, an incremental crate with no deps file, and build-script runs whose
+# fingerprints carry no profile. Stamps are the mtimes tidy compares.
 
 tidy_json() {
     # $1 file, $2 profile number. features and path match; only the profile distinguishes the unit.
@@ -1564,7 +1660,7 @@ check "release-audit needs a version without a workspace" 1 'give --version' -- 
 check "release-audit runs the audit with the apps, writing here" 0 \
     'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=aarch64-apple-darwin$' -- \
     dry "$M" release-audit --version 9.9.9
-check "sbom lists the release's binaries for its targets" 0 \
+check "sbom lists the release's binaries for its targets, and the apps' locks" 0 \
     'moqui-release -- sbom --root .* --version 9.9.9 --build moqui=maximal.+devtools --build moqui-ml-helper=vulkan --target x86_64-unknown-linux-gnu.+aarch64-apple-darwin --lock crates/moqui-client-tauri/Cargo.lock --lock crates/moqui-mobile/Cargo.lock .*--out .*/out.cdx.json$' -- \
     dry "$M" sbom --version 9.9.9 out.cdx.json
 check "advisories checks the workspace, the apps and the GPL helper" 0 \

@@ -683,6 +683,19 @@ test("Turns allowed: the General choice is posted as kind turns, Default as empt
     }
 });
 
+// the server refuses one that wants a recent sign-in, and moqui.request asks for it and sends the call once more
+test("a decision and Allow once ask for a recent sign-in the server wants; another call does not", async () => {
+    const original = moqui.request;
+    const sent = [];
+    moqui.request = (url, options) => { sent.push([url.split("/").pop(), !!options.reauth]); return Promise.resolve({ json: {} }); };
+    try {
+        for (const name of ["decide", "allowOnce", "message"]) await assist.call(name, {}, "POST");
+    } finally {
+        moqui.request = original;
+    }
+    assert.deepEqual(sent, [["decide", true], ["allowOnce", true], ["message", false]]);
+});
+
 test("an Approve that acts in the page first: the terminal open opens the shell here and approves with its sessionId; a refusal shows and decides nothing", async () => {
     const approve = assist.components["m-assist-card"].methods.approve;
     const before = { decide: assist.decide, terminal: moqui.terminal };

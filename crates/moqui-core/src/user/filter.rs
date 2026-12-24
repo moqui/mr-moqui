@@ -31,9 +31,12 @@ use crate::context::{conf_env, Error, ExecutionContext};
 use crate::entity::{EntityFacade, EntityValue, FieldMap};
 use moqui_entity::hooks::{OutsideWrite, WriteCheck, WriteFilters};
 
+mod closed;
 mod maps;
 mod through;
 
+use closed::note_closed;
+pub use closed::{begin_closed_filters, end_closed_filters, ClosedFilter};
 pub(crate) use maps::note_entity_read;
 use maps::Maps;
 use through::Rules;
@@ -357,34 +360,6 @@ fn apply_filters(target: &Target<'_>, condition: Option<Condition>) -> Option<Co
 fn log_closed(target: &Target<'_>, err: &Error) {
     let name = target.name();
     note_closed(name, &format!("entity filter failed closed on {name}: {err}"));
-}
-
-/// The most reasons counted at a time; past it the counts start again.
-const MAX_CLOSED: usize = 1_000;
-
-/// Log that a filter which cannot be computed closed a find or a write: an error the first time for an entity and reason
-/// since the authorization records changed, again at each tenfold with the count, and at debug level between, so a rule
-/// that is wrong on a busy entity does not fill the log.
-fn note_closed(entity_name: &str, message: &str) {
-    static CLOSED: Mutex<(u64, BTreeMap<String, u64>)> = Mutex::new((0, BTreeMap::new()));
-    let times = {
-        let mut closed = moqui_lib::sync::lock(&CLOSED);
-        let now = generation();
-        if closed.0 != now || closed.1.len() >= MAX_CLOSED {
-            *closed = (now, BTreeMap::new());
-        }
-        let times = closed.1.entry(format!("{entity_name}\u{1}{message}")).or_default();
-        *times += 1;
-        *times
-    };
-    // the entity and the reason in the message, which the console log shows without the fields
-    if times == 1 {
-        tracing::error!(entity = %entity_name, "{message}");
-    } else if times.checked_ilog10().is_some_and(|power| 10_u64.pow(power) == times) {
-        tracing::error!(entity = %entity_name, times, "{message} ({times} times)");
-    } else {
-        tracing::debug!(entity = %entity_name, times, "{message}");
-    }
 }
 
 /// Run `body` with the `ec.user.context` values as its whole context, as Java pushes the user context to evaluate apply
@@ -1488,7 +1463,8 @@ fn comparison_enum(operator: &str) -> Result<String, moqui_lib::error::Error> {
 
 /// View aliases that read `field` of the member entity `member_name`, of the one member with entity alias `only` when
 /// it is given. `aliases` already holds what each `alias-all` expands to. An aggregate of the field (a count of a key) is
-/// no value of a row to compare, so it is given only where nothing else reads the field, and the find is then refused.
+/// no value of a row to compare, so it is given only where nothing else reads the field: as the alias where a sub-select
+/// computes it, and else as the member's own column, so the aggregate is of the records the filter lets through.
 fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, only: Option<&str>) -> Vec<FieldRef> {
     let (mut names, mut aggregates) = (Vec::new(), Vec::new());
     for alias in &entity.aliases {
@@ -1501,17 +1477,18 @@ fn member_aliases(entity: &EntityDefinition, member_name: &str, field: &str, onl
         let Some(member) = entity.member(entity_alias) else {
             continue;
         };
-        if member.entity_name != member_name {
+        if member.entity_name != member_name || alias.field_name() != field {
             continue;
         }
-        let source = alias.field.as_deref().unwrap_or(alias.name.as_str());
-        if source == field {
-            let list = if alias.function.is_some() {
-                &mut aggregates
-            } else {
-                &mut names
-            };
-            list.push(FieldRef::new(alias.name.as_str()));
+        if alias.function.is_none() && !alias.aggregates() {
+            names.push(FieldRef::new(alias.name.as_str()));
+        } else if alias.aggregates() && !member.sub_select.is_on() {
+            let column = FieldRef::aliased(entity_alias, field);
+            if !aggregates.contains(&column) {
+                aggregates.push(column);
+            }
+        } else {
+            aggregates.push(FieldRef::new(alias.name.as_str()));
         }
     }
     if names.is_empty() {

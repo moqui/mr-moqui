@@ -2477,7 +2477,9 @@ pub(crate) fn parse_body(request: &WebRequest) -> Result<ParsedBody, BodyError> 
         for file in parsed.files {
             let name = file.field_name.clone();
             let value = file.into_value();
-            all.push(value.clone());
+            if !multipart::is_piece(&name, &request.path) {
+                all.push(value.clone());
+            }
             grouped.entry(name).or_default().push(value);
         }
         for (name, mut values) in grouped {

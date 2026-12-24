@@ -267,4 +267,5 @@ The owner's, 2026-11-18:
 - The repository holds ids and links only, never a standard's text.
 - The matrix covers the framework and PASS, at levels 1 and 2.
 
-Still open, for later phases: level 3, and whether the documents are published as a site.
+Level 3 and what the first phases left are in [Proofs-Complete](Proofs-Complete.md) (2026-12). Still open: whether the documents
+are published as a site.

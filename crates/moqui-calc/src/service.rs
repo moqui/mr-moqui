@@ -1389,7 +1389,8 @@ fn revert_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     open_document_with(&again, facade, access)
 }
 
-/// `export#CalcDocument`: the workbook as it is in the room, data and calculated values, as an `.xlsx`.
+/// `export#CalcDocument`: the workbook as it is in the room, data and calculated values, as an `.xlsx`. With the Tools
+/// app's access its data sheets are any entity's, so it asks what the data grid's export does: a recent sign-in.
 fn export_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1397,6 +1398,9 @@ fn export_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     let Some(room) = room_of(parameters, &access, facade) else {
         return Ok(BTreeMap::new());
     };
+    if matches!(access, Access::Tools) && !moqui_core::service::require_recent_auth() {
+        return Ok(BTreeMap::new());
+    }
     let room = moqui_lib::sync::lock(&room);
     let written = if room.charts.is_empty() {
         workbook::model_xlsx(room.model())

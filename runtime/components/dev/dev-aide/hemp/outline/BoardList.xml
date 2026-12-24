@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the board editor on board/Name.excalidraw, which its first Save makes</response>
             <link type="designs" ref="story/GatherRequirements#a6ntv"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#NewBoard"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#newBoard:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#newBoard:post"/>
         </element>
         <element id="e5xk1" kind="button" label="Draw sketch">
             <interaction>a Screen Outline of the component picked and Draw sketch clicked</interaction>
@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
                 each linked to its element, or, when the outline has a sketch, the sketch with Add what it lacks</response>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#DrawSketch"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#drawSketch:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#drawSketch:post"/>
         </element>
         <element id="e2bnv" kind="button" label="Open a story as a board">
             <interaction>a Process Story picked and Open as board clicked</interaction>
@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
                 linked to its activity</response>
             <link type="designs" ref="story/DesignUserInterface#adb3r"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#StoryBoard"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#storyBoard:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#storyBoard:post"/>
         </element>
     </section>
     <section id="s7qzc" title="Boards">

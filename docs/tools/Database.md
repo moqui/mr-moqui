@@ -117,7 +117,7 @@ refer to one to be deleted (that there are others, for records the user may not 
   refused: "changed or removed by someone else since you loaded it: reload it".
 
 **Export** (`export#DataGrid`): the whole source (conditions, filter, sort, columns), not only the loaded pages, as
-CSV or XLSX.
+CSV or XLSX, after a sign-in in the last five minutes ([Recent sign-in](../security/Recent-Auth.md)).
 
 - **Size:** an entity source is read through its cursor. XLSX stops at 100,000 rows, a SQL source at 200,000, and
   `truncated` says so.
@@ -486,6 +486,10 @@ both whatever calls them.
     `get#SqlCatalog`.
   - Ctrl+Enter runs the statement at the cursor or the selection; Ctrl+Shift+Enter runs the script.
   - `:name` parameters are bound as values.
+- **Asked once.** Opening the page asks for a sign-in in the last five minutes ([Recent
+  sign-in](../security/Recent-Auth.md#administrators-tools)) and opens the runner for the session (`open#SqlRunner`), which
+  stays open while it is used, to an hour without. No run asks after that; a run in a session that never opened it is
+  refused, a data grid's, a Calc sheet's or an ETL mapping's SQL too.
 - **Read only by default.** `run#Sql` runs statements in a read-only transaction (`SET TRANSACTION READ ONLY`,
   `START TRANSACTION READ ONLY`), so the database refuses writes. A read-only run takes only a query, without the
   calls that reach past the tables (the server's files, other sessions, `pg_notify`, `set_config`, the functions that

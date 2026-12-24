@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="concept"/>
     <parameter name="view"/>
 
-    <transition name="createConcept">
+    <transition name="createConcept" method="post">
         <actions><script><![CDATA[
             const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempDataConcept', {component, rootId, title: title || '', name: name || '', description: description || ''})
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateConcept">
+    <transition name="updateConcept" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempDataConcept', {component, rootId, hash: hash || '', concept, title: title || '', description: description || ''})
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createStatement">
+    <transition name="createStatement" method="post">
         <actions><script><![CDATA[
             if (!String(text || '').trim()) ec.message.addError('Write the statement: two data concepts and a verb')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a statement written for an activity of the flow: the concept chosen with its hash as the page read it (name|hash) -->
-    <transition name="createForActivity">
+    <transition name="createForActivity" method="post">
         <actions><script><![CDATA[
             const choice = String(conceptChoice || '')
             const cut = choice.lastIndexOf('|')
@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/DataStatements#e6efs -->
-    <transition name="updateStatement">
+    <transition name="updateStatement" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempDataStatement', {component, rootId, hash: hash || '', concept, statementId, text: text || ''})
@@ -79,14 +79,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>

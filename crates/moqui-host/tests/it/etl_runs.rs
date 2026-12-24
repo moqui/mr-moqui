@@ -568,8 +568,18 @@ fn authorization_is_on(
     assert_eq!(data.len(), 1, "{rows:?}");
     let (counted, _) = grid("count#DataGridRows", &[("source", good.clone())]);
     assert_eq!(text(&counted, "count"), "2", "{counted:?}");
-    let (exported, errors) = grid("export#DataGrid", &[("source", good)]);
-    assert!(errors.is_empty(), "{errors}");
+    // an export of records asks for a recent sign-in, which an internal login is not; the server's own call is not asked
+    let (_, errors) = grid("export#DataGrid", &[("source", good.clone())]);
+    assert!(errors.contains("sign in again"), "{errors}");
+    let exported = moqui_core::service::call::sync_with(
+        "org.moqui.dev.DatabaseServices.export#DataGrid",
+        &BTreeMap::from([("source".to_string(), good)]),
+        &moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            ..moqui_core::service::call::CallOptions::default()
+        },
+    )
+    .unwrap();
     assert_eq!(text(&exported, "rowCount"), "2", "{exported:?}");
     let (refused, errors) = grid(
         "get#DataGridRows",

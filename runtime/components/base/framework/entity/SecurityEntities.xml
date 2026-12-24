@@ -374,7 +374,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailAddress" type="text-medium" enable-audit-log="update">
             <description>The email address to use for forgot password emails and other system messages.</description></field>
         <field name="ipAllowed" type="text-medium" enable-audit-log="true">
-            <description>If specified only allow login from matching client IP. Comma separated patterns: IPv4 has 4
+            <description>If specified only allow login from matching client IP, and end an open session used from another
+                (docs/security/Access-Context.md). Comma separated patterns: IPv4 has 4
                 dot separated segments each segment may be number, '*' for wildcard, or '-' separate number range (like '0-31');
                 IPv6 is an exact match after canonicalization.</description>
         </field>
@@ -665,6 +666,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastAuthDate" type="date-time"><description>A device's key only: when its user last proved who they
             are in a request signed in by it (a re-authentication), which the key's next requests, each a session of its
             own, take as the session's (plans/archive/Security-Review.md SEC-CLI-107)</description></field>
+        <field name="sqlRunnerDate" type="date-time"><description>A device's key only: when its user last used the SQL
+            Runner, which they opened after a recent sign-in; written at most once a minute and good for an hour
+            (docs/security/Recent-Auth.md)</description></field>
         <!-- no foreign key: a key is deleted by a clean-up or an older member that does not know this row -->
         <relationship type="one-nofk" related="moqui.security.UserLoginKey" short-alias="key"/>
     </entity>
@@ -836,17 +840,119 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="successfulLogin" type="text-indicator"/>
         <field name="madeForEnumId" type="id"><description>A sign-in the server made for itself as the user, not the person:
             what for. Empty for the person's own.</description></field>
+        <field name="resultEnumId" type="id"><description>More of an attempt that did not sign in, which its owner is told of
+            (org.moqui.impl.AccountNoticeServices): the password was right and a second factor is asked for, or the attempt
+            locked the account. Empty for any other.</description></field>
+        <field name="failedBefore" type="number-integer"><description>A sign-in with a password: the failed attempts counted
+            since the one before it.</description></field>
+        <field name="signedInSession" type="text-indicator"><description>Y for an attempt that failed in a session, or with a key,
+            that was signed in to this account, as a wrong old password is</description></field>
+        <field name="clientIpAddress" type="text-medium"><description>Of an attempt that did not sign in, with clientUserAgent: its
+            visit's row is taken back with the request of a client that keeps no cookie</description></field>
+        <field name="clientUserAgent" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <relationship type="one" related="moqui.server.Visit" short-alias="visit"/>
         <relationship type="one-nofk" title="LoginMadeFor" related="moqui.basic.Enumeration" short-alias="madeForEnum">
             <key-map field-name="madeForEnumId"/></relationship>
+        <relationship type="one-nofk" title="UserLoginResult" related="moqui.basic.Enumeration" short-alias="resultEnum">
+            <key-map field-name="resultEnumId"/></relationship>
         <index name="USER_LOGIN_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
         <seed-data>
+            <moqui.basic.EnumerationType enumTypeId="UserLoginResult" description="Result of a Sign-in Attempt"/>
+            <moqui.basic.Enumeration enumId="UlrCodeAsked" enumTypeId="UserLoginResult" description="Right password, waits for the second factor"/>
+            <moqui.basic.Enumeration enumId="UlrLocked" enumTypeId="UserLoginResult" description="Locked the account for a while"/>
             <moqui.basic.EnumerationType enumTypeId="LoginMadeFor" description="Sign-in Made by the Server For"/>
             <moqui.basic.Enumeration enumId="LmfScreenshot" enumTypeId="LoginMadeFor" description="A screenshot for Assist"/>
             <moqui.basic.Enumeration enumId="LmfPresenter" enumTypeId="LoginMadeFor" description="The Assist presenter"/>
         </seed-data>
+    </entity>
+    <!-- hemp: framework:data-statement/UserAccount#dntc4 -->
+    <entity entity-name="AccountNotice" package="moqui.security" use="transactional" cache="never" generic-access="none">
+        <description>What an account's owner is told about its sign-in (docs/security/Account-Notices.md): an attempt that
+            should worry them, a changed sign-in detail, a credential that ends soon. A row is written once the change is
+            committed, in a transaction of its own, so nothing is told that did not happen and no change is undone by its
+            notice, and sent by a worker. It never holds a password, a code or a key. Only
+            org.moqui.impl.AccountNoticeServices reads and writes it.</description>
+        <field name="accountNoticeId" type="id" is-pk="true"/>
+        <field name="userId" type="id" not-null="true"/>
+        <field name="noticeKindEnumId" type="id" not-null="true"/>
+        <field name="eventDate" type="date-time" not-null="true"><description>When it happened; of several attempts, the
+            first</description></field>
+        <field name="eventCount" type="number-integer"><description>How many attempts, or changes past the few that wait one by one,
+            this row stands for</description></field>
+        <field name="dueDate" type="date-time" not-null="true"><description>Not told before this: a wait for the second
+            factor, or what is left of the time in which one mail of a kind goes out</description></field>
+        <field name="toldDate" type="date-time"><description>When it was told; empty while it waits</description></field>
+        <field name="toldWithId" type="id"><description>The first of the notices told together with it, itself or another, which its
+            mails (AccountNoticeMail) name</description></field>
+        <field name="mailDate" type="date-time"><description>When its mail was made out; empty when there is none</description></field>
+        <field name="mailDueDate" type="date-time"><description>Since when its mail waits, past the most mails of locks in an hour;
+            it is told in the application meanwhile</description></field>
+        <field name="visitId" type="id"><description>From where: the visit of the attempt, or of who made the
+            change</description></field>
+        <field name="clientIpAddress" type="text-medium"><description>From where, with clientUserAgent, when the visit has no
+            row</description></field>
+        <field name="clientUserAgent" type="text-medium"/>
+        <field name="byUserId" type="id"><description>Who made the change, when it was not the account's own user</description></field>
+        <field name="detail" type="text-short"><description>What it is about: a factor's type, a key's kind and
+            scope</description></field>
+        <field name="label" type="text-medium"><description>The name of the key or token as its user wrote it</description></field>
+        <field name="priorAddress" type="text-medium"><description>The email address before the change, which is told
+            too</description></field>
+        <field name="failedCount" type="number-integer"><description>The failed attempts before a sign-in</description></field>
+        <field name="subjectKey" type="text-medium"><description>A reminder: which credential, so each is reminded of once at
+            each of the times (user-facade/account-notices@reminder-days)</description></field>
+        <field name="daysBefore" type="number-integer"><description>A reminder: at which of the times</description></field>
+        <field name="endDate" type="date-time"><description>A reminder: when the credential ends</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="AccountNoticeKind" related="moqui.basic.Enumeration" short-alias="noticeKind">
+            <key-map field-name="noticeKindEnumId"/></relationship>
+        <index name="ACCOUNT_NOTICE_USER"><index-field name="userId"/><index-field name="noticeKindEnumId"/></index>
+        <index name="ACCOUNT_NOTICE_DUE"><index-field name="toldDate"/><index-field name="dueDate"/></index>
+        <index name="ACCOUNT_NOTICE_MAIL_DUE"><index-field name="mailDueDate"/></index>
+        <index name="ACCOUNT_NOTICE_KIND"><index-field name="noticeKindEnumId"/><index-field name="mailDate"/></index>
+        <seed-data>
+            <moqui.basic.EnumerationType enumTypeId="AccountNoticeKind" description="Notice to an Account's Owner"/>
+            <moqui.basic.Enumeration enumId="AnkLocked" enumTypeId="AccountNoticeKind" sequenceNum="1" description="Locked for a while after wrong attempts"/>
+            <moqui.basic.Enumeration enumId="AnkLockedInside" enumTypeId="AccountNoticeKind" sequenceNum="12" description="Locked by wrong attempts of a signed-in session"/>
+            <moqui.basic.Enumeration enumId="AnkNoCode" enumTypeId="AccountNoticeKind" sequenceNum="2" description="Right password without the second factor"/>
+            <moqui.basic.Enumeration enumId="AnkAfterFailures" enumTypeId="AccountNoticeKind" sequenceNum="3" description="Signed in after wrong attempts"/>
+            <moqui.basic.Enumeration enumId="AnkPassword" enumTypeId="AccountNoticeKind" sequenceNum="4" description="New password"/>
+            <moqui.basic.Enumeration enumId="AnkUsername" enumTypeId="AccountNoticeKind" sequenceNum="5" description="New username"/>
+            <moqui.basic.Enumeration enumId="AnkEmail" enumTypeId="AccountNoticeKind" sequenceNum="6" description="New email address"/>
+            <moqui.basic.Enumeration enumId="AnkProvider" enumTypeId="AccountNoticeKind" sequenceNum="7" description="Sign-in provider changed"/>
+            <moqui.basic.Enumeration enumId="AnkFactorAdded" enumTypeId="AccountNoticeKind" sequenceNum="8" description="Second factor added"/>
+            <moqui.basic.Enumeration enumId="AnkFactorEnded" enumTypeId="AccountNoticeKind" sequenceNum="9" description="Second factor ended"/>
+            <moqui.basic.Enumeration enumId="AnkKeyAdded" enumTypeId="AccountNoticeKind" sequenceNum="10" description="Key, token or app password made"/>
+            <moqui.basic.Enumeration enumId="AnkEnding" enumTypeId="AccountNoticeKind" sequenceNum="11" description="Credential that ends soon"/>
+        </seed-data>
+    </entity>
+    <!-- hemp: framework:data-statement/UserAccount#dntc4 -->
+    <entity entity-name="AccountNoticeMail" package="moqui.security" use="transactional" cache="never" generic-access="none">
+        <description>The mail of notices told together (AccountNotice.toldWithId) to one address. Each address has its own tries, so
+            one that fails holds up no other and none gets it twice, and a most of them in a day. Only
+            org.moqui.impl.AccountNoticeServices reads and writes it.</description>
+        <field name="accountNoticeMailId" type="id" is-pk="true"/>
+        <field name="toldWithId" type="id"><description>Empty for the mail of a new device's sign-in, which its topic sends: it is
+            counted here</description></field>
+        <field name="userId" type="id" not-null="true"/>
+        <field name="emailAddress" type="text-medium" not-null="true"/>
+        <field name="addressHash" type="text-medium"><description>By which the mails to one mailbox are counted, over all
+            accounts for an address given to one lately</description></field>
+        <field name="addressKind" type="text-short" not-null="true"><description>What the address is to the account: proven (no limit),
+            own (unchanged for some time), former (the one before the changes since) or new; only the first two get the names
+            the user gave</description></field>
+        <field name="mailDate" type="date-time" not-null="true"><description>When it was made out</description></field>
+        <field name="mailTries" type="number-integer"/>
+        <field name="retryDate" type="date-time"><description>When it is tried again; empty once the relay took it or it was given
+            up</description></field>
+        <field name="mailedDate" type="date-time"><description>When a mail relay took it</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="many" related="moqui.security.AccountNotice" short-alias="notices"><key-map field-name="toldWithId"/></relationship>
+        <index name="ACCT_NOTICE_MAIL_USER"><index-field name="userId"/><index-field name="mailDate"/></index>
+        <index name="ACCT_NOTICE_MAIL_HASH"><index-field name="addressHash"/><index-field name="mailDate"/></index>
+        <index name="ACCT_NOTICE_MAIL_RETRY"><index-field name="retryDate"/></index>
     </entity>
     <view-entity entity-name="UserLastSignIn" package="moqui.security">
         <description>When each user last signed in themself: not a failed one, nor one the server made for itself as the user</description>
@@ -1051,6 +1157,9 @@ along with this software (see the LICENSE.md file). If not, see
             decision: org.moqui.ui.NotificationServices.approve#NotificationMessage calls this service with recordEntityName,
             recordId, message (the messageJson as a Map) and notificationMessageId. An unviewed message of such a topic is an
             approval waiting.</description></field>
+        <field name="approveRecentAuth" type="text-indicator"><description>If Y approveServiceName asks who approves for a recent
+            sign-in (docs/security/Recent-Auth.md), so a page that approves asks before it sends, and a bulk approval asks once. It
+            tells the pages: the service asks by itself.</description></field>
         <field name="refuseServiceName" type="text-medium"><description>As approveServiceName, for refuse#NotificationMessage;
             it also receives reason.</description></field>
         <field name="refuseReasonRequired" type="text-indicator"><description>If Y a refuse must give a reason (the screens

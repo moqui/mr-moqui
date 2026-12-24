@@ -50,6 +50,72 @@ fn concurrent_checks_of_one_user_are_bounded_by_the_failures_left() {
     ender.join().unwrap();
 }
 
+/// ASVS 6.3.8: guesses sent at once for a name with no account wait for one another as an account's do, so the times of
+/// the answers do not tell which names have accounts. Every place of the name is held here, as by guesses under way: one
+/// more waits until a place comes free, by the login form and by a password change. Past the failures an account has the
+/// name is locked and its guess waits for nothing, as an account's in its lock window. An account that is not allowed
+/// from here or is closed is refused in the same way. The control is an account that is checked, which waits so too.
+/// Does not prove the times equal: see the row.
+#[test]
+fn guesses_for_an_unknown_name_wait_as_those_of_an_account_do() {
+    let (ctx, facade) = open_ctx();
+    create_user(&facade, "real", "Secret1!", |value| {
+        value.set("successiveFailedLogins", Value::I64(policy::max_failures()));
+    });
+    create_user(&facade, "elsewhere", "Secret1!", |value| {
+        value.set("ipAllowed", Value::string("10.9.8.7"));
+    });
+    create_user(&facade, "closed", "Secret1!", |value| {
+        value.set("disabled", Value::string("Y"));
+    });
+    let _guard = ctx.enter();
+    let logins = LoginCheck::checking();
+    let factory = Arc::clone(ctx.factory());
+    // whether a guess for `name` waits while `place` is taken, and is refused once it is free
+    let waits = |name: &str, place: &str, by_change: bool| {
+        let held: Vec<LoginCheck> =
+            std::iter::from_fn(|| LoginCheck::enter(place, policy::max_failures() + 1)).collect();
+        let (done, answered) = std::sync::mpsc::channel();
+        let factory = Arc::clone(&factory);
+        let given = name.to_string();
+        let guess = std::thread::spawn(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            let refused = if by_change {
+                check_old_password("", "wrong", &given).unwrap().is_none()
+            } else {
+                login_user(&given, "wrong").is_err()
+            };
+            done.send(()).unwrap();
+            refused
+        });
+        // longer than the hash takes; one that waits for a place looks again each second
+        let waited = answered.recv_timeout(Duration::from_millis(700)).is_err();
+        drop(held);
+        assert!(guess.join().unwrap(), "{name} is refused");
+        waited
+    };
+    let unknown = |name: &str| format!("?{:016x}", logins.unknown.key(name));
+    // one of the names that start with no failures
+    let nobody = (0..200)
+        .map(|index| format!("nobody{index}"))
+        .find(|name| logins.unknown.left(logins.unknown.key(name), 0) == Some(policy::max_failures() + 1))
+        .expect("a name with no failures");
+
+    assert!(waits("real", "real", false), "the control: an account's guess waits");
+    for name in [nobody.as_str(), "elsewhere", "closed"] {
+        assert!(waits(name, &unknown(name), false), "{name}: a sign-in waits");
+    }
+    assert!(waits(&nobody, &unknown(&nobody), true), "a password change waits");
+    for _ in 0..=policy::max_failures() {
+        logins.unknown.count(logins.unknown.key(&nobody), now_millis());
+    }
+    assert!(
+        !waits(&nobody, &unknown(&nobody), false),
+        "a locked name's guess does not"
+    );
+}
+
 /// Concurrent logins of one user with the right password all succeed: those past the bound wait their turn.
 /// Logins of one user at once write one history row: the minute is claimed before the worker counts the rows.
 #[test]
@@ -787,6 +853,15 @@ fn credentials_name_their_user_without_a_login() {
         crate::web::take_auth_failure(),
         "a wrong password counts, as a login with it would"
     );
+    let stranger = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("nobody:Secret1!")
+    );
+    assert_eq!(credential_user(None, None, Some(&stranger), true, None).unwrap(), None);
+    assert!(
+        crate::web::take_auth_failure(),
+        "an unknown name does the work of a wrong password and is noted as one"
+    );
     assert_eq!(credential_user(None, None, None, true, None).unwrap(), None);
     assert_eq!(
         credential_user(Some("no-such-key"), None, None, true, None).unwrap(),
@@ -804,25 +879,28 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
     let _guard = ctx.enter();
     create_user(&facade, "ada", "Secret1!", |_| {});
     crate::web::take_auth_failure();
-    assert_eq!(check_old_password("ada", "Secret1!").unwrap(), Some(Proof::Password));
+    assert_eq!(
+        check_old_password("ada", "Secret1!", "").unwrap(),
+        Some(Proof::Password)
+    );
     assert!(!crate::web::take_auth_failure());
     for _ in 0..4 {
-        assert_eq!(check_old_password("ada", "wrong").unwrap(), None);
+        assert_eq!(check_old_password("ada", "wrong", "").unwrap(), None);
         assert!(crate::web::take_auth_failure());
     }
     let locked = load_user(&facade, "ada");
     assert_eq!(text(&locked, "disabled"), "Y");
     assert_eq!(i64_field(&locked, "successiveFailedLogins"), 4);
     assert_eq!(
-        check_old_password("ada", "Secret1!").unwrap(),
+        check_old_password("ada", "Secret1!", "").unwrap(),
         None,
         "the lock window refuses the right one"
     );
     assert!(crate::web::take_auth_failure());
     assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 5);
 
-    assert_eq!(check_old_password("nobody", "Secret1!").unwrap(), None);
-    assert_eq!(check_old_password("", "Secret1!").unwrap(), None);
+    assert_eq!(check_old_password("nobody", "Secret1!", "").unwrap(), None);
+    assert_eq!(check_old_password("", "Secret1!", "").unwrap(), None);
     assert!(crate::web::take_auth_failure());
 
     let reset_hash = hash_password("Reset-1234").unwrap();
@@ -831,7 +909,7 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
         value.set("resetPasswordSetDate", stamp(now_millis()));
     });
     assert_eq!(
-        check_old_password("bob", "Reset-1234").unwrap(),
+        check_old_password("bob", "Reset-1234", "").unwrap(),
         Some(Proof::ResetPassword)
     );
     // one mailed before the last is good for its own time
@@ -844,17 +922,17 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
         earlier.create(&facade).unwrap();
     }
     assert_eq!(
-        check_old_password("bob", "Reset-5678").unwrap(),
+        check_old_password("bob", "Reset-5678", "").unwrap(),
         Some(Proof::ResetPassword)
     );
-    assert_eq!(check_old_password("bob", "Reset-9012").unwrap(), None);
+    assert_eq!(check_old_password("bob", "Reset-9012", "").unwrap(), None);
     update_user(
         &facade,
         "bob",
         &[("resetPasswordSetDate", stamp(now_millis() - 49 * 3_600_000))],
     )
     .unwrap();
-    assert_eq!(check_old_password("bob", "Reset-1234").unwrap(), None);
+    assert_eq!(check_old_password("bob", "Reset-1234", "").unwrap(), None);
     assert_eq!(i64_field(&load_user(&facade, "bob"), "successiveFailedLogins"), 2);
     session::reset_session();
 }
@@ -977,6 +1055,149 @@ fn a_login_once_the_account_is_known_leaves_one_history_row_a_minute() {
     assert!(login_user("nobody", "Secret1!").is_err());
     assert!(history("stuck").is_empty());
     assert!(history("nobody").is_empty());
+    session::reset_session();
+}
+
+/// ASVS 6.3.5: what the owner of an account is told of an attempt is in its history row, whatever failures are in the
+/// same minute: the one that locks the account, once for each lock; a right password that waits for its code; and how
+/// many failures came before a sign-in, by a password and by the code that finishes one.
+#[test]
+fn an_attempt_the_owner_is_told_of_says_what_it_was() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let history = |user: &str| {
+        let rows = facade
+            .find(USER_LOGIN_HISTORY)
+            .unwrap()
+            .eq("userId", Value::string(user))
+            .list()
+            .unwrap();
+        let mut kinds: Vec<(String, String, i64)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    text(row, "successfulLogin"),
+                    text(row, "resultEnumId"),
+                    i64_field(row, "failedBefore"),
+                )
+            })
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let row = |successful: &str, result: &str, failed: i64| (successful.to_string(), result.to_string(), failed);
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    for _ in 0..3 {
+        assert!(login_user("ada", "wrong").is_err());
+    }
+    assert_eq!(history("ada"), [row("N", "", 0)]);
+    // the fourth locks the account, and the fifth finds it locked
+    assert!(login_user("ada", "wrong").is_err());
+    assert!(login_user("ada", "wrong").is_err());
+    assert_eq!(history("ada"), [row("N", "", 0), row("N", LOCKED, 0)]);
+    let mut account = load_user(&facade, "ada");
+    account.set("disabledDateTime", stamp(now_millis() - 6 * 60_000));
+    account.update(&facade).unwrap();
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(history("ada"), [row("N", "", 0), row("N", LOCKED, 0), row("Y", "", 5)]);
+    logout().unwrap();
+
+    // a lock in an account's first minute is one row: the attempt that locks it writes no failure beside it
+    create_user(&facade, "eve", "Secret1!", |value| {
+        value.set("successiveFailedLogins", Value::I64(policy::max_failures()));
+    });
+    assert!(login_user("eve", "wrong").is_err());
+    assert_eq!(history("eve"), [row("N", LOCKED, 0)]);
+
+    // a second factor: the wrong password first keeps neither the wait for the code nor the finish out
+    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+    group.set("userGroupId", Value::string("FACTOR"));
+    group.set("requireAuthcFactor", Value::string("Y"));
+    group.create(&facade).unwrap();
+    create_user(&facade, "fay", "Secret1!", |_| {});
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("FACTOR"));
+    member.set("userId", Value::string("fay"));
+    member.set("fromDate", stamp(1));
+    member.create(&facade).unwrap();
+    assert!(login_user("fay", "wrong").is_err());
+    login_user("fay", "Secret1!").unwrap();
+    assert_eq!(history("fay"), [row("N", "", 0), row("N", CODE_ASKED, 0)]);
+    internal_login_user("fay").unwrap();
+    assert_eq!(
+        history("fay"),
+        [row("N", "", 0), row("N", CODE_ASKED, 0), row("Y", "", 1)]
+    );
+    // the control: a sign-in with nothing before it says nothing of failures
+    logout().unwrap();
+    create_user(&facade, "gil", "Secret1!", |_| {});
+    login_user("gil", "Secret1!").unwrap();
+    assert_eq!(history("gil"), [row("Y", "", 0)]);
+    logout().unwrap();
+    session::reset_session();
+}
+
+/// An attempt that did not sign in says from where it came by its row, since a refused request takes its visit back, and
+/// whether a session of the account made it: its owner is told other things of a guess from outside than of a session
+/// that somebody else may be using (`AccountNotice.js`).
+#[test]
+fn a_failed_attempt_says_its_client_and_whether_the_account_was_signed_in() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let _request = session::VisitRequestGuard::set(session::VisitRequest {
+        user_agent: format!("Firefox/140.0 {}", "x".repeat(300)),
+        client_ip: "203.0.113.77".to_string(),
+        ..session::VisitRequest::default()
+    });
+    let history = |user: &str| {
+        let rows = facade
+            .find(USER_LOGIN_HISTORY)
+            .unwrap()
+            .eq("userId", Value::string(user))
+            .list()
+            .unwrap();
+        let mut kept: Vec<[String; 4]> = rows
+            .iter()
+            .map(|row| {
+                let agent = text(row, "clientUserAgent");
+                assert!(agent.chars().count() <= 255, "{agent}");
+                [
+                    text(row, "successfulLogin") + &text(row, "resultEnumId"),
+                    text(row, "clientIpAddress"),
+                    agent.chars().take(13).collect(),
+                    text(row, "signedInSession"),
+                ]
+            })
+            .collect();
+        kept.sort();
+        kept
+    };
+    let row = |what: &str, client: [&str; 2], signed_in: &str| {
+        [what, client[0], client[1], signed_in].map(ToString::to_string)
+    };
+    let (known, none) = (["203.0.113.77", "Firefox/140.0"], ["", ""]);
+    let at_most = policy::max_failures();
+    let nearly = |value: &mut EntityValue| value.set("successiveFailedLogins", Value::I64(at_most));
+
+    // from outside
+    create_user(&facade, "hal", "Secret1!", nearly);
+    assert!(login_user("hal", "wrong").is_err());
+    assert_eq!(history("hal"), [row("NUlrLocked", known, "")]);
+
+    // by a session of the account, with a wrong old password; the sign-in itself needs neither, as its visit stays
+    create_user(&facade, "ida", "Secret1!", |_| {});
+    login_user("ida", "Secret1!").unwrap();
+    let mut account = load_user(&facade, "ida");
+    account.set("successiveFailedLogins", Value::I64(at_most));
+    account.update(&facade).unwrap();
+    assert!(!matches!(check_old_password("ida", "wrong", ""), Ok(Some(_))));
+    assert_eq!(history("ida"), [row("NUlrLocked", known, "Y"), row("Y", none, "")]);
+
+    // the control: a session of another account is outside
+    create_user(&facade, "jon", "Secret1!", nearly);
+    assert!(!matches!(check_old_password("jon", "wrong", ""), Ok(Some(_))));
+    assert_eq!(history("jon"), [row("NUlrLocked", known, "")]);
+    logout().unwrap();
     session::reset_session();
 }
 
@@ -1759,9 +1980,9 @@ fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     assert_eq!(session::current_username().unwrap().as_deref(), Some("ada"));
     logout().unwrap();
     // A password change asks the address as a sign-in does.
-    assert!(check_old_password("ada", "Secret1!").unwrap().is_some());
+    assert!(check_old_password("ada", "Secret1!", "").unwrap().is_some());
     from("192.168.0.4");
-    assert!(check_old_password("ada", "Secret1!").unwrap().is_none());
+    assert!(check_old_password("ada", "Secret1!", "").unwrap().is_none());
     // SEC-WEB-90: refused before the password is compared, with the invalid login error, so the right password and a
     // wrong one get the same answer there and neither names the address
     let refused = login_user("ada", "Secret1!").unwrap_err().to_string();
@@ -1795,6 +2016,33 @@ fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     login_user("bob", "Secret1!").unwrap();
     logout().unwrap();
     session::reset_session();
+}
+
+/// ASVS 8.2.4: a socket or stream that stands on a web session or a login key is asked about again with the address it
+/// came from, so a list set since then ends it at its next check, and one it allows does not.
+#[test]
+fn an_open_socket_is_held_to_the_addresses_its_account_is_allowed() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    internal_login_user("ada").unwrap();
+    let hash = password::hash_login_key(&get_login_key(None).unwrap()).unwrap();
+    logout_local().unwrap();
+    let stand = |address: &str| {
+        with_client_ip(address, || {
+            (
+                session_user_stands("ada").unwrap(),
+                login_key_user_by_hash(&hash).unwrap().is_some(),
+            )
+        })
+    };
+    assert_eq!(stand("203.0.113.9"), (true, true), "held to no list");
+    let mut ada = load_user(&facade, "ada");
+    ada.set("ipAllowed", Value::string("10.1.*.*"));
+    ada.update(&facade).unwrap();
+    assert_eq!(stand("203.0.113.9"), (false, false));
+    assert_eq!(stand("10.1.2.3"), (true, true));
+    assert!(!session_user_stands("nobody").unwrap());
 }
 
 /// Sealed-Secrets §3.6 "fails closed": a credential's sign-in that gives no client address (a password, a login key, an
@@ -2409,7 +2657,7 @@ fn guesses_on_every_password_path_share_one_count() {
     let _guard = ctx.enter();
     create_user(&facade, "ada", "Secret1!", |_| {});
     assert!(login_user("ada", "wrong").is_err());
-    assert_eq!(check_old_password("ada", "wrong").unwrap(), None);
+    assert_eq!(check_old_password("ada", "wrong", "").unwrap(), None);
     assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 2);
     login_user("ada", "Secret1!").unwrap();
     assert!(reauth_password("ada", "wrong").is_err());

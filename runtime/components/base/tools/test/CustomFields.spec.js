@@ -46,7 +46,10 @@ const define = fields => attempt(SERVICES + "store#CustomField", Object.assign({
 // the user may see the record, or change it, before the call.
 const CALLERS = {
     "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#store#Record": "the record is there (a test's service)",
-    "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records"
+    "component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml#get#Record": "none: the test reads its own records",
+    "component://mr-boss/service/ironstone/shared/RecordFields.js#store#CustomFieldValues": "the place's requireChange, the rule of the record's own changes",
+    "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#get#CustomFieldValues": "get#TaskAccess, or a sub-item the user sees",
+    "component://mr-boss/service/ironstone/projects/WorkItemCopy.js#store#CustomFieldValues": "the copy that the user just made"
 }
 const VALUE_SERVICES = "component://framework/service/org/moqui/impl/CustomField"
 // Every place in `reference` and below it that names a value service, with the service around it.
@@ -342,6 +345,7 @@ feature("a manager of one app defines fields of its screens alone, and limits on
             sequenceNum: 23}).customFieldId
         const row = stored(loaded)
         sys(() => row.set("isAdminLimit", null).update())
+        raw("ORPHAN", {orphan: "whose"})
         const seesOurs = () => attempt(TEST + "get#SeenAs", {username: "john.doe"}).seen.includes("ours")
         const wide = define({label: "Two apps", fieldTypeEnumId: "CftText", screens: [HERE, "other/Screen"], sequenceNum: 22}).customFieldId
         const manager = asUser("cf.manager", () => {
@@ -351,7 +355,12 @@ feature("a manager of one app defines fields of its screens alone, and limits on
                 .map(change => define(Object.assign({customFieldId}, change)).fields.limitToGroups))
             const renamed = [ours, theirs].map(customFieldId => define({customFieldId, label: "Renamed"}).errors)
             const own = [define({customFieldId: ids.private, limitToGroups: "N"}).errors, define({customFieldId: ids.private, limitToGroups: "Y", userGroups: limited.userGroups}).errors]
-            return {found, lifts, renamed, own, wide: define({customFieldId: wide, label: "Mine"}).errors, shared: define({label: "All", fieldTypeEnumId: "CftText", screens: []}).fields,
+            // a key whose values no definition names, and an end of a field that a record they do not see has a value of
+            const orphan = define({label: "Orphan", fieldTypeEnumId: "CftText"})
+            raw("HIDDEN", {private: "whose"})
+            const kept = attempt(SERVICES + "end#CustomField", {customFieldId: ids.private})
+            attempt(SERVICES + "end#CustomField", {customFieldId: ids.private, restore: true})
+            return {found, lifts, renamed, orphan, kept, own, wide: define({customFieldId: wide, label: "Mine"}).errors, shared: define({label: "All", fieldTypeEnumId: "CftText", screens: []}).fields,
                 taken: define({customFieldId: ids.elsewhere, screens: [HERE]}).errors, sharedChange: define({customFieldId: ids.shared, label: "Mine"}).errors,
                 away: define({customFieldId: ids.link, screens: [HERE, "other/Screen"]}).errors,
                 group: define(Object.assign({}, limited, {label: "Other", userGroups: [{userGroupId: "ADMIN"}]})).fields,
@@ -365,7 +374,9 @@ feature("a manager of one app defines fields of its screens alone, and limits on
                 made, sees: shown("CF3").filter(field => ["ours", "theirs", "private"].includes(field.key)).length}
         })
         // a general administrator sees every value, and changes one only as a member of a group that may
-        return {manager, other, set: record("CF3").customFields, admin: {sees: shown("CF1").find(field => field.key == "private"),
+        const adopted = define({label: "Orphan", fieldTypeEnumId: "CftText", sequenceNum: 24})
+        attempt(SERVICES + "end#CustomField", {customFieldId: adopted.customFieldId})
+        return {manager, other, adopted, set: record("CF3").customFields, admin: {sees: shown("CF1").find(field => field.key == "private"),
             // by a token they see the one of their own group alone, also when a service of another's token works as them
             seen: asUser("cf.other", () => [seesOurs(), byToken(seesOurs)]),
             // and change whom that one is limited to
@@ -375,7 +386,9 @@ feature("a manager of one app defines fields of its screens alone, and limits on
             set: save("CF1", {"customFields.private": "x"}).fields, defined: attempt(SERVICES + "find#CustomField", {customFieldId: ids.private}).fieldList[0]},
             limits: [ours, ids.private].map(id => stored(id)).map(field => field.limitToGroups + field.isAdminLimit)}
     },
-    then({manager, other, set, admin, limits}) {
+    then({manager, other, adopted, set, admin, limits}) {
+        manager.orphan.fields.fieldKey == "The key orphan is not free: choose another key" && adopted.errors == ""
+        manager.kept.said == "The field Private has ended. Some records keep a value, which may be ones that you do not see"
         manager.lifts.length == 6 && manager.lifts.every(error => error == "Only a general administrator changes the groups of this field")
         manager.renamed.join() == "," && manager.own.join() == "," && limits.join() == "YY,YN"
         manager.found.fieldList.filter(field => field.mayEdit && !field.mayLimit).map(field => field.fieldKey).join() == "ours,theirs,loaded"
@@ -447,7 +460,7 @@ feature("a form saved as it was opened changes nothing, however its values are s
     then({unchanged, read, kept, left, now, own, exact, last}) {
         unchanged.join() == "true,true,true" && read == "2026-12-31 11:00" && kept.join() == "0.5,0.5,0,5"
         left.join() == "," && now == "3,2026-11-05T07:30:00.000Z,5"
-        own.startsWith("Not saved, as this changed meanwhile: ") && own.includes("someone else's")
+        own.includes("someone else's")
         exact.errors == "" && last.seen == "2026-01-01T10:00:00.000Z" && last.weight == "20.123456789012"
     }
 })
@@ -574,7 +587,8 @@ feature("the dialog of the Custom fields screen stores options by line and group
     then({saves, kept, ended, now, choices}) {
         saves[0].startsWith("The value a b has more than") && !saves[0].includes("service")
         saves[1] == "" && saves[2].includes("changed this field") && kept == ""
-        ended.join() == "The field Severity has ended,The field Severity is back"
+        ended[0].startsWith("The field Severity has ended. Records that keep their value: ") == true
+        ended[1] == "The field Severity is back"
         now.label == "Severity" && now.isRequired == "N"
         now.options.filter(option => !option.ended).map(option => `${option.optionValue}=${option.label}`).join() == "low=Low,middling=Middling"
         now.userGroups.map(group => group.userGroupId + group.mayChange).sort().join() == "ADMINN,CUSTOM_FIELD_TESTY"

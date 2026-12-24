@@ -1440,7 +1440,8 @@ async fn dispatch_screen(
             Ok(slot) => slot,
             Err(refused) => return refused.response(),
         };
-        match read_multipart(&state, body, limit, &content_type, client, slot).await {
+        let read = read_multipart(&state, body, limit, &content_type, &web.path, client, slot);
+        match read.await {
             Ok(parsed) => web.multipart = Some(Arc::new(parsed)),
             Err(refused) => return refused.response(),
         }

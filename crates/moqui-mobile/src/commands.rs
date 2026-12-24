@@ -58,7 +58,7 @@ pub(crate) fn open_in_shell(app: AppHandle, path: String) -> Result<(), String> 
     if !under(path, &root) {
         return Err(format!("The app does not show {path}"));
     }
-    *moqui_lib::sync::lock(&state.open_pending) = Some(path.to_string());
+    state.keep_open(path.to_string());
     host.navigate(&moqui_client_tauri::shell_url(None, None));
     Ok(())
 }

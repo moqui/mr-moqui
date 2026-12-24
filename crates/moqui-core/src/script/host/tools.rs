@@ -319,7 +319,7 @@ macro_rules! tools_js {
         const w = {};
         const op = (name) => (value) => { ops.push([name, value]); return w; };
         for (const name of ["fileType", "entityName", "skipEntityName", "dependentLevels", "master", "prefix",
-                "filterMap", "fromDate", "thruDate", "isoDateTime", "tableColumnNames"]) w[name] = op(name);
+                "filterMap", "fromDate", "thruDate", "isoDateTime", "tableColumnNames", "formulaGuard"]) w[name] = op(name);
         w.entityNames = (names) => { for (const name of Array.from(names || [])) ops.push(["entityName", name]); return w; };
         w.skipEntityNames = (names) => { for (const name of Array.from(names || [])) ops.push(["skipEntityName", name]); return w; };
         w.allEntities = () => { ops.push(["allEntities", true]); return w; };
@@ -1999,6 +1999,9 @@ fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "tableColumnNames" => {
                 writer.table_column_names(flag);
             }
+            "formulaGuard" => {
+                writer.formula_guard(flag);
+            }
             _ => {}
         }
     }
@@ -3211,9 +3214,8 @@ fn next_cron_execution(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map(|zone| zone.trim().to_string())
         .filter(|zone| !zone.is_empty())
     {
-        Some(name) => {
-            jiff::tz::TimeZone::get(&name).map_err(|_| HostError::message(format!("Time zone {name} is not known")))?
-        }
+        Some(name) => crate::l10n::zone_by_name(&name)
+            .ok_or_else(|| HostError::message(format!("Time zone {name} is not known")))?,
         None => crate::service::job_time_zone(),
     };
     match crate::service::info::next_cron_execution_in(&cron, after, zone)
@@ -3626,11 +3628,9 @@ fn period_range(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::List(vec![from, thru])))
 }
 
-/// `TimeZone.getAvailableIDs()`: the zone names of the time zone database, sorted.
+/// `TimeZone.getAvailableIDs()`: the zone names the server knows, sorted ([`crate::l10n::zone_names`]).
 fn get_available_time_zones(_call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let mut names: Vec<String> = jiff::tz::db().available().map(|name| name.to_string()).collect();
-    names.sort();
-    Ok(texts(names))
+    Ok(texts(crate::l10n::zone_names()))
 }
 
 fn is_restricted_generic_entity(call: &mut Call<'_>) -> Result<Ret, HostError> {

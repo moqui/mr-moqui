@@ -225,6 +225,8 @@ Writing and the render:
 | `watchRecord(entityName, id, viewers)` | The screen is about this record, for Entity Watch ([Entity-Watch](../logic/Entity-Watch.md)): those who have it open see each other, unless `viewers` is false. The `context` element's macro calls it |
 | `isOverlaid()` | Whether the screen rendering now stands at a preview's proposed text (an overlay: a dev-aide change set or a `screen-xml` canvas, its file or a screen-extend of it); the macros then write a placeholder for its render-mode text, qvt and templates, so model-written client code does not run in the application's origin (plans/archive/Security-Review-Medium.md SEC-AI-82) |
 | `doBoundaryComments()` | Whether the screen facade's `boundary-comments` is on |
+| `getListRows()` | `{formId, view}` in a request for the rows of one view of a form-list alone ([Qvt-Client.md](../ui/Qvt-Client.md#the-rows-of-a-view)); null in any other render |
+| `startListRows()`, `endListRows()` | What is written between them is the answer to such a request, with the text their widgets hold for the end of the page. The render ends there |
 | `once(key)` | True the first time this render sees the key, for output a page needs once |
 | `stamp(src)` | Sets the source stamp of the next element written, in a render that writes stamps; `null` clears it |
 | `sendRedirectAndStopRender(url)` | Sends a redirect and stops the render |

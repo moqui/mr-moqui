@@ -137,6 +137,10 @@ along with this software (see the LICENSE.md file). If not, see
             description="Whether a password sent by a reset must be changed at the next sign-in" valueTypeEnumId="IsvText"
             confAttribute="user-facade/password/@email-require-change" sequenceNum="2060"
             operatorNote="Set email-require-change on user-facade password in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.adminResetOnly" title="Administrators only send resets" settingGroup="Sign-in policy"
+            description="Whether an administrator may only have a reset password mailed, and choose none for another account" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/password/@admin-reset-only" sequenceNum="2065"
+            operatorNote="Set admin-reset-only on user-facade password in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.resetExpireHours" title="Hours a reset stays usable" settingGroup="Sign-in policy"
             description="How long a password sent by a reset may be used" valueTypeEnumId="IsvText"
             confAttribute="user-facade/password/@email-expire-hours" sequenceNum="2070"
@@ -560,6 +564,19 @@ along with this software (see the LICENSE.md file). If not, see
             title="Days of authorization changes kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="3"/>
     <moqui.server.JobParameterDefinition jobName="purge_AccessRecords_daily" parameterName="vaultDays"
             title="Days of vault events kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="4"/>
+    <moqui.server.JobRegistration jobName="purge_EventRecords_daily" ownerApp="Framework" title="Purge the old event records"
+            description="Removes calls that ended, resolved incidents, runs of entity syncs and data loads, the record of who opened another's conversation, and deployments older than the days kept of each. A call whose recording, transcript or voicemail is still there is kept"
+            scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="24"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EventRecords_daily" parameterName="callDays"
+            title="Days of calls kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="1"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EventRecords_daily" parameterName="incidentDays"
+            title="Days of resolved incidents kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="2"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EventRecords_daily" parameterName="syncDays"
+            title="Days of sync and data load runs kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="3"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EventRecords_daily" parameterName="agentAuditDays"
+            title="Days of looks at others' conversations kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="4"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EventRecords_daily" parameterName="deployDays"
+            title="Days of deployments kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="5"/>
     <!-- The job error topic: private, sent to a failed job's recipients, each of whom receives it only with a setting of
         their own (the topic's default is not to). Its audience is who may be a job's recipient here. -->
     <moqui.server.TopicRegistration topic="ServiceJobError" ownerApp="Framework" purpose="A job run ended with an error: sent to the job's recipients"
@@ -688,6 +705,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.ReadinessProvider providerKey="admin.recoveryMail" version="1" ownerApp="System" title="Second factor recovery mail"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="emailTemplates" sequenceNum="32"/>
+    <moqui.server.ReadinessProvider providerKey="admin.accountNoticeMail" version="1" ownerApp="System" title="Account notice mail"
+            healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="emailTemplates" sequenceNum="33"/>
     <moqui.server.ReadinessProvider providerKey="admin.protocols" version="1" ownerApp="System" title="Protocols"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_CONNECTION_VIEW" fixRoute="adminProtocols" sequenceNum="35"/>
@@ -740,6 +760,17 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroupMember artifactGroupId="MalwareScanReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
             artifactName="org.moqui.resource.MalwareServices.check#ScannerReadiness"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MalwareScanReadinessALL" userGroupId="ALL_USERS" artifactGroupId="MalwareScanReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- The age of the keyring's keys and of the secrets the server keeps, org.moqui.admin.OperationServices.check#KeyAges
+        (crates/moqui-core/src/service/key_age.rs), which checks ADMIN_OPERATION_VIEW itself -->
+    <moqui.server.ReadinessProvider providerKey="admin.keyAges" version="1" ownerApp="System" title="Age of keys and secrets"
+            description="No key of the keyring and no secret the server keeps is past the age of the key policy (seal@key-rotation-days)"
+            healthGroupEnumId="AdmHgIdentity" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.OperationServices.check#KeyAges"
+            requiredPermission="ADMIN_OPERATION_VIEW" fixRoute="adminKeys" sequenceNum="55"/>
+    <moqui.security.ArtifactGroup artifactGroupId="KeyAgeReadiness" description="Age of keys and secrets: its readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="KeyAgeReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.admin.OperationServices.check#KeyAges"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="KeyAgeReadinessALL" userGroupId="ALL_USERS" artifactGroupId="KeyAgeReadiness"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"

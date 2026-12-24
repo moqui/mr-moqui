@@ -1,18 +1,15 @@
 // OWASP ASVS 3.5.3 and 4.1.4 for the framework's own screens (basic-comms, framework, tools and webroot; mr-boss's
-// InProcessProofs and mr-pass's SourceRules check theirs): a transition names the HTTP method it takes, so any other is a 405
-// before its actions run, and what a GET reaches (a transition of method get or any, and a page as it is loaded) names no
-// service of a writing verb, runs no job and writes no record. Which method to name is in docs/dev/Practices-App-Dev.md.
-// test#, export# and download# are not taken for reads: a test signs in to another server, or sets what it tests active again.
-// A service whose verb does not say that it only reads is in COMPUTES. The few that write on a GET are named in WRITES_ON_GET,
-// each with why.
+// InProcessProofs, mr-pass's SourceRules, and mr-marble's and dev-aide's TransitionMethods check theirs): a transition names the
+// HTTP method it takes, so any other is a 405 before its actions run, and what a GET reaches (a transition of method get or any,
+// and a page as it is loaded) names no service of a writing verb, runs no job and writes no record. Which method to name is in
+// docs/dev/Practices-App-Dev.md. A service whose verb does not say that it only reads is in COMPUTES. The few that write on a
+// GET are named in WRITES_ON_GET, each with why.
 // The controls: the reader finds an undeclared transition, and a GET, an any and a page that write in each of those ways, in a
 // screen made for it, and each name below is still such a call.
-// What it cannot see, as it reads the text of the screens: a write inside a service whose verb reads or in another file (a
-// script module, a .qvue or .tui.json, an included script); a service whose name comes whole from a parameter or a field, or
-// from a constant of another file; a method called by a computed name (row["delete"]()) or passed uncalled; a write to the
-// session; and a read that takes long. The proofs of V3WebFrontend and V4ApiWebService ask the server.
+// What the reader cannot see is in TransitionReader.js. The proofs of V3WebFrontend and V4ApiWebService ask the server.
 //
 // Run: ./moq test framework --spec TransitionMethods
+const { read, found, review } = ec.resource.script("component://framework/test/TransitionReader.js")
 const WRITES_ON_GET = {
     // sign-outs: a link of the pages, or a program's post; a GET another site started is refused (SEC-WEB-04)
     "webroot/screen/webroot/Login.xml#logout": ["logout#User", "logoutUser"],
@@ -49,58 +46,21 @@ const WRITES_ON_GET = {
     // a test's screen: a mark that shows whether a transition ran
     "framework/test/screen/HomeItem.xml#markSeen": ["entity-create"],
 }
-const READS = /^(?:calculate|check|compare|count|decorate|estimate|evaluate|explain|find|get|list|lookup|parse|preview|query|read|render|scan|score|search|show|suggest|validate|versions)#/
 const COMPUTES = [
     // what a dispatcher is asked is a name beside it: an operation of the inbox (read as a service's is), an app's provider
     // (a read unless it says mutation), a call of the Assist drawer, whose GETs are its reads (assist.xml)
     "run#Operation", "call#Providers", "call#Drawer",
     "run#Query", "export#Definitions", "export#CalcDocument", "export#EmailMessage", "echo#Data", "resolve#ConstitutionReference", "access#MeetingBoardImage",
-    // refuses a sign-in that is not recent; the user's organizations, put in the request's user context
+    // refuses a sign-in that is not recent; the user's organizations, put in the request's user context (a choice of one that is
+    // no longer theirs is cleared)
     "require#RecentAuth", "setup#UserOrganizationInfo",
     // makes a factor only with no factorId, which its page requires
     "setup#UserAuthcFactorTotp",
 ]
-const TRANSITION = /<transition\s((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([^]*?)<\/transition>)/g
-const WRITING = [/<(entity-(?:create|update|delete|store|set|delete-by-condition))\b/g, /\.(createOrUpdate|deleteAll|create|store|update|delete)\s*(?:\?\.)?\(\s*\)/g,
-    /\.(createBulk|updateAll|deleteRelated|deleteWithRelated|setVector|runSqlUpdateConf|sqlUpdate|setPreference|internalLoginUser|login\w+|logout\w+|viewEmailMessage|handle\w+RestCall)\s*(?:\?\.)?\(/g,
-    /\.(put(?:Text|Bytes|Stream|Upload|Content)|makeChangeSet|restoreVersion|writeZip|writeTarGz|deleteDocument|deleteMatching|startRun)\s*(?:\?\.)?\(/g,
-    /\.service\s*\.(job|special)\(/g, /\bec\.cache\s*\.(clear\w*)\(/g, /\bgetCache\([^)]*\)\s*\??\.\s*(clear|put\w*|remove\w*|getAndRemove)\(/g]
-// a service's name as a string begins it, in an attribute, a script or a template string: whole (a.BServices.store#Row), after a
-// constant or a ${} ("store#Row", `${SERVICES}.store#Row`), before one ("store#" + noun); or its verb apart from its noun:
-// .name("store", noun), verb + "#Row". A name in a constant is found where the constant is made
-const SERVICE = /["'`](?:(?:[\w.]|\$\{[^}]*\})*[.}])?([a-z]\w*)#([\w.]*)|\.name\(\s*["'`](\w+)["'`]\s*,\s*(?:["'`]([\w.]+))?|\+\s*["'`]#([A-Z]\w*)["'`]/g
-const writesOf = (body) => {
-    const services = Array.from(body.replace(/&quot;/g, '"').matchAll(SERVICE))
-        .map(([, verb, noun, apart, of, alone]) => (alone ? `?#${alone}` : `${verb || apart}#${noun || of || ""}`)).filter((name) => !READS.test(name) && !COMPUTES.includes(name))
-    return Array.from(new Set(services.concat(WRITING.flatMap((pattern) => Array.from(body.matchAll(pattern)).map(([, name]) => name))))).sort()
-}
-// a screen's transitions, and under its own name what it runs as it is loaded
-const read = (path, text) => {
-    const xml = text.replace(/<!--[^]*?-->/g, "")
-    return Array.from(xml.matchAll(TRANSITION)).map(([, attributes, body]) => ({
-        name: `${path}#${/\bname="([^"]*)"/.exec(attributes)?.[1]}`, method: /\bmethod="([^"]*)"/.exec(attributes)?.[1], body: body || "",
-    })).concat({ name: path, method: "get", body: xml.replace(TRANSITION, "") })
-}
-const found = (all) => ({
-    undeclared: all.filter(({ method }) => !["get", "post", "put", "patch", "delete", "any"].includes(method)).map(({ name }) => name),
-    writing: all.filter(({ method }) => method === "get" || method === "any")
-        .flatMap(({ name, body }) => writesOf(body).map((write) => `${name}: ${write}`)),
-})
 feature("v5.0.0-3.5.3 and v5.0.0-4.1.4: each transition of the framework's screens declares its method and a GET writes nothing", {
     when() {
-        const all = []
-        const walk = (ref, path) => {
-            for (const child of Array.from(ref.getDirectoryEntries())) {
-                const name = `${path}/${child.getFileName()}`
-                if (name.endsWith(".xml")) all.push(...read(name, child.getText()))
-                // a screen's own sources are not in the built libraries beside webroot's
-                else if (child.isDirectory() && !/\/(?:css|js|libs)$/.test(name)) walk(child, name)
-            }
-        }
-        for (const component of ["basic-comms", "framework", "tools", "webroot"]) for (const directory of ["screen", "template", "test/screen"]) {
-            const ref = ec.resource.getLocationReference(`component://${component}/${directory}`)
-            if (ref.getExists()) walk(ref, `${component}/${directory}`)
-        }
+        const screens = review(["basic-comms", "framework", "tools", "webroot"].flatMap((component) =>
+            ["screen", "template", "test/screen"].map((directory) => `${component}/${directory}`)), WRITES_ON_GET, COMPUTES)
         const made = read("x", `<screen><transition name="a"><default-response url="."/></transition>
             <!-- <transition name="old"/> -->
             <transition name="b" method="get"><service-call name="a.BServices.store#Row" in-map="{id:id}"/></transition>
@@ -117,19 +77,28 @@ feature("v5.0.0-3.5.3 and v5.0.0-4.1.4: each transition of the framework's scree
                 ec.service.sync().name(verb + '#Thing').call(); ec.service.sync().name('update', name).call(); ec.service.sync().name(BASE + 'download#File').call()</script></actions>
             <widgets><section name="s" condition="ec.service.sync().name('a.BServices.touch#Row').call()"><widgets>
                 <label text="\${ec.service.sync().name(&quot;a.BServices.mail#Row&quot;).call().text}"/><link url="../Other#part" text="#Heading"/></widgets></section></widgets></screen>`)
-        const base = found(all)
-        const reviewed = Object.entries(WRITES_ON_GET).flatMap(([name, writes]) => writes.map((write) => `${name}: ${write}`))
-        return { count: all.length, undeclared: base.undeclared, unreviewed: base.writing.filter((line) => !reviewed.includes(line)),
-            gone: reviewed.filter((line) => !base.writing.includes(line)), made: found(made), named: found(named).writing }
+        // a verb that is an expression, a reading verb that writes, a record told true; and the ones that are no such name
+        const computed = read("z", `<screen><transition name="a" method="get"><service-call name="a.BServices.\${operation}#Row"/></transition>
+            <transition name="b" method="get"><actions><script>ec.service.sync().name(\`a.BServices.\${isNew ? 'create' : 'update'}#Row\`).call()</script></actions></transition>
+            <transition name="c" method="get"><actions><script>ec.service.sync().name('a.BServices.' + verb + '#' + noun).call()</script></actions></transition>
+            <transition name="d" method="get"><actions><script>ec.service.sync().name("a.BServices.create" + "#" + noun).call()</script></actions></transition>
+            <transition name="e" method="get"><actions><script>ec.service.sync().name([verb, noun].join("#")).call()</script></actions></transition>
+            <transition name="f" method="get"><actions><script>ec.service.sync().name(verb + '#a.b.Row').call(); ec.service.sync().name(verb + \`#\${noun}\`).call()</script></actions></transition>
+            <transition name="g" method="get"><service-call name="mantle.ledger.LedgerServices.check#NextFiscalTimePeriods"/></transition>
+            <transition name="h" method="get"><actions><script>row.create(true)</script></actions></transition>
+            <transition name="i" method="get"><actions><script>const tag = '#' + word; const at = [a, b].join('/'); const link = page + '#notes'
+                ec.service.sync().name("a.BServices.get" + "#" + noun).call(); ec.service.sync().name(\`\${BASE}.find#Row\`).call()</script></actions></transition></screen>`)
+        return { screens, made: found(made, COMPUTES), named: found(named, COMPUTES).writing, computed: found(computed, COMPUTES).writing }
     },
-    then({ count, undeclared, unreviewed, gone, made, named }) {
-        count > 2000
-        undeclared.join("\n") == ""
-        unreviewed.join("\n") == ""
-        gone.join("\n") == ""
+    then({ screens, made, named, computed }) {
+        screens.count > 2000
+        screens.undeclared.join("\n") == ""
+        screens.unreviewed.join("\n") == ""
+        screens.gone.join("\n") == ""
         // the controls
         made.undeclared.join() == "x#a"
         made.writing.join() == "x#b: store#Row,x#d: entity-update,x#f: clear,x#f: delete,x#f: internalLoginUser,x#f: putText,x#f: sqlUpdate,x: delete#a.Row,x: job,x: send#Row,x: update"
         named.join() == "y: ?#Thing,y: download#File,y: mail#Row,y: send#Mail,y: store#,y: test#Mail,y: touch#Row,y: update#"
+        computed.join() == "z#a: ?#Row,z#b: ?#Row,z#c: ?#,z#d: create#,z#e: ?#,z#f: ?#,z#f: ?#a.b.Row,z#g: check#NextFiscalTimePeriods,z#h: create"
     },
 })

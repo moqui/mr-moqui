@@ -147,7 +147,7 @@ feature("registered commands from any session; the command line closed to a line
         // what a command read is in the room only: no snippet in the room list, a push or the search index
         snippet == "Command answer"
         content.privateText === true
-        audit.some(row => row.commandLine == "js refused: not from a place the command line is open to" && row.exitStatus === 2)
+        audit.some(row => row.commandLine == "js refused: not from a place or a session the command line is open to" && row.exitStatus === 2)
         audit.some(row => row.commandLine == "status" && row.username == "john.doe" && row.clientIp == "chat" && row.exitStatus === 0)
         audit.some(row => row.commandLine == "frobnicate (unknown)")
     }

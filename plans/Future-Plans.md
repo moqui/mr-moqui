@@ -879,6 +879,26 @@ From [Order-Task-Screens](Order-Task-Screens.md) (part B). The user held this fo
   To settle with it: a field that only some groups may see, a required field or an option list that differs on the target, several
   source records for one target (an invoice of two orders), and whether a later change of the source follows.
 
+## One day for everyone on an order
+
+From [Order-Task-Screens](Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
+user's own time zone, so users in different zones can see different days for one order, and an order can be late for one of them and not
+yet for another. The seller's day for everyone (the time zone of the selling organization, or of the facility it ships from) would be one
+day in every app, for the customer too. It has to change every order screen, list, form, alert and email together, with the days already
+stored, which are moments in the time zone of who entered them.
+
+## PayTrace's card fields on a page apart
+
+Staff add a customer's new card in PayTrace's fields, whose script runs at BOSS's own address and could change what BOSS keeps in the
+browser. So it is off as shipped and refused in production ([PayTrace](../runtime/components/addon/mr-mantle/docs/PayTrace.md)). Two ways
+to separate it:
+
+- **A host name of its own** for the window's page: the sure way, as the browser then keeps nothing of BOSS for that page. It needs a
+  second name and certificate at each site, a conf setting for it, and a way for the page to hand over the token with no session there
+  (a one-time value of the entry).
+- **A sandboxed frame** (`sandbox="allow-scripts allow-forms"`, without `allow-same-origin`) that gives only the token to our page around
+  it. It needs no second name, but PayTrace's own frames are in the sandbox too and may not work: try it with a sandbox account first.
+
 ## Messaging — runtime-reflective FlatBuffers ([Messaging.md](proposals/Messaging.md), 1286 lines)
 Binary request/response and WebSocket document subscriptions using FlatBuffers `.bfbs` schemas generated at runtime from service, screen-transition and Data Document definitions, with a Rust reflective reader, a browser reader/writer on Emscripten WASM, shared message buffers and large-scale fan-out. JSON and other contracts stay. Status: roadmap shows 0 of 6 phases done. Today `moqui-browser` speaks JSON ([`crates/moqui-browser/src/api.rs`](../crates/moqui-browser/src/api.rs)) and cites this plan for the binary forms. Prerequisites in place: Wasm browser build, cached QuickJS service functions, committed-update path. Go/no-go gates are in §19; capacity model in §12–13.
 

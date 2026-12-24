@@ -6,6 +6,8 @@ test("columnar frames retain ragged nulls and CSV protects spreadsheet formulas"
         { name: "amount", type: "number", values: [-2] }] };
     assert.deepEqual(report.rows(frame), [['=SUM(A1)', -2], ['a,"b', null]]);
     assert.equal(report.csv(frame), '\uFEFF"name","amount"\r\n"\'=SUM(A1)","-2"\r\n"a,""b",""');
+    // the rule of every CSV a person opens (moqui-lib csv_formula_guarded): a NUL first, or a formula after white space
+    assert.equal(report.csv({fields:[{name:'t',type:'string',values:['\0=1',' =1','a=1']}]}), '\uFEFF"t"\r\n"\'\0=1"\r\n"\' =1"\r\n"a=1"');
     assert.equal(report.csv({fields:[{name:'numeric',type:'number',values:['-0.3']},{name:'text',type:'string',values:['-2+CMD()']}]}), '\uFEFF"numeric","text"\r\n"-0.3","\'-2+CMD()"');
     assert.equal(report.format(null, {}), "—");
     assert.equal(report.format(null, { noValue: "Missing" }), "Missing");

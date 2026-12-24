@@ -215,6 +215,10 @@ mod cluster_notify;
 // whether the kernel's clock is synchronized (plans/archive/Chat-Mesh.md §4.2), read where a server boots
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod clock_sync;
+#[cfg(any(feature = "axum", feature = "tui"))]
+mod recheck;
+#[cfg(any(feature = "axum", feature = "tui"))]
+pub use recheck::set_recheck_for_tests;
 // The `moqui>` command line: SSH's admin shell, and the browser terminal's on a dev instance (devtools).
 #[cfg(any(feature = "ssh", all(feature = "devtools", feature = "tui")))]
 mod command;
@@ -509,7 +513,7 @@ impl Server {
         #[cfg(feature = "inbound-smtp")]
         {
             let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| smtp::SmtpAddress::default()).0)
+            factory.extension(|_| smtp::SmtpAddress::default()).get()
         }
         #[cfg(not(feature = "inbound-smtp"))]
         {
@@ -3216,6 +3220,11 @@ fn register_services(
         tracing::warn!(
             "{} service definition problem(s), those services are not registered; run `moqui lint` for details",
             skipped.len()
+        );
+    }
+    for name in moqui_core::service::undefined_recent_auth_jobs() {
+        tracing::error!(
+            "The conf's recent-auth-job {name} is no service: who starts a job of the one that was meant is not asked for a recent sign-in"
         );
     }
     Ok(())

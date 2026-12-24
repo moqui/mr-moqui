@@ -342,6 +342,18 @@ along with this software (see the LICENSE.md file). If not, see
         DATABASE_ADMIN). A refusal is a message error with no out-parameters; a statement that fails is in its result
         (error), not a message error. Every statement run writes a DatabaseAudit row (DbaSql), reads and failures
         included. -->
+    <service verb="open" noun="SqlRunner" type="rust" location="moqui_tools::sql_service::open_sql_runner" transaction="ignore">
+        <description>Open the SQL Runner for the caller's session, as its page does: asks for a sign-in in the last five
+            minutes (docs/security/Recent-Auth.md) and answers opened. The services that run SQL, a grid of a query and a saved
+            query's save refuse a session that did not open it; one that did is not asked again while it uses it, up to an
+            hour between uses. A run while the sign-in is recent opens it too.</description>
+        <out-parameters><parameter name="opened" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="check" noun="SqlRunner" type="rust" location="moqui_tools::sql_service::check_sql_runner" transaction="ignore">
+        <description>Whether a run in the caller's session would be asked for the sign-in now (open#SqlRunner), for a page
+            with a form for it (the terminal's). It asks nobody and opens nothing.</description>
+        <out-parameters><parameter name="asks" type="Boolean"/></out-parameters>
+    </service>
     <service verb="classify" noun="Sql" type="rust" location="moqui_tools::sql_service::classify_sql" transaction="ignore">
         <description>The statements of sqlText as a run with Allow Changes needs them confirmed: each with changes (it
             may change data), ownTransaction (VACUUM, CREATE INDEX CONCURRENTLY, CREATE DATABASE: runs on its own),

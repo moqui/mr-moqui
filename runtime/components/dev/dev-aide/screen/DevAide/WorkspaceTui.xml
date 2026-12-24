@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ==== reads for the page's parts, as JSON ==== -->
     <!-- the tree's nodes (the tui tree node): a directory's entries from list#Directory, `#` the root's; the directories
         on treeOpenPath come with their entries, so the tree opens at the file -->
-    <transition name="fileTree" read-only="true">
+    <transition name="fileTree" method="post" read-only="true">
         <actions><script><![CDATA[
             const workspace = sri.buildUrl('../Workspace').path
             const parts = String(context.treeOpenPath || '').split('/').filter((part) => part)
@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- Go to file: the root's files (find#Files) that hold every word typed, those whose name holds it first -->
-    <transition name="fileChoices" read-only="true">
+    <transition name="fileChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const files = Array.from((ec.service.sync().name('org.moqui.devaide.WorkspaceServices.find#Files').parameters({rootId: rootId}).call() || {}).files || [])
             const term = String(context.term || '').trim().toLowerCase()
@@ -88,16 +88,24 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the code component's check (800 ms after the typing stops) and its completion: the schema digest of the root element -->
-    <transition name="checkText"><service-call name="org.moqui.devaide.WorkspaceServices.check#File" in-map="true" web-send-json-response="true"/>
+    <transition name="checkText" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.check#File" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <transition name="schemaDigest" read-only="true"><service-call name="org.moqui.dev.DevToolsServices.get#SchemaDigest" in-map="true" web-send-json-response="true"/>
+    <transition name="schemaDigest" method="post" read-only="true"><service-call name="org.moqui.dev.DevToolsServices.get#SchemaDigest" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
 
     <!-- ==== the file ==== -->
     <!-- Save: the text read at baseHash, or with overDisk the text a conflict kept, over the disk's hash. A conflict keeps
         both texts for the compare; a save keeps its problems for the file at its new hash. -->
-    <transition name="saveFile">
-        <actions><script><![CDATA[
+    <transition name="saveFile" method="post">
+        <actions>
+            <!-- conf: the form has the password (and the code) in it, as an edit may take longer than a sign-in is recent -->
+            <if condition="context.password || context.code">
+                <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                        out-map="reauthOut" transaction="force-new"/>
+                <check-errors/>
+                <if condition="reauthOut.codeNeeded"><return error="true" message="${reauthOut.codeText}"/></if>
+            </if>
+            <script><![CDATA[
             const conflictKey = 'DevAideTui.conflict'
             let text = context.fileText
             let base = context.baseHash
@@ -139,13 +147,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
     <!-- Take the disk's: forget the text a conflict kept; the page reads the file again -->
-    <transition name="takeDisk">
+    <transition name="takeDisk" method="post">
         <actions><script>ec.web.sessionAttributes.remove('DevAideTui.conflict')</script></actions>
         <default-response url="../Workspace"/>
     </transition>
     <!-- Load this file: a data file's records into the database (a site component's), audited -->
-    <transition name="loadDataFile">
+    <transition name="loadDataFile" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.devaide.EntityServices.load#SeedFile').parameters({rootId, path}).call() || {}
             if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('Loaded') + ' ' + out.records + ' ' + ec.l10n.localize('records from') + ' ' + out.file, 'success')
@@ -156,7 +165,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Load the changed records (plans/archive/design-dev-aide.md 12), three ways as the browser's: planned, then loaded with the
         plan's hashes when nothing needs a choice; a conflict, a removal or a record not compared for this user is never
         settled here by default, so the answer names them for the browser's data file view -->
-    <transition name="loadChangedRecords">
+    <transition name="loadChangedRecords" method="post">
         <actions><script><![CDATA[
             const plan = ec.service.sync().name('org.moqui.devaide.EntityServices.plan#DataLoad').parameters({rootId, path}).call() || {}
             if (!ec.message.hasError()) {
@@ -178,7 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="../Workspace"><parameter name="rootId"/><parameter name="path"/></error-response>
     </transition>
     <!-- Check: the file's problems as a save would find them, kept as a save's are -->
-    <transition name="checkFile">
+    <transition name="checkFile" method="post">
         <actions><script><![CDATA[
             const file = ec.service.sync().name('org.moqui.devaide.WorkspaceServices.get#File').parameters({rootId: rootId, path: path}).call() || {}
             if (!ec.message.hasError()) {
@@ -194,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="createFile">
+    <transition name="createFile" method="post">
         <actions>
             <service-call name="org.moqui.devaide.WorkspaceServices.create#File" in-map="{rootId:rootId, path:newPath, text:''}" out-map="made"/>
             <set field="path" from="made?.path || path"/>
@@ -203,13 +212,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="createDirectory">
+    <transition name="createDirectory" method="post">
         <actions><service-call name="org.moqui.devaide.WorkspaceServices.create#Directory" in-map="{rootId:rootId, path:newPath}"/>
             <message type="success">Made the folder ${newPath}</message></actions>
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="renamePath">
+    <transition name="renamePath" method="post">
         <actions>
             <service-call name="org.moqui.devaide.WorkspaceServices.rename#Path" in-map="{rootId:rootId, path:path, to:to}" out-map="moved"/>
             <set field="path" from="moved?.path || path"/>
@@ -217,7 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="deletePath">
+    <transition name="deletePath" method="post">
         <actions>
             <service-call name="org.moqui.devaide.WorkspaceServices.delete#Path" in-map="{rootId:rootId, path:path}"/>
             <message type="success">Deleted ${path}</message>
@@ -229,19 +238,19 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- ==== git: the selected files (paths, a comma list from a row action) or the open one (path) ==== -->
-    <transition name="stageFiles">
+    <transition name="stageFiles" method="post">
         <actions><service-call name="org.moqui.devaide.VcsServices.stage#Files" in-map="{rootId:rootId, paths:String(paths || path || '').split(',').filter((one) =&gt; one)}"/>
             <message type="success">Staged</message></actions>
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="unstageFiles">
+    <transition name="unstageFiles" method="post">
         <actions><service-call name="org.moqui.devaide.VcsServices.unstage#Files" in-map="{rootId:rootId, paths:String(paths || path || '').split(',').filter((one) =&gt; one)}"/>
             <message type="success">Unstaged</message></actions>
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="discardFiles">
+    <transition name="discardFiles" method="post">
         <actions>
             <service-call name="org.moqui.devaide.VcsServices.discard#Files" in-map="{rootId:rootId, paths:String(paths || path || '').split(',').filter((one) =&gt; one)}"/>
             <message type="success">Discarded the changes</message>
@@ -251,7 +260,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="../Workspace"/>
     </transition>
     <!-- Commit, and with the Commit and push button the push after it -->
-    <transition name="commitChanges">
+    <transition name="commitChanges" method="post">
         <actions><script><![CDATA[
             const lastLine = (text) => String(text || '').trim().split(/\r?\n/).pop()
             const out = ec.service.sync().name('org.moqui.devaide.VcsServices.commit#Changes').parameters({rootId: rootId, summary: context.summary || '',
@@ -269,7 +278,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="../Workspace"/>
     </transition>
     <!-- Fetch, Pull and Push run to the end here (no progress, no operationId) and say git's last line -->
-    <transition name="gitNetwork">
+    <transition name="gitNetwork" method="post">
         <actions><script><![CDATA[
             const verbs = {fetch: 'fetch#Remote', pull: 'pull#Remote', push: 'push#Remote'}
             const done = {fetch: 'Fetched', pull: 'Pulled', push: 'Pushed'}
@@ -306,7 +315,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="switchBranch">
+    <transition name="switchBranch" method="post">
         <actions>
             <service-call name="org.moqui.devaide.VcsServices.switch#Branch" in-map="{rootId:rootId, branch:branch}" out-map="switched"/>
             <message type="success">On ${branch}</message>
@@ -315,20 +324,20 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="createBranch">
+    <transition name="createBranch" method="post">
         <actions><service-call name="org.moqui.devaide.VcsServices.create#Branch" in-map="{rootId:rootId, branch:branch}"/>
             <message type="success">On ${branch}</message></actions>
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="signAgreement">
+    <transition name="signAgreement" method="post">
         <actions><service-call name="org.moqui.devaide.HostingServices.sign#Agreement" in-map="{rootId:rootId, legalName:legalName}" out-map="signedOut"/>
             <message type="success">Signed: ${signedOut?.line ?? ''}. Push it to the server.</message></actions>
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
     <!-- Cherry-pick or Revert the commit shown; a stop at conflicts is the browser's to resolve -->
-    <transition name="replayCommit">
+    <transition name="replayCommit" method="post">
         <actions><script><![CDATA[
             const verbs = {cherryPick: 'cherryPick#Commit', revert: 'revert#Commit'}
             if (!verbs[context.replay]) {
@@ -344,7 +353,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Workspace"/>
         <error-response url="../Workspace"/>
     </transition>
-    <transition name="restartServer">
+    <transition name="restartServer" method="post">
         <actions><service-call name="org.moqui.dev.DevToolsServices.restart#Server"/>
             <script>ec.web.sessionAttributes.remove('DevAideTui.restart')</script>
             <message type="warning">Restarting…</message></actions>
@@ -662,6 +671,10 @@ along with this software (see the LICENSE.md file). If not, see
                             </button-menu>
                         </container>
 
+                        <!-- before conf is typed in, moved or deleted -->
+                        <section name="WorkspaceConfConfirm" condition="file.asksRecentAuth"><widgets>
+                            <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+                        </widgets></section>
                         <section name="WorkspaceConflict" condition="conflictDiff"><widgets>
                             <container-box type="warning"><box-header title="${path} changed on disk since it was opened"/><box-body>
                                 <label type="p" text="The diff takes the disk's text to yours."/>
@@ -686,6 +699,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="path"><default-field><hidden/></default-field></field>
                                 <field name="baseHash"><default-field><hidden/></default-field></field>
                                 <field name="fileText"><default-field><hidden/></default-field></field>
+                                <field name="password" hide="!file.asksRecentAuth"><default-field title="Your password"
+                                        tooltip="To save conf when you signed in more than five minutes ago"><password size="30"/></default-field></field>
+                                <field name="code" hide="!file.asksRecentAuth"><default-field title="Authentication code"
+                                        tooltip="Only for an account with a second factor"><text-line size="10"/></default-field></field>
                                 <field name="submitButton"><conditional-field condition="!fileReadOnly" title="Save (Ctrl+S)"><submit/></conditional-field>
                                     <default-field><ignored/></default-field></field>
                             </form-single>

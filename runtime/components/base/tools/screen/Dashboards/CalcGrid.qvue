@@ -162,7 +162,7 @@ module.exports = {
         url(name) { return this.screenPath + '/' + name; },
         // a transition's answer, with the profile chosen; its errors shown, null then
         call(name, params, method) {
-            return moqui.request(this.url(name), { method: method || 'GET', params: Object.assign({}, this.requestParams, params || {}) }).then((result) => {
+            return moqui.request(this.url(name), { method: method || 'GET', reauth: true, params: Object.assign({}, this.requestParams, params || {}) }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 return json;
@@ -256,7 +256,11 @@ module.exports = {
             const link = document.createElement('a');
             link.href = this.url('calcExport') + '?roomId=' + encodeURIComponent(this.room.roomId) + (this.profileId ? '&profileId=' + encodeURIComponent(this.profileId) : '');
             link.download = (this.room.title || 'Workbook') + '.xlsx';
-            document.body.appendChild(link); link.click(); link.remove();
+            const send = () => { document.body.appendChild(link); link.click(); link.remove(); };
+            // with no profile the workbook may hold any entity's rows, and the download needs a recent sign-in, which a download
+            // cannot ask for itself
+            if (this.profileId || !moqui.reauth) send();
+            else moqui.reauth.ensure().then(send, (err) => { if (err && err.errors) moqui.notifyMessages(null, err.errors); });
         },
         openSave() {
             this.saveTitle = this.room.title || '';

@@ -69,7 +69,7 @@ pub use facade::{
     WriteSwitchScope, WriteSwitches,
 };
 pub use find::{
-    EntityFind, EntityListIterator, Purged, BULK_CHUNK, TYPE_FORWARD_ONLY, TYPE_SCROLL_INSENSITIVE,
+    EntityFind, EntityListIterator, Purged, QueryTexts, BULK_CHUNK, TYPE_FORWARD_ONLY, TYPE_SCROLL_INSENSITIVE,
     TYPE_SCROLL_SENSITIVE,
 };
 #[cfg(any(test, feature = "test-support"))]

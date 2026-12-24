@@ -660,9 +660,9 @@ feature("the screen builder's anchors and intents as the browser makes them", {
             ]
         )
         button[0].xml ==
-            '<transition name="approve"><service-call name="a.B.approve#C" in-map="true"/><default-response url="."/></transition>'
+            '<transition name="approve" method="post"><service-call name="a.B.approve#C" in-map="true"/><default-response url="."/></transition>'
         ops.rowActionXml({name: "approveRow", transition: "approve", text: "Approve", keyField: "orderId"}) ==
-            '<field name="approveRow"><default-field><link url="approve" text="Approve" link-type="anchor" parameter-map="{orderId: orderId}"/></default-field></field>'
+            '<field name="approveRow"><default-field><link url="approve" text="Approve" link-type="hidden-form-link" parameter-map="{orderId: orderId}"/></default-field></field>'
         ops.textAttribute(el("label", [0])) == "text"
         ops.textAttribute(el("form-list", [0])) == null
         // the terminal's own: a move as Alt+Up and Alt+Down make it, and the outline as tree rows with its anchors marked

@@ -77,7 +77,7 @@
         const cell = (value, field) => {
             let text = value === null || value === undefined ? "" : String(value);
             const numeric = field && field.type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text);
-            if (typeof value === "string" && !numeric && /^[=+@\-\t\r]/.test(text)) text = "'" + text;
+            if (typeof value === "string" && !numeric && /^[\t\r\0]|^\s*[=+\-@]/.test(text)) text = "'" + text;
             return '"' + text.replace(/"/g, '""') + '"';
         };
         const fields = report.fields(frame);

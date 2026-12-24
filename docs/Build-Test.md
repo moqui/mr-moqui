@@ -709,8 +709,7 @@ It is also the release of everything the packages carry beside `moqui`, for audi
 `MOQUI_BUILD_REVISION` from it, so the server, the ML helper's hello and the GPL helper's build record name the
 released commit.
 Install the pinned Rust toolchain with the wasm32-unknown-unknown target, Node 22.13 or later with npm, and the platform build
-prerequisites before disconnecting. On Debian the embedded Postgres standby also needs `libpq5` for WAL replay, and the
-specs' legacy time zone names (`US/Central`) need `tzdata-legacy`.
+prerequisites before disconnecting. On Debian the embedded Postgres standby also needs `libpq5` for WAL replay.
 Unpack the archive and run `./moq build --offline --release` in its root.
 An ordinary checkout can also use `--offline` once the package and Postgres caches are populated.
 
@@ -833,6 +832,23 @@ incremental rebuilds after an edit work as before; profiles and `CARGO_INCREMENT
 
 The repo's `.cargo/config.toml` does not set `rustc-wrapper`: cargo fails at once when that binary is missing. To use
 sccache outside `./moq` too, set `RUSTC_WRAPPER=sccache` in the shell.
+
+### Several checkouts on one machine
+
+Worktrees and agents that build side by side compile the same crates, and several at once are slower than one after
+the other. Two tasks help:
+
+- `./moq reuse-build [checkout]` clones the finished third-party crates from another checkout's `target/` (the main one
+  by default) into this one's: under a minute and no disk space on APFS, Btrfs and XFS. The first build then compiles
+  the workspace's crates alone. Those are never cloned, since cargo names them by their path in the workspace and would
+  take the other checkout's for this one's. Unlike sccache it needs no setting and also serves `cargo clippy` and
+  `cargo check`, but it copies what is there at that moment, where sccache fills as you build.
+- `./moq one-build <command...>` runs a command that compiles when no other `one-build` of the same user does, and says
+  what it waits for: `./moq one-build cargo test -p moqui-core --lib -- user::`, `./moq one-build ./moq build`. After
+  the compile, a test or a program runs without the lock. A build started without it neither waits nor is waited for.
+
+Delete a worktree's `target/` when its work is merged: each one grows to 100 GB and more, most of it incremental state.
+`./moq tidy-cargo` drops what the current build does not use.
 
 ### Desktop app
 

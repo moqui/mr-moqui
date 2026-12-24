@@ -154,6 +154,15 @@ pub(crate) fn refuse(reason_code: &str, message: &str) -> Out {
     Ok(BTreeMap::from([("reasonCode".to_string(), Value::string(reason_code))]))
 }
 
+/// The answer of a terminal the rules refuse; one that a recent sign-in would open says so in the header a page's request
+/// asks by too (`X-Moqui-Reauth`), for the Dev AIDE's Rebuild and Run locally, which open one within their own service.
+fn refused(refusal: access::Refusal) -> Out {
+    if refusal == access::Refusal::ReauthRequired {
+        moqui_core::service::ask_for_sign_in();
+    }
+    refuse(refusal.code(), refusal.message())
+}
+
 pub(super) fn text(parameters: &BTreeMap<String, Value>, key: &str) -> String {
     parameters
         .get(key)
@@ -315,9 +324,11 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
     let ticket = text(parameters, "ticket");
     let recent =
         |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &username, millis);
-    if let Err(refusal) = access::check(access::Switches::of(&factory), kind, &facts, &permitted, &recent) {
+    if let Err(refusal) = access::check(access::Switches::of(&factory), kind, &facts, &permitted, &recent)
+        .and_then(|()| access::check_opened(kind, &facts, &recent))
+    {
         tracing::info!("terminal {} session refused for {username}: {refusal:?}", kind.as_str());
-        return refuse(refusal.code(), refusal.message());
+        return refused(refusal);
     }
     let opened = match kind {
         Kind::Apps => registry.open_apps(&factory, &username, &title, cols, rows),
@@ -746,8 +757,10 @@ fn restart_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Enti
         &facts,
         &permitted,
         &recent,
-    ) {
-        return refuse(refusal.code(), refusal.message());
+    )
+    .and_then(|()| access::check_opened(Kind::Thread, &facts, &recent))
+    {
+        return refused(refusal);
     }
     match super::thread::restart(&factory, &registry, &username, &text(parameters, "sessionId"), &facts) {
         Ok(session) => {

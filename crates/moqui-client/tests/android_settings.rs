@@ -3574,3 +3574,182 @@ fn the_credential_provider_is_bound_by_the_os_alone_from_android_14() {
     let rust = read(&root().join("crates/moqui-mobile/src/native.rs"));
     assert!(rust.contains("Java_org_moqui_mobile_Native_passkey<"));
 }
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-STORAGE-2 (docs/security/proofs/clients/README.md), static: none of the
+/// app's files go to a cloud backup or to another device. The application refuses backups (`allowBackup`, and
+/// `fullBackupContent` for before Android 12), its rules for Android 12 and later leave out every domain both ways, and
+/// no other manifest a build merges says otherwise.
+#[test]
+fn nothing_of_the_android_app_is_backed_up_or_moved_to_another_device() {
+    let main = android().join("app/src/main");
+    let manifest = without_xml_comments(&read(&main.join("AndroidManifest.xml")));
+    let application = start_tags(&manifest, "application");
+    assert_eq!(application.len(), 1);
+    for (attribute, value) in [
+        ("android:allowBackup", "false"),
+        ("android:fullBackupContent", "false"),
+        ("android:dataExtractionRules", "@xml/data_extraction_rules"),
+    ] {
+        assert_eq!(attribute_values(application[0], attribute), [value], "{attribute}");
+    }
+    for (name, dir) in every_set() {
+        let path = dir.join("AndroidManifest.xml");
+        if name == "main" || !path.exists() {
+            continue;
+        }
+        let xml = without_xml_comments(&read(&path));
+        for attribute in [
+            "android:allowBackup",
+            "android:fullBackupContent",
+            "android:dataExtractionRules",
+        ] {
+            assert!(!xml.contains(attribute), "{}: {attribute}", path.display());
+        }
+    }
+    let rules = without_xml_comments(&read(&main.join("res/xml/data_extraction_rules.xml")));
+    assert!(!rules.contains("<include"), "a domain is let out: {rules}");
+    for way in ["cloud-backup", "device-transfer"] {
+        let part = rules
+            .split_once(&format!("<{way}>"))
+            .and_then(|(_, rest)| rest.split_once(&format!("</{way}>")))
+            .map(|(part, _)| part)
+            .unwrap_or_else(|| panic!("no {way} in {rules}"));
+        let excluded = start_tags(part, "exclude");
+        for domain in ["root", "file", "database", "sharedpref", "external"] {
+            assert!(
+                excluded
+                    .iter()
+                    .any(|tag| attribute_values(tag, "domain") == [domain] && attribute_values(tag, "path") == ["."]),
+                "{way} lets {domain} out: {part}"
+            );
+        }
+    }
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PLATFORM-1 (docs/security/proofs/clients/README.md), static: every component
+/// of the app and of the phone APK's libraries says whether other apps reach it, and those that they do are the ones
+/// named here, each with the system permission a caller needs. The ones with none are the app's own page (whose links are
+/// proven one by one, `src/lib.rs`), the two services Android's account and sync managers bind, and the activities that
+/// Android's SMS and phone roles ask to be open. A new one belongs in this list with the reason another app may call it.
+#[test]
+fn other_apps_reach_only_the_components_named_here() {
+    let expected = [
+        ("debug", ".DebugRingReceiver", "android.permission.DUMP"),
+        (
+            "main",
+            ".CallConnectionService",
+            "android.permission.BIND_TELECOM_CONNECTION_SERVICE",
+        ),
+        ("main", ".ContactsAuthenticatorService", ""),
+        ("main", ".ContactsSyncService", ""),
+        ("main", ".MainActivity", ""),
+        (
+            "main",
+            ".MoquiAutofillService",
+            "android.permission.BIND_AUTOFILL_SERVICE",
+        ),
+        (
+            "main",
+            ".MoquiCredentialProviderService",
+            "android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE",
+        ),
+        ("tauri-plugin-sim-dialer/main", ".SimDialActivity", ""),
+        (
+            "tauri-plugin-sim-dialer/main",
+            ".SimInCallService",
+            "android.permission.BIND_INCALL_SERVICE",
+        ),
+        (
+            "tauri-plugin-sim-dialer/main",
+            ".SimScreeningService",
+            "android.permission.BIND_SCREENING_SERVICE",
+        ),
+        (
+            "tauri-plugin-sim-sms/main",
+            "org.moqui.simsms.MmsDeliverReceiver",
+            "android.permission.BROADCAST_WAP_PUSH",
+        ),
+        ("tauri-plugin-sim-sms/main", "org.moqui.simsms.SimComposeActivity", ""),
+        (
+            "tauri-plugin-sim-sms/main",
+            "org.moqui.simsms.SimRespondService",
+            "android.permission.SEND_RESPOND_VIA_MESSAGE",
+        ),
+        (
+            "tauri-plugin-sim-sms/main",
+            "org.moqui.simsms.SmsDeliverReceiver",
+            "android.permission.BROADCAST_SMS",
+        ),
+    ];
+    let mut reached = Vec::new();
+    for (set, dir) in every_set() {
+        let path = dir.join("AndroidManifest.xml");
+        if !path.exists() {
+            continue;
+        }
+        let xml = without_xml_comments(&read(&path));
+        for kind in ["activity", "activity-alias", "service", "receiver", "provider"] {
+            for tag in start_tags(&xml, kind) {
+                let one = |name: &str| attribute_values(tag, name).into_iter().next().unwrap_or_default();
+                let name = one("android:name");
+                match one("android:exported").as_str() {
+                    "true" => reached.push((set.clone(), name, one("android:permission"))),
+                    "false" => {}
+                    other => panic!("{}: {name} says exported=\"{other}\"", path.display()),
+                }
+            }
+        }
+    }
+    reached.sort();
+    let expected: Vec<(String, String, String)> = expected
+        .iter()
+        .map(|(set, name, permission)| (set.to_string(), name.to_string(), permission.to_string()))
+        .collect();
+    assert_eq!(reached, expected);
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-PLATFORM-1, static: a pending intent another app holds is one it cannot
+/// change, but where Android itself fills in the answer: a chat notification's Reply, the autofill and the credential
+/// provider's unlock, the USB permission's outcome and an SMS's result. Each file that makes such a one is named here
+/// with how many, and gives it a target of the app's own, so what is filled in goes nowhere else.
+#[test]
+fn a_pending_intent_can_be_filled_in_only_where_android_answers_by_it() {
+    let expected = [
+        ("ChatNotifications.kt", 1, "ChatActionReceiver::class.java"),
+        (
+            "MeshRadio.kt",
+            1,
+            "Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)",
+        ),
+        ("MoquiAutofillService.kt", 1, "AutofillActivity::class.java"),
+        ("MoquiCredentialProviderService.kt", 1, "CredentialActivity::class.java"),
+        ("SimSms.kt", 1, "SimSentReceiver::class.java"),
+    ];
+    let mut found = Vec::new();
+    let mut made = 0;
+    for (_, dir) in every_set() {
+        for path in files_under(&dir, &|file| file.ends_with(".kt")) {
+            let lexed = lex(&read(&path));
+            made += lexed.bare.matches("PendingIntent.get").count();
+            let mutable = lexed.bare.matches("FLAG_MUTABLE").count();
+            if mutable > 0 {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let target = expected
+                    .iter()
+                    .find(|(file, ..)| *file == name)
+                    .map(|(.., target)| *target);
+                let target =
+                    target.unwrap_or_else(|| panic!("{}: a pending intent others may fill in", path.display()));
+                assert!(lexed.code.contains(target), "{}: no {target}", path.display());
+                found.push((name, mutable));
+            }
+        }
+    }
+    assert!(made > 20, "the app's pending intents were found: {made}");
+    found.sort();
+    let expected: Vec<(String, usize)> = expected
+        .iter()
+        .map(|(name, count, _)| (name.to_string(), *count))
+        .collect();
+    assert_eq!(found, expected);
+}

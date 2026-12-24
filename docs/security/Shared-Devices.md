@@ -106,7 +106,8 @@ Nothing binds a cookie to hardware, so "tied to one browser" means this, and no 
   registered again. A copy taken and used within one day of the copying is not detected by this; the address and client
   shown in the device list, and `ipAllowed`, are what limit it.
 - `ipAllowed` holds a device to an address pattern, as `UserAccount.ipAllowed`, against the client address the server
-  trusts (`client_ip`, the configured proxy header); a request with no known address is refused.
+  trusts (`client_ip`, the configured proxy header); a request with no known address is refused
+  ([Access-Context](Access-Context.md)).
 - If the browser loses the response that carried a new secret, it keeps the old one and is stopped after the grace: a
   device that stops this way is registered again.
 

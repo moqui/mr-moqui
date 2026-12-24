@@ -864,7 +864,8 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
     let scratch = Scratch::new();
     let made = keeper(&scratch, "production");
     let issued = init(&made, MethodKind::Shamir, None);
-    made.set_bootstrap_secret("embedded-postgres-password", b"pw").unwrap();
+    made.set_bootstrap_secret("embedded-postgres-password", b"a bootstrap password")
+        .unwrap();
     let bundle = made.export_bundle().unwrap();
     let parsed: Value = serde_json::from_str(&bundle).unwrap();
     assert_eq!(parsed["format"], export::BUNDLE_FORMAT);
@@ -872,7 +873,11 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
     let keyring_id = made.seal_file().unwrap().keyring.unwrap().id;
     assert_eq!(parsed["keyring_id"], Value::String(keyring_id.clone()));
     assert_eq!(parsed["seal"]["keyring"]["id"], Value::String(keyring_id));
-    assert!(!bundle.contains("pw\""), "the bundle holds wrapped values only");
+    // long enough that no wrapped value has it by chance
+    assert!(
+        !bundle.contains("a bootstrap password"),
+        "the bundle holds wrapped values only"
+    );
 
     let elsewhere = Scratch::new();
     let restored = keeper(&elsewhere, "production");
@@ -895,7 +900,7 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        b"pw"
+        b"a bootstrap password"
     );
     assert!(restored.restore("{\"format\": \"other\"}").is_err());
 }

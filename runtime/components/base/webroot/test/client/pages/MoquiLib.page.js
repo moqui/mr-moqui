@@ -516,6 +516,98 @@ test("oauthPopup reports a blocked window, a start that failed, and a URL that i
     }
 });
 
+// windowTask with a form's POST, as the page of a new card uses it: its page says when it is shown, returned or closed
+function cardTask(status, options) {
+    const cutOffs = [];
+    const task = moqui.windowTask({
+        name: "taskSpec", channel: "task-spec", waitsForPage: true, pollMs: 5, statusPollMs: 5, status,
+        onCutOff: () => cutOffs.push(1),
+        start: async () => ({ id: "E1", url: "/window", fields: { entry: "E1", empty: null } }),
+        heard: (data, id) => (data.id === id ? { seen: data.seen } : null),
+        ends: { blocked: () => "blocked", failed: (message) => "failed " + message, cancelled: () => "cancelled", closed: () => "closed",
+            timedOut: () => "timedOut" },
+        ...options
+    });
+    return { task, cutOffs };
+}
+async function withForm(work) {
+    const { submit } = HTMLFormElement.prototype;
+    const posted = [];
+    HTMLFormElement.prototype.submit = function () {
+        posted.push([this.method, this.target, this.getAttribute("action"), ...Array.from(this.elements, (field) => field.name + "=" + field.value)]);
+    };
+    const win = oauthWindow();
+    try {
+        await work(win, posted);
+        assert.equal(win.listeners.size, 0);
+        assert.equal(win.channels.size, 0);
+        assert.equal(document.querySelectorAll('form[target="taskSpec"]').length, 0);
+    } finally {
+        HTMLFormElement.prototype.submit = submit;
+        win.restore();
+    }
+}
+
+test("windowTask posts a form into its window, and asks the status once with what the window's page says of itself", () =>
+    withForm(async (win, posted) => {
+        const asked = [];
+        const { task, cutOffs } = cardTask(async (id, seen) => { asked.push(seen); return seen ? null : asked.includes("returned") ? "done" : null; });
+        await waitFor(() => posted.length);
+        assert.deepEqual(posted, [["post", "taskSpec", "/window", "entry=E1"]]);
+        win.broadcast({ id: "OTHER", seen: "returned" });
+        win.broadcast({ id: "E1", seen: "shown" });
+        await waitFor(() => asked.length);
+        assert.ok(!asked.includes("returned"), "another window's word is not this one's");
+        win.broadcast({ id: "E1", seen: "returned" });
+        assert.equal(await task, "done");
+        assert.equal(asked.filter((seen) => seen === "returned").length, 1);
+        assert.deepEqual(cutOffs, []);
+    }));
+
+test("windowTask closes its window when the status ends the work, for a task that says so", async () => {
+    for (const closes of [true, undefined])
+        await withForm(async (win, posted) => {
+            const { task } = cardTask(async () => "done", { closes });
+            await waitFor(() => posted.length);
+            assert.equal(await task, "done");
+            assert.equal(!!win.popup.closed, !!closes);
+        });
+});
+
+test("windowTask tells a window cut off by its page from one the user closed, before the page is there and after", async () => {
+    // it reads as closed, then its page says that it is there: cut off, so it is waited for, until close()
+    await withForm(async (win, posted) => {
+        const asked = [];
+        const { task, cutOffs } = cardTask(async (id, seen) => { asked.push(seen); return seen === "closed" ? "ended" : null; });
+        await waitFor(() => posted.length);
+        win.popup.closed = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        win.broadcast({ id: "E1", seen: "shown" });
+        await waitFor(() => asked.length > 2);
+        assert.deepEqual(cutOffs, [1]);
+        assert.ok(!asked.includes("closed"));
+        task.close();
+        assert.equal(await task, "ended");
+    });
+    // no page ever says so: the user closed it
+    await withForm(async (win, posted) => {
+        const { task, cutOffs } = cardTask(async (id, seen) => (seen === "closed" ? "ended" : null), { pageWaitMs: 20 });
+        await waitFor(() => posted.length);
+        win.popup.closed = true;
+        assert.equal(await task, "ended");
+        assert.deepEqual(cutOffs, []);
+    });
+    // closed after its page was there for a while; a status that never ends it is asked for closedWaitMs
+    await withForm(async (win, posted) => {
+        const { task, cutOffs } = cardTask(async () => null, { cutOffMs: 0, closedWaitMs: 20 });
+        await waitFor(() => posted.length);
+        win.broadcast({ id: "E1", seen: "shown" });
+        win.popup.closed = true;
+        assert.equal(await task, "closed");
+        assert.deepEqual(cutOffs, []);
+    });
+});
+
 test("a notification listener unregisters by its handle or by topic and function, and the last one unsubscribes", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
     const sockets = [];
@@ -943,7 +1035,7 @@ test("drafts: what one user wrote never reaches the next, from a tab left open, 
         assert.deepEqual(kept(), ["R2"]);
         // records of Ann's that are there all the same, whatever wrote them: sealed with the browser's key, in the clear, of no one
         localStorage.setItem("s7:" + room("R3"), await leftOpen.draftSeal.seal("ann's, sealed"));
-        localStorage.setItem("s7:" + room("R4"), leftOpen.drafts.clearRecord("ANN", "ann's, clear"));
+        localStorage.setItem("s7:" + room("R4"), JSON.stringify({ v: 1, user: "ANN", text: "ann's, clear" }));
         localStorage.setItem("s7:" + room("R5"), "of no one");
         const next = await openTab(frames, "s7", "BOB");
         assert.deepEqual(["R2", "R3", "R4", "R5"].map((id) => next.drafts.get(room(id))), ["bob's", null, null, null]);
@@ -988,7 +1080,7 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
         moqui.drafts.cache = null; moqui.drafts.loading = null;
         const write = async () => {
             await moqui.drafts.put("boss.chat.draft.R1", "<p>not sent</p>");
-            localStorage.setItem("s2:moqui.chat.outbox.ANN", JSON.stringify([{ clientRef: "c1", chatRoomId: "R1" }, { clientRef: "c2", chatRoomId: "R1" }]));
+            for (const ref of ["c1", "c2"]) localStorage.setItem("s2:moqui.chat.outbox.ANN/" + ref, await moqui.sealUnsent("a message"));
         };
         localStorage.setItem("s2:moqui.crypto.device.ANN", "a key's place");
         localStorage.setItem("s3:boss.chat.draft.R1", "another server's");
@@ -999,11 +1091,11 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
         moqui.claimUnsent("ANN");
         assert.equal(moqui.unsentCount(), 3);
         // another user: the first one's go, this one's own outbox stays
-        localStorage.setItem("s2:moqui.chat.outbox.BOB", JSON.stringify([{ clientRef: "b1", chatRoomId: "R2" }]));
+        localStorage.setItem("s2:moqui.chat.outbox.BOB/b1", "bob's");
         moqui.claimUnsent("BOB");
         assert.equal(moqui.unsentCount(), 1);
         assert.equal(localStorage.getItem("s2:boss.chat.draft.R1"), null);
-        assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN"), null);
+        assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN/c1"), null);
         assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
         // the sign-out
         await write();

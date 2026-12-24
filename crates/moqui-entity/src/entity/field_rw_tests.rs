@@ -1096,6 +1096,29 @@ fn a_placeholder_is_known_whichever_process_made_it() {
     }
 }
 
+/// A row with a value that does not open is deleted as read, with that value's placeholder in it: a delete writes no field.
+#[test]
+fn a_row_whose_value_does_not_open_is_deleted() {
+    let facade = secret_facade();
+    stored_secret(&facade, "F1");
+    let mut another = legacy_config();
+    another.pass = "another pass".into();
+    facade.set_crypt(another, Vec::new());
+    let find = || {
+        facade
+            .find("moqui.test.TestSecret")
+            .unwrap()
+            .eq("fooId", Value::string("F1"))
+            .use_cache(false)
+            .one()
+            .unwrap()
+    };
+    let row = find().unwrap();
+    assert!(row.is_unreadable("secretText"));
+    row.delete(&facade).unwrap();
+    assert!(find().is_none());
+}
+
 /// With field encryption off, a whole `v2` envelope given on a write (a backup of a server that encrypts) is refused,
 /// naming the field, not stored as if its ciphertext were the value; plain text is stored as given (batch 4 review).
 #[test]

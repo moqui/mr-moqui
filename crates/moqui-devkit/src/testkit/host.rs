@@ -22,6 +22,8 @@
 //!                                                                     a byte, 0 to 255)
 //! __moquiTestHost.setProperty(name, value | null) -> the property as it was, or null
 //! __moquiTestHost.setWithheld(json | null) -> what the session's user had turned off for agents, or null
+//! __moquiTestHost.setSignedInAgo(millis?)
+//! __moquiTestHost.closedFilters(begin) -> null; at the end '[{"entityName", "message"}, ...]'
 //! __moquiTestHost.agentTools(path) -> '{"location", "title", "skill", "tools": [...]}'
 //! __moquiTestHost.agentTool(path, name, argsJson, preview) -> the tool's answer as JSON
 //! __moquiTestHost.call(name, argsJson) -> the client host's answer (moqui test-client)
@@ -78,6 +80,15 @@ pub(super) static TEST_HOST: HostClass = HostClass {
             None,
             leaf,
             set_withheld
+        ),
+        host_method!("__moquiTestHost", "closedFilters", [Bool], None, leaf, closed_filters),
+        host_method!(
+            "__moquiTestHost",
+            "setSignedInAgo",
+            [OptNumber],
+            None,
+            leaf,
+            set_signed_in_ago
         ),
         host_method!(
             "__moquiTestHost",
@@ -191,6 +202,24 @@ fn set_property(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(before.into())
 }
 
+/// `setSignedInAgo(millis)`: the session's user signed in as by their password that long ago (none: never), as
+/// `require#RecentAuth` asks. Under `signedInAgo` (server.js).
+fn set_signed_in_ago(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let user_id = moqui_core::user::current_user_id()
+        .map_err(|err| HostError::message(err.message()))?
+        .unwrap_or_default();
+    if user_id.is_empty() {
+        return Err(HostError::message("signedInAgo: nobody is signed in"));
+    }
+    // truncation: an age in milliseconds, far below i64
+    #[allow(clippy::cast_possible_truncation)]
+    let stamp = call
+        .number(0)
+        .map(|ago| format!("{} {user_id}", moqui_core::user::now_millis() - ago as i64));
+    moqui_core::user::set_session_attribute(moqui_core::user::LAST_AUTH, stamp.as_deref());
+    Ok(Ret::Undefined)
+}
+
 /// `setWithheld(json)`: narrow the session's user as a drawer or terminal run of an agent is, by `{permissions,
 /// artifactGroups, tools}` they turned off for agents (`null` lifts it); what narrowed them before in the same form, or
 /// `null`. Under `withWithheld` (server.js), which puts it back.
@@ -227,6 +256,20 @@ fn set_withheld(call: &mut Call<'_>) -> Result<Ret, HostError> {
     }
     withhold::set_withheld(withheld);
     Ok(before.into())
+}
+
+/// `closedFilters(begin)`: with `true` the entity filters that fail closed are kept from now on; with `false` the answer is
+/// those kept, as JSON. Under `closedFilters` (server.js).
+fn closed_filters(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if call.bool(0).unwrap_or(false) {
+        moqui_core::user::begin_closed_filters();
+        return Ok(None::<String>.into());
+    }
+    let closed: Vec<serde_json::Value> = moqui_core::user::end_closed_filters()
+        .into_iter()
+        .map(|closed| serde_json::json!({"entityName": closed.entity_name, "message": closed.message}))
+        .collect();
+    Ok(serde_json::Value::from(closed).to_string().into())
 }
 
 /// `setConf(selector, value)`: the running conf's attribute at the selector, over the conf files, as its environment

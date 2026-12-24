@@ -282,7 +282,7 @@ impl Session {
         }
         for user_id in users {
             for entry in self.server.registry.sessions_of(&user_id) {
-                if !moqui_lib::sync::lock(&entry.notify).contains(node) {
+                if !entry.notify.holds(node) {
                     continue;
                 }
                 let to = format!(

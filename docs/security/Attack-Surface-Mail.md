@@ -148,7 +148,9 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 - The user a screen attachment of `send#ScreenRenderEmail` renders as in the async call, and whether the screen's own authorization is checked on that render, was not traced.
 - Whether a response header (a content security policy) covers the `text/html` answer of `ec.web.sendTextResponse` was not traced.
 - Where `password/@email-expire-hours` is enforced on a reset password, and the single-use code's length and tries, were not read.
-- The new-device sign-in notice (`org/moqui/admin/IdentityNewDevice.js`) and share-link mail were not read.
+- Share-link mail was not read. The notices about an account's sign-in are in [Account-Notices](Account-Notices.md#what-somebody-with-the-account-can-send-to-others):
+  no request names their text; the account's holder can set its address to a stranger's, who then gets eight notices a day at
+  most over all accounts, and no name that somebody wrote.
 - The other Mantle callers of `send#EmailTemplate` and `send#EmailMessage` (order, invoice, shipment, forum, collections, sourcing) were not read.
 - `report.rs` was not read.
 - An account's own SMTP server (`implementation.rs` `SmtpSession::open`, for sends and `test#EmailServer`) and the edge node's Postfix relay (`edge_mail.rs`) go through the same relay as MX delivery (`relay.rs`), so a reply line with no end, or one sent a byte at a time, ends the session at its deadline (the send's 120 seconds, the relay's 10 minutes) or past 1 MiB (SEC-MAIL-83). The relay takes the first connection from this machine to its port in the moment after it starts; a local process that connects first is passed to the server in lettre's place (it could reach the server directly in any case), and lettre's session then fails at its timeout.

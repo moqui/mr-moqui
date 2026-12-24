@@ -23,7 +23,8 @@ use crate::entity::{EntityFacade, EntityValue};
 
 /// `EntityAutoServiceRunner.checkStatus`: when an update passes `statusId` for an entity with that field, the results
 /// get `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old to the new. A
-/// status that a flow has is not cleared from a request ([`super::from_request`]).
+/// status that a flow has is not cleared from a request ([`super::from_request`]). In a transaction the row is locked by
+/// the read, until the caller's update: of two changes at once the second is checked against the status the first left.
 /// Out: whether the user finds the row; `None` when there is no status to check.
 pub(super) fn check_status(
     facade: &EntityFacade,
@@ -43,10 +44,11 @@ pub(super) fn check_status(
     if !has_status {
         return Ok(None);
     }
-    let mut find = facade.find(noun)?.use_cache(false);
-    if flow_field.is_some() && facade.transactions_for(noun)?.in_transaction() {
-        find = find.for_update(true);
-    }
+    // the lock the update itself takes: a child row's insert does not wait for it
+    let mut find = facade
+        .find(noun)?
+        .use_cache(false)
+        .for_no_key_update(facade.transactions_for(noun)?.in_transaction());
     for name in pk_names {
         find = find.eq(name, record.get(name).cloned().unwrap_or(Value::Null));
     }

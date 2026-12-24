@@ -300,8 +300,8 @@ use self::index::{BranchIndex, SharedIndex};
 use self::ops::{Author, Edit};
 use self::store::GitStore;
 use moqui_core::context::{
-    ChangeLogEntry, ChangeSetOutcome, Error, ErrorKind, ExecutionContextFactory, ResourceChange, ResourceChangeInfo,
-    ResourceEntry, ResourceStat, ResourceVersion,
+    ChangeLogEntry, ChangeSetOutcome, EntitySlot, Error, ErrorKind, ExecutionContextFactory, ResourceChange,
+    ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion,
 };
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::script::bounded::BoundedMap;
@@ -432,7 +432,7 @@ pub struct GitProvider {
 
 struct Inner {
     /// The factory's entity facade slot: it is installed after boot, so repositories are read on first use.
-    entity: Arc<RwLock<Option<EntityFacade>>>,
+    entity: EntitySlot,
     runtime_dir: PathBuf,
     repos: RwLock<HashMap<String, Arc<Repo>>>,
     /// The repository rows changing in transactions not yet ended, and a count of forgets (see [`Changing`]).
@@ -543,7 +543,7 @@ fn millis(value: Option<&Value>) -> Option<i64> {
 }
 
 impl GitProvider {
-    pub(crate) fn new(entity: Arc<RwLock<Option<EntityFacade>>>, runtime_dir: PathBuf) -> Self {
+    pub(crate) fn new(entity: EntitySlot, runtime_dir: PathBuf) -> Self {
         Self {
             inner: Arc::new(Inner {
                 entity,
@@ -573,8 +573,9 @@ impl GitProvider {
     }
 
     fn entity(&self) -> Result<EntityFacade, Error> {
-        moqui_lib::sync::read(&self.inner.entity)
-            .clone()
+        self.inner
+            .entity
+            .get()
             .ok_or_else(|| Error::new("git resources need the entity facade, which is not installed"))
     }
 

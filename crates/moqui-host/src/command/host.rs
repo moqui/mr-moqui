@@ -75,6 +75,17 @@ async fn allowed_profiles(access: &HostAccess) -> Result<Vec<Profile>, String> {
     }
 }
 
+/// Whether the user may go on with a program `sh` runs ([`access::still_open_to`]), over SSH too, where nothing else asks
+/// while it runs. A busy pool or a failed read changes nothing.
+async fn still_allowed(access: &HostAccess) -> bool {
+    let username = access.username.clone();
+    crate::worker::on_pool(&access.factory, move |factory| {
+        access::still_open_to(factory, Kind::Host, &username)
+    })
+    .await
+    .unwrap_or(true)
+}
+
 /// `profiles`: the programs `sh` runs.
 pub(crate) async fn profiles(access: &HostAccess) -> String {
     match allowed_profiles(access).await {
@@ -230,8 +241,18 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     let mut from_stream = [0u8; 4096];
     let mut from_program = [0u8; 16 * 1024];
     let mut sizing = true;
+    let mut check = tokio::time::interval(crate::recheck::every());
+    check.tick().await;
     loop {
         tokio::select! {
+            _ = check.tick() => {
+                if !still_allowed(access).await {
+                    tracing::info!("sh {} for {}: ended, they may no longer run it", profile.name, access.username);
+                    let why = access::Refusal::NotAvailable.message().to_string();
+                    let _ = stream.write_all(format!("{newline}{}", refused(why)).as_bytes()).await;
+                    break;
+                }
+            }
             read = output.read(&mut from_program) => match read {
                 Ok(0) | Err(_) => {
                     program_ended = true;
@@ -262,7 +283,8 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         }
     }
     drop(input);
-    // the prompt's stream closed under it (its session ended): the program is asked to end, then made to
+    // the prompt's stream closed under it (its session ended), or its user may no longer run it: the program is asked to
+    // end, then made to
     if !program_ended {
         if let Some(hang_up) = hang_up {
             hang_up();

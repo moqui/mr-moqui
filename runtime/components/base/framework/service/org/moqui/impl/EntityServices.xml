@@ -304,7 +304,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="export" noun="EntityDataSnapshot" transaction-timeout="3600">
         <description>Write a snapshot of entity data to runtime/db/snapshot: every entity when none is named, and every
             field for a holder of the sealed ADMIN_BACKUP_DOWNLOAD. Without it (or with no user) no restricted entity,
-            password or encrypted field is written and the file's name ends in -partial (Snapshots.js).</description>
+            password or encrypted field is written and the file's name ends in -partial (Snapshots.js). A person who calls it, or
+            starts its job, is asked for a sign-in in the last five minutes (docs/security/Recent-Auth.md).</description>
         <in-parameters>
             <parameter name="fromDate" type="Timestamp"/>
             <parameter name="thruDate" type="Timestamp"/>
@@ -318,6 +319,9 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="recordsWritten" type="Integer"/></out-parameters>
         <actions>
+            <!-- as the import below: a run of its job carries its starter's answer, the schedule's has nobody to ask -->
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <script><![CDATA[
                 // the zip is runtime/db/snapshot/<baseFilename>.zip: one path segment, as import, download and delete
                 // check, never a path out of that directory (plans/archive/Security-Review-Low.md SEC-TLS-07, SEC-DAT-05)

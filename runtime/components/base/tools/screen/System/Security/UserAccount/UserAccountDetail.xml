@@ -115,6 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="topicSubscriptions" method="post"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
         <default-response url="."/></transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <!-- one public file link the account made, or all of them (shareId empty with allLinks) -->
     <transition name="endFileLinks" method="post">
@@ -170,13 +171,17 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="recoveryCodeShown" from="ec.web?.sessionAttributes.remove('recoveryCodeShown')"/>
         <if condition="mayViewFileLinks || ec.user.hasPermission('ADMIN_IDENTITY_MANAGE')">
             <service-call name="org.moqui.impl.FactorRecoveryServices.find#Recoveries" in-map="{userId:userId}" out-map="recoveryFound"/></if>
+        <!-- password@admin-reset-only: the reset mail alone, no password chosen here -->
+        <set field="adminResetOnly" from="ec.user.loginRules.adminResetOnly"/>
         <set field="yearOutStamp" from="String(Number(ec.user.nowTimestamp) + 365 * 86400000)"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-row>
             <row-col lg="5">
                 <link url="visitList" text="Visits" parameter-map="{userId:userId}"/>
                 <link url="//apps/system/Monitor/Traces" text="Requests by this user" icon="sym_o_timeline" parameter-map="{userId:userId}"/>
+                <section name="ChangePassword"><condition><expression>!adminResetOnly</expression></condition><widgets>
                 <container-dialog id="UpdatePassword" button-text="Change Password">
                     <!-- hemp: tools:outline/UserAccounts#eehed -->
                     <form-single name="UpdatePasswordForm" transition="updatePassword">
@@ -187,11 +192,13 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="submitButton"><default-field title="Update"><submit/></default-field></field>
                     </form-single>
                 </container-dialog>
+                </widgets></section>
 
                 <link url="enableUserAccount" text="Enable Account" parameter-map="{userId:userId}" condition="userAccount.disabled == 'Y'"/>
                 <link url="disableUserAccount" text="Disable Account" parameter-map="{userId:userId}" condition="userAccount.disabled != 'Y'"/>
                 <link url="resetPassword" text="Reset Password" parameter-map="{userId:userAccount.userId}" condition="userAccount.emailAddress"
                         confirmation="Generate reset password and send by email to ${userAccount.emailAddress}?"/>
+                <label condition="adminResetOnly" type="p" text="${userAccount.emailAddress ? 'Administrators choose no password here: Reset Password mails the user one of their own.' : 'Administrators choose no password here, and this account has no email address for a reset password: add one first.'}"/>
                 <link url="loginAs" text="Login As" confirmation="Login as ${userAccount.username}?"
                         condition="canLoginAs"
                         parameter-map="{loginAsUsername:userAccount.username}"/>
@@ -282,7 +289,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Groups"/><box-toolbar>
                     <container-dialog id="AddGroupMemberDialog" button-text="Add Group">
                         <!-- hemp: tools:outline/UserAccounts#epgls -->
-                        <form-single name="CreateUserGroupMember" transition="createUserGroupMember">
+                        <form-single name="CreateUserGroupMember" transition="createUserGroupMember" recent-auth="true">
                             <field name="userId"><default-field><hidden/></default-field></field>
                             <field name="userGroupId"><default-field title="Group">
                                 <drop-down>
@@ -297,8 +304,9 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                 </box-toolbar><box-body-nopad>
+                    <!-- a membership with no end can only be ended here, which does not ask -->
                     <!-- hemp: tools:outline/UserAccounts#epgls -->
-                    <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember">
+                    <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember" recent-auth="${thruDate ? 'true' : 'false'}">
                         <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                         <field name="userId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="Group">

@@ -58,7 +58,11 @@ along with this software (see the LICENSE.md file). If not, see
             fieldValues = form.values(field)
             groupOptions = form.withHeld(found.groupList.map(group => ({value: group.userGroupId, label: group.label})),
                 field?.userGroups.map(group => ({value: group.userGroupId, label: group.label})))
-            if (!field && found.entityList.length === 1) fieldValues.entityName = found.entityList[0].entityName
+            if (!field && found.entityList.length === 1) {
+                fieldValues.entityName = found.entityList[0].entityName
+                // the one place that whoever may not make a shared field has
+                if (!found.mayShare && found.screenList.length === 1) fieldValues.screens = [found.screenList[0].screenPath]
+            }
             // a limit that a general administrator set, or to groups that the user's app does not offer, is not theirs to change
             limitText = !field || field.mayLimit ? '' : field.groupsText
                 ? ec.resource.expand('Only ${groups}. Only a general administrator changes this.', null, {groups: field.groupsText})
@@ -93,7 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="help"><default-field title="Help" tooltip="Shown with the field in a form"><text-line size="60" maxlength="1000"/></default-field></field>
                     <field name="sequenceNum"><default-field title="Order" tooltip="Fields are shown by this number, those without one last"><text-line size="5" format="0"/></default-field></field>
 
-                    <field name="isRequired"><default-field title=""><check><option key="Y" text="Required"/></check></default-field></field>
+                    <field name="isRequired"><default-field title=""><check><option key="Y" text="Required"/></check>
+                        <label type="div" style="text-caption m-muted" text="Asked for when a new record is made in a form. Older records are not asked for it."/></default-field></field>
                     <field name="defaultValue"><default-field title="Default"><text-line size="30" maxlength="255"/>
                         <label type="div" style="text-caption m-muted" text="For a new record. For a list, one of its options."/></default-field></field>
                     <field name="minValue"><default-field title="Minimum"><text-line size="20"/>
@@ -110,7 +115,9 @@ along with this software (see the LICENSE.md file). If not, see
                         <conditional-field condition="endedOptions !== ''" title="Ended options"><display text="${endedOptions}"/></conditional-field>
                         <default-field><hidden/></default-field></field>
 
-                    <field name="screens"><default-field title="Screens" tooltip="${found.mayShare ? 'With none it is on every screen that shows the record' : 'The screens you manage'}">
+                    <field name="screens"><default-field title="Where it shows">
+                        <label type="div" style="text-caption m-muted" text="${ec.l10n.localize(found.mayShare ? 'With none it shows everywhere the record does. This keeps nothing secret: choose who sees it below.'
+                                : 'The places you look after. This keeps nothing secret: choose who sees it below.')}"/>
                         <drop-down allow-multiple="true" allow-empty="true"><dynamic-options transition="choices" server-search="false" parameter-map="{choice:'screens', customFieldId:customFieldId}">
                             <depends-on field="entityName"/></dynamic-options></drop-down></default-field></field>
                     <field name="typeFieldName"><default-field title="Limit to a type of record" tooltip="For some types of record alone: choose which type, then its values">
@@ -141,24 +148,26 @@ along with this software (see the LICENSE.md file). If not, see
                     <field-layout>
                         <field-group title="Field">
                             <field-row><field-ref name="entityName"/><field-ref name="fieldTypeEnumId"/></field-row>
-                            <field-row><field-ref name="label"/><field-ref name="fieldKey"/></field-row>
-                            <field-row><field-ref name="help"/><field-ref name="sequenceNum"/></field-row>
-                        </field-group>
-                        <field-group title="Values">
+                            <field-row><field-ref name="label"/><field-ref name="help"/></field-row>
                             <field-ref name="optionText"/><field-ref name="endedOptions"/>
-                            <field-row><field-ref name="isRequired"/><field-ref name="defaultValue"/></field-row>
-                            <field-row><field-ref name="minValue"/><field-ref name="maxValue"/></field-row>
-                            <field-ref name="maxLength"/>
+                            <field-ref name="isRequired"/>
                         </field-group>
-                        <field-group title="Where it is shown">
+                        <field-group title="Where it shows">
                             <field-ref name="screens"/>
-                            <field-row><field-ref name="typeFieldName"/><field-ref name="recordTypes"/></field-row>
-                            <field-row-big><field-ref name="showInList"/><field-ref name="isFilter"/><field-ref name="isIndexed"/></field-row-big>
+                            <field-row-big><field-ref name="showInList"/><field-ref name="isFilter"/></field-row-big>
                         </field-group>
                         <field-group title="Who sees it">
                             <field-ref name="limitToGroups"/>
                             <field-row><field-ref name="seeGroups"/><field-ref name="changeGroups"/></field-row>
                         </field-group>
+                        <!-- what a field seldom needs -->
+                        <field-accordion active="false"><field-group title="More">
+                            <field-row><field-ref name="typeFieldName"/><field-ref name="recordTypes"/></field-row>
+                            <field-row><field-ref name="defaultValue"/><field-ref name="maxLength"/></field-row>
+                            <field-row><field-ref name="minValue"/><field-ref name="maxValue"/></field-row>
+                            <field-row><field-ref name="fieldKey"/><field-ref name="sequenceNum"/></field-row>
+                            <field-ref name="isIndexed"/>
+                        </field-group></field-accordion>
                         <field-ref name="customFieldId"/><field-ref name="revision"/><field-ref name="submitButton"/>
                     </field-layout>
                 </form-single>

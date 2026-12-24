@@ -27,6 +27,7 @@ use moqui_core::context::Error;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 use super::{field, parameters};
+use sha2::Digest as _;
 
 pub mod docker;
 pub mod fake;
@@ -38,6 +39,9 @@ pub(crate) const INSTANCE_HOST_TYPE: &str = "moqui.server.instance.InstanceHostT
 pub const LABEL_JOB: &str = "moqui.ci.job";
 pub const LABEL_RUN: &str = "moqui.ci.run";
 pub const LABEL_SERVER: &str = "moqui.ci.server";
+/// The label that says which runtime its server has ([`runtime_key`]): two servers on one machine may have the same id, as
+/// the default one of a development server.
+pub const LABEL_RUNTIME: &str = "moqui.ci.runtime";
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     docker::register(map)?;
@@ -197,7 +201,7 @@ pub fn remove(entity: &EntityFacade, host_id: &str, instance_ref: &str, job_run_
     Ok(())
 }
 
-/// Remove the containers this server made on a host before `created_before` (epoch seconds) whose job run is not in
+/// Remove the containers that this server made, with this runtime, on a host before `created_before` (epoch seconds) whose job run is not in
 /// `keep`: one made after `keep` was read may be a job that just started. The count removed.
 pub fn cleanup(entity: &EntityFacade, host_id: &str, keep: &[String], created_before: i64) -> Result<i64, Error> {
     let service = host_service(entity, host_id, "runCleanupService")?;
@@ -207,7 +211,13 @@ pub fn cleanup(entity: &EntityFacade, host_id: &str, keep: &[String], created_be
             ("instanceHostId", Value::string(host_id)),
             ("labelName", Value::string(LABEL_JOB)),
             ("keepValues", Value::List(keep.iter().map(Value::string).collect())),
-            ("filterLabels", string_map(&[(LABEL_SERVER.to_string(), server_id())])),
+            (
+                "filterLabels",
+                string_map(&[
+                    (LABEL_SERVER.to_string(), server_id()),
+                    (LABEL_RUNTIME.to_string(), this_runtime()),
+                ]),
+            ),
             ("createdBefore", Value::I64(created_before)),
         ]),
     )?;
@@ -216,6 +226,20 @@ pub fn cleanup(entity: &EntityFacade, host_id: &str, keep: &[String], created_be
         .map(to_plain_string)
         .and_then(|count| count.parse().ok())
         .unwrap_or(0))
+}
+
+/// What tells the runtime at a directory from another on the same machine: the start of the SHA-256 of its real path.
+pub fn runtime_key(runtime: &std::path::Path) -> String {
+    let runtime = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());
+    let mut key = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(runtime.as_os_str().as_encoded_bytes()));
+    key.truncate(16);
+    key
+}
+
+/// [`runtime_key`] of this server's own runtime; empty with no execution context, which is no runtime's.
+pub fn this_runtime() -> String {
+    moqui_core::context::ExecutionContext::with_current(|ec| runtime_key(ec.factory().runtime_dir()))
+        .unwrap_or_default()
 }
 
 /// What tells this server's containers from another's on a shared host: the conf's `git-ci` `server-id`, else the

@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- SQL on the chosen database (plans/archive/Tools-Database.md §8, §7.5): the editor and results of Sql.qvue, served
     here in the qvue render mode; its data and actions are the transitions below, each an
     org.moqui.dev.DatabaseServices call that checks SQL_RUNNER_WEB and authorization for all actions on the Tools app
-    itself. The terminal twin is SqlTui.xml (Sql.tui.json). -->
+    itself, and that this session opened the runner after a recent sign-in (docs/security/Recent-Auth.md). The terminal
+    twin is SqlTui.xml (Sql.tui.json). -->
 <!-- hemp: tools:outline/SqlRunner -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="SQL" default-menu-index="3" menu-image="sym_o_code" menu-image-type="icon"
@@ -39,6 +40,16 @@ along with this software (see the LICENSE.md file). If not, see
                     label: database.label})),
                 backend: capabilities.backend || selectedDatabase?.databaseConf || '', databaseName: capabilities.databaseName || '',
                 canRun: ec.user.hasPermission('SQL_RUNNER_WEB'), canAdmin: ec.user.hasPermission('DATABASE_ADMIN')})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- the page opens the SQL Runner for the session: asked for a recent sign-in once here, not at each run -->
+    <transition name="open" method="post" begin-transaction="false" authz-action="all">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.dev.DatabaseServices.open#SqlRunner').call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse(Object.assign({}, out, {errors}))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

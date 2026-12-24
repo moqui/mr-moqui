@@ -373,7 +373,7 @@ impl MobileHost {
         }
         let root = state.core.comms_root_of(&link.account);
         *moqui_lib::sync::lock(&self.answer) = Some(link.call_session_id.clone());
-        *moqui_lib::sync::lock(&state.open_pending) = Some(crate::calls::call_path(&root, link));
+        state.keep_open(crate::calls::call_path(&root, link));
         if switched {
             // the shell is loading for the account, and takes it then
         } else if self.is_shell(MAIN) && self.page.has_nonce() {
@@ -395,7 +395,7 @@ impl MobileHost {
         let Ok(state) = moqui_client_tauri::state(&self.app) else {
             return;
         };
-        *moqui_lib::sync::lock(&state.open_pending) = Some(path.to_string());
+        state.keep_open(path.to_string());
         if self.is_shell(MAIN) && self.page.has_nonce() {
             self.eval("window.moquiShell && window.moquiShell.poke()");
         } else {
@@ -483,7 +483,7 @@ impl MobileHost {
         }
         if switched {
             // the shell is loading for the account, and takes it then
-            *moqui_lib::sync::lock(&state.open_pending) = Some(path);
+            state.keep_open(path);
         } else {
             self.open_shell_path(&path);
         }
@@ -537,7 +537,7 @@ impl MobileHost {
         let path = crate::dial::dialer_path(&state.core.comms_root_of(account), number, choose);
         if switch {
             // the shell is loading for the account, and takes it then
-            *moqui_lib::sync::lock(&state.open_pending) = Some(path);
+            state.keep_open(path);
         } else {
             self.open_shell_path(&path);
         }

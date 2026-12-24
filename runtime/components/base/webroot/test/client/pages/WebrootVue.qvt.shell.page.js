@@ -1753,7 +1753,7 @@ test("peek's Open full walks the page's rows, and a reopened keep-open dialog sh
     document.body.appendChild(host);
     const root_ = { currentLinkUrl: "/qapps/app/Orders?statusId=Open", recordWalk: null, urls: [],
         getLinkPath: (url) => url.replace(/^\/apps/, "/qapps"), setUrl(url) { this.urls.push(url); } };
-    const views = (rows, key) => ({ peek: { url: "/apps/app/Order", keyField: "orderId", parameters: { tab: "x" } }, peekKey: key, rows,
+    const views = (rows, key) => ({ peek: { url: "/apps/app/Order", keyField: "orderId", parameters: { tab: "x" } }, peekKey: key, viewRows: rows,
         peekKeyOf: (row) => row.orderId, $el: host, $root: root_ });
     try {
         qvt.components["m-list-views"].methods.openFull.call(views([{ orderId: "O3" }, { orderId: "O4" }, { _moquiRowType: "total" }], "O4"));
@@ -1774,5 +1774,66 @@ test("peek's Open full walks the page's rows, and a reopened keep-open dialog sh
     } finally {
         walk.save(null);
         host.remove();
+    }
+});
+
+// v5.0.0-3.7.3 (docs/security/proofs/V3-Web-Frontend-Security.md): with the notice on, a click on a link to another site goes nowhere
+// until the user says so, and one that is refused goes nowhere at all; a link of this site is followed as it is, and with the
+// notice off, as shipped, every one is. It does not prove what a script opens by itself, or a page outside the client.
+test("with the notice on, a link to another site asks before it is followed, however it is clicked", () => {
+    const place = document.createElement("div");
+    place.innerHTML = '<a id="out" href="https://other.example/a?b=1"><b>Out</b></a><a id="tab" href="//other.example:8443/" target="_blank">Tab</a>'
+        + '<a id="host" href="https://erp.example/x">Host</a><a id="own" href="/qapps/x">Own</a><a id="here" href="#a">Here</a>'
+        + '<a id="mail" href="mailto:pat@other.example">Mail</a><a id="data" class="m-assist-external-data" href="https://other.example/?q=1">Data</a>';
+    document.body.append(place);
+    // what the browser would follow, noted and stopped at the last
+    const followed = [];
+    const last = (event) => { if (!event.defaultPrevented) followed.push(event.target.closest("a").id); event.preventDefault(); };
+    const opened = [];
+    const asked = [];
+    const kept = { open: window.open, config: moqui.config, vm: moqui.webrootVue };
+    window.open = (...args) => { opened.push(args); };
+    moqui.webrootVue = { $q: { dialog(options) {
+        const on = {};
+        const box = { onOk(then) { on.ok = then; return box; }, onDismiss(then) { on.dismiss = then; return box; } };
+        asked.push({ options, answer(ok) { if (ok) on.ok(); on.dismiss(); } });
+        return box;
+    } } };
+    const press = (selector, options) => place.querySelector(selector)
+        .dispatchEvent(new MouseEvent((options && options.type) || "click", { bubbles: true, cancelable: true, ...options }));
+    for (const type of ["click", "auxclick"]) {
+        document.addEventListener(type, qvt.onOutsideClick, true);
+        place.addEventListener(type, last);
+    }
+    try {
+        moqui.config = { appHost: "erp.example" };
+        press("#out b"); press("#tab");
+        assert.deepEqual(followed.splice(0), ["out", "tab"], "off");
+        moqui.config = { appHost: "erp.example", leaveNotice: true };
+        ["#host", "#own", "#here", "#mail", "#data"].forEach((id) => press(id));
+        assert.deepEqual([followed.splice(0), asked.length], [["host", "own", "here", "mail", "data"], 0]);
+        press("#tab");
+        press("#out b");
+        assert.deepEqual([followed, opened, asked.length], [[], [], 1], "one question at a time");
+        assert.ok(asked[0].options.message.includes("other.example:8443"));
+        asked[0].answer(false);
+        assert.deepEqual(opened, []);
+        press("#out b", { ctrlKey: true });
+        asked[1].answer(true);
+        press("#out b", { type: "auxclick", button: 1 });
+        asked[2].answer(true);
+        press("#tab");
+        asked[3].answer(true);
+        assert.deepEqual(opened.map((args) => args.slice(0, 2)), [["https://other.example/a?b=1", "_blank"],
+            ["https://other.example/a?b=1", "_blank"], [location.protocol + "//other.example:8443/", "_blank"]]);
+        assert.ok(opened.every((args) => args[2] === "noopener,noreferrer"));
+        press("#out b", { type: "auxclick", button: 2 });
+        assert.deepEqual([followed.splice(0), asked.length], [["out"], 4], "the context menu");
+    } finally {
+        for (const type of ["click", "auxclick"]) document.removeEventListener(type, qvt.onOutsideClick, true);
+        window.open = kept.open;
+        moqui.config = kept.config;
+        moqui.webrootVue = kept.vm;
+        place.remove();
     }
 });

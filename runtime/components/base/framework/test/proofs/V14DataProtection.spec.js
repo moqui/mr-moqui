@@ -113,10 +113,11 @@ feature("v5.0.0-14.3.1: signing out removes the drafts and unsent messages the b
         const kept = page.evaluate(async (text) => {
             const user = moqui.webrootVue.userId
             await moqui.drafts.put("boss.chat.draft.PROOF", text)
-            localStorage.setItem("moqui.chat.outbox." + user, JSON.stringify([{ clientRef: "proof", chatRoomId: "PROOF", params: { body: text } }]))
+            moqui.chat.state.online = false
+            await moqui.chat.send({ chatRoomId: "PROOF", url: "/qapps/none", params: { body: text }, text })
             localStorage.setItem("moqui.crypto.device." + user, "proof")
-            const draft = localStorage.getItem("boss.chat.draft.PROOF")
-            return { count: moqui.unsentCount(), clear: draft == null || draft.includes(text) }
+            const stored = [localStorage, sessionStorage].flatMap((storage) => Object.entries(storage))
+            return { count: moqui.unsentCount(), clear: stored.filter(([, value]) => value.includes(text)).map(([key]) => key) }
         }, text)
         page.locator("#m-account").click()
         page.locator("a[href$='/Login/logout']").click()
@@ -134,8 +135,9 @@ feature("v5.0.0-14.3.1: signing out removes the drafts and unsent messages the b
         return { kept, asked, after }
     },
     then({ kept, asked, after }) {
-        // the control: both were there, the draft not in the clear
-        kept.count == 2 && !kept.clear
+        // the control: both were there, and neither in the clear (14.3.3)
+        kept.count == 2
+        kept.clear == []
         asked.includes("signing out removes them: 2")
         after.unsent == []
         after.keys == 1

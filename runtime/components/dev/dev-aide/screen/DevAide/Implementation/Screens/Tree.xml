@@ -28,21 +28,21 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="parentPath"/>
     <parameter name="component"/>
     <parameter name="rootId"/>
-    <transition name="children"><default-response url="."/></transition>
-    <transition name="design"><default-response url="../Design"/></transition>
-    <transition name="updateSubscreen">
+    <transition name="children" method="get"><default-response url="."/></transition>
+    <transition name="design" method="get"><default-response url="../Design"/></transition>
+    <transition name="updateSubscreen" method="post">
         <service-call name="org.moqui.devaide.ScreenServices.update#Subscreen" in-map="{parentRootId: parentRootId, parentPath: parentPath, name: name, isDefault: isDefault, menuIndex: menuIndex, mountedBy: mountedBy}"/>
         <default-response url="."/>
     </transition>
-    <transition name="moveScreen">
+    <transition name="moveScreen" method="post">
         <service-call name="org.moqui.devaide.ScreenServices.move#Screen" in-map="{rootId: parentRootId, path: screenPath, to: to, updateRefs: updateRefs}"/>
         <default-response url="."/>
     </transition>
-    <transition name="removeScreen">
+    <transition name="removeScreen" method="post">
         <service-call name="org.moqui.devaide.ScreenServices.remove#Screen" in-map="{rootId: parentRootId, path: screenPath, confirm: confirm}"/>
         <default-response url="."/>
     </transition>
-    <transition name="createSubscreen">
+    <transition name="createSubscreen" method="post">
         <actions>
             <service-call name="org.moqui.devaide.ScreenServices.create#Subscreen" out-map="made" in-map="{rootId: parentRootId, parentPath: parentPath, name: name, archetype: archetype, menuTitle: menuTitle}"/>
             <if condition="made.upstreamParent"><message>The parent is upstream: the new screen is the site's (${made.path}), mounted under it by the site's screen-extend</message></if>

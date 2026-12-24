@@ -72,8 +72,54 @@ pub enum Routed {
     Closed,
 }
 
-/// A block list a session shares with the senders that route to it: none until the session read it.
-pub type SharedBlocks = Arc<Mutex<Option<HashSet<String>>>>;
+/// A block list (bare JIDs) a session shares with the senders that route to it: none until the session read it.
+#[derive(Clone, Default)]
+pub struct SharedBlocks(Arc<Mutex<Option<HashSet<String>>>>);
+
+impl SharedBlocks {
+    pub fn is_read(&self) -> bool {
+        lock(&self.0).is_some()
+    }
+
+    pub fn set(&self, jids: HashSet<String>) {
+        *lock(&self.0) = Some(jids);
+    }
+
+    /// The list is read again at its next use.
+    pub fn forget(&self) {
+        *lock(&self.0) = None;
+    }
+
+    /// Whether the list, as read, holds `bare`; false before it is read.
+    pub fn holds(&self, bare: &str) -> bool {
+        lock(&self.0).as_ref().is_some_and(|jids| jids.contains(bare))
+    }
+
+    pub fn jids(&self) -> HashSet<String> {
+        lock(&self.0).clone().unwrap_or_default()
+    }
+}
+
+/// The PEP nodes a session wants notifications of (`<node>+notify` in its capabilities, XEP-0163 §4), shared with who
+/// notifies it.
+#[derive(Clone, Default)]
+pub struct Interests(Arc<Mutex<HashSet<String>>>);
+
+impl Interests {
+    /// Take `nodes` in place of what it wanted, which is returned.
+    pub fn replace(&self, nodes: HashSet<String>) -> HashSet<String> {
+        std::mem::replace(&mut *lock(&self.0), nodes)
+    }
+
+    pub fn holds(&self, node: &str) -> bool {
+        lock(&self.0).contains(node)
+    }
+
+    #[cfg(test)]
+    pub fn nodes(&self) -> HashSet<String> {
+        lock(&self.0).clone()
+    }
+}
 
 /// What reaches a session from outside its connection.
 #[derive(Debug)]
@@ -94,8 +140,7 @@ pub struct Entry {
     pub tx: mpsc::Sender<Inbound>,
     /// Set when the queue overflowed, so the session's loop closes it.
     pub overflow: Arc<Notify>,
-    /// The PEP nodes it wants notifications of (`<node>+notify` in its capabilities, XEP-0163 §4).
-    pub notify: Arc<Mutex<HashSet<String>>>,
+    pub notify: Interests,
     /// It sent available presence (a client that did not is not sent messages to its bare JID's resources).
     pub available: Arc<AtomicBool>,
     pub carbons: Arc<AtomicBool>,
@@ -385,9 +430,7 @@ impl Registry {
 impl Entry {
     /// Whether the session's block list, as it read it, holds `bare`; false before it read it.
     pub fn blocks(&self, bare: &str) -> bool {
-        lock(&self.blocked)
-            .as_ref()
-            .is_some_and(|blocked| blocked.contains(bare))
+        self.blocked.holds(bare)
     }
 
     pub fn is_available(&self) -> bool {

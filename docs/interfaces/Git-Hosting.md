@@ -314,14 +314,16 @@ A `*.gitecas.xml` file in a component's `service` directory (schema `framework/x
 | `ref-type` | `branch` or `tag` |
 | `default-branch-only` | the repository's default branch only (a commit event: a commit that came on it) |
 | `priority`, `id`, `run-on-error` | as for service ECA rules: lower first; a later rule with the same id replaces this one; run even after a rule of the same change failed |
+| `transaction-timeout` | how many seconds the rule's transaction may take (60), for a rule after the change that goes through all its commits |
 
-The context of every event has `repositoryId`, `source`, `transport` (`http`, `ssh`, `internal`), `userId`,
-`updateId`, `pushOptions` and `refUpdates` (each `refName`, `refType`, `shortName`, `oldId`, `newId`, `changeType` of
-`create`, `update` (a fast-forward), `force` or `delete`, `isDefaultBranch`, and `forReview` with `targetBranch` for
-a push to `refs/for/<branch>`); a per-ref event those fields of its ref;
-a commit event `commit` (`commitId`, `shortId`, `summary`, `body`, `message`, `trailers` by name, the author and
-committer and their dates, `parentIds`, `moquiUserId`); a tag event `tag` (`tagName`, `targetId`, `commitId`,
-`annotated`, and an annotated tag's `message` and tagger). `org.moqui.GitServices.process#GitEca` is the interface.
+The context of every event has `repositoryId`, `source`, `transport` (`http`, `ssh`, `internal`), `userId`, `updateId`,
+`agentId` (after the change: the agent that made it in the user's name, whose work the rules then are:
+`ec.user.agentAtWork`), `pushOptions` and `refUpdates` (each `refName`, `refType`, `shortName`, `oldId`, `newId`,
+`changeType` of `create`, `update` (a fast-forward), `force` or `delete`, `isDefaultBranch`, and `forReview` with
+`targetBranch` for a push to `refs/for/<branch>`); a per-ref event those fields of its ref; a commit event `commit`
+(`commitId`, `shortId`, `summary`, `body`, `message`, `trailers` by name, the author and committer and their dates,
+`parentIds`, `moquiUserId`); a tag event `tag` (`tagName`, `targetId`, `commitId`, `annotated`, and an annotated tag's
+`message` and tagger). `org.moqui.GitServices.process#GitEca` is the interface.
 
 ### The pre events of every write
 
@@ -1121,6 +1123,8 @@ remote:   https://moqui.org/moqui/mr-moqui/-/merge-requests/12
 - **Push options**: `-o topic=<name>` (another merge request for the same branch), `-o title=<text>`,
   `-o description=<text>`, `-o draft`. With no title a new merge request has its first commit's summary, and that
   commit's message body as its text.
+- `-o moqui-agent`, on any push, says that an agent made it: the rules then run as an agent's work, which may do less than
+  the user's own and never more. Dev AIDE's agents push with it.
 - **Nothing else.** A user with no push right is refused every other ref of the push (`permission denied`), and
   uploads no LFS objects. A branch that is not there (`GitNoSuchRef`), and a push that brings nothing the branch does
   not have, are refused.
@@ -1258,17 +1262,25 @@ In a repository linked to a project:
 |---|---|
 | A task ID of the project as a word of a commit message (`PROJ-100023`) | the commit to the task (`WorkEffortGitCommit`). A word is looked up, so `UTF-8` never matches |
 | A `Task: <workEffortId>` trailer | the commit to that task, in any project |
-| `Fixes`, `Closes` or `Resolves` before a task ID | completes and resolves the task (`WeComplete`, `WerCompleted`) when the commit reaches the default branch: only commits made after the repository was linked, and only where the task's status flow has a way to Complete |
+| A time after a task ID (`PROJ-100023 @2h`, `@1h30`, `@90m`) | where the project's organization has commits log time (`ProjectPolicy.commitTime`, off as shipped): the hours on the task, on the day the commit was written, once, when a push first brings it. Only for who pushed it when its author's and its committer's addresses are that of their account, who is told of it (topic `CommitTimeLogged`), and by the rules of any time entry of theirs; a merge, a revert and git's own squash message log none |
+| A word before a task ID, or before several (`Fixes PROJ-12, PROJ-13`) | gives the tasks the word's status when the commit reaches the default branch. The words and their statuses are those of the organization of the task's project (`WorkCommitWord`, set in BOSS's Settings › Code); without any, `Fix`, `Close` and `Resolve` in each form complete and resolve the task (`WeComplete`, `WerCompleted`): only commits made after the repository was linked, only for who pushed it when they may change the task and its status flow has the move for them, and not where the project or its organization turned it off (`WstKeywordComplete`). A commit does so once, also after a rebase, and a revert does not, nor a word that the text denies (`don't fix PROJ-12`). Who pushed is told what was not done (topic `CommitCommandRefused`). A push or merge by an agent (`agentId`) changes no task: the user it works for is told |
 | A branch named `PROJ-100023` or `PROJ-100023-login-fix` (its last path segment, or the part of it before a `-`) | the branch to the task (`WorkEffortGitRef`) |
 | A tag named `<workEffortId>` or `<workEffortId>/<anything>`: `PROJ/v1.2.0`, `PROJ-MS-01/rc1`, `PROJ-100023/review` | the tag to that project, milestone or task; an annotated tag's message is read for task IDs as a commit's is |
 | A tag named as a release's version, or `v` and the version (`1.4.0`, `v1.4.0`) | the tag to that release (`WetRelease` named so) of a linked project |
-| A merge request whose source branch is named for a task, or whose title or description names one | the merge request to the task (`WorkEffortGitMergeRequest`); `Closes PROJ-12` there, or the project's `WstMergeRequestMoves`, completes it when the merge request merges |
+| A merge request whose source branch is named for a task, or whose title or description names one | the merge request to the task (`WorkEffortGitMergeRequest`); `Closes PROJ-12` there (a word that completes), or the project's `WstMergeRequestMoves`, completes it when the merge request merges |
+
+Who merged is who called `merge#MergeRequest`, or who made the change (`GitUpdate`) that moved the target from a commit without
+the merge request's head to one with it (`mergeUpdateId`), whichever change's event finds it merged. When that is not known, or they
+may not sign in when the rules run, the merge changes no task. A change that merged it (a push, which shows nobody its page) completes
+a task that the merge request names only when those who named it there, its author and who last changed that text, may change the
+task too. Only a change that names no user, as a mirror's fetch does, is
+nobody's.
 
 Deleting a branch or tag ends its links (`thruDate`). The rules run on pushes, mirror fetches (so a repository hosted
 elsewhere and mirrored here links too), imports and commits made through Moqui. Merge requests follow the rules of
 `mr-mantle/service/WorkGit.secas.xml`, after the framework's review services: opened and edited ones link their
 tasks (`link#MergeRequestItems`), an opened or ready one moves them to In Review when the project's
-`WstMergeRequestMoves` is Y (`move#MergeRequestItemsToReview`), a merged one completes them (`complete#MergeRequestItems`), reviewers and authors are told (topics `MergeRequestReview`,
+`WstMergeRequestMoves` is Y (`move#MergeRequestItemsToReview`), a merged one completes them (`complete#MergeRequestItems`) by the rights of who merged it, reviewers and authors are told (topics `MergeRequestReview`,
 `MergeRequestUpdate`), and a failed check tells the commit's author (`CommitStatusFailed`). `create#TaskBranch` makes a
 task's branch by the project's `WstBranchPattern`; review comments on a line are `CommunicationEvent`s with a
 `CommunicationEventGitAnchor` (`create#ReviewComment`, `resolve#ReviewThread`, `get#ReviewThreads`). A task's Source tab links commits,

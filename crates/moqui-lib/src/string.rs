@@ -311,7 +311,7 @@ pub fn to_string_clean_bom(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// A CSV cell's text that a spreadsheet will not run as a formula: text that starts with a tab or a CR, or whose first
+/// A CSV cell's text that a spreadsheet will not run as a formula: text that starts with a tab, a CR or a NUL, or whose first
 /// character after leading white space is `=`, `+`, `-` or `@` and that is not a plain number such as `-12.50` or
 /// `+1,234`, gets a leading apostrophe (CSV injection). The one rule of every CSV made for a person to open: the screen
 /// csv render mode's `$csv` (`ScreenCsv.js`), the report exports, the data grid; a CSV that is a data format to load
@@ -328,7 +328,7 @@ pub fn csv_formula_guarded(text: &str) -> std::borrow::Cow<'_, str> {
                 .all(|byte| byte.is_ascii_digit() || (byte == b',' && !decimal))
             && last.ends_with(|ch: char| ch.is_ascii_digit())
     };
-    if text.starts_with(['\t', '\r']) || (lead.starts_with(['=', '+', '-', '@']) && !plain_number()) {
+    if text.starts_with(['\t', '\r', '\0']) || (lead.starts_with(['=', '+', '-', '@']) && !plain_number()) {
         std::borrow::Cow::Owned(format!("'{text}"))
     } else {
         std::borrow::Cow::Borrowed(text)
@@ -347,6 +347,7 @@ mod tests {
             ("@SUM(A1)", "'@SUM(A1)"),
             ("-cmd", "'-cmd"),
             ("\t=1", "'\t=1"),
+            ("\0=1", "'\0=1"),
             ("-", "'-"),
             (" =1+1", "' =1+1"),
             ("\n@SUM(A1)", "'\n@SUM(A1)"),

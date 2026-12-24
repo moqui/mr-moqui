@@ -46,6 +46,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <!-- as update: the parent's check is in its actions, which a transition does not run (SEC-TLS-05) -->
             <set field="entityName" from="aen"/><if condition="WebUtilities.isRestrictedGenericEntity(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
+            <!-- the record with its dependents, of any entity: a data export (docs/security/Recent-Auth.md) -->
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <entity-find-one entity-name="${aen}" value-field="entityValue"/>
             <script><![CDATA[
                 const pkMap = entityValue.getPrimaryKeys()
@@ -96,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <set field="entityName" from="aen"/><if condition="WebUtilities.isRestrictedGenericEntity(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
@@ -104,11 +108,12 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="masterNames" from="Object.keys(entityDefinition.getMasterDefinitionMap()).sort()"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <link url="list" text="Entity List" link-type="hidden-form"/>
         <link url="find" text="${ec.l10n.localize('Find')} ${ec.entity.getEntityDefinition(aen).getPrettyName(null, null)}" link-type="hidden-form"/>
         <container-dialog id="ExportMasterEntityDialog" button-text="Export">
             <!-- hemp: tools:outline/BrowseRecords#e5un7 -->
-            <form-single name="ExportMasterEntity" transition="export" dynamic="true">
+            <form-single name="ExportMasterEntity" transition="export" dynamic="true" recent-auth="true">
                 <auto-fields-entity entity-name="${aen}" include="pk" field-type="hidden"/>
                 <field name="aen"><default-field><hidden/></default-field></field>
                 <field name="filename"><default-field title="Name under runtime/export"><text-line size="60"/></default-field></field>

@@ -571,7 +571,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="run" noun="ExportRequest" allow-remote="false" transaction-timeout="600">
         <description>The export of a wizard's request through run#Export: the file for this caller (fileText, filename,
             contentType) with what was left out, or the reason it was refused. A wizard's export is run with
-            ADMIN_TRANSFER_RUN, besides what the target's registration and its owner ask. The file goes to the caller's
+            ADMIN_TRANSFER_RUN and a sign-in in the last five minutes (docs/security/Recent-Auth.md), besides what the target's
+            registration and its owner ask. The file goes to the caller's
             response and nowhere else.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ExportRequest"/>
         <in-parameters><parameter name="operationKey"/></in-parameters>

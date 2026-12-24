@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- the row's own edit, or the new row's activity added at the end (of its period) -->
     <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
-    <transition name="saveActivity">
+    <transition name="saveActivity" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: conditionText || '', action: actionText || '', phase: phase || ''}
@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveRow">
+    <transition name="moveRow" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('move#HempRow', {component, rootId, story, hash, key, direction})
@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addBreak">
+    <transition name="addBreak" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('add#HempBreak', {component, rootId, story, hash, after: after || '', period: period || ''})
@@ -67,7 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/StoryEditor#evjgx -->
-    <transition name="deleteRows">
+    <transition name="deleteRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.ids(keys)
@@ -77,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreActivity">
+    <transition name="restoreActivity" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('restore#HempActivity', {component, rootId, story, hash, activityId})
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the clipboard (per user, in memory): Cut and Copy put the selected activities on it, Paste puts it below a row -->
-    <transition name="cutRows">
+    <transition name="cutRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -99,7 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="copyRows">
+    <transition name="copyRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -112,7 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="paste">
+    <transition name="paste" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('paste#HempActivities', {component, rootId, story, hash, after: after || '', period: period || ''})
@@ -120,13 +120,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="clearClipboard">
+    <transition name="clearClipboard" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('clear#HempClipboard', {})
             ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="copyTo">
+    <transition name="copyTo" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveTo">
+    <transition name="moveTo" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -148,7 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="splitRows">
+    <transition name="splitRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the story's own: its title and description, its name (Rename rewrites every link and tag to it), a time flow's
         periods, and a new actor for its rows -->
-    <transition name="updateStory">
+    <transition name="updateStory" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempStory', {component, rootId, story, hash, title: storyTitle || '', description: storyDescription || ''})
@@ -171,7 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteStory">
+    <transition name="deleteStory" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('delete#HempStory', {component, rootId, story, hash})
@@ -181,7 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="renameStory">
+    <transition name="renameStory" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const moved = lib.write('move#HempFile', {component, rootId, hash, path: 'story/' + story, name: newName || ''})
@@ -190,7 +190,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="story" from="renamed"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="addPeriod">
+    <transition name="addPeriod" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('add#HempPeriod', {component, rootId, story, hash, name: periodName || '', after: afterPeriod || ''})
@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removePeriod">
+    <transition name="removePeriod" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('remove#HempPeriod', {component, rootId, story, hash, name: periodName || ''})
@@ -206,7 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createActor">
+    <transition name="createActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempActor', {component, rootId, hash: actorsHash || '', name: actorName || '', nature: nature || '', description: actorDescription || ''})

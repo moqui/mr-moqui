@@ -1650,3 +1650,22 @@ pub fn know_sent_code(
     );
     row.update(&facade).unwrap();
 }
+
+/// End every grant of `permission` on this server as an administrator does, while its users' work goes on.
+#[allow(dead_code)]
+pub fn end_grants(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>, permission: &str) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let _authz = context.disable_authz();
+    let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+    let ended = factory
+        .entity()
+        .unwrap()
+        .find("moqui.security.UserGroupPermission")
+        .unwrap()
+        .eq("userPermissionId", moqui_lib::object::Value::string(permission))
+        .update_all([("thruDate".to_string(), past)])
+        .unwrap();
+    assert!(ended > 0, "nobody was granted {permission}");
+}

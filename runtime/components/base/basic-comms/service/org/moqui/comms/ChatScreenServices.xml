@@ -271,6 +271,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             dndCount = 0; backCount = 0
             const toMinutes = (text) => { const match = /^(\d{1,2}):(\d{2})$/.exec(String(text || '').trim()); return match ? Number(match[1]) * 60 + Number(match[2]) : null }
+            const {zoneOf} = ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')
             const users = {}
             for (const row of ec.entity.find('moqui.security.UserPreference').condition('preferenceKey', 'in', ['CHAT_DND_FROM', 'CHAT_DND_TO', 'CHAT_DND_AUTO'])
                     .disableAuthz().list()) (users[row.userId] = users[row.userId] || {})[row.preferenceKey] = row.preferenceValue
@@ -285,9 +286,9 @@ along with this software (see the LICENSE.md file). If not, see
                     try {
                         const account = ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one()
                         if (!account || account.disabled === 'Y') continue
-                        // the user's local time, formatted in the user's zone (with none, the session's). Not
+                        // the user's local time, formatted in the user's zone (with none that can be used, the session's). Not
                         // ec.user.setTimeZone, which also saves the zone on the signed-in caller's own account.
-                        const now = toMinutes(ec.l10n.format(ec.user.nowTimestamp, 'HH:mm', null, account.timeZone || null))
+                        const now = toMinutes(ec.l10n.format(ec.user.nowTimestamp, 'HH:mm', null, zoneOf(account)))
                         const inside = from != null && to != null && from !== to && (from < to ? (now >= from && now < to) : (now >= from || now < to))
                         const status = ec.entity.find('moqui.security.UserStatus').condition('userId', userId).one()
                         const statusId = status ? (status.statusEnumId || 'UpsOnline') : 'UpsOnline'

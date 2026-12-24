@@ -673,10 +673,16 @@
     };
 
     const initDefault = (input) => {
+        let given = null;
         const fill = () => {
             const params = dependsParams(parseJson(input.dataset.depends, []), readValue, input.hasAttribute("data-optional"));
             if (!params) return;
-            ask(input, input.dataset.url, Object.assign({}, parseJson(input.dataset.params, {}), params)).then((r) => r.text()).then((text) => { input.value = text; });
+            ask(input, input.dataset.url, Object.assign({}, parseJson(input.dataset.params, {}), params)).then((r) => r.text()).then((text) => {
+                // a text area keeps what was typed: only an empty one, or the text given before, is replaced
+                if (input.tagName === "TEXTAREA" && input.value && input.value !== given) return;
+                input.value = text;
+                given = input.value;
+            });
         };
         onDepends(input, fill);
         fill();
@@ -980,7 +986,7 @@
         each(scope, "dialog", initDialog);
         each(scope, "[data-load]:not(dialog)", (node) => load(node));
         each(scope, "select[data-ts]", initSelect);
-        each(scope, "input[data-default]", initDefault);
+        each(scope, "input[data-default], textarea[data-default]", initDefault);
         each(scope, "span.scan-input", initScan);
         each(scope, "[data-dynamic]:not(nav)", initDynamicDisplay);
         each(scope, ".tree", initTree);

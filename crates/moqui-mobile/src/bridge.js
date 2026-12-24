@@ -317,13 +317,44 @@
         });
         // the page's media in the background (src/media.rs): a media notification with play and pause and a
         // foreground service while it plays, so the audio goes on with the app in the background or the screen off.
-        // The notification's buttons come back to the listeners of on(fn): {action, position}. A video (video: true,
-        // aspect: width / height) goes to picture-in-picture when the user leaves the app: pipenter and pipexit.
+        // The notification's buttons come back to the listeners of on(fn): {action, position}. Structured audio output
+        // route events ({event, type, routeId, routeType, routeIds, monotonicMs}) are delivered via __moquiMediaRoute
+        // to both onRoute(fn) and on(fn) listeners (with action matching event/type for compatibility). A video
+        // (video: true, aspect: width / height) goes to picture-in-picture when the user leaves the app: pipenter and pipexit.
         const mediaListeners = [];
+        const mediaRouteListeners = [];
+        let lastMediaRoute = null;
+        const normalizeMediaRoute = (raw) => {
+            if (typeof raw === "string") {
+                if (raw !== "audio-output-ready" && raw !== "audio-output-lost") return null;
+                return { action: raw, event: raw, type: raw, routeId: "", routeType: "other", routeIds: [], monotonicMs: 0 };
+            }
+            if (!raw || typeof raw !== "object") return null;
+            const kind = String(raw.event || raw.type || raw.action || "");
+            if (kind !== "audio-output-ready" && kind !== "audio-output-lost") return null;
+            const routeIds = Array.isArray(raw.routeIds) ? raw.routeIds.map(String).filter(Boolean) : [];
+            const routeId = raw.routeId == null ? "" : String(raw.routeId);
+            const routeType = raw.routeType ? String(raw.routeType) : "other";
+            const monotonicMs = typeof raw.monotonicMs === "number" && isFinite(raw.monotonicMs) ? raw.monotonicMs : 0;
+            return { action: kind, event: kind, type: kind, routeId, routeType, routeIds, monotonicMs };
+        };
         Object.defineProperty(window, "__moquiMediaAction", { configurable: false, writable: false,
             value: (event) => {
+                const normalized = typeof event === "string" ? { action: event, position: null } : (event || {});
                 mediaListeners.slice().forEach((fn) => {
-                    try { fn(event || {}); } catch (err) { console.error("moquiDesktop media listener failed", err); }
+                    try { fn(normalized); } catch (err) { console.error("moquiDesktop media listener failed", err); }
+                });
+            } });
+        Object.defineProperty(window, "__moquiMediaRoute", { configurable: false, writable: false,
+            value: (raw) => {
+                const detail = normalizeMediaRoute(raw);
+                if (!detail) return;
+                lastMediaRoute = detail;
+                mediaRouteListeners.slice().forEach((fn) => {
+                    try { fn(detail); } catch (err) { console.error("moquiDesktop media route listener failed", err); }
+                });
+                mediaListeners.slice().forEach((fn) => {
+                    try { fn(detail); } catch (err) { console.error("moquiDesktop media listener failed", err); }
                 });
             } });
         const mediaInfo = (given) => {
@@ -342,7 +373,13 @@
                 if (typeof fn !== "function") return () => {};
                 mediaListeners.push(fn);
                 return () => { const i = mediaListeners.indexOf(fn); if (i >= 0) mediaListeners.splice(i, 1); };
-            }
+            },
+            onRoute: (fn) => {
+                if (typeof fn !== "function") return () => {};
+                mediaRouteListeners.push(fn);
+                return () => { const i = mediaRouteListeners.indexOf(fn); if (i >= 0) mediaRouteListeners.splice(i, 1); };
+            },
+            audioRoute: () => (lastMediaRoute ? Object.assign({}, lastMediaRoute, { routeIds: lastMediaRoute.routeIds.slice() }) : null)
         });
         // the web links opened with the app (src/links.rs: a build with link hosts, "Open with" or "Share"): on(fn)
         // calls fn with each link's URL, the ones that came before the page too; the page opens them itself. The app

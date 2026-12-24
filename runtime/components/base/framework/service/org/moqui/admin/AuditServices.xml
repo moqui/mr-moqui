@@ -176,8 +176,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="AccessRecords" authenticate="false" allow-remote="false" transaction="ignore">
         <description>Delete the old records of access, a page at a time in transactions of their own, no page begun after
-            maxSeconds: sign-ins (moqui.security.UserLoginHistory) past signInDays, refused uses (ArtifactAuthzFailure) and
-            refused files (MalwareFinding) past refusalDays, changes of authorization rows (AuthzHistory) past authorizationDays and vault events
+            maxSeconds: sign-ins (moqui.security.UserLoginHistory) past signInDays, refused uses (ArtifactAuthzFailure,
+            ArtifactTarpitLock) and refused files (MalwareFinding) past refusalDays, changes of authorization rows (AuthzHistory) past authorizationDays and vault events
             (moqui.security.vault.VaultEvent) past vaultDays. 0, the default of each, keeps every row of its table. A
             sign-in is kept at least as long as the new-device notice looks back (signin.newDeviceWindowDays), and each
             account's last one always. The job purge_AccessRecords_daily runs it, paused until a deployer who has a period
@@ -192,6 +192,29 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="recordsRemovedMap" type="Map"><description>How many rows went, by entity name</description></parameter></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purge(context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
+    <service verb="purge" noun="EventRecords" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Delete the old records of events that no other job deletes, as purge#AccessRecords does its own: calls
+            that ended (moqui.call.CallSession, with who was in one, its legs, notices and each person's line of their
+            history) past callDays, but for one whose recording, transcript or voicemail is still there; resolved incidents
+            with what recovery decided and did (moqui.monitor.MonitorIncident) past incidentDays; runs of entity syncs and
+            of data loads (EntitySyncHistory, EtlRun) past syncDays; the record of who opened another's conversation
+            (moqui.agent.AgentAuditLog) past agentAuditDays; and the components deployed (DeployedComponentHistory) past
+            deployDays. 0, the default of each, keeps every row. The job purge_EventRecords_daily runs it, paused until a
+            deployer who has a period to keep to turns it on; a signed-in caller needs ADMIN_OPERATION_MANAGE and gives the
+            job's own days.</description>
+        <in-parameters>
+            <parameter name="callDays" type="Integer" default="0"/>
+            <parameter name="incidentDays" type="Integer" default="0"/>
+            <parameter name="syncDays" type="Integer" default="0"/>
+            <parameter name="agentAuditDays" type="Integer" default="0"/>
+            <parameter name="deployDays" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordsRemovedMap" type="Map"><description>How many rows went, by entity name; a
+            call or an incident counts once, without its parts</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purgeEvents(context))</script></actions>
     </service>
     <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="SecretAccessLog" type="rust" location="moqui_core::service::secret_access::purge_secret_access_log"

@@ -57,6 +57,8 @@ along with this software (see the LICENSE.md file). If not, see
         </error-response>
     </transition>
 
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+
     <actions>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <!-- a refusal is shown as its reason (AdminCalls.read; ignore-error would clear it); what a person can act on is
@@ -122,6 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <label text="A registered format of its owner's, with the fields you may read, as a file in your browser. What is exported and by which fields is its owner's registration: nothing else can be named here."
                 type="p" style="text-caption m-muted q-mb-none"/>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <label type="p" style="text-negative" condition="!available" text="Exporting is not available to you: ${failure || 'it could not be read'}."/>
         <section name="DataExportSection" condition="available">
             <widgets>
@@ -200,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-toolbar>
                                 <link url="download" text="Export" link-type="hidden-form" btn-type="primary" icon="sym_o_download" condition="!!preview &amp;&amp; preview.rowCount &gt; 0"
                                         confirmation="Export ${reviewValues.countText} of ${exportTarget.title} to a file in your browser? That you exported it is recorded."
-                                        parameter-map="exportParameters"/>
+                                        parameter-map="exportParameters" recent-auth="true"/>
                             </box-toolbar>
                             <box-body>
                                 <label type="p" style="text-warning" condition="!!previewRefusal" text="${previewRefusal}"/>

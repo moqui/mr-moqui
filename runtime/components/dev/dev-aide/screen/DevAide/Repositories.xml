@@ -24,12 +24,12 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Repositories" default-menu-index="10" menu-image="sym_o_folder_data" menu-image-type="icon">
 
-    <transition name="fetchAll"><service-call name="org.moqui.devaide.VcsServices.fetch#All" out-map="done"/>
+    <transition name="fetchAll" method="post"><service-call name="org.moqui.devaide.VcsServices.fetch#All" out-map="done"/>
         <actions><script>for (const row of done.results || []) {
             if (row.ok) ec.message.addMessage(row.label + ': fetched', 'success'); else ec.message.addMessage(row.label + ': ' + row.error, 'warning');
         }</script></actions>
         <default-response url="."/></transition>
-    <transition name="pullAll"><service-call name="org.moqui.devaide.VcsServices.pull#All" out-map="done"/>
+    <transition name="pullAll" method="post"><service-call name="org.moqui.devaide.VcsServices.pull#All" out-map="done"/>
         <actions><script>for (const row of done.results || []) {
             if (row.ok) ec.message.addMessage(row.label + ': ' + (row.output || 'up to date'), 'success'); else ec.message.addMessage(row.label + ': ' + row.error, 'warning');
         }
@@ -38,31 +38,32 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
     <!-- A component got or cloned is offered for loading now when its load needs no restart (plans/archive/design-dev-aide.md
         4.7); otherwise it loads at the next restart, with the reasons said. -->
-    <transition name="getComponent"><service-call name="org.moqui.devaide.VcsServices.get#Component" out-map="got"/>
+    <transition name="getComponent" method="post"><service-call name="org.moqui.devaide.VcsServices.get#Component" out-map="got"/>
         <actions><message type="success">${got.loadable ? 'Got ' + name + ': Load it now, or it loads at the next restart' : 'Got ' + name + ': it loads after a restart (Overview)' + ((got.restartReasons || []).length ? '; ' + got.restartReasons.join('; ') : '')}</message></actions>
         <default-response url="."><parameter name="loadName" from="got.loadable ? got.componentName : null"/></default-response></transition>
-    <transition name="cloneRepository"><service-call name="org.moqui.devaide.VcsServices.clone#Repository" out-map="got"/>
+    <transition name="cloneRepository" method="post"><service-call name="org.moqui.devaide.VcsServices.clone#Repository" out-map="got"/>
         <actions><message type="success">${got.loadable ? 'Cloned into ' + got.location + ': Load it now, or it loads at the next restart' : 'Cloned into ' + got.location + ': it loads after a restart (Overview)' + ((got.restartReasons || []).length ? '; ' + got.restartReasons.join('; ') : '')}</message></actions>
         <default-response url="."><parameter name="loadName" from="got.loadable ? got.componentName : null"/></default-response></transition>
-    <transition name="loadComponent"><service-call name="org.moqui.dev.ComponentServices.load#Component" in-map="{componentName: loadName}" out-map="loaded"/>
+    <transition name="loadComponent" method="post"><service-call name="org.moqui.dev.ComponentServices.load#Component" in-map="{componentName: loadName}" out-map="loaded"/>
         <actions><message type="${(loaded.report?.problems || []).length ? 'warning' : 'success'}">${loadName}: ${loaded.report?.status || 'not loaded'}${(loaded.report?.problems || []).length ? '; ' + loaded.report.problems.join('; ') : ''}</message></actions>
         <default-response url="."/></transition>
-    <transition name="workspace"><default-response url="../Workspace"/></transition>
-    <transition name="createSite"><service-call name="org.moqui.devaide.WorkspaceServices.create#SiteComponent"/>
+    <transition name="workspace" method="get"><default-response url="../Workspace"/></transition>
+    <transition name="createSite" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.create#SiteComponent"/>
         <actions><if condition="location"><message type="success">Created ${location}: it loads after a restart</message></if></actions>
         <default-response url="."/></transition>
-    <transition name="createComponent"><service-call name="org.moqui.devaide.WorkspaceServices.create#Component"/>
+    <transition name="createComponent" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.create#Component"/>
         <actions><if condition="location"><message type="success">Created ${location}: it loads after ${rebuild ? 'a rebuild and ' : ''}a restart</message></if></actions>
         <default-response url="."/></transition>
     <!-- the drop-down's key is the repository and the branch as a JSON list -->
-    <transition name="addHostedRoot"><actions>
+    <transition name="addHostedRoot" method="post"><actions>
             <set field="picked" from="hostedBranch ? JSON.parse(hostedBranch) : []"/>
             <service-call name="org.moqui.devaide.HostedRootServices.store#HostedRoot" out-map="added"
                     in-map="{repositoryId: picked[0], branch: picked[1] || '', label: hostedLabel || ''}"/>
             <message type="success">Hosted root ${picked[0]} at ${picked[1] || 'its default branch'}: open it in the Workspace</message></actions>
         <default-response url="."/></transition>
-    <transition name="removeHostedRoot"><service-call name="org.moqui.devaide.HostedRootServices.delete#HostedRoot" in-map="{rootId: rootId}"/>
+    <transition name="removeHostedRoot" method="post"><service-call name="org.moqui.devaide.HostedRootServices.delete#HostedRoot" in-map="{rootId: rootId}"/>
         <default-response url="."/></transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <parameter name="loadName"/>
     <!-- Add hosted root asks the hosting for the repositories only once it is opened: a call for each repository -->
@@ -178,7 +179,8 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="LoadSection" condition="full &amp;&amp; loadName"><widgets>
             <container-box id="DevLoadComponentBox"><box-header title="Load ${loadName} now"/><box-body>
                 <label type="p" text="It needs no restart: its entities, services, screens and conf load on this server, with its seed, seed-initial and install data."/>
-                <link url="loadComponent" text="Load" link-type="hidden-form" btn-type="primary" parameter-map="{loadName: loadName}"/>
+                <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+                <link url="loadComponent" text="Load" link-type="hidden-form" btn-type="primary" recent-auth="true" parameter-map="{loadName: loadName}"/>
             </box-body></container-box>
         </widgets></section>
         <section name="HostedSection" condition="extend"><widgets>

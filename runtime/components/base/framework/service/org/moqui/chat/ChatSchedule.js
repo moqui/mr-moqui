@@ -117,8 +117,7 @@ function inLanguageOf(userId, fn) {
   if (ec.user.userId) return fn()
   const account = one(ACCOUNT, { userId })
   try {
-    if (account && account.locale) ec.user.setLocale(account.locale)
-    if (account && account.timeZone) ec.user.setTimeZone(account.timeZone)
+    ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js').readAs(account)
     return fn()
   } finally {
     ec.user.setLocale(null)

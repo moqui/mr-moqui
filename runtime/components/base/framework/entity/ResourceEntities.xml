@@ -257,6 +257,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="source" type="text-short"><description>push, fetch, import or write</description></field>
         <field name="transport" type="text-short"><description>http, ssh or internal</description></field>
         <field name="userId" type="id"><description>Who pushed or wrote; empty for a fetch run by a job</description></field>
+        <field name="agentId" type="id"><description>The agent that made the change in the user's name, _NA_ for one not named
+            (ec.user.agentAtWork); empty for a person's own</description></field>
         <field name="remoteAddress" type="text-short"/>
         <field name="updateDate" type="date-time"/>
         <field name="priorTips" type="text-very-long"><description>The ids every ref pointed to before the change,
@@ -485,7 +487,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mergeMethodEnumId" type="id"><description>The method it merges by: the repository's default when empty</description></field>
         <field name="deleteSourceBranch" type="text-indicator"/>
         <field name="mergedDate" type="date-time"/>
-        <field name="mergedByUserId" type="id"/>
+        <field name="mergedByUserId" type="id"><description>Who merged it: by merge#MergeRequest, or with the push that brought its head to
+            the target (mergeUpdateId); empty when that is not known, and for a change that no user made</description></field>
+        <field name="mergeUpdateId" type="id"><description>The change (GitUpdate) of the target that brought the head, when that merged it and
+            not merge#MergeRequest</description></field>
         <field name="mergeCommitId" type="text-medium"/>
         <field name="closedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
@@ -708,6 +713,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"><description>The GitRepository of a git:// drive</description></field>
         <field name="ownerUserId" type="id"/>
         <field name="quotaBytes" type="number-integer"><description>The most bytes the drive may hold; no limit when empty</description></field>
+        <field name="quotaFiles" type="number-integer"><description>The most files the drive may hold; no limit when empty</description></field>
         <field name="archivedDate" type="date-time"><description>An archived drive is read only and leaves the user's list</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="indexedVersionName" type="text-short"><description>For a mirror: the commit its search documents

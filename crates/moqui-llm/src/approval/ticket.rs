@@ -29,6 +29,9 @@ use std::time::{Duration, Instant};
 /// How long a ticket holds.
 pub const LIFE: Duration = Duration::from_secs(600);
 
+/// How long after it was given a ticket stands for a recent sign-in, as `require#RecentAuth` has it.
+const RECENT: Duration = Duration::from_secs(300);
+
 /// The tickets given: ticket → (user, login key hash, when).
 type Tickets = HashMap<String, (String, String, Instant)>;
 
@@ -72,15 +75,27 @@ pub fn holds(ticket: &str, user_id: &str, key_hash: &str) -> bool {
         })
 }
 
+/// Whether `ticket`, which [`holds`], was given a moment ago: its user confirmed who they are then.
+pub(super) fn is_recent(ticket: &str) -> bool {
+    with(|tickets| {
+        tickets
+            .get(ticket)
+            .is_some_and(|(_, _, given)| given.elapsed() < RECENT)
+    })
+}
+
 /// Make every ticket of `user_id` older than [`LIFE`] (the tests of expiry).
 #[cfg(test)]
 pub(crate) fn age(user_id: &str) {
+    age_by(user_id, LIFE + Duration::from_secs(1));
+}
+
+#[cfg(test)]
+fn age_by(user_id: &str, by: Duration) {
     with(|tickets| {
         for (owner, _, given) in tickets.values_mut() {
             if owner == user_id {
-                *given = Instant::now()
-                    .checked_sub(LIFE + Duration::from_secs(1))
-                    .unwrap_or(*given);
+                *given = Instant::now().checked_sub(by).unwrap_or(*given);
             }
         }
     });
@@ -98,6 +113,9 @@ mod tests {
         assert!(!holds(&ticket, "ticket.user", "KEYHASH2"), "another key");
         assert!(!holds("", "ticket.user", "KEYHASH1"));
         assert!(!holds("not-a-ticket", "ticket.user", "KEYHASH1"));
+        assert!(is_recent(&ticket) && !is_recent("not-a-ticket"));
+        age_by("ticket.user", RECENT + Duration::from_secs(1));
+        assert!(holds(&ticket, "ticket.user", "KEYHASH1") && !is_recent(&ticket));
         age("ticket.user");
         assert!(!holds(&ticket, "ticket.user", "KEYHASH1"), "expired");
     }

@@ -58,12 +58,14 @@ use crate::workspace::Context;
 
 /// The dev-aide's context for a tool call that needs `least`, or the error the model reads.
 pub(crate) fn context(least: Tier) -> Result<Context, ToolError> {
-    ExecutionContext::with_current(|ec| Context::of(ec, least))
+    let context = ExecutionContext::with_current(|ec| Context::of(ec, least))
         .ok_or_else(|| ToolError::new("no_context", "The dev tools run inside a request of the server."))?
         .map_err(|err| {
             ToolError::new("not_allowed", err.to_string())
                 .hint("The dev tools need a dev instance, the dev-aide component and a Dev AIDE permission.")
-        })
+        })?;
+    // what an agent writes is its tier's and its approvals' to allow: no person is there to sign in again
+    Ok(Context { asks: false, ..context })
 }
 
 /// [`context`] for a tool call of an agent's session: the conversation's worktrees (21.8, `crate::worktree`) stand in

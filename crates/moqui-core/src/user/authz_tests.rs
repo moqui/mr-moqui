@@ -589,7 +589,9 @@ fn an_inherited_always_grant_stays_with_its_caller_across_login_changes() {
 
     // A screen's anonymous grant deliberately covers a sign-in under that screen.
     world.context.push("AT_XML_SCREEN", "public.xml", "view");
-    world.context.grant_anonymous(crate::context::AnonymousAccess::All, None);
+    world
+        .context
+        .grant_anonymous(crate::context::AnonymousAccess::All, None);
     session::set_user("second", "second");
     assert!(child() && !read(), "anonymous ALLOW still respects a deny");
     world.context.pop().unwrap();
@@ -641,26 +643,15 @@ fn a_deny_on_the_stack_stops_a_plain_allow_above_it() {
         .expect("allowed once the deny frame is gone");
 }
 
+/// A refusal written while a user's work is under way holds from its next check, where Java keeps the user's list until
+/// their login ends (ASVS 8.3.2, Parity-Diffs).
 #[test]
-fn authorization_checks_stay_cached_until_the_user_changes_as_in_java() {
+fn a_deny_written_under_a_user_holds_from_their_next_check() {
     let world = world();
     let _entered = world.context.enter();
     session::set_user("nobody", "nobody");
-    let original = {
-        let _guard = world.context.disable_authz();
-        super::user_checks(&world.facade).unwrap()
-    };
-    assert!(original.is_empty());
+    assert!(check_ids(&world).is_empty());
     grant(&world, "LATE_DENY", "AT_SERVICE", "test.Cached#Row", "AUTHZT_DENY", "N");
-    let retained = {
-        let _guard = world.context.disable_authz();
-        super::user_checks(&world.facade).unwrap()
-    };
-    assert!(
-        std::sync::Arc::ptr_eq(&original, &retained),
-        "seed writes must not reload the user's checks"
-    );
-    session::set_user("other", "other");
     let err = world
         .context
         .push_checked(
@@ -671,7 +662,7 @@ fn authorization_checks_stay_cached_until_the_user_changes_as_in_java() {
             Tarpit::Skip,
             None,
         )
-        .expect_err("a new user loads and enforces the deny");
+        .expect_err("the deny is loaded and enforced");
     assert!(err.to_string().contains("deny record"), "{err}");
 }
 
@@ -697,8 +688,8 @@ fn check_ids(world: &World) -> Vec<String> {
 }
 
 /// In a context that stays open (an agent run, a job) a membership that ends and one that starts are seen at that
-/// instant, with no write to say so. A write still leaves the checks as they were, and what the user and a narrow
-/// credential withhold stays withheld in the checks read again.
+/// instant, with no write to say so. What the user and a narrow credential withhold stays withheld in the checks read
+/// again, then and after a write.
 #[test]
 fn a_membership_that_starts_or_ends_is_seen_in_an_open_context_and_stays_narrowed() {
     let world = world();
@@ -761,13 +752,17 @@ fn a_membership_that_starts_or_ends_is_seen_in_an_open_context_and_stays_narrowe
     let credential = floor().expect("a floor");
 
     let before = check_ids(&world);
-    // A write moves the generation, and the groups are read again; the checks stay, as in Java.
+    // A write to the grants reads the checks again, with what the user and the credential withhold still withheld.
     grant(&world, "WRITTEN", "AT_SERVICE", "test.Timed#Row", "AUTHZT_ALLOW", "N");
     let groups = super::current_user_groups().unwrap();
     let after_write = check_ids(&world);
     if super::super::now_millis() < change {
         assert_eq!(before, ["ENDING", "LATER"]);
-        assert_eq!(after_write, before, "a write does not reload the checks");
+        assert_eq!(
+            after_write,
+            ["ENDING", "LATER", "WRITTEN"],
+            "the new grant is held at once"
+        );
         assert!(groups.contains("EndingGroup") && !groups.contains("StartingGroup"));
     }
 
@@ -795,6 +790,8 @@ fn checks_read_for_ended_groups_are_not_used_again() {
     let context = ExecutionContextFactory::test_context();
     let _entered = context.enter();
     let kept = |millis: i64| {
+        // the cache is as of the writes so far, so only the boundary decides
+        super::with_cache(|_| ());
         session::with_session(|session| {
             session.authz.checks = Some(Vec::new().into());
             session.authz.unnarrowed = Some(Vec::new().into());
@@ -806,7 +803,8 @@ fn checks_read_for_ended_groups_are_not_used_again() {
         });
         super::with_cache(|cache| (cache.checks.is_some(), cache.unnarrowed.is_some()))
     };
-    assert_eq!(kept(super::super::now_millis() + 60_000), (true, true));
+    // tried more than once: another test's write to its grants moves the process's count
+    assert!((0..50).any(|_| kept(super::super::now_millis() + 60_000) == (true, true)));
     assert_eq!(kept(super::super::now_millis()), (false, false));
 }
 
@@ -841,7 +839,7 @@ fn a_read_a_boundary_passed_under_is_made_again_and_not_kept() {
         .unwrap();
         (found, reads.get())
     };
-    for across in [super::Across::Write, super::Across::Login] {
+    for across in [super::Across::Write, super::Across::CheckWrite] {
         let (found, reads) = read(across, 1);
         assert_eq!((found, reads), (groups("read2".into()), 2));
         assert_ne!(kept(), Some(groups("read1".into())));
@@ -850,9 +848,11 @@ fn a_read_a_boundary_passed_under_is_made_again_and_not_kept() {
         assert_eq!((found, reads), (groups("read3".into()), super::BOUNDARY_READS));
         assert_eq!(kept(), None);
     }
-    // the checks are kept across writes, so what is kept of them does not depend on other tests
-    read(super::Across::Login, 1);
-    assert_eq!(kept(), Some(groups("read2".into())));
+    // kept once no boundary passed under it; tried more than once, as another test's write to its grants moves the count
+    assert!((0..50).any(|_| {
+        read(super::Across::CheckWrite, 1);
+        kept() == Some(groups("read2".into()))
+    }));
 }
 
 /// The same with the real read: a membership that ends while the memberships are read is gone from the answer.
@@ -865,7 +865,7 @@ fn a_membership_that_ends_while_the_groups_are_read_is_not_kept() {
     member(&world, "ENDS_IN_READ", "ending", Some(end));
     session::set_user("ending", "ending");
     let found = super::cached(
-        super::Across::Login,
+        super::Across::CheckWrite,
         |cache| cache.groups.clone(),
         || {
             let read = super::load_user_groups(&world.facade);
@@ -882,8 +882,8 @@ fn a_membership_that_ends_while_the_groups_are_read_is_not_kept() {
     assert!(kept.is_none_or(|kept| !kept.contains("ENDS_IN_READ")));
 }
 
-/// An end date written after the checks were read leaves them as they were, as every write does, and takes effect when
-/// it comes.
+/// An end date written after the checks were read leaves them as they were while it is to come, as the user's groups are
+/// the same, and takes effect when it comes.
 #[test]
 fn an_end_date_written_after_the_checks_were_read_takes_effect_when_it_passes() {
     let world = world();
@@ -928,24 +928,123 @@ fn an_end_date_written_after_the_checks_were_read_takes_effect_when_it_passes() 
     }
 }
 
+/// ASVS 8.3.2: work already under way as a user, here one context with no login or logout, is held to each change of what
+/// decides its access from its next check: a grant given and taken, an artifact taken out of the granted group, and a
+/// membership given and ended. A write to another user's membership leaves the kept checks as they are.
 #[test]
-fn a_new_allow_is_seen_after_refreshing_the_user() {
+fn a_change_of_access_is_seen_by_work_under_way() {
+    const SERVICE: &str = "org.moqui.impl.BasicServices.echo#Data";
     let world = world();
     let _entered = world.context.enter();
     session::set_user("nobody", "nobody");
-    assert!(world.facade.find(ENTITY).unwrap().list().is_err());
+    let may = || world.facade.find(ENTITY).unwrap().list().is_ok();
+    // change one row found by `field`, as an administrator elsewhere does
+    let change = |entity: &str, field: &str, id: &str, set: &dyn Fn(&mut EntityValue)| {
+        let _guard = world.context.disable_authz();
+        let mut row = world
+            .facade
+            .find(entity)
+            .unwrap()
+            .eq(field, Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap();
+        set(&mut row);
+        row.update(&world.facade).unwrap();
+    };
+    let of_type = |kind: &'static str| move |row: &mut EntityValue| row.set("authzTypeEnumId", Value::string(kind));
+    assert!(!may());
     grant(&world, "LATE_TEST", "AT_ENTITY", ENTITY, "AUTHZT_ALLOW", "N");
-    assert!(
-        world.facade.find(ENTITY).unwrap().list().is_err(),
-        "the current user's checks stay cached"
+    assert!(may(), "a grant given");
+    change(
+        "moqui.security.ArtifactAuthz",
+        "artifactGroupId",
+        "LATE_TEST",
+        &of_type("AUTHZT_DENY"),
     );
-    session::set_user("nobody", "nobody");
-    world
-        .facade
-        .find(ENTITY)
-        .unwrap()
-        .list()
-        .expect("the cached checks were reloaded");
+    assert!(!may(), "and turned into a refusal");
+    change(
+        "moqui.security.ArtifactAuthz",
+        "artifactGroupId",
+        "LATE_TEST",
+        &of_type("AUTHZT_ALLOW"),
+    );
+    assert!(may());
+    {
+        let _guard = world.context.disable_authz();
+        let of_group = world.facade.find("moqui.security.ArtifactGroupMember").unwrap();
+        of_group
+            .eq("artifactGroupId", Value::string("LATE_TEST"))
+            .delete_all()
+            .unwrap();
+    }
+    assert!(!may(), "the artifact taken out of the granted group");
+
+    let mut row = {
+        let _guard = world.context.disable_authz();
+        for (entity, fields) in [
+            (
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", "BY_GROUP"),
+                    ("artifactName", ENTITY),
+                    ("artifactTypeEnumId", "AT_ENTITY"),
+                ][..],
+            ),
+            (
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", "BY_GROUP"),
+                    ("artifactName", SERVICE),
+                    ("artifactTypeEnumId", "AT_SERVICE"),
+                ],
+            ),
+            (
+                "moqui.security.ArtifactAuthz",
+                &[
+                    ("artifactAuthzId", "BY_GROUP"),
+                    ("userGroupId", "Holders"),
+                    ("artifactGroupId", "BY_GROUP"),
+                    ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                    ("authzActionEnumId", "AUTHZA_ALL"),
+                ],
+            ),
+        ] {
+            create(&world.facade, entity, fields);
+        }
+        member(&world, "Holders", "nobody", None)
+    };
+    assert!(may(), "a membership given");
+    // tried more than once: another test's write to its grants moves the process's count
+    let left_alone = (0..50).any(|index| {
+        let kept = || session::with_session(|session| session.authz.unnarrowed.clone());
+        let before = kept();
+        {
+            let _guard = world.context.disable_authz();
+            member(&world, &format!("Others{index}"), "someone_else", None);
+        }
+        assert!(may());
+        matches!((before, kept()), (Some(before), Some(after)) if std::sync::Arc::ptr_eq(&before, &after))
+    });
+    assert!(
+        left_alone,
+        "another user's membership does not read this one's checks again"
+    );
+    let mut until = |thru: Value| {
+        let _guard = world.context.disable_authz();
+        row.set("thruDate", thru);
+        row.update(&world.facade).unwrap();
+    };
+    let past = || super::super::stamp_value(super::super::now_millis() - 1_000);
+    until(past());
+    assert!(!may(), "and ended");
+    // the same by a service, which reads the user's groups for its tarpit before its own check
+    let served = || crate::service::sync(SERVICE, &std::collections::BTreeMap::new()).is_ok();
+    until(Value::Null);
+    assert!(served() && may(), "given again");
+    until(past());
+    assert!(!served(), "a service after the membership ended");
+    assert!(!may(), "and a find after the service");
 }
 
 /// The check an upsert makes asks whether the user may create and update the entity without pushing a frame: a refusal

@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a step changed and Save clicked; Move up, Move down, Delete; a new step added below</interaction>
             <response>the outline's file saved, given its hash as read</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#StepRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#updateStep:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#updateStep:post"/>
             <link type="designs" ref="story/TechnicalDesign#aej65"/>
             <link type="designs" ref="story/Implement#anbte"/>
             <link type="designs" ref="story/Implement#ak9e9"/>

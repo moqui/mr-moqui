@@ -94,6 +94,8 @@ function build(ec, sri, options) {
         userAccount: { partyId: account.partyId || '', emailAddress: account.emailAddress || '', userFullName: account.userFullName || '' },
         appearance: appearance,
         preferences: preferences, moquiVersion: shownVersion(ec), quasar: quasarConfig,
+        // a notice before a link to another site is followed (js/WebrootVue.qvt.js onOutsideClick)
+        leaveNotice: ec.factory.getConfValue('webapp-list/webapp[webroot]@leave-notice') === 'true',
         // the longest path and query the server takes: the client sends a longer screen query as a body (moqui.uriTooLong)
         maxUriLength: Number(ec.factory.getConfValue('webapp-list/webapp[webroot]/web-protection/requests@max-uri-length')) || 8192,
         avatarUrl: avatarList.length ? String(avatarList[0]) : '',
@@ -105,7 +107,9 @@ function build(ec, sri, options) {
             screenHistory: ec.l10n.localize('Screen History'), account: ec.l10n.localize('Account'), welcome: ec.l10n.localize('Welcome'),
             logout: ec.l10n.localize('Logout'), switchDarkLight: ec.l10n.localize('Switch Dark/Light'), reLogin: ec.l10n.localize('Re-Login'),
             authenticationCode: ec.l10n.localize('Authentication Code'), signIn: ec.l10n.localize('Sign in'), password: ec.l10n.localize('Password'),
-            reloadPage: ec.l10n.localize('Reload Page'), terminal: ec.l10n.localize('Terminal UI'),
+            reloadPage: ec.l10n.localize('Reload Page'),
+            leaveTitle: ec.l10n.localize('Leave this site?'), leaveNote: ec.l10n.localize('This link goes to {host}, another site with its own rules for your data.'),
+            leaveOpen: ec.l10n.localize('Leave'), leaveStay: ec.l10n.localize('Stay'), terminal: ec.l10n.localize('Terminal UI'),
             // the suite shell: launcher, search and palette, quick create, the tray and its counts, the keys (docs/ui/Qvt-Client.md)
             menu: ec.l10n.localize('Menu'), applications: ec.l10n.localize('Applications'), allApplications: ec.l10n.localize('All applications'), search: ec.l10n.localize('Search'),
             quickCreate: ec.l10n.localize('Create'), paletteCreate: ec.l10n.localize('Create: {label}'), quickCreateFirst: ec.l10n.localize('Create in this app'), today: ec.l10n.localize('Today'),

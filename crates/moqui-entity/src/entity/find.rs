@@ -47,6 +47,17 @@ pub const TYPE_SCROLL_INSENSITIVE: i32 = 1004;
 /// Java's `ResultSet.TYPE_SCROLL_SENSITIVE`, a find for update's iterator; here as scroll insensitive.
 pub const TYPE_SCROLL_SENSITIVE: i32 = 1005;
 
+/// The SQL a find and its clones ran, in their order: it is read after the find was used up too.
+#[derive(Clone, Default)]
+pub struct QueryTexts(Arc<Mutex<Vec<String>>>);
+
+impl QueryTexts {
+    #[must_use]
+    pub fn list(&self) -> Vec<String> {
+        lock(&self.0).clone()
+    }
+}
+
 /// A find builder. Methods consume `self` so conditions chain. A clone is the same find, for a count beside a list.
 #[derive(Clone)]
 pub struct EntityFind {
@@ -83,7 +94,7 @@ pub struct EntityFind {
     /// Set by [`Self::stored`]: the rows as the database has them.
     stored: bool,
     /// SQL actually executed by this find; clones retain its diagnostic history.
-    query_texts: Arc<Mutex<Vec<String>>>,
+    query_texts: QueryTexts,
     /// Rows a bulk write reads in one query ([`Self::bulk_chunk`]); `None` is [`BULK_CHUNK`].
     bulk_chunk: Option<i64>,
     /// The conditions Java keeps in its `simpleAndMap`: a field value ([`Self::condition_field`]) or a map entry
@@ -151,7 +162,7 @@ impl EntityFind {
             result_set_type: TYPE_FORWARD_ONLY,
             use_clone: false,
             stored: false,
-            query_texts: Arc::new(Mutex::new(Vec::new())),
+            query_texts: QueryTexts::default(),
             bulk_chunk: None,
             simple: Vec::new(),
             generic_input: false,
@@ -160,12 +171,12 @@ impl EntityFind {
         }
     }
 
-    pub fn query_texts(&self) -> Arc<Mutex<Vec<String>>> {
-        Arc::clone(&self.query_texts)
+    pub fn query_texts(&self) -> QueryTexts {
+        self.query_texts.clone()
     }
 
     fn record_query(&self, sql: &str) {
-        lock(&self.query_texts).push(sql.to_string());
+        lock(&self.query_texts.0).push(sql.to_string());
     }
 
     /// Java's `useClone(true)`: read from a clone of the entity's group (`{group}#clone1` and so on) when one is open,

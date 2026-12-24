@@ -494,6 +494,8 @@ fn file_server(root: &Path, moved: &str) -> (u16, std::sync::Arc<Asked>) {
 /// alone, and the check a production instance makes of each address, are [`check_url`]'s and the tests' above.
 #[test]
 fn a_redirect_is_resolved_before_git_runs_and_the_token_stays_with_its_host() {
+    // not production on this thread, as in `target`: production refuses the loopback hosts this one serves from
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(false)));
     let dir = std::env::temp_dir().join(format!("moqui-deploy-moved-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

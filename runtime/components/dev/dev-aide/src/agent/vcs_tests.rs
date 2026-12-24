@@ -89,3 +89,21 @@ fn the_sides_of_an_agents_file_are_marked_unless_the_owners() {
     assert_eq!(marked_sides(&context, "clone", "README.md", sides()), sides());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The approval of a push names the items of its commits, with the words before each and the time after it.
+#[test]
+fn a_push_names_the_items_of_its_commits() {
+    let log =
+        "\0abc1234 Fixes PROJ-3, PROJ-4 @2h.\n\nAlso don't fix WEB_2-7: later\n\0def5678 No item, but a-1 and X-\n";
+    let named: Vec<String> = named_items(log).into_iter().map(|row| row.proposed).collect();
+    assert_eq!(
+        named,
+        [
+            "Fixes PROJ-3 (commit abc1234)",
+            "Fixes PROJ-4 @2h. (commit abc1234)",
+            "don't fix WEB_2-7 (commit abc1234)"
+        ]
+    );
+    let many = format!("\0abc1234 {}", "A-1 ".repeat(100));
+    assert_eq!(named_items(&many).len(), ITEMS_NAMED);
+}

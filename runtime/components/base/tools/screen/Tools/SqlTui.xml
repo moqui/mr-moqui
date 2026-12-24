@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The terminal and plain-page twin of the SQL screen (Sql.xml, Sql.qvue; style-guide §4.8): a form for the statements
     and their result sets, through org.moqui.dev.DatabaseServices.run#Sql, read only unless Allow changes, which first
     lists the statements that may change data (classify#Sql) and runs them with that confirmation. Needs SQL_RUNNER_WEB
-    and authorization for all actions on this screen. -->
+    and authorization for all actions on this screen, and a recent sign-in when the runner is opened, by the first run:
+    the terminal's form for it is ConfirmSignIn.xml's. -->
 <!-- hemp: tools:outline/SqlRunner -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="SQL" default-menu-include="false" begin-transaction="false">
@@ -29,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     </always-actions>
 
     <transition-include name="selectDatabase" location="component://tools/template/DatabaseParts.xml"/>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <!-- The run is a POST (with the session token): read only, or with Allow changes first the statements to confirm
         (classify#Sql) and then, with that token, the run. What it gave is kept in the session for the page it returns to. -->
@@ -90,11 +92,15 @@ along with this software (see the LICENSE.md file). If not, see
         <if condition="!ec.artifactExecution.isPermitted(sri.getActiveScreenDef().getLocation(), 'AT_XML_SCREEN', 'all')">
             <return error="true" message="User must be authorized for all actions on this screen"/></if>
 
+        <!-- the first run opens the runner: when that would ask, the terminal's form, or the browser's question as it is sent, is first -->
+        <service-call name="org.moqui.dev.DatabaseServices.check#SqlRunner" out-map="runner"/>
         <script><![CDATA[
             // what the run transition gave, once
             let result = null
             try { result = JSON.parse(ec.web.sessionAttributes['SqlTui.result'] || 'null') } catch (e) { result = null }
-            if (result) ec.web.sessionAttributes.remove('SqlTui.result')
+            // a statement refused for want of a recent sign-in is there again once the user confirmed who they are
+            if (result && runner.asks) ec.web.sessionAttributes['SqlTui.result'] = JSON.stringify({...result, messages: []})
+            else if (result) ec.web.sessionAttributes.remove('SqlTui.result')
             outerColumnsList = (result && result.columnsList) || []
             outerRecordsList = (result && result.recordsList) || []
             messageList = (result && result.messages) || []
@@ -104,6 +110,9 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
+        <section name="SqlSignIn" condition="runner.asks"><widgets>
+            <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+        </widgets></section>
         <section-include name="DatabasePicker" location="component://tools/template/DatabaseParts.xml"/>
         <section-iterate name="Messages" list="messageList" entry="message"><widgets>
             <label text="${message}" type="p" style="text-info"/>
@@ -117,7 +126,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="${statement.sql || statement.text || ''}" type="pre" encode="true"/>
                 </widgets></section-iterate>
                 <!-- hemp: tools:outline/SqlRunner#epkav -->
-                <form-single name="ConfirmForm" transition="run" body-parameters="sql,token,confirmDatabaseName">
+                <form-single name="ConfirmForm" transition="run" body-parameters="sql,token,confirmDatabaseName" recent-auth="${runner.asks}">
                     <field name="db"><default-field><hidden/></default-field></field>
                     <field name="sql" from="sql"><default-field><hidden/></default-field></field>
                     <field name="allowChanges" from="'true'"><default-field><hidden/></default-field></field>
@@ -135,7 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
         <render-mode><text type="tui"><![CDATA[${JSON.stringify([{t: 'text', id: 'SqlTextTitle', style: 'h6', text: ec.l10n.localize('SQL')},
             {t: 'component', id: 'SqlText', name: 'code', props: {text: sql || '', language: 'sql', rows: 10, form: 'SqlOptions', field: 'sql'}}])}]]></text></render-mode>
         <!-- hemp: tools:outline/SqlRunner#eoft4 -->
-        <form-single name="SqlOptions" transition="run" body-parameters="sql">
+        <form-single name="SqlOptions" transition="run" body-parameters="sql" recent-auth="${runner.asks}">
             <field name="db"><default-field><hidden/></default-field></field>
             <field name="sql"><conditional-field condition="sri.getRenderMode() !== 'tui'" title="SQL" tooltip="Statements separated by semicolons; each query's rows are shown below">
                 <text-area cols="120" rows="10"/></conditional-field>

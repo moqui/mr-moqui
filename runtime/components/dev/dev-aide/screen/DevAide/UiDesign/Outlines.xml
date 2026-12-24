@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition-include name="activityChoices" location="component://dev-aide/template/HempTransitions.xml"/>
     <!-- an entity field to map a field to (the Data Mapping): the artifact index's fields, by their exact ids -->
-    <transition name="fieldChoices" read-only="true">
+    <transition name="fieldChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'field', limit: 20}).call() || {}
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the screens of the component a new screen is made in, to make it a subscreen of -->
-    <transition name="parentChoices" read-only="true">
+    <transition name="parentChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .read('get#HempScreenParents', {component, rootId, targetComponent, term: String(term || '')})
@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
 
-    <transition name="createOutline">
+    <transition name="createOutline" method="post">
         <actions><script><![CDATA[
             const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempOutline', {component, rootId, title})
@@ -79,7 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateOutline">
+    <transition name="updateOutline" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempOutline', {component, rootId, outline, hash, title, description: description || ''})
@@ -87,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createSection">
+    <transition name="createSection" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempOutlineSection', {component, rootId, outline, hash, title, description: description || ''})
@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateSection">
+    <transition name="updateSection" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempOutlineSection', {component, rootId, outline, hash, itemId, title, description: description || ''})
@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createElement">
+    <transition name="createElement" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempOutlineElement', {component, rootId, outline, hash, sectionId, kind, label,
@@ -112,7 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateElement">
+    <transition name="updateElement" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempOutlineElement', {component, rootId, outline, hash, itemId, kind, label,
@@ -121,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createField">
+    <transition name="createField" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempOutlineField', {component, rootId, outline, hash, elementId, label, description: description || ''})
@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateField">
+    <transition name="updateField" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempOutlineField', {component, rootId, outline, hash, itemId, label, description: description || ''})
@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveItem">
+    <transition name="moveItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('move#HempOutlineItem', {component, rootId, outline, hash, itemId, direction})
@@ -145,7 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('delete#HempItem', {component, rootId, reference, hash})
@@ -153,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('restore#HempItem', {component, rootId, reference, hash})
@@ -162,7 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- an element's or field's link: designs (an activity), target (an outline) or maps (an entity field) -->
-    <transition name="addLink">
+    <transition name="addLink" method="post">
         <actions><script><![CDATA[
             const target = linkType == 'maps' ? {artifact: linkTarget} : {ref: linkTarget}
             if (!linkTarget) ec.message.addError(linkType == 'maps' ? 'Pick the entity field' : linkType == 'target' ? 'Pick the outline' : 'Pick the activity')
@@ -172,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeLink">
+    <transition name="removeLink" method="post">
         <actions><script><![CDATA[
             const target = linkType == 'maps' ? {artifact: linkTarget} : {ref: linkTarget}
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -182,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/Outlines#ecrsc -->
-    <transition name="createScreen">
+    <transition name="createScreen" method="post">
         <actions><script><![CDATA[
             const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempOutlineScreen', {component, rootId, outline, hash, targetComponent, parentPath, name: screenName,
@@ -194,7 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="${builderUrl}" url-type="plain"/>
         <error-response url="."/>
     </transition>
-    <transition name="finishScreen">
+    <transition name="finishScreen" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('finish#HempOutlineScreen', {component, rootId, outline, hash})
@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/Outlines#e4lnk -->
-    <transition name="linkElement">
+    <transition name="linkElement" method="post">
         <actions><script><![CDATA[
             if (!part) ec.message.addError('Pick the form or transition')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -212,7 +212,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="unlinkElement">
+    <transition name="unlinkElement" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('unlink#HempOutlineElement', {component, rootId, outline, hash, screenHash, itemId, artifact: part})
@@ -220,7 +220,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="uploadImage">
+    <transition name="uploadImage" method="post">
         <actions><script><![CDATA[
             if (!file) ec.message.addError('Choose the image to attach')
             else {
@@ -232,7 +232,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeImage">
+    <transition name="removeImage" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('remove#HempOutlineImage', {component, rootId, outline, name: imageName})

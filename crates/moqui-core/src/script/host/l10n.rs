@@ -107,8 +107,8 @@ fn format(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_or_else(l10n::locale, |text| text.trim().replace('-', "_"));
     let zone = call.opt_text(3).filter(|zone| !zone.trim().is_empty());
     if let (Some(zone), Value::Timestamp(stamp)) = (zone.as_deref(), &host) {
-        let zone = jiff::tz::TimeZone::get(zone.trim())
-            .map_err(|_| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?;
+        let zone = l10n::zone_by_name(zone)
+            .ok_or_else(|| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?;
         let pattern = pattern
             .as_deref()
             .filter(|p| !p.is_empty())
@@ -188,8 +188,8 @@ fn parse_timestamp(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let input = to_plain_string(&call.value_or_null(0));
     let zone = match call.opt_text(3).filter(|zone| !zone.trim().is_empty()) {
         Some(zone) => Some(
-            jiff::tz::TimeZone::get(zone.trim())
-                .map_err(|_| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?,
+            l10n::zone_by_name(&zone)
+                .ok_or_else(|| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?,
         ),
         None => None,
     };
@@ -215,8 +215,8 @@ fn add_period(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .ok_or_else(|| HostError::Context(Error::new(format!("{unit_name} is not a time unit"))))?;
     let zone = match call.opt_text(3).filter(|zone| !zone.trim().is_empty()) {
         Some(zone) => Some(
-            jiff::tz::TimeZone::get(zone.trim())
-                .map_err(|_| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?,
+            l10n::zone_by_name(&zone)
+                .ok_or_else(|| HostError::Context(Error::new(format!("Time zone {zone} is not known"))))?,
         ),
         None => None,
     };

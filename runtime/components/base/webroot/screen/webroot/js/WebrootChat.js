@@ -6,8 +6,9 @@
  *   - presence: the presence and status of the users the page shows (m-avatar with a user-id draws the dot from it),
  *   - me: the current user's own status, set from the account menu, with the heartbeat that keeps it (auto-away from idle),
  *   - unread: each room's unread and mention counts, typing: who is typing in each room, reads: the members' read markers,
- *   - outbox: the messages sent and not yet answered, kept in localStorage per user (moqui.chat.outbox.<userId>) so a
- *     send made offline, or one that failed for a while, goes when the page is back (chat.send, chat.flush); in the
+ *   - outbox: the messages sent and not yet answered, each kept in localStorage (moqui.chat.outbox.<userId>/<clientRef>),
+ *     sealed as drafts are (moqui.draftSeal), so a send made offline, or one that failed for a while, goes when the page
+ *     is back (chat.send, chat.flush); in the
  *     desktop client the host keeps and sends it (moqui.hostOutbox(), crates/moqui-desktop/src/client/outbox.rs), also
  *     with no window open, and the page shows its items and hears of each change; with a server that takes them once by
  *     a clientRef (clientApi 4), a message's edit, deletion, reaction and poll vote wait there too (chat.queueChange,
@@ -39,6 +40,8 @@
     const OUTBOX_FILES_FOR = 20 * 3600 * 1000;
     const BACKOFF = [2000, 5000, 15000, 60000];
     const FLUSH_EVERY = 2000;
+    // how long a send waits for its message to be kept in the browser's storage before it asks the server anyway
+    const KEEP_WITHIN = 1000;
     // the host outbox's states as the page's items show them
     const HOST_STATUS = { queued: "waiting", retry: "waiting", sending: "sending", held: "held", failed: "failed", conflict: "failed" };
     // a message's changes the host's outbox keeps with a server at clientApi 4 (moqui_client::sync::outbox MESSAGE_KINDS)
@@ -598,12 +601,14 @@
             // the desktop client's host keeps and sends the outbox: the page shows it and stops its own sending
             const host = chat.host();
             if (host) chat.startHost(host);
-            else chat.readOutbox();
+            else chat.loadOutbox();
             if (host && moqui.onConnection) moqui.onConnection((offline) => { chat.state.online = !offline && browserOnline(); chat.touchOutbox(); if (!offline) chat.readKinds(host); });
             if (root.addEventListener) {
                 root.addEventListener("online", () => { chat.state.online = reachable(); chat.flush(true); });
                 root.addEventListener("offline", () => { chat.state.online = false; chat.touchOutbox(); });
-                if (!host) root.addEventListener("storage", (event) => { if (event && event.key === chat.outboxKey()) { chat.readOutbox(); chat.emit("outbox", {}); } });
+                if (!host) root.addEventListener("storage", (event) => { if (event) chat.outboxChanged(event.key, event.newValue); });
+                // a message the storage has not taken yet would go with the page: the browser asks before it leaves
+                if (!host) root.addEventListener("beforeunload", (event) => { if (moqui.keepsUnsent() && chat.unkeptOutbox().length) event.preventDefault(); });
             }
             if (client && client.onState) client.onState((socketState) => {
                 const reconnected = socketState === "open" && chat.state.connected === false;
@@ -742,14 +747,8 @@
         // host would send it as this user (plans/archive/Security-Review-Medium.md SEC-CLI-81). The host's outbox is the one the
         // apps send from. Answers how many items there were.
         dropBrowserOutbox() {
-            const key = chat.outboxKey();
-            let count = 0;
-            try {
-                const text = root.localStorage ? root.localStorage.getItem(key) : null;
-                const parsed = text ? JSON.parse(text) : [];
-                count = Array.isArray(parsed) ? parsed.length : 0;
-                if (text !== null) root.localStorage.removeItem(key);
-            } catch (err) { /* no storage, or not a list: nothing to drop */ }
+            const refs = chat.storedRefs(), count = refs.length;
+            refs.forEach((clientRef) => root.localStorage.removeItem(chat.outboxKey(clientRef)));
             if (count) console.warn("chat outbox of this browser dropped, not sent: " + count + " items");
             return count;
         },
@@ -1010,7 +1009,8 @@
         // server's answer ({status}) or {error}; the card itself changes through the room's update push.
         decideCard(roomId, eventSeq, params) {
             const base = (chat.vm && chat.vm.appRootPath) || "";
-            return moqui.request(base + "/chatAssistCard", { method: "POST", params: Object.assign({ chatRoomId: roomId, eventSeq }, params) })
+            // reauth: approving some acts asks for a recent sign-in (docs/security/Recent-Auth.md)
+            return moqui.request(base + "/chatAssistCard", { method: "POST", reauth: true, params: Object.assign({ chatRoomId: roomId, eventSeq }, params) })
                 .then((result) => (result && result.json) || {}, (err) => ({ error: (err && err.json && err.json.errors) || L(chat.labels.assistNoDecide) }));
         },
 
@@ -1262,55 +1262,148 @@
 
         // ---- the outbox ----
 
-        // under the storage scope: in the desktop client every server's pages share one origin (MoquiLib scopedKey)
-        outboxKey() { return moqui.scopedKey("moqui.chat.outbox." + (chat.me || "")); },
-        // the outbox as stored (another tab may have changed it); the state changes only when it did, so the screens
-        // do not draw their pending rows again for nothing
+        // Each message is an entry of its own, so two tabs that send at once never write over each other's; under the storage
+        // scope: in the desktop client every server's pages share one origin (MoquiLib scopedKey). An entry is the item as
+        // moqui.sealUnsent makes it (over plain http in the clear with its user, and in localStorage too, where a draft is kept for
+        // its tab only: a message somebody sent must outlive the page), which takes a moment, so the state (chat.state.outbox) is the outbox and the storage
+        // follows it: keepItem writes, loadOutbox reads what was there before or came from another tab.
+        outboxKey(clientRef) { return moqui.scopedKey(moqui.UNSENT_OUTBOX + (chat.me || "") + "/" + (clientRef || "")); },
+        // the clientRefs this page saw in the storage: one gone from there was answered in another tab, or the user signed out
+        outboxKept: new Set(),
+        // clientRef to {item, writing} of what the storage does not have as it is now: being sealed, or refused by it (no key,
+        // full), which the next flush tries again
+        outboxUnkept: {},
+        // the clientRefs of the messages the storage has of this user
+        storedRefs() {
+            const prefix = chat.outboxKey();
+            try { return moqui.storageKeys(root.localStorage, moqui.UNSENT_OUTBOX).filter((key) => key.indexOf(prefix) === 0).map((key) => key.slice(prefix.length)); }
+            catch (err) { return []; }
+        },
+        storedItem(clientRef) { try { return root.localStorage.getItem(chat.outboxKey(clientRef)); } catch (err) { return undefined; } },
+        // The outbox now, less what is gone from the storage; the state changes only when something is, so the screens do not
+        // draw their pending rows again for nothing.
         readOutbox() {
-            if (chat.host()) return chat.state.outbox.map((item) => Object.assign({}, item));
-            let text = null;
-            try { text = root.localStorage ? root.localStorage.getItem(chat.outboxKey()) : null; } catch (err) { text = null; }
-            if (text !== null && text === chat.outboxText) return chat.state.outbox.map((item) => Object.assign({}, item));
-            let list = [];
-            try {
-                const parsed = text ? JSON.parse(text) : [];
-                if (Array.isArray(parsed)) list = parsed.filter((item) => item && item.clientRef && item.chatRoomId);
-            } catch (err) { list = []; }
-            // without storage, or with storage that refused the last write, the state is the outbox
-            if (chat.storageFailed || (text === null && !chat.outboxText && chat.state.outbox.length)) list = chat.state.outbox;
-            chat.outboxText = text;
-            if (list !== chat.state.outbox) chat.state.outbox = list;
-            return list.map((item) => Object.assign({}, item));
+            if (!chat.host()) {
+                const gone = chat.state.outbox.filter((item) => chat.outboxKept.has(item.clientRef) && chat.storedItem(item.clientRef) === null).map((item) => item.clientRef);
+                gone.forEach(chat.forgetItem);
+                if (gone.length) chat.state.outbox = chat.state.outbox.filter((item) => !gone.includes(item.clientRef));
+            }
+            return chat.state.outbox.map((item) => Object.assign({}, item));
         },
-        outboxText: null,
-        storageFailed: false,
-        saveOutbox(list) {
-            chat.state.outbox = list;
-            // once the user signed out, or another signed in, in any tab: this page alone has it (moqui.keepsUnsent)
-            const text = list.length && moqui.keepsUnsent() ? JSON.stringify(list) : null;
-            try {
-                if (root.localStorage) {
-                    if (text) root.localStorage.setItem(chat.outboxKey(), text);
-                    else root.localStorage.removeItem(chat.outboxKey());
-                    chat.outboxText = text;
-                }
-                chat.storageFailed = false;
-            } catch (err) { chat.storageFailed = true; console.info("chat outbox not stored", err); }
-            chat.emit("outbox", {});
+        forgetItem(clientRef) { chat.outboxKept.delete(clientRef); delete chat.outboxUnkept[clientRef]; },
+        // Reads the stored messages this page does not have, by their dates; resolves once each is read. One that this browser's
+        // key does not open for this user is removed, for nobody can read it; with the key out of reach (IndexedDB failed) it
+        // stays, unsent, and the next flush tries it again.
+        loadOutbox() {
+            if (chat.host() || !moqui.keepsUnsent()) return Promise.resolve();
+            const known = new Set(chat.state.outbox.map((item) => item.clientRef));
+            const unread = chat.storedRefs().filter((clientRef) => !known.has(clientRef));
+            return Promise.all(unread.map(chat.readStored)).then((read) => { if (read.some(Boolean)) chat.emit("outbox", {}); });
         },
+        // One stored message into the state, new or as another tab changed it; resolves to whether it is there.
+        readStored(clientRef) {
+            const kept = chat.storedItem(clientRef);
+            if (kept == null) return Promise.resolve(false);
+            const same = () => chat.storedItem(clientRef) === kept;
+            return moqui.openUnsent(kept).then((text) => {
+                const item = JSON.parse(text);
+                // taken out or changed while it was opened, or changed by this page since
+                if (!same() || !moqui.keepsUnsent() || chat.outboxUnkept[clientRef]) return false;
+                if (!item || item.clientRef !== clientRef || !item.chatRoomId) return false;
+                chat.outboxKept.add(clientRef);
+                const others = chat.state.outbox.filter((other) => other.clientRef !== clientRef);
+                chat.state.outbox = others.concat([item]).sort((one, two) => Number(one.createdDate || 0) - Number(two.createdDate || 0));
+                return true;
+            }).catch((err) => {
+                if (err && err.notThisKey && same()) {
+                    console.info("an unsent chat message does not open with this browser's key for this user: removed");
+                    try { root.localStorage.removeItem(chat.outboxKey(clientRef)); } catch (e) { /* no storage */ }
+                } else console.info("an unsent chat message was not read now: kept", err);
+                return false;
+            });
+        },
+        // another tab kept, changed or took out a message (key null: the whole storage was cleared)
+        outboxChanged(key, value) {
+            const prefix = chat.outboxKey();
+            if (key !== null && String(key).indexOf(prefix) !== 0) return Promise.resolve();
+            const read = key !== null && value !== null ? chat.readStored(key.slice(prefix.length)) : Promise.resolve(chat.readOutbox());
+            return read.then(() => chat.emit("outbox", {}));
+        },
+        // Keeps an item of the state in the storage; resolves to whether it is there. Nothing is kept once the user signed out,
+        // or another signed in, in any tab (moqui.keepsUnsent): then this page alone has it.
+        keepItem(item) {
+            const clientRef = item.clientRef, key = chat.outboxKey(clientRef), mine = chat.outboxUnkept[clientRef] = { item, writing: true };
+            if (!moqui.keepsUnsent()) { mine.writing = false; return Promise.resolve(false); }
+            return moqui.sealUnsent(JSON.stringify(item)).then((kept) => {
+                // answered, taken out or changed again while it was sealed: that stands
+                if (chat.outboxUnkept[clientRef] !== mine) return false;
+                mine.writing = false;
+                if (!moqui.keepsUnsent()) return false;
+                // gone from the storage since: answered in another tab, so not put back
+                if (chat.outboxKept.has(clientRef) && root.localStorage.getItem(key) === null) { chat.readOutbox(); chat.emit("outbox", {}); return false; }
+                root.localStorage.setItem(key, kept);
+                chat.outboxKept.add(clientRef);
+                delete chat.outboxUnkept[clientRef];
+                chat.nowSafe(clientRef);
+                return true;
+            }).catch((err) => { mine.writing = false; console.info("chat message not kept in the browser's storage", err); return false; });
+        },
+        // clientRef to what is done once its message is safe: the storage has it, or it is gone from the outbox (answered, or taken out)
+        whenSafe: {},
+        nowSafe(clientRef) {
+            const then = chat.whenSafe[clientRef];
+            delete chat.whenSafe[clientRef];
+            if (then) then();
+        },
+        // The stored draft of a message being sent stays until the message is safe, so a page closed in between still has its text:
+        // a draft's key to {sent: the texts not safe yet, own: what was typed after them}. store(key, html) keeps a draft.
+        draftsSent: {},
+        // Stores html (null for none) as a composer's draft, after the texts of it that are being sent.
+        storeDraft(key, html, store) {
+            const held = chat.draftsSent[key];
+            if (held) held.own = html || null;
+            store(key, (held ? held.sent.map((one) => one.html).concat([held.own]).reduce(chat.joinDrafts, "") : html) || null);
+        },
+        // a composer's own draft: what is stored, less the texts being sent
+        ownDraft(key, stored) { return chat.draftsSent[key] ? chat.draftsSent[key].own : stored; },
+        // Adds html to the draft of a room that is not open in this composer; storage {get, set} keeps the drafts.
+        addToDraft(key, html, storage) { chat.storeDraft(key, chat.joinDrafts(chat.ownDraft(key, storage.get(key)), html), storage.set); },
+        // The draft html is being sent. What is returned takes it out of the stored draft: once it is safe, or back in the composer.
+        holdDraft(key, html, store) {
+            const held = chat.draftsSent[key] = chat.draftsSent[key] || { sent: [], own: null };
+            const one = { html };
+            held.sent.push(one);
+            chat.storeDraft(key, null, store);
+            return () => {
+                if (!held.sent.includes(one)) return;
+                held.sent = held.sent.filter((other) => other !== one);
+                chat.storeDraft(key, held.own, store);
+                if (!held.sent.length) delete chat.draftsSent[key];
+            };
+        },
+        // the messages that wait in this page alone, since the storage has them not at all
+        unkeptOutbox() { return chat.state.outbox.filter((item) => chat.outboxUnkept[item.clientRef] && !chat.outboxKept.has(item.clientRef)); },
+        keepUnkept() { Object.values(chat.outboxUnkept).filter((one) => !one.writing).forEach((one) => chat.keepItem(one.item)); },
         touchOutbox() { chat.state.outbox = chat.state.outbox.slice(); chat.emit("outbox", {}); },
         dropOutbox(clientRef) {
             if (!chat.state.outbox.some((item) => item.clientRef === clientRef)) return;
+            chat.state.outbox = chat.outboxRemove(chat.state.outbox, clientRef);
             // the host takes its own off (an echo, an answer); the page shows it gone now
-            if (chat.host()) { chat.state.outbox = chat.outboxRemove(chat.state.outbox, clientRef); chat.emit("outbox", {}); return; }
-            chat.saveOutbox(chat.outboxRemove(chat.readOutbox(), clientRef));
+            if (!chat.host()) {
+                chat.forgetItem(clientRef);
+                try { root.localStorage.removeItem(chat.outboxKey(clientRef)); } catch (err) { /* no storage */ }
+            }
+            chat.nowSafe(clientRef);
+            chat.emit("outbox", {});
         },
         changeOutbox(clientRef, fields) {
             const list = chat.readOutbox();
             const item = list.find((other) => other.clientRef === clientRef);
             if (!item) return null;
             Object.assign(item, fields);
-            chat.saveOutbox(list);
+            chat.state.outbox = list;
+            chat.keepItem(item);
+            chat.emit("outbox", {});
             return item;
         },
         // the outbox items of a room or a thread, each with its status: sending (asked now), waiting (to try again),
@@ -1322,44 +1415,52 @@
                 ? Object.assign({}, item, { status: "sending" }) : item));
         },
         // Send a message through the outbox: item {chatRoomId, url (the send transition), params (its other parameters),
-        // text (shown while it waits), threadRootEventSeq, hasFiles}, given a clientRef. It is kept first, so a page
-        // closed or offline sends it later. Resolves to {sent: true, json} when answered now, {queued: true} when it
+        // text (shown while it waits), threadRootEventSeq, hasFiles}, given a clientRef. It is kept first (KEEP_WITHIN at
+        // most is waited for that), so a page closed or offline sends it later. Resolves to {sent: true, json} when answered now, {queued: true} when it
         // waits, {failed: true, error} when refused; rejects when the outbox cannot take it (full, or too large).
-        send(item) {
+        // onSafe is called once, when the message is safe (whenSafe): then a draft of it can go.
+        send(item, onSafe) {
             const kept = Object.assign({ clientRef: chat.newClientRef(), createdDate: Date.now(), attempts: 0, nextDate: 0, status: "waiting" }, item);
             const list = chat.outboxAdd(chat.readOutbox(), kept);
             if (!list) return Promise.reject({ outbox: true, status: 0 });
+            if (onSafe) chat.whenSafe[kept.clientRef] = onSafe;
             const host = chat.host();
             if (host) {
                 // shown at once; the host sends it, and its answer comes as sent
                 chat.state.outbox = list;
                 chat.emit("outbox", {});
-                return host.add("chat-send", kept).then(() => { chat.refreshHost(); return { queued: true, clientRef: kept.clientRef }; }, (err) => {
+                return host.add("chat-send", kept).then(() => { chat.nowSafe(kept.clientRef); chat.refreshHost(); return { queued: true, clientRef: kept.clientRef }; }, (err) => {
                     chat.state.outbox = chat.outboxRemove(chat.state.outbox, kept.clientRef);
                     chat.emit("outbox", {});
                     // one the host will not keep (not its outbox being full) goes now while online, as the web sends it
                     if (chat.state.online && !/full/i.test(String((err && err.message) || ""))) return chat.sendNow(kept);
+                    delete chat.whenSafe[kept.clientRef];
                     return Promise.reject({ outbox: true, status: 0, error: err && err.message });
                 });
             }
-            chat.saveOutbox(list);
-            if (!chat.state.online) return Promise.resolve({ queued: true, clientRef: kept.clientRef });
-            return chat.sendItem(kept);
+            chat.state.outbox = list;
+            const keeping = Promise.race([chat.keepItem(kept), new Promise((resolve) => setTimeout(resolve, KEEP_WITHIN))]);
+            chat.emit("outbox", {});
+            if (!chat.state.online) return keeping.then(() => ({ queued: true, clientRef: kept.clientRef }));
+            return chat.sendItem(kept, keeping);
         },
-        // A message sent at once, not kept (the host would not): resolves as send does, {sent, json} or {failed, error}.
+        // A message sent at once, not kept (the host would not): resolves as send does, {sent, json} or {failed, unkept, error}: one that
+        // failed is nowhere, so its composer takes it back.
         sendNow(item) {
+            const failed = (json) => {
+                delete chat.whenSafe[item.clientRef];
+                return { failed: true, unkept: true, clientRef: item.clientRef, error: json && json.errors ? [].concat(json.errors).join(" ") : null };
+            };
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
             return moqui.request(item.url, { method: "POST", params }).then((result) => {
                 const json = (result && result.json) || {};
                 if (json.event || json.eventSeq != null) {
+                    chat.nowSafe(item.clientRef);
                     chat.emit("sent", { clientRef: item.clientRef, chatRoomId: item.chatRoomId, threadRootEventSeq: item.threadRootEventSeq ?? null, json });
                     return { sent: true, json };
                 }
-                return { failed: true, clientRef: item.clientRef, error: json.errors ? [].concat(json.errors).join(" ") : null };
-            }, (err) => {
-                const json = err && err.json;
-                return { failed: true, clientRef: item.clientRef, error: json && json.errors ? [].concat(json.errors).join(" ") : null };
-            });
+                return failed(json);
+            }, (err) => failed(err && err.json));
         },
         newClientRef() { return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); },
         retry(clientRef) {
@@ -1378,11 +1479,13 @@
             chat.dropOutbox(clientRef);
             return Promise.resolve();
         },
-        sendItem(item) {
+        // after: a promise to wait for before it is asked
+        sendItem(item, after) {
             if (chat.inFlight[item.clientRef]) return chat.inFlight[item.clientRef];
             const params = Object.assign({}, item.params, { chatRoomId: item.chatRoomId, clientRef: item.clientRef });
             chat.state.sending = Object.assign({}, chat.state.sending, { [item.clientRef]: true });
-            const done = moqui.request(item.url, { method: "POST", params }).then((result) => {
+            const ask = () => moqui.request(item.url, { method: "POST", params });
+            const done = (after ? after.then(ask) : ask()).then((result) => {
                 const json = (result && result.json) || {};
                 if (json.event || json.eventSeq != null) {
                     chat.dropOutbox(item.clientRef);
@@ -1419,15 +1522,18 @@
             return { failed: true, clientRef: item.clientRef, error: errors };
         },
         // Send what is due, oldest first and one at a time (force: what waits too, as when the browser or the socket is
-        // back). Not while offline; not an item that failed or whose files expired.
+        // back), once what the storage keeps is read. Not while offline; not an item that failed or whose files expired.
         flush(force) {
-            if (!chat.started || !chat.state.online || chat.flushing || chat.host()) return Promise.resolve();
-            const now = Date.now();
-            const due = chat.readOutbox().filter((item) => !chat.inFlight[item.clientRef] && item.status !== "failed" && !chat.outboxExpired(item, now)
-                && (force || (item.status !== "held" && Number(item.nextDate || 0) <= now)));
-            if (!due.length) return Promise.resolve();
+            if (!chat.started || chat.flushing || chat.host()) return Promise.resolve();
+            chat.keepUnkept();
+            if (!chat.state.online) return chat.loadOutbox();
             chat.flushing = true;
-            const done = due.reduce((previous, item) => previous.then(() => (chat.state.online ? chat.sendItem(item) : null)), Promise.resolve());
+            const done = chat.loadOutbox().then(() => {
+                const now = Date.now();
+                const due = chat.readOutbox().filter((item) => !chat.inFlight[item.clientRef] && item.status !== "failed" && !chat.outboxExpired(item, now)
+                    && (force || (item.status !== "held" && Number(item.nextDate || 0) <= now)));
+                return due.reduce((previous, item) => previous.then(() => (chat.state.online ? chat.sendItem(item) : null)), Promise.resolve());
+            });
             return done.then(() => { chat.flushing = false; }, () => { chat.flushing = false; });
         },
 

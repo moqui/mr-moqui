@@ -736,7 +736,7 @@ async fn pep_refuses_the_user_location_node_and_keeps_the_others() {
         .registry
         .sessions_of("U2")
         .iter()
-        .flat_map(|entry| moqui_lib::sync::lock(&entry.notify).iter().cloned().collect::<Vec<_>>())
+        .flat_map(|entry| entry.notify.nodes())
         .collect();
     wanted.sort();
     assert_eq!(

@@ -33,6 +33,7 @@ pub mod signin_core;
 mod standing;
 mod system;
 mod totp;
+mod unknown_names;
 mod visit;
 pub mod withhold;
 
@@ -56,7 +57,10 @@ pub use factor::{
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
-pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
+pub use filter::{
+    apply_entity_filters, begin_closed_filters, end_closed_filters, entity_filters_apply, find_filters_for_user,
+    ClosedFilter,
+};
 pub(crate) use filter::{
     apply_view_filters, document_unheld_entity, note_entity_read, outside_write, permitted_unfiltered, write_filter,
 };
@@ -69,8 +73,12 @@ pub(crate) use login::note_recent_auth;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth_at;
 pub use login::stamp_value;
+#[doc(hidden)]
+pub use login::LAST_AUTH;
 pub use login::RENEWED_MARK;
-pub use login::{account_may_sign_in, account_open, closed_accounts, user_account_closed, username_account_closed};
+pub use login::{
+    account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed, username_account_closed,
+};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
     app_password_user, apply_header_keys, change_password, check_old_password, get_device_key, get_login_key,
@@ -89,6 +97,7 @@ pub use login::{
 pub use login::{check_counted_code, check_counted_recovery_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};
 pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
+pub(crate) use login::{note_tool_opened, tool_opened, OPENED_SHELL, OPENED_SQL};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
 pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
@@ -135,6 +144,8 @@ pub(crate) struct LoginRules {
     pub(crate) email_expire_hours: i64,
     /// `password/email-require-change`
     pub(crate) email_require_change: bool,
+    /// `password/admin-reset-only`
+    pub(crate) admin_reset_only: bool,
     /// `login/sent-code-minutes`
     pub(crate) sent_code_minutes: i64,
     /// `login/sent-codes-per-hour`
@@ -150,6 +161,7 @@ pub(crate) fn policy_login_rules() -> LoginRules {
         history_limit: policy::history_limit(),
         email_expire_hours: policy::email_expire_hours(),
         email_require_change: policy::email_require_change(),
+        admin_reset_only: policy::admin_reset_only(),
         sent_code_minutes: policy::sent_code_minutes(),
         sent_codes_per_hour: policy::sent_codes_per_hour(),
         phone_codes: policy::phone_codes(),

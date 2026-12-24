@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="dataDocumentId" required="true"/>
 
     <transition-include name="DocumentExport.json" location="component://tools/screen/Tools/Data/Export.xml"/>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <set field="entityName" from="'DataDocument.' + dataDocumentId"/>
@@ -27,9 +28,10 @@ along with this software (see the LICENSE.md file). If not, see
         <if condition="aenDef == null"><message error="true">Could not find Data Document ${dataDocumentId}</message><return/></if>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-dialog id="ExportJsonDialog" button-text="Download JSON">
             <!-- hemp: tools:outline/DataDocuments#eewoy -->
-            <form-single name="ExportDocuments" transition="DocumentExport.json">
+            <form-single name="ExportDocuments" transition="DocumentExport.json" recent-auth="true">
                 <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                 <field name="fromUpdateStamp"><default-field><date-time/></default-field></field>
                 <field name="thruUpdateStamp"><default-field><date-time/></default-field></field>

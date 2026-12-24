@@ -152,6 +152,8 @@ fi
 
 # name|group|arguments|description. Drives the task list, matching, and completion.
 TASKS='build|Run|[--lite/--debug/--release/--enterprise] [--no-gpl-helper] [--ml-helper cuda/vulkan] [cargo args...]|Build the Maximal package with the dev tools (target/release/moqui), or Lite, Debug or Enterprise
+reuse-build|Run|[checkout]|Clone the third-party crates another checkout has built, so a new worktree compiles only its own
+one-build|Run|<command...>|Run a command that compiles (cargo, ./moq build) when no other one-build does
 run|Run|[opts] [moqui-args...]|Run the binary with the dev conf
 run-production|Run|[opts] [moqui-args...]|Run the binary with the production conf
 load|Run|[types] [name=value] [opts]|Load data, all types by default, with the dev conf
@@ -254,7 +256,7 @@ zip-components|component-zip
 add-runtime|archive'
 
 # The tasks, one file an area, in scripts/moq/ (each with its tasks, their help and their helpers).
-for moq_part in core js source build run test release desktop database opensearch chromium git components archive trust completion harness; do
+for moq_part in core js source build share run test release desktop database opensearch chromium git components archive trust completion harness; do
     # shellcheck source=/dev/null
     . "$ROOT/scripts/moq/$moq_part.sh" || { printf 'moq: could not read scripts/moq/%s.sh\n' "$moq_part" >&2; exit 1; }
 done

@@ -1741,7 +1741,7 @@ impl EntityFacade {
 
     fn write_delete(&self, value: &EntityValue, retained: bool) -> Result<u64, Error> {
         let entity_name = &*value.entity_name;
-        let plain = self.delete_fields(entity_name, value.fields().clone())?;
+        let mut plain = self.delete_fields(entity_name, value.fields().clone())?;
         self.reject_view(entity_name, "delete")?;
         self.with_entity(entity_name, |entity, _, _| {
             if entity.create_only && !retained {
@@ -1750,6 +1750,7 @@ impl EntityFacade {
                     entity.full_name
                 )));
             }
+            field_rw::drop_unopened(entity, &mut plain);
             Ok(())
         })?;
         let operation = if value.read_before().is_none() {

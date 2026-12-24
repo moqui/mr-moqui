@@ -2,7 +2,7 @@
 // PATCH email/servers, EmailServices.update#RelayServer), and the sign-in mail Admin's mail outcomes never send again
 // (OperationMail.js): one copy of each rule.
 //
-// - The sign-in mail (a reset password, a sign-in code, a factor added, the new-device notice, PASS's verification link, a factor's recovery)
+// - The sign-in mail (a reset password, a sign-in code, a factor added, the notices of a sign-in, PASS's verification link, a factor's recovery)
 //   signs an account in or takes it over, so the relay it goes through (SYSTEM, the framework's own, or one such a
 //   template names) is changed and tested only by a holder of the sealed ADMIN_ACCESS_MANAGE after a recent sign-in
 //   (plans/archive/Security-Review-Medium.md SEC-ADM-82).
@@ -16,6 +16,7 @@ const SIGN_IN_TEMPLATES = [
     "ADDED_EMAIL_AUTHC_FACTOR",
     "EMAIL_AUTHC_FACTOR_SENT",
     "ACCOUNT_SIGN_IN",
+    "ACCOUNT_NOTICE",
     "FACTOR_RECOVERY_LINK",
     "FACTOR_RECOVERY_NOTICE",
     "FACTOR_RECOVERY_CODE",

@@ -225,7 +225,8 @@ feature("remote options of a GET-only transition are asked with GET and the othe
         page.setContent(`<!doctype html><html data-theme="light">
             <form><select id="facility" name="facility" data-ts="remote" data-url="/apps/mfg/getFacilities" data-method="get" data-params='{"ownerPartyId":"ORG A"}'><option>A</option></select>
             <select id="status" name="status" data-ts="remote" data-url="/apps/mfg/getStatuses" data-params='{"statusTypeId":"WE"}'><option>A</option></select>
-            <input id="due" name="due" data-default data-url="/apps/mfg/getDue" data-method="get"></form>
+            <input id="due" name="due" data-default data-url="/apps/mfg/getDue" data-method="get">
+            <textarea id="empty" data-default data-url="/apps/mfg/getText"></textarea><textarea id="typed" data-default data-url="/apps/mfg/getText">Typed</textarea></form>
             <script>
             window.asked = [];
             window.fetch = (url, options) => { asked.push({ url: String(url), method: options.method || "GET", body: options.body || null });
@@ -233,8 +234,9 @@ feature("remote options of a GET-only transition are asked with GET and the othe
             </script>
             <script src="/libs/tom-select/tom-select.complete.min.js"></script>
             <script src="/js/moqui-html.js"></script>`)
-        page.waitFor(() => window.asked && asked.length >= 3)
-        const asked = page.evaluate(() => asked.slice().sort((a, b) => a.url.localeCompare(b.url)))
+        page.waitFor(() => window.asked && asked.length >= 5 && document.getElementById("empty").value)
+        assert.equal(page.evaluate(() => document.getElementById("typed").value), "Typed", "a text area keeps what it has")
+        const asked = page.evaluate(() => asked.filter((item) => !item.url.endsWith("getText")).sort((a, b) => a.url.localeCompare(b.url)))
         assert.deepEqual(asked.map((item) => [item.method, item.url, item.body === null]), [
             ["GET", "/apps/mfg/getDue", true],
             ["GET", "/apps/mfg/getFacilities?ownerPartyId=ORG%20A&term=", true],
@@ -448,5 +450,39 @@ feature("a #mode link that needs a recent sign-in is followed once the user conf
     then({ cancelled, asked }) {
         cancelled == ""
         asked == 1
+    },
+})
+
+// A page's own request with `reauth` (moqui.request: the SQL Runner, the data grid, ETL, the conf editor), which no form asks for:
+// an answer refused for want of a recent sign-in asks, and the request is sent once more; a cancel gives the page the refusal.
+const qvtRequest = qvtForm.replace("take(init.body);", () => `sent.push(url);
+        if (age > 300) return Promise.resolve(new Response('{"errors": "Confirm it is you"}', {status: 401, headers: {"Content-Type": "application/json", "X-Moqui-Reauth": "required"}}));`)
+feature("a page's request that is refused for want of a recent sign-in asks and is sent once more, a cancel giving the refusal", {
+    when() {
+        const page = browser.newPage()
+        page.setContent(qvtRequest)
+        page.waitFor(() => window.moqui && moqui.reauth && document.querySelector("#file"))
+        const { answer, cancel } = confirmStep(page, ".q-dialog")
+        const run = () => page.evaluate(() => {
+            window.outcome = ""
+            moqui.request("/run", { method: "POST", params: { a: "b" }, reauth: true })
+                .then((response) => { window.outcome = "ran " + response.status }, (refusal) => { window.outcome = "refused " + refusal.json.errors })
+        })
+        const outcome = () => page.waitFor(() => window.outcome || null)
+        run()
+        cancel()
+        const cancelled = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        run()
+        answer("right")
+        const confirmed = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        run()
+        const recent = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        page.close()
+        return { cancelled, confirmed, recent }
+    },
+    then({ cancelled, confirmed, recent }) {
+        cancelled == "refused Confirm it is you, sent 1"
+        confirmed == "ran 200, sent 3"
+        recent == "ran 200, sent 4"
     },
 })

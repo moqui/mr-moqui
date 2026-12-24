@@ -433,6 +433,11 @@ to Rust:
   - **A decision on what was reviewed** (an approval, an acceptance, an issue, a release) names the revision it is of, and
     the row keeps it (`decidedRevision`, `acknowledgedRevision`). It is no edit check: it says what was decided on.
   - **A dated row** (a policy, a price, a rate) is ended and another made, so an older edit is still there to read.
+- A check that decides a write (a code not yet used, a limit, a balance, stock left) holds when two calls make it at once:
+  read the row it is about with `forNoKeyUpdate` (`for-no-key-update="true"`; `forUpdate` where a key changes), check,
+  then write, in one transaction; or write with the check as the update's condition and look at the count. For a sum over
+  many rows lock the one they belong to (the customer, the promotion). `parallel` in a spec proves it. An entity-auto
+  update holds the row of a `statusId` it checks.
 - `optimistic-lock="true"` on an entity makes the check for every writer: an update of the row that does not carry the
   `lastUpdatedStamp` it read is refused ([Services](../logic/Services.md)). Use it where each writer reads the row first
   and losing an edit costs money (`Invoice`, `Payment`, `BankReconciliation`); a service, a job and an import that
@@ -560,9 +565,9 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
 - **A transition names the HTTP method it takes**; any other is a 405 before its actions run (OWASP ASVS 3.5.3 and 4.1.4;
-  mr-boss's `InProcessProofs` and mr-pass's `SourceRules` refuse one that names none). A `get` one takes a HEAD too. One that
-  names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and DELETE, which the REST transitions dispatch by. Choose
-  it by who calls it, not by its name:
+  mr-boss's `InProcessProofs`, mr-pass's `SourceRules`, and mr-marble's and dev-aide's `TransitionMethods` refuse one that
+  names none). A `get` one takes a HEAD too. One that names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and
+  DELETE, which the REST transitions dispatch by. Choose it by who calls it, not by its name:
 
   | The transition | Declare | Because |
   |---|---|---|
@@ -578,7 +583,9 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   (a new link, a code, a test's result) is made by the POST and kept in the session until the page reads it (mr-boss's
   `template/ShownOnce.js`, basic-comms' `template/MailTest.js`). In a spec, `render(path, parameters, null)` is a GET: give
   `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be. The
-  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET.
+  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET. A component's own
+  spec reads its screens with the same reader (`component://framework/test/TransitionReader.js`; mr-marble's
+  `test/TransitionMethods.spec.js` is one).
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.

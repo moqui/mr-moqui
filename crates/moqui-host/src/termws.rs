@@ -60,8 +60,6 @@ pub(crate) const ENDPOINT_PROPERTY: &str = "webapp_terminal_endpoint";
 
 /// A ping goes out this often, so a dead peer is noticed and proxies keep the connection.
 const PING_EVERY: Duration = Duration::from_secs(30);
-/// How often the HTTP session is checked for a logout.
-const SESSION_CHECK: Duration = Duration::from_secs(60);
 /// How long the page has to send its first size.
 const FIRST_SIZE_WAIT: Duration = Duration::from_secs(30);
 /// The pipe between the socket and the session, each way. A paste larger than this waits for the session to read it.
@@ -144,7 +142,7 @@ pub(crate) async fn upgrade(
     let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<(String, String)>, bool), CoreError> {
         let (user_id, failed) = match key {
             Some(key) => crate::notws::key_user(Arc::clone(&factory), key, client)?,
-            None => (session_user(Arc::clone(&factory), lookup_id)?, false),
+            None => (session_user(Arc::clone(&factory), lookup_id, client)?, false),
         };
         let Some(user_id) = user_id else {
             return Ok((None, failed));
@@ -270,6 +268,8 @@ struct SignIn {
     session_id: String,
     user_id: String,
     key_hash: Option<String>,
+    /// The address the socket came from.
+    client: String,
 }
 
 impl SignIn {
@@ -277,17 +277,18 @@ impl SignIn {
     async fn still_signed_in(&mut self) -> bool {
         // a re-authentication gives the session a new id, which the socket stands on from then
         self.session_id = moqui_core::user::session::current_id(&self.factory, &self.session_id);
+        let client = self.client.clone();
         let current = match &self.key_hash {
             Some(hash) => {
                 let hash = hash.clone();
                 crate::worker::on_pool(&Arc::downgrade(&self.factory), move |_| {
-                    moqui_core::user::login_key_user_by_hash(&hash)
+                    crate::notws::key_user_of(&hash, &client)
                 })
                 .await
             }
             None => {
                 let lookup = (Arc::clone(&self.factory), self.session_id.clone());
-                match tokio::task::spawn_blocking(move || session_user(lookup.0, lookup.1)).await {
+                match tokio::task::spawn_blocking(move || session_user(lookup.0, lookup.1, client)).await {
                     Ok(result) => result,
                     Err(_) => return true,
                 }
@@ -298,6 +299,17 @@ impl SignIn {
             Ok(current) => current.as_deref() == Some(self.user_id.as_str()),
             Err(_) => true,
         }
+    }
+
+    /// Whether `username` may still type in an open session of `kind` ([`access::still_open_to`]); a busy pool or a
+    /// failed read changes nothing.
+    async fn still_permitted(&self, kind: Kind, username: &str) -> bool {
+        let username = username.to_string();
+        crate::worker::on_pool(&Arc::downgrade(&self.factory), move |factory| {
+            access::still_open_to(factory, kind, &username)
+        })
+        .await
+        .unwrap_or(true)
     }
 }
 
@@ -369,13 +381,11 @@ async fn may_attach(
         let recent = |millis: i64| {
             (!by_key && moqui_core::user::recent_auth(millis)) || registry.ticket_holds(&ticket, &username, millis)
         };
-        Ok(access::check(
-            access::Switches::of(factory),
-            kind,
-            &facts,
-            &permitted,
-            &recent,
-        ))
+        let checked = access::check(access::Switches::of(factory), kind, &facts, &permitted, &recent);
+        if viewer {
+            return Ok(checked);
+        }
+        Ok(checked.and_then(|()| access::check_opened(kind, &facts, &recent)))
     })
     .await;
     checked.unwrap_or(Err(Refusal::NotAvailable))
@@ -486,6 +496,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         session_id: session_id.clone(),
         user_id,
         key_hash,
+        client: facts.client_ip.clone(),
     };
     let id = session.unwrap_or_default();
     let label = format!("browser terminal {id} of {username}");
@@ -594,7 +605,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     let mut out = attached.out;
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     let mut typed = false;
     let mut reason = String::new();
@@ -670,6 +681,12 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                     reason = if by_key { "authentication is no longer valid" } else { "logged out" }.to_string();
                     break;
                 }
+                // a window that only watches needs no permission of the kind, as when it attached (`may_attach`)
+                if !viewer && kept.kind != Kind::Apps && !sign_in.still_permitted(kept.kind, &username).await {
+                    tracing::info!("{label} closed: its user may no longer open it; the session is kept");
+                    reason = Refusal::NotAvailable.code().to_string();
+                    break;
+                }
                 // Typing is use: a developer in a terminal all afternoon is not logged out for it (§5.2).
                 if std::mem::take(&mut typed) && !by_key {
                     moqui_core::user::session::note_use(&factory, &sign_in.session_id);
@@ -693,6 +710,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         username,
         key_hash,
         listener,
+        facts,
         ..
     } = opened;
     let by_key = key_hash.is_some();
@@ -701,6 +719,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         session_id,
         user_id,
         key_hash,
+        client: facts.client_ip.clone(),
     };
     let label = format!("browser terminal of {username}");
     // The session starts at the page's first size.
@@ -743,7 +762,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
     let mut buffer = vec![0u8; 64 * 1024];
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     let mut reason: Option<String> = None;
     // Until the page closes, input goes to the session; after, the session's output is still read to its end.

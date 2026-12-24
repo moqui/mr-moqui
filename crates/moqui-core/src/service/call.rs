@@ -488,6 +488,7 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
         name,
         parameters: cleaned,
         caller,
+        confirmed: false,
     }))
 }
 

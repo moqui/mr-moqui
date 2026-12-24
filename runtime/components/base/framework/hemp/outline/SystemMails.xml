@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://framework/screen/EmailAuthcFactorSent.xml"/>
     <link type="implements" artifact="screen:component://framework/screen/AddedEmailAuthcFactor.xml"/>
     <link type="implements" artifact="screen:component://framework/screen/AccountSignInEmail.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/AccountNoticeEmail.xml"/>
     <link type="implements" artifact="screen:component://framework/screen/FactorRecoveryEmail.xml"/>
     <link type="implements" artifact="screen:component://framework/screen/NotificationEmail.xml"/>
     <link type="implements" artifact="screen:component://framework/screen/NotificationDigestEmail.xml"/>
@@ -42,6 +43,13 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>the link to the sessions followed</interaction>
             <response>the user's sessions show, where they can end it</response>
             <link type="designs" ref="story/SignIn#a9wad"/>
+        </element>
+        <element id="e3ntq" kind="label" label="About the sign-in">
+            <shows>that someone tried to get into the account, that what signs in to it changed, or that some of it is about to
+                end: when, from what device and network, and what to do</shows>
+            <interaction>the link to the account followed</interaction>
+            <response>the account's page shows after a sign-in, where a password, key or session can be changed or ended</response>
+            <link type="designs" ref="story/SignIn#a4vnc"/>
         </element>
         <element id="e7frc" kind="label" label="Second factor to be replaced">
             <shows>that someone asked to replace a lost second factor, when that can happen, the code when it is time, and

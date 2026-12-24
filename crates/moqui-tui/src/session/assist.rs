@@ -857,16 +857,17 @@ impl Session {
             }));
             return;
         }
-        let Some(ticket) = value
+        let ticket = value
             .get("ticket")
             .and_then(Value::as_str)
-            .filter(|ticket| !ticket.is_empty())
-        else {
+            .filter(|ticket| !ticket.is_empty());
+        // a terminal's own session keeps the sign-in itself, with no ticket
+        if ticket.is_none() && value.get("confirmed").and_then(Value::as_bool) != Some(true) {
             self.assist.decider_pending = None;
             self.set_message("The server gave no confirmation".to_string(), true);
             return;
-        };
-        self.assist.decider_ticket = Some(ticket.to_string());
+        }
+        self.assist.decider_ticket = ticket.map(str::to_string);
         if let Some((lane, call, mut parameters)) = self.assist.decider_pending.take() {
             parameters.remove("deciderTicket");
             self.assist_call(&lane, &call, "post", parameters);
@@ -1031,7 +1032,8 @@ impl Session {
                         | "turn"
                 ) && result_code.as_deref() == Some("decider_ticket")
                 {
-                    // the key this terminal signs in by is a program's: the user confirms who they are once
+                    // the key this terminal signs in by is a program's: the user confirms who they are once; and what
+                    // asks for a recent sign-in asks any terminal
                     self.assist.decider_ticket = None;
                     self.overlays.push(Overlay::Prompt(Prompt {
                         title: "Confirm your password to decide here".to_string(),

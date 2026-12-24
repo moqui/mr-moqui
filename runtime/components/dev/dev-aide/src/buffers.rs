@@ -595,6 +595,11 @@ fn save_edit_buffer(
         .iter()
         .filter_map(|file| Some((file["rootId"].as_str()?.to_string(), file["path"].as_str()?.to_string())))
         .collect();
+    // conf among them (a screen's mount) is asked about before the first file is written
+    for file in &files {
+        let root = context.root(&file.root_id)?;
+        context.confirm_conf(root, &context.resolve(root, &file.path)?)?;
+    }
     let saving = save_in_order(&files, |file| {
         let root = context.root(&file.root_id)?;
         let resolved = context.resolve(root, &file.path)?;

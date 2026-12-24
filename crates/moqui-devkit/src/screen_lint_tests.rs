@@ -356,7 +356,8 @@ fn every_fancy_file_compiles() {
         }
     }
     let mut files = Vec::new();
-    collect(&workspace("runtime"), &mut files);
+    // not all of runtime: the servers of tests that run beside this one make and delete files in runtime/tmp
+    collect(&workspace("runtime/components"), &mut files);
     assert!(files.len() >= 7, "{files:?}");
     for file in files {
         let source = std::fs::read_to_string(&file).unwrap();

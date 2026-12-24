@@ -408,6 +408,8 @@ pub struct RenderState {
     pub stopped: RefCell<Vec<String>>,
     /// A screen rendered by `include-screen`, which is the active screen while it renders.
     pub override_def: RefCell<Option<Arc<ScreenDef>>>,
+    /// A request for the rows of one view of a form-list.
+    pub(crate) list_rows: super::list_rows::ListRows,
     /// Text for the end of the output, and for a script block after it.
     pub after_text: RefCell<String>,
     pub script_text: RefCell<String>,
@@ -503,6 +505,7 @@ impl RenderState {
             skipped_calls_at_start: ExecutionContext::with_current(|ec| ec.message().skipped_calls()).unwrap_or(0),
             stopped: RefCell::new(Vec::new()),
             override_def: RefCell::new(None),
+            list_rows: super::list_rows::ListRows::default(),
             after_text: RefCell::new(String::new()),
             script_text: RefCell::new(String::new()),
             form_lists: RefCell::new(Vec::new()),
@@ -1076,9 +1079,17 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     if reads_only {
         return Err(super::statics::not_run(&state.url_info.target_screen.location));
     }
+    // the rows of one view of a list alone: a second render of the page the user has, which changes nothing
+    let rows_asked = (state.render_mode == "qvt")
+        .then(|| super::list_rows::asked(job.parameters))
+        .flatten();
+    let _only_reads = rows_asked.as_ref().map(|asked| {
+        state.list_rows.ask(asked.clone());
+        crate::entity::fence::enter_firm(format!("the {} view of a list", asked.view))
+    });
     // a qvue asked for as its bundle: the text the render writes is compiled in its place, so it is kept whole
     let bundle = state.render_mode == "qvue" && super::qvue_bundle::asked(job.request);
-    if !bundle {
+    if !bundle && rows_asked.is_none() {
         arm_stream(job, &facade, &state);
     }
     if let Some(reading) = &reading {
@@ -1087,6 +1098,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     let begin = state.url_info.begin_transaction;
     let timeout = state.url_info.transaction_timeout;
     in_transaction(begin, timeout, || render_screens(&state, &facade))?;
+    super::list_rows::answer(&state);
     watch(reading);
     // a response sent as it was written got these headers when its head went (arm_stream)
     if !web::stream::committed() {
@@ -1262,13 +1274,14 @@ fn is_public_island(state: &RenderState) -> bool {
 }
 
 /// A screen the user got goes on the screen history, newest first, with its query, as Java's `saveScreenHistory`: not a
-/// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, or a
-/// render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
+/// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, the rows of
+/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
 fn record_history(job: &Job<'_>, state: &RenderState) {
     let target = &state.url_info.target_screen;
     if !(job.enforce_request_checks || job.history)
         || !job.method.eq_ignore_ascii_case("get")
         || state.url_info.last_standalone < 0
+        || state.list_rows.asked().is_some()
         || target.standalone
         || !target.history
         || matches!(state.render_mode.as_str(), "qjs" | "qvue")
@@ -1456,6 +1469,7 @@ pub(super) fn path_items_available(info: &ScreenUrlInfo, count: usize) -> Result
 /// Render the first screen to render, which renders the ones below it through `sri.renderSubscreen`.
 /// The output opens when the first text is written, or here when nothing was.
 fn render_body(state: &RenderState) -> Result<(), Error> {
+    state.list_rows.rendering();
     let is_target = state.url_info.path_defs.len() <= state.screen_path_index.get() + 1;
     script::with_screen_runner(|runner| super::sri::render_active_screen(state, runner, is_target))?;
     if state.binary {

@@ -1126,6 +1126,14 @@ pub enum Widget {
         editor_type: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         read_only: bool,
+        /// `default-transition`: the text asked for when a `depends_on` field changes, which an area takes that is empty or
+        /// still has the text it was given before.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        default_url: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        default_parameters: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        depends_on: BTreeMap<String, String>,
     },
     /// A text find posts `name`, `name_op`, `name_not` and `name_ic`.
     #[serde(rename_all = "camelCase")]
