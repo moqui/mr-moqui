@@ -724,14 +724,22 @@ fn a_client_of_its_own_sends_under_the_same_limits() {
     let send = |request| runtime.block_on(super::send_under(request, limits, slots, Duration::from_millis(1)));
     // nothing listens there: a request that were sent would say it was refused
     let nowhere = "http://127.0.0.1:9/";
-    let long = send(client.get(format!("{nowhere}?code={}", "a".repeat(60)))).unwrap_err();
+    // a limit of ours says it is one, for a caller that tries again then
+    let limit = |sent: Result<super::LimitedResponse, super::SendFailure>| match sent {
+        Err(super::SendFailure::Limit(why)) => why,
+        other => panic!("not a limit's refusal: {other:?}"),
+    };
+    let long = limit(send(client.get(format!("{nowhere}?code={}", "a".repeat(60)))));
     assert!(
         long.contains("outbound-max-uri-length") && !long.contains("code="),
         "{long}"
     );
-    let token = send(client.get(nowhere).header("Authorization", "t".repeat(60))).unwrap_err();
+    let token = limit(send(client.get(nowhere).header("Authorization", "t".repeat(60))));
     assert!(token.contains("outbound-max-header-bytes"), "{token}");
-    assert!(!send(client.get(nowhere)).unwrap_err().contains("outbound-max"));
+    assert!(matches!(
+        send(client.get(nowhere)),
+        Err(super::SendFailure::Failed(why)) if !why.contains("outbound-max")
+    ));
     let (url, sent) = recording();
     let request = client.post(&url).header("Content-Length", "1").body("whole");
     let first = send(request).expect("within the limits");
@@ -740,7 +748,7 @@ fn a_client_of_its_own_sends_under_the_same_limits() {
         text.contains("content-length: 5") && !text.contains("content-length: 1\r"),
         "{text}"
     );
-    let second = send(client.get(&url)).unwrap_err();
+    let second = limit(send(client.get(&url)));
     assert!(second.contains("outbound-max-connections"), "{second}");
     drop(first);
     assert!(slots.try_take(1).is_some(), "the place is given back");

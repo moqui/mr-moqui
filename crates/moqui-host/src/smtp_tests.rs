@@ -34,6 +34,7 @@ impl Backend for Arc<Fake> {
             "busy@example.com" => RcptAnswer::TempFail("database down".to_string()),
             "full@example.com" => RcptAnswer::OverQuota,
             "waiting@example.com" => RcptAnswer::QueueFull,
+            many if many.starts_with("many") => RcptAnswer::Local("sales@example.com".to_string()),
             _ => RcptAnswer::Unknown,
         }
     }
@@ -774,8 +775,8 @@ fn allow_list_entries_and_paths_parse() {
     assert_eq!(strip_keyword("from: <a@x.org>", "FROM:"), Some("<a@x.org>"));
 }
 
-/// A fake Rspamd: `/checkv2` answers "add header" for a message whose text has `Buy now`, "reject" for `Wire money`,
-/// "no action" for the rest.
+/// A fake Rspamd: `/checkv2` answers "add header" for a message whose text has `Buy now`, "reject" for `Wire money`, also
+/// "reject" for `Told <the recipients it was named> from <the sender>`, "no action" for the rest.
 async fn fake_rspamd() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -784,6 +785,7 @@ async fn fake_rspamd() -> String {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stream);
                 let mut length = 0_usize;
+                let (mut from, mut recipients) = (String::new(), std::collections::BTreeSet::new());
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
@@ -792,6 +794,10 @@ async fn fake_rspamd() -> String {
                     if let Some((name, value)) = line.trim_end().split_once(':') {
                         if name.eq_ignore_ascii_case("content-length") {
                             length = value.trim().parse().unwrap_or(0);
+                        } else if name.eq_ignore_ascii_case("from") {
+                            from = value.trim().to_string();
+                        } else if name.eq_ignore_ascii_case("rcpt") {
+                            recipients.insert(value.trim().to_string());
                         }
                     }
                     if line == "\r\n" {
@@ -805,7 +811,9 @@ async fn fake_rspamd() -> String {
                 let text = String::from_utf8_lossy(&body);
                 let action = if text.contains("Buy now") {
                     "add header"
-                } else if text.contains("Wire money") {
+                } else if text.contains("Wire money")
+                    || text.contains(&format!("Told {} from {from}\r\n", recipients.len()))
+                {
                     "reject"
                 } else {
                     "no action"
@@ -984,30 +992,111 @@ async fn rspamd_is_never_asked_at_a_link_local_address() {
     ] {
         let asked = rspamd(url, b"Subject: x\r\n\r\nHello\r\n", &session, "Q1", &[]);
         let err = match tokio::time::timeout(Duration::from_secs(5), asked).await {
-            Ok(answer) => answer.err().unwrap_or_default(),
+            Ok(answer) => answer.err().map(|failure| failure.to_string()).unwrap_or_default(),
             Err(_) => "no answer in 5 seconds: a connection was tried".to_string(),
         };
         assert!(err.contains("link-local"), "{url}: {err}");
     }
 }
 
-/// A sender's own long names do not keep its mail from the spam check: a request has headers of 64 KiB at most (ASVS
-/// 4.2.5), which a hundred recipients with a long tag would pass, and mail with no verdict is taken.
+/// Rspamd's answer depends on whom a mail is from and to, so it is told every address whole: one over RFC 5321's lengths
+/// is refused, and past the recipients a request holds the next is for another message. With no verdict since a limit of
+/// ours was reached (ASVS 4.2.5), the sender is told to try again.
 #[tokio::test]
-async fn long_names_of_the_senders_do_not_keep_a_mail_from_rspamd() {
-    moqui_lib::outbound_limits::install(|| moqui_lib::outbound_limits::Limits::SHIPPED);
-    let session = moqui_mail::auth::Session {
-        client_ip: None,
-        helo: "h".repeat(4000),
-        mail_from: format!("{}@example.org", "a".repeat(4000)),
-        hostname: "mx.test".to_string(),
+async fn rspamd_is_told_every_address_whole_or_the_mail_is_not_taken() {
+    fn limit(name: &str) -> usize {
+        let setting = moqui_core::context::conf_env::setting(&format!("resource-facade@outbound-max-{name}"));
+        setting.trim().parse().unwrap_or(0)
+    }
+    // as a server's boot does, which another test here may have done
+    moqui_lib::outbound_limits::install(|| moqui_lib::outbound_limits::Limits {
+        max_uri_length: limit("uri-length"),
+        max_header_bytes: limit("header-bytes"),
+        max_connections: limit("connections"),
+    });
+    let with_conf = |conf: &str| {
+        moqui_core::context::ExecutionContextFactory::test_context_in(
+            conf,
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        )
     };
-    let recipients: Vec<String> = (0..100)
-        .map(|n| format!("bob+{n}{}@mx.test", "t".repeat(4000)))
-        .collect();
-    let url = fake_rspamd().await;
-    let verdict = rspamd(&url, b"Subject: x\r\n\r\nWire money\r\n", &session, "Q1", &recipients).await;
-    assert_eq!(verdict.map(|verdict| verdict.action).as_deref(), Ok("reject"));
+    let shipped = with_conf(&format!(
+        r#"<moqui-conf><resource-facade outbound-max-header-bytes="{}"/></moqui-conf>"#,
+        moqui_lib::outbound_limits::Limits::SHIPPED.max_header_bytes
+    ));
+    let entered = shipped.enter();
+    let mut config = config("10.9.9.9");
+    config.allowed = Vec::new();
+    config.max_recipients = 1000;
+    config.internet = Some(Internet {
+        max_per_ip: 5,
+        per_minute: 30,
+        rspamd_url: fake_rspamd().await,
+        spam_fields: Vec::new(),
+        records: Some(Arc::new(moqui_mail::dns::Records::offline())),
+        max_messages: 100,
+        max_bytes: 1 << 20,
+        messages_per_hour: 1000,
+        bytes_per_hour: 1 << 30,
+    });
+    let (address, fake, _stop) = start(config).await;
+    let mut client = Client::connect(address).await;
+    client.reply().await;
+    client.command("EHLO gw.example.org").await;
+    // an address of `length` octets, `local` of them before its @
+    let long = |local: String, length: usize| {
+        let labels = format!("{}.", "d".repeat(49)).repeat(6);
+        let domain = &labels[labels.len() - (length - local.len() - 1 - "test".len())..];
+        format!("{local}@{domain}test")
+    };
+    // a mailing's bounce address holds its recipient's, so real ones have a local part over 64
+    let mailing = "bounces+12345678-1a2b-christopher.montgomery=engineering.example.com@em1234.mail.example.net";
+    assert!(mailing.split('@').next().unwrap().len() > MAX_LOCAL);
+    assert_eq!(client.command(&format!("MAIL FROM:<{mailing}>")).await, "250 2.1.0 Ok");
+    client.command("RSET").await;
+    for refused in [long("a".repeat(129), 200), long("a".repeat(10), 255)] {
+        let answer = client.command(&format!("MAIL FROM:<{refused}>")).await;
+        assert_eq!(answer, "501 5.1.7 Sender address too long");
+    }
+    let from = long("a".repeat(128), 254);
+    assert_eq!(client.command(&format!("MAIL FROM:<{from}>")).await, "250 2.1.0 Ok");
+    for refused in [long("m".repeat(65), 200), long("many".to_string(), 255)] {
+        let answer = client.command(&format!("RCPT TO:<{refused}>")).await;
+        assert_eq!(answer, "501 5.1.3 Recipient address too long");
+    }
+    let mut taken = 0;
+    let answer = loop {
+        let to = long(format!("many{taken:060}"), 254);
+        let answer = client.command(&format!("RCPT TO:<{to}>")).await;
+        if answer != "250 2.1.5 Ok" {
+            break answer;
+        }
+        taken += 1;
+    };
+    assert_eq!(answer, "452 4.5.3 Too many recipients");
+    assert!(taken >= 100, "RFC 5321 4.5.3.1.8: {taken}");
+    // the fake rejects a message only when it was told what the text says
+    let text = format!("Subject: Hi\r\nFrom: ann@example.org\r\n\r\nTold {taken} from {from}\r\n.\r\n");
+    client.command("DATA").await;
+    client.send(&text).await;
+    assert_eq!(client.reply().await, "550 5.7.1 Rejected as spam");
+
+    // Rspamd's URL is longer than a request may have here: a limit of ours, so not taken as not spam
+    drop(entered);
+    let short = with_conf(r#"<moqui-conf><resource-facade outbound-max-uri-length="10"/></moqui-conf>"#);
+    let _entered = short.enter();
+    client.command("MAIL FROM:<ann@example.org>").await;
+    client.command("RCPT TO:<sales@example.com>").await;
+    client.command("DATA").await;
+    client
+        .send("Subject: Hi\r\nFrom: ann@example.org\r\n\r\nHello\r\n.\r\n")
+        .await;
+    assert_eq!(
+        client.reply().await,
+        "451 4.3.0 Spam check not available, try again later"
+    );
+    assert!(fake.delivered.lock().unwrap().is_empty());
 }
 
 /// Internet mode with Rspamd not reached: the mail is taken (fail open, logged), as not spam.

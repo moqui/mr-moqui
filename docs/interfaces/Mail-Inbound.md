@@ -52,7 +52,7 @@ that waits for another change of the settings that bind, or a turn on or change 
 | `smtp-server` `spam-headers` | `X-Spam-Flag,X-Spam-Status,X-Spam` | The gateway's spam verdict fields. A message where one of them starts with `yes` or `true` (`X-Spam-Flag: YES`, `X-Spam-Status: Yes, score=7.2`) goes to the account's Junk folder. |
 | `smtp-server` `plus-separator` | `+` | The plus-addressing characters: `sales+news@example.com` goes to `sales@example.com`. Several characters are each a separator (`+-`); `none` turns it off. |
 | `smtp-server` `max-message-size` | `26214400` (25 MiB) | Bytes, advertised as `SIZE`. A larger message is refused with `552` (at `MAIL FROM` when its `SIZE` says so, else after its data). A message is held in memory while it is stored. |
-| `smtp-server` `max-recipients` | `100` | Recipients of one message; the next gets `452` and the gateway sends to it later. |
+| `smtp-server` `max-recipients` | `100` | Recipients of one message; the next gets `452` and the gateway sends to it later. With `smtp-server@rspamd-url` also the next past 48 KiB of recipients, which over a hundred of the longest addresses reach. An address over RFC 5321's lengths (254 octets, 64 before the `@`, 128 for a sender's, as a mailing's bounce address may have) gets `501`. |
 | `smtp-server` `max-connections` | `20` | Connections at once; the next gets `421`. |
 | `smtp-server` `command-timeout` | `300` | Seconds for each command line and each chunk of data. |
 | `smtp-server` `session-timeout` | `1800` | Seconds for a whole connection. |
@@ -241,7 +241,8 @@ with a line that is neither a field nor the continuation of one.
 - **Spam.** With `smtp-server@rspamd-url` (Rspamd's HTTP API, `http://127.0.0.1:11333`) Rspamd's verdict sets `X-Spam-Flag`
   and `X-Spam-Status` (any that came are removed); without it there is no spam check. Both fail open: Rspamd not
   reached, or a check that fails, is logged and the mail taken (as not spam); checks that do not finish in 45 seconds
-  answer 451. The names Rspamd is given are the client's, in UTF-8, without control characters.
+  answer 451, and so does a check not made since a limit of this server's was reached (`resource-facade@outbound-max-connections`
+  and those beside it). The names Rspamd is given are the client's, whole, in UTF-8, without control characters.
 - **DMARC** is RFC 9989's (`t=y` lowers the policy; there is no `pct`), and a passing ARC chain sealed by one of
   `smtp-server@arc-trusted-sealers` (a forwarder or list you trust) overrides a reject or quarantine when that sealer's
   `ARC-Authentication-Results` records `dmarc=pass` for the From domain (the stored `dmarc=fail` then says it was

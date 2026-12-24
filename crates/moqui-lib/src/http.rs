@@ -941,6 +941,34 @@ pub struct LimitedResponse {
     _slot: Slot,
 }
 
+/// Why [`send_limited`] sent nothing or got no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendFailure {
+    /// A limit of this server's own ([`crate::outbound_limits`]), before anything was sent: not the other side's doing.
+    Limit(String),
+    /// Anything else.
+    Failed(String),
+}
+
+impl fmt::Display for SendFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Limit(why) | Self::Failed(why)) = self;
+        f.write_str(why)
+    }
+}
+
+impl From<String> for SendFailure {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<SendFailure> for String {
+    fn from(failure: SendFailure) -> Self {
+        failure.to_string()
+    }
+}
+
 /// Send `request` of an async client that is not a [`RestClient`] (a single sign-on provider's library, a printer, the spam
 /// filter) under what holds for every request of a `RestClient`: the limits on its size, its place among the requests open
 /// at once, waited for as long as a connection may take, and no framing header of the caller's. A server's own code sends
@@ -948,8 +976,9 @@ pub struct LimitedResponse {
 ///
 /// # Errors
 ///
-/// Why it was not sent, the resolver's refusal of an address ([`guard_refusal`]) before reqwest's own text.
-pub async fn send_limited(request: reqwest::RequestBuilder) -> Result<LimitedResponse, String> {
+/// Why it was not sent, a limit of ours apart; the resolver's refusal of an address ([`guard_refusal`]) before reqwest's
+/// own text.
+pub async fn send_limited(request: reqwest::RequestBuilder) -> Result<LimitedResponse, SendFailure> {
     send_under(
         request,
         outbound_limits::installed(),
@@ -964,7 +993,7 @@ async fn send_under(
     limits: Limits,
     slots: &'static Slots,
     wait: Duration,
-) -> Result<LimitedResponse, String> {
+) -> Result<LimitedResponse, SendFailure> {
     let (client, request) = request.build_split();
     let mut request = request.map_err(|err| err.to_string())?;
     request.headers_mut().remove(reqwest::header::CONTENT_LENGTH);
@@ -974,14 +1003,15 @@ async fn send_under(
     let url = request.url().as_str();
     limits
         .check_size(url, bytes, &redacted(url))
-        .map_err(|err| err.message().to_string())?;
+        .map_err(|err| SendFailure::Limit(err.message().to_string()))?;
     let until = std::time::Instant::now() + wait;
     let slot = loop {
         if let Some(slot) = slots.try_take(limits.max_connections) {
             break slot;
         }
         if std::time::Instant::now() >= until {
-            return Err(Slots::full(limits.max_connections).message().to_string());
+            let full = Slots::full(limits.max_connections);
+            return Err(SendFailure::Limit(full.message().to_string()));
         }
         tokio::time::sleep(ABORT_CHECK).await;
     };
