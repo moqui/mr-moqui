@@ -1174,8 +1174,8 @@ fn register(
 }
 
 /// Runs a voice service on a request worker, as internal work, for `owner`'s item; its answer as JSON, or its errors.
-/// A paired node's (E12, `owners.rs`) runs as that node's, so a delegated service goes down its link, with the ids
-/// bare, and its answer's ids keyed again.
+/// A paired node's (E12, `owners.rs`) runs as that node's: the service goes down its link, with the ids bare, and its
+/// answer's ids are keyed again; one that the conf does not delegate is refused.
 async fn call_service(
     factory: &Arc<ExecutionContextFactory>,
     owner: Owner,
@@ -1194,7 +1194,8 @@ async fn call_service(
         };
         let job = move || {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-            let called = moqui_core::edge::owner::with(owner, || moqui_core::service::sync(name, &parameters));
+            let called =
+                moqui_core::edge::owner::with(owner, || moqui_core::edge::delegate::sync_for_owner(name, &parameters));
             let errors = ExecutionContext::with_current(|ec| {
                 let errors = ec.message().errors().join("; ");
                 ec.message().clear_errors();

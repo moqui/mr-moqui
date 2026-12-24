@@ -161,9 +161,11 @@ The default conf (`<edge>` in `MoquiDefaultConf.xml`) lists 22 delegated service
 - `CallTransferServices`: `expire#CallTransfer`, `refer#Call`
 - `VoicemailServices`: `begin#Voicemail`, `check#VoicemailPin`, `act#PhoneVoicemail`, `get#PhoneVoicemailAudio`
 
+What the call and SIP engines ask about a paired node's call, room or phone goes to that node alone: a service missing from the list is refused, and does not run on the edge or all-in-one node in its place (`delegate::sync_for_owner`).
+
 No `delegate` entry has `allow-anonymous`. `get#CallAudio` is `authenticate="false"` (`VoiceServices.xml`); its one caller is the edge node's SIP engine (`crates/moqui-host/src/sip/edge.rs`), down the link inside the pairing's owner scope, and no screen transition, REST resource or script under `runtime/components` names it, so the attribute matters only to a caller that can name any service, and what it returns is a greeting or a prompt.
 
-The default conf lists 9 queue kinds, each with its handler:
+The default conf lists 11 queue kinds, each with its handler:
 
 | Kind | Handler |
 |---|---|
@@ -173,11 +175,13 @@ The default conf lists 9 queue kinds, each with its handler:
 | `chatWebhook` | `org.moqui.chat.ChatBridgeServices.apply#EdgeWebhook` |
 | `chatMedia` | `org.moqui.chat.ChatBridgeServices.store#EdgeMedia` |
 | `edgeEcho` | `org.moqui.edge.EdgeServices.receive#EdgeEcho` |
+| `xmppIn` | `org.moqui.chat.XmppServices.receive#QueuedStanza` |
+| `xmppOut` | `org.moqui.chat.XmppServices.send#QueuedStanza` |
 | `callRecording` | `org.moqui.call.CallRecordingServices.receive#EdgeRecording` |
 | `voicemail` | `org.moqui.call.VoicemailServices.receive#EdgeVoicemail` |
 | `callAudio` | `org.moqui.call.VoiceServices.store#EdgeCallAudio` |
 
-The `EDGE_DELEGATE` artifact group has 31 services: those 21, the 9 handlers and `echo#Delegate`, each with `inheritAuthz="Y"` (`runtime/components/base/framework/data/EdgeSetupData.xml`). The group is granted `AUTHZT_ALWAYS` `AUTHZA_ALL` to the user group `EDGE_DELEGATE`, whose only member is `_EDGE_`.
+The `EDGE_DELEGATE` artifact group has 34 services: those 22, the 11 handlers and `echo#Delegate`, each with `inheritAuthz="Y"` (`runtime/components/base/framework/data/EdgeSetupData.xml`). The group is granted `AUTHZT_ALWAYS` `AUTHZA_ALL` to the user group `EDGE_DELEGATE`, whose only member is `_EDGE_`.
 
 The queue has no rule on which way a kind travels. A receiver runs the handler of any kind its conf names, and a handler refuses the wrong role itself or not at all. That refusal was read in `deliver#EdgeMail`, `deliver#EdgeOutboundMail`, `apply#EdgeWebhook`, `store#EdgeMedia`, `store#EdgeCallAudio` and `note#EdgeMailStatus` (refused on a node that takes links). `receive#EdgeEcho` runs on both ends by design and branches on the role: a local node takes only an answer, and the edge side is limited to 20 a minute per node. `receive#EdgeVoicemail` and `receive#EdgeRecording` check only that the user is `_edge_`, which is true on both ends, so a paired node's item of those kinds runs on an all-in-one node. A `voicemail` item goes in the box this node's own `PhoneNumber` row routes the item's number to, so one naming a number of the server's is stored in that user's box, with the sender number and name the paired node gives; on a dedicated edge node there is no number and the item is dropped. A `callRecording` item for a recording that exists is refused unless the call's media node is an edge-linked one, which the server's own are not; a recording id that does not exist passes that check and goes to `store#RecordingSegment`. None of these four is named by a screen, a REST resource or a script. `deliver#EdgeMail` runs the delivery with authorization off and takes the `authservId` and `spamHeaders` the item's payload names (`crates/moqui-mail/src/edge_mail.rs`).
 
