@@ -414,9 +414,10 @@ The transition passes on all that the form posted, as a service gets only the pa
   from too, by the rules a value has today. A required field of the screen that the user may change must be given; a field that
   is not given gets its default, one the user does not see too, without telling, unless the record has a value already. For an
   existing record a required field may be left out, as one made required later has no value yet, but not emptied.
-- **Of another record type.** A form posts the fields it hides when the user chooses another type, so what a form or a new
-  record gives for a field that is not of the record's type is left out: it is neither asked for nor stored. Another call for
-  an existing record that gives one is refused.
+- **Of another record type.** A form posts the fields it hides when the user chooses another type. So a value that comes with
+  the record's type (the field's `typeFieldName`) is left out when the field is not for that type: it is neither asked for
+  nor stored. Any other value of a field that is not for the record's type is refused, as when someone else changed the type
+  while the form was open.
 - The screen is the one the form was on (`customFieldsScreen`, which a form posts); `screenPath` says another. What the
   browser posts can be changed: a request made by hand can name another screen, and is then neither asked for the required
   fields of this one nor given their defaults. Where a field must be given whoever calls, the service passes its `screenPath`.

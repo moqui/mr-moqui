@@ -25,7 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
         one that is not there.</text></step>
     <step id="tq5hd"><text>Of a record that was there, leave alone what the form gives back as it was given, though someone else
         changed it since or the field asks more now, and refuse what both changed, with who changed it to what.</text></step>
-    <step id="tn4gx"><text>Leave out what the form posts of a field for another type of record.</text></step>
+    <step id="tn4gx"><text>Leave out what the form posts of a field that the posted type of record hides, and refuse a value of
+        any other that is not for the record's type.</text></step>
     <step id="t6j2a"><text>Check each value the user changed against its field: the type, the options, the limits, and that a
         required one is given.</text></step>
     <step id="tw8vc"><text>On a new record take all that the form shows, a copy's values too, ask for what is required, and give

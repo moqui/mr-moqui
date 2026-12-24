@@ -803,12 +803,13 @@ function storeValues(p) {
         }
         // another may have changed it, or what the field asks
         if (start !== undefined && isUntouched(field.type, raw, start)) continue
-        // a form posts the fields of every type of record, and shows those of the type chosen
-        if (!field.ofType && (read || p.isCreate)) continue
+        // a form posts the fields of every type of record too, and hides those that are not of the type it posts. One that
+        // it showed is refused below: the record's type is another since
+        if (!field.ofType && names.has(field.typeFieldName) && !field.recordTypes.includes(p.values[field.typeFieldName])) continue
         const now = values[key] ?? null
         if (isSame(field.type, empty ? null : valueOfType(field.type, raw).value ?? raw, now)) {
             // it is so already; only a new record must have what it requires
-            if (p.isCreate && empty && field.required) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
+            if (p.isCreate && empty && field.required && field.ofType) refuseValue(name, say("${label} is required", {label: localize(field.label)}))
         } else if (start !== undefined && !isSame(field.type, start, now)) {
             refuseValue(name, say("Not saved, as this changed meanwhile: ${changes}",
                 {changes: `${localize(field.label)} (${changedText(entityName, record, field, now)})`}))

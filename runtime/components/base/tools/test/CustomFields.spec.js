@@ -465,18 +465,36 @@ feature("a new record saves what its form shows, is asked for what its type and 
             typed: make("NEW3", New, {}, "CftText").asked, hidden: make("NEW4", New, {"customFields.weight": "1", "customFields.typed": "too long"}),
             known: make("NEW5", Known, {"customFields.weight": "1"}), copy: make("NEW6", Copy, {}, "CftText"),
             changed: make("NEW7", Copy, {"customFields.note": "", "customFields.weight": ""}, "CftText").asked,
+            // with no type posted either, what is not for the record's type is not asked for
+            other: (raw("NEW8", null, "CftDate"), save("NEW8", {"customFields.weight": "1", "customFields.typed": ""}, {isCreate: true}).errors),
             // a form whose map lacks the key would undo what someone else changed in a record that is there
             keyless: save("FORM3", Object.assign({}, Copy, {"customFields.note": "mine"})), kept: record("FORM3").customFields.note}
     },
-    then({starts, empty, typed, hidden, known, copy, changed, keyless, kept}) {
+    then({starts, empty, typed, hidden, known, copy, changed, other, keyless, kept}) {
         // a map that does not name a record is a new one, whatever it has
         starts.join(" ") == "usual,theirs,false usual,theirs,false from the source,theirs,false"
         empty.join(" ") == "customFields.weight customFields.weight" && typed == "customFields.weight,customFields.typed"
         hidden.errors == "" && !("typed" in hidden.now) && hidden.now.note == "usual"
         known.errors == "" && known.now.note == "usual" && known.now.theirs == "theirs" && known.now.weight == "1"
         copy.errors == "" && [copy.now.note, copy.now.weight, copy.now.typed, copy.now.kind].join() == "from the source,3,abc,b"
-        changed == "customFields.weight"
+        changed == "customFields.weight" && other == ""
         keyless.errors.startsWith("Nothing was saved") && kept == "from the source"
+    }
+})
+
+feature("a value is left out only when the posted type hides its field, and refused when someone else changed the type", {
+    when() {
+        const become = type => { const row = record("FORM3"); sys(() => row.set("testTypeEnumId", type).update()) }
+        const post = more => save("FORM3", Object.assign({}, forms.FORM3, {"customFields.typed": "words"}, more))
+        become("CftDate")
+        try {
+            // the form shows the field for the type it was opened with, which it posts or not
+            const [shows, says, hides] = [{testTypeEnumId: "CftText"}, {}, {testTypeEnumId: "CftDate"}].map(post)
+            return {refused: [shows, says].map(({fields}) => Object.keys(fields).join()).join(" "), hides: hides.errors, typed: record("FORM3").customFields.typed}
+        } finally { become("CftText") }
+    },
+    then({refused, hides, typed}) {
+        refused == "customFields.typed customFields.typed" && hides == "" && typed == "abc"
     }
 })
 

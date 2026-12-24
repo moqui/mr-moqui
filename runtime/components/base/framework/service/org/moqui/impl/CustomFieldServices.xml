@@ -141,8 +141,8 @@ along with this software (see the LICENSE.md file). If not, see
             record's own fields are stored, as the record's type says which fields it has. The record is locked until the
             transaction ends, so no save undoes another: a value that still is what the form was opened with is left as it is
             now, whatever the field asks, and one that someone else changed meanwhile to something else is refused by its
-            label. A form's value of a field for another type of record is left out. A form that has no customFieldsRead is
-            one of a new record, and is refused without isCreate.</description>
+            label. A value given with a type of record that its field is not for is left out. A form that has no
+            customFieldsRead is one of a new record, and is refused without isCreate.</description>
         <in-parameters>
             <parameter name="entityName" required="true"/>
             <parameter name="primaryKey" type="Map" required="true"/>
