@@ -541,6 +541,9 @@ struct LiveSession {
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
     snapshot: Option<Snapshot>,
+    /// Its row was there when the request began that put this back in the table ([`store_view`]): without the row now, the
+    /// session has ended meanwhile.
+    had_row: bool,
     invalidated: bool,
     /// Previous id after password rotation. Not flushed and not adopted.
     retired: bool,
@@ -640,6 +643,7 @@ struct FlushPlan {
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
     snapshot: Option<Snapshot>,
+    had_row: bool,
     invalidated: bool,
 }
 
@@ -675,6 +679,8 @@ pub(crate) struct Memory {
     screen_history: Vec<String>,
     attributes: BTreeMap<String, Json>,
     bound_id: Option<String>,
+    /// The bound session had an `HttpSession` row when it was bound.
+    had_row: bool,
     factory: Option<Arc<ExecutionContextFactory>>,
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
@@ -745,6 +751,7 @@ struct ThreadView {
     attributes: BTreeMap<String, Json>,
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
+    had_row: bool,
 }
 
 /// Borrow of one web session on this thread. Drop copies dirty fields back to the factory.
@@ -1253,6 +1260,7 @@ pub(crate) fn renew_id() -> Result<(), Error> {
         born.dirty_columns = all_columns();
         born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
+        born.had_row = false;
         born.invalidated = false;
         born.revision = next_revision();
         if old.attributes.remove(super::login::REAUTH_PASSWORD).is_some() {
@@ -1507,6 +1515,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         born.dirty_columns = all_columns();
         born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
+        born.had_row = false;
         born.invalidated = false;
         born.retired = false;
         born.client_ip = None;
@@ -1638,16 +1647,64 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let _authz = without_authz();
     let ended = end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)?;
+    if visit_ids.is_some() {
+        return Ok(ended);
+    }
     // the user ends every session but this one (a new password, "sign out everywhere"): a copy of this one's cookie is
     // another session too, so this one goes on under a new id, and what had the old one does not
-    if visit_ids.is_none() && stored_user_id().as_deref() == Some(user_id) {
-        renew_id()?;
-        if let Some(id) = with_session(|session| session.bound_id.clone()) {
-            end_id_before(&factory, &id, false);
-            with_session(|session| session.attributes.remove(MOVED_FROM));
-        }
+    let renewed = if stored_user_id().as_deref() == Some(user_id) {
+        renew_id().map(|()| {
+            if let Some(id) = with_session(|session| session.bound_id.clone()) {
+                end_id_before(&factory, &id, false);
+                with_session(|session| session.attributes.remove(MOVED_FROM));
+            }
+        })
+    } else {
+        Ok(())
+    };
+    // once this session has the id it keeps, which the others leave alone
+    publish_sessions_of(&factory, &facade, Some(user_id));
+    renewed.map(|()| ended)
+}
+
+/// Tell every other server to end the sessions of `user_id` (of everybody for None) that it holds, but this one: a server
+/// writes a new session some time after its request, and until then only that server knows it.
+fn publish_sessions_of(factory: &ExecutionContextFactory, facade: &EntityFacade, user_id: Option<&str>) {
+    let bound = with_session(|session| session.bound_id.clone());
+    let kept: BTreeSet<String> = bound
+        .into_iter()
+        .flat_map(|id| [current_id(factory, &id), id])
+        .collect();
+    let body = match user_id {
+        Some(user_id) => serde_json::json!({ "ofUser": user_id, "except": kept }),
+        None => serde_json::json!({ "ofEverybody": true, "except": kept }),
+    };
+    publish_session(facade, body);
+}
+
+/// The live sessions here that a message of another server names by their user or visit ([`publish_sessions_of`]).
+fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<String> {
+    let texts = |name: &str| -> BTreeSet<&str> {
+        let list = body.get(name).and_then(Json::as_array);
+        list.into_iter().flatten().filter_map(Json::as_str).collect()
+    };
+    let user_id = body.get("ofUser").and_then(Json::as_str);
+    let everybody = body.get("ofEverybody").and_then(Json::as_bool).unwrap_or_default();
+    let (visits, except) = (texts("ofVisits"), texts("except"));
+    if user_id.is_none() && !everybody && visits.is_empty() {
+        return Vec::new();
     }
-    Ok(ended)
+    let named = |columns: &Columns| {
+        let user = columns.user_id.as_deref();
+        (user.is_some() && (everybody || user == user_id))
+            || columns.visit_id.as_deref().is_some_and(|visit| visits.contains(visit))
+    };
+    lock_sessions(factory)
+        .sessions
+        .iter()
+        .filter(|(id, live)| !live.retired && !except.contains(id.as_str()) && named(&live.columns))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
@@ -1703,6 +1760,7 @@ pub fn end_every_session(
             Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
         }
     }
+    publish_sessions_of(factory, facade, None);
     Ok((accounts, ended))
 }
 
@@ -1818,9 +1876,15 @@ fn end_sessions_using(
         retire_old(factory, id);
         ended_ids.push(id);
     }
-    if !ended_ids.is_empty() {
-        // another server may hold one of them live, and would go on serving it (and write its row back)
-        publish_session_end(facade, &ended_ids, None);
+    // another server may hold one of them live, and would go on serving it (and write its row back); or one of these visits
+    // whose row it has not written yet, which this one could not find
+    if every {
+        if !ended_ids.is_empty() {
+            publish_session_end(facade, &ended_ids, None);
+        }
+    } else if !visit_set.is_empty() {
+        let body = serde_json::json!({ "sessionIds": ended_ids, "ofVisits": visit_set });
+        publish_session(facade, body);
     }
     Ok(ended_ids.len())
 }
@@ -1900,6 +1964,17 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
                 lock_sessions(&factory).note_limited(id, limit);
             }
             drop_live(&factory, id);
+        }
+        // the server that sent it ended its own
+        if message.origin_id != crate::notify::origin_id() {
+            for id in live_sessions_of(&factory, &message.body) {
+                drop_live(&factory, &id);
+                // its row may have been written after the other server looked for it
+                let gone = factory.entity().map(|facade| delete_session_row(&facade, &id));
+                if let Some(Err(err)) = gone {
+                    tracing::error!(session_id = %id, error = %err, "the row of a session that ended was not deleted");
+                }
+            }
         }
     });
     match crate::notify::subscribe(crate::notify::SESSION_END, listener) {
@@ -3141,6 +3216,7 @@ fn resolve_id(
         dirty_json: attributes.keys().cloned().collect(),
         attributes,
         snapshot: None,
+        had_row: false,
         invalidated: false,
         retired: false,
         last_access: now_millis(),
@@ -3678,6 +3754,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
         dirty_columns: BTreeSet::new(),
         dirty_json: BTreeSet::new(),
         snapshot: Some(snapshot_from_base(&base)),
+        had_row: false,
         invalidated: false,
         retired: false,
         // The request adopting it is an access, and eviction must not take it before the bind ends.
@@ -3721,6 +3798,7 @@ fn install_thread(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<()
         session.narrow_scope = None;
         project_known(session);
         session.bound_id = Some(id.to_string());
+        session.had_row = live.snapshot.is_some();
         session.factory = Some(Arc::clone(factory));
         session.dirty_columns.clear();
         session.dirty_json.clear();
@@ -4182,7 +4260,8 @@ fn unbind_current() {
 }
 
 /// Copy the thread's dirty fields to the live session. A session the table dropped meanwhile, by
-/// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep.
+/// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep; one whose row is gone by the
+/// time it is written had ended, and ends here too ([`flush_id`]).
 fn store_view(table: &mut SessionTable, id: &str, view: &ThreadView) {
     if let Some(live) = table.sessions.get_mut(id) {
         if !live.retired {
@@ -4194,6 +4273,7 @@ fn store_view(table: &mut SessionTable, id: &str, view: &ThreadView) {
         let mut live = live_from_thread(view);
         live.dirty_columns = all_columns();
         live.dirty_json = live.attributes.keys().cloned().collect();
+        live.had_row = view.had_row;
         table.put(id.to_string(), live);
     }
 }
@@ -4282,7 +4362,7 @@ fn flush_id(factory: &ExecutionContextFactory, id: &str) -> Result<(), Error> {
         #[cfg(test)]
         tests::flush_hook(id)?;
         let base = load_base(&facade, id, &plan, force_sql)?;
-        if !base.exists && (row_seen || plan.snapshot.is_some()) {
+        if !base.exists && (row_seen || plan.snapshot.is_some() || plan.had_row) {
             // The row was written and is gone: the session was ended elsewhere (another server's end#UserVisit), and
             // inserting it again would bring it back. Only a session never written gets a new row.
             retire_old(factory, id);
@@ -4311,6 +4391,7 @@ fn flush_plan(table: &SessionTable, id: &str) -> Option<FlushPlan> {
         dirty_columns: live.dirty_columns.clone(),
         dirty_json: live.dirty_json.clone(),
         snapshot: live.snapshot.clone(),
+        had_row: live.had_row,
         invalidated: live.invalidated,
     })
 }
@@ -4630,6 +4711,7 @@ fn stage_rotated(
     born.dirty_columns = all_columns();
     born.dirty_json = born.attributes.keys().cloned().collect();
     born.snapshot = None;
+    born.had_row = false;
     born.invalidated = false;
     born.retired = false;
     born.revision = next_revision();
@@ -4702,6 +4784,7 @@ fn thread_view(session: &mut Memory) -> ThreadView {
         attributes,
         dirty_columns: session.dirty_columns.clone(),
         dirty_json,
+        had_row: session.had_row,
     }
 }
 
@@ -4767,6 +4850,7 @@ fn live_from_thread(view: &ThreadView) -> LiveSession {
         dirty_columns: view.dirty_columns.clone(),
         dirty_json: view.dirty_json.clone(),
         snapshot: None,
+        had_row: false,
         invalidated: false,
         retired: false,
         last_access: now_millis(),

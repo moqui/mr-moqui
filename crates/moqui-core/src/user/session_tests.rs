@@ -596,6 +596,72 @@ fn a_session_ended_on_another_server_is_dropped_here() {
     assert!(load_session_optional(&facade, &id).is_none(), "not written back");
 }
 
+/// Another server ended every session of a user, or a visit of theirs: one that this server began and has not written yet,
+/// which that one could not name, ends here too, and the one it says is kept goes on.
+#[test]
+fn sessions_ended_on_another_server_by_their_user_end_here() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let begun = |user: &str, visit: Option<&str>| {
+        let guard = bind(&factory, None, None, false).unwrap();
+        set_user(user, user);
+        if let Some(visit) = visit {
+            set_visit(visit, "visitor");
+        }
+        guard.session_id()
+    };
+    let (first, kept, other) = (begun("ada-4", None), begun("ada-4", None), begun("bob-4", Some("V-4")));
+    let ends = |body: Json| {
+        let message = crate::notify::TopicMessage {
+            origin_id: "another-server".to_string(),
+            message_id: crate::entity::uuid_v4().unwrap(),
+            body,
+        };
+        crate::cluster::apply_remote(&facade, crate::notify::SESSION_END, &message).unwrap();
+    };
+    let live = |id: &String| lock_sessions(&factory).is_live(id);
+    ends(serde_json::json!({ "ofUser": "ada-4", "except": [kept] }));
+    assert_eq!([live(&first), live(&kept), live(&other)], [false, true, true]);
+    ends(serde_json::json!({ "ofVisits": ["V-4"] }));
+    assert_eq!([live(&kept), live(&other)], [true, false]);
+    ends(serde_json::json!({ "ofEverybody": true, "except": [] }));
+    assert!(!live(&kept));
+    flush_dirty(&factory).unwrap();
+    assert!([first, kept, other]
+        .iter()
+        .all(|id| load_session_optional(&facade, id).is_none()));
+}
+
+/// A session that ended while a request of it ran stays ended, also when the server no longer has it in memory; one that
+/// only left the memory comes back with what the request changed.
+#[test]
+fn a_session_out_of_memory_comes_back_only_with_its_row() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    for ended in [false, true] {
+        let guard = bind(&factory, None, None, false).unwrap();
+        save_parameter("color", "blue");
+        let cookie = guard.session_cookie_header().unwrap();
+        drop(guard);
+        flush_dirty(&factory).unwrap();
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        let id = guard.session_id();
+        lock_sessions(&factory).sessions.remove(&id);
+        if ended {
+            delete_session_row(&facade, &id).unwrap();
+        }
+        save_parameter("size", "large");
+        drop(guard);
+        flush_dirty(&factory).unwrap();
+        assert_eq!(load_session_optional(&facade, &id).is_some(), !ended);
+        let guard = bind(&factory, Some(cookie_value(&cookie)), None, false).unwrap();
+        assert_eq!(guard.session_id() == id, !ended);
+        assert_eq!(saved_parameters().unwrap().contains_key("size"), !ended);
+    }
+}
+
 /// HL-018: another server ended a session this one holds live, and its `session-end` was lost in a cluster gap. The
 /// clear of every entity cache that peer sends after the gap retires it, in one query over the live sessions; one
 /// whose row is still there stays live.
@@ -2967,7 +3033,7 @@ fn ending_a_visit_continues_after_one_session_delete_fails() {
     assert_eq!(*attempted.borrow(), ["a", "b", "c"]);
     assert_eq!(
         published.lock().unwrap().as_slice(),
-        &[serde_json::json!({"sessionIds":["a","c"]})]
+        &[serde_json::json!({"sessionIds":["a","c"],"ofVisits":["independent"]})]
     );
     assert!(load_session_optional(&facade, "a").is_none());
     assert!(load_session_optional(&facade, "b").is_some());
