@@ -317,11 +317,10 @@ async fn serve_connection(
     let service = {
         let activity = Arc::clone(&activity);
         hyper::service::service_fn(move |request: http::Request<Incoming>| {
-            let (app, activity) = (Arc::clone(&app), Arc::clone(&activity));
-            activity.started();
+            let (app, in_flight) = (Arc::clone(&app), activity.started());
             async move {
                 let answer = answer(&app, request).await;
-                activity.ended();
+                drop(in_flight);
                 Ok::<_, Infallible>(answer)
             }
         })
