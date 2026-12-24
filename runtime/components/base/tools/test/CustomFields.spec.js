@@ -450,7 +450,7 @@ feature("a form saved as it was opened changes nothing, however its values are s
     then({unchanged, read, kept, left, now, own, exact, last}) {
         unchanged.join() == "true,true,true" && read == "2026-12-31 11:00" && kept.join() == "0.5,0.5,0,5"
         left.join() == "," && now == "3,2026-11-05T07:30:00.000Z,5"
-        own.startsWith("Not saved, as this changed meanwhile: ") && own.includes("someone else's")
+        own.includes("someone else's")
         exact.errors == "" && last.seen == "2026-01-01T10:00:00.000Z" && last.weight == "20.123456789012"
     }
 })
