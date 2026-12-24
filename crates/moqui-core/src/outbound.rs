@@ -19,11 +19,13 @@
 //! fails with "not built into this host". The browser installs a sender over `fetch`
 //! (`plans/archive/Wasm.md` W5). Sim denial and URL redaction are the caller's, before [`send`].
 
+use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use moqui_lib::error::Error;
-use moqui_lib::sync::InstallSlot;
+use moqui_lib::outbound_limits::Limits;
+use moqui_lib::sync::{lock, InstallSlot};
 
 /// The methods `remote-rest` sends, those of Java's `RestClient.Method`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,17 +144,31 @@ static SENDER: InstallSlot<dyn HttpSender> = InstallSlot::new();
 /// this process sends to the limits beside it, each read as it is at each request.
 pub(crate) fn install_conf() {
     moqui_lib::net::install_outbound_hosts(|| crate::context::conf_env::setting("resource-facade@outbound-hosts"));
-    moqui_lib::outbound_limits::install(|| {
-        let limit = |name: &str| {
-            let text = crate::context::conf_env::setting(&format!("resource-facade@outbound-{name}"));
-            text.trim().parse().unwrap_or(0)
-        };
-        moqui_lib::outbound_limits::Limits {
-            max_uri_length: limit("max-uri-length"),
-            max_header_bytes: limit("max-header-bytes"),
-            max_connections: limit("max-connections"),
-        }
-    });
+    moqui_lib::outbound_limits::install(|| limits_of(&crate::context::conf_env::setting));
+}
+
+/// The limits the conf gives (`setting` reads one of its settings). One that is not a number is the shipped one, with a
+/// warning the first time it is seen, never no limit.
+fn limits_of(setting: &dyn Fn(&str) -> String) -> Limits {
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let limit = |name: &str, shipped: usize| {
+        let name = format!("resource-facade@outbound-{name}");
+        let text = setting(&name);
+        text.trim().parse().unwrap_or_else(|_| {
+            let warning = format!("{name} \"{text}\" is not a number: the limit is {shipped}");
+            let mut warned = lock(&WARNED);
+            // a few, however often the setting is changed
+            if warned.len() < 16 && warned.insert(warning.clone()) {
+                tracing::warn!("{warning}");
+            }
+            shipped
+        })
+    };
+    Limits {
+        max_uri_length: limit("max-uri-length", Limits::SHIPPED.max_uri_length),
+        max_header_bytes: limit("max-header-bytes", Limits::SHIPPED.max_header_bytes),
+        max_connections: limit("max-connections", Limits::SHIPPED.max_connections),
+    }
 }
 
 /// Use `sender` for every outbound call in this process.
@@ -762,6 +778,25 @@ mod http_tests {
         };
         let refused = send_default(metadata).unwrap_err();
         assert!(refused.message().contains("link-local address"), "{refused}");
+    }
+
+    /// ASVS 4.2.5, 13.2.6: a limit of the conf that is not a number is the shipped one, never none; 0 is none, as the conf
+    /// says. The shipped ones are the conf's.
+    #[test]
+    fn an_outbound_limit_that_is_not_a_number_is_the_shipped_one() {
+        use moqui_lib::outbound_limits::Limits;
+        for bad in ["", "16k", "-1", "1e3"] {
+            assert_eq!(super::limits_of(&|_| bad.to_string()), Limits::SHIPPED, "{bad}");
+        }
+        assert_eq!(super::limits_of(&|_| " 0 ".to_string()), Limits::default());
+        let conf = std::fs::read_to_string(crate::context::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+        for (name, shipped) in [
+            ("max-uri-length", Limits::SHIPPED.max_uri_length),
+            ("max-header-bytes", Limits::SHIPPED.max_header_bytes),
+            ("max-connections", Limits::SHIPPED.max_connections),
+        ] {
+            assert!(conf.contains(&format!("outbound-{name}=\"{shipped}\"")), "{name}");
+        }
     }
 
     /// ASVS 1.3.6: with `resource-facade@outbound-hosts` set, a request whose address a user or a row gave

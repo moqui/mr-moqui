@@ -706,6 +706,125 @@ fn a_url_or_headers_over_the_limits_are_not_sent() {
     );
 }
 
+/// OWASP ASVS 4.2.5, 13.2.6: a client that is not a `RestClient` (single sign-on's, a printer's, the spam filter's) sends
+/// under the same limits: nothing over them, one more than may be open waits and fails, and no framing header of its own.
+#[test]
+fn a_client_of_its_own_sends_under_the_same_limits() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let slots: &'static Slots = Box::leak(Box::new(Slots::new()));
+    let limits = Limits {
+        max_uri_length: 60,
+        max_header_bytes: 60,
+        max_connections: 1,
+    };
+    let send = |request| runtime.block_on(super::send_under(request, limits, slots, Duration::from_millis(1)));
+    // nothing listens there: a request that were sent would say it was refused
+    let nowhere = "http://127.0.0.1:9/";
+    let long = send(client.get(format!("{nowhere}?code={}", "a".repeat(60)))).unwrap_err();
+    assert!(
+        long.contains("outbound-max-uri-length") && !long.contains("code="),
+        "{long}"
+    );
+    let token = send(client.get(nowhere).header("Authorization", "t".repeat(60))).unwrap_err();
+    assert!(token.contains("outbound-max-header-bytes"), "{token}");
+    assert!(!send(client.get(nowhere)).unwrap_err().contains("outbound-max"));
+    let (url, sent) = recording();
+    let request = client.post(&url).header("Content-Length", "1").body("whole");
+    let first = send(request).expect("within the limits");
+    let text = sent.recv_timeout(Duration::from_secs(5)).unwrap().to_ascii_lowercase();
+    assert!(
+        text.contains("content-length: 5") && !text.contains("content-length: 1\r"),
+        "{text}"
+    );
+    let second = send(client.get(&url)).unwrap_err();
+    assert!(second.contains("outbound-max-connections"), "{second}");
+    drop(first);
+    assert!(slots.try_take(1).is_some(), "the place is given back");
+}
+
+/// OWASP ASVS 4.2.5, 13.2.6: no HTTP client of the server is outside the limits. A file that builds a `reqwest` client is
+/// named here with why; a new one uses `RestClient`, or `send_limited` for a library that needs the async client.
+#[test]
+fn every_http_client_is_the_rest_client_or_one_named_here() {
+    const NAMED: &[(&str, &str)] = &[
+        ("moqui-lib/src/http.rs", "the RestClient itself"),
+        (
+            "moqui-lib/src/dev_ca.rs",
+            "the commands that call a server (moqui term, tui, vault)",
+        ),
+        ("moqui-host/src/sso.rs", "send_limited"),
+        ("moqui-host/src/ipp.rs", "send_limited"),
+        ("moqui-host/src/smtp.rs", "send_limited"),
+        ("moqui-host/src/vault_cmd/remote.rs", "a command"),
+        ("moqui-client/", "the apps"),
+        ("moqui-desktop/", "the apps"),
+        ("moqui-mobile/", "the apps"),
+        ("moqui-ml-helper/", "a program of its own, which fetches its models"),
+    ];
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut folders: Vec<_> = std::fs::read_dir(crates)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("src"))
+        .collect();
+    let builds = |text: &str| {
+        let text = text.replace("reqwest::blocking::", "reqwest::");
+        [
+            "Client::new(",
+            "Client::builder(",
+            "Client::default(",
+            "ClientBuilder::",
+        ]
+        .iter()
+        .any(|made| text.contains(&format!("reqwest::{made}")))
+            || text
+                .split("use reqwest::")
+                .skip(1)
+                .any(|used| used.split(';').next().is_some_and(|names| names.contains("Client")))
+    };
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = path.strip_prefix(crates).unwrap().to_string_lossy().replace('\\', "/");
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.contains("/tests/")
+                && builds(&std::fs::read_to_string(&path).unwrap())
+            {
+                found.push(name);
+            }
+        }
+    }
+    for (name, _) in NAMED
+        .iter()
+        .filter(|(name, _)| name.starts_with("moqui-lib/") || name.starts_with("moqui-host/"))
+    {
+        assert!(
+            found.iter().any(|file| file == name),
+            "{name} builds no client: take it off the list"
+        );
+    }
+    found.retain(|file| !NAMED.iter().any(|(name, _)| file.starts_with(name)));
+    assert!(
+        found.is_empty(),
+        "a client with no limits (use RestClient, or send_limited): {found:?}"
+    );
+    for file in ["sso.rs", "ipp.rs", "smtp.rs"] {
+        let text = std::fs::read_to_string(crates.join("moqui-host/src").join(file)).unwrap();
+        assert!(
+            text.contains("http::send_limited(") && !text.contains(".send()"),
+            "{file}"
+        );
+    }
+}
+
 /// OWASP ASVS 13.2.6: with as many requests open as may be, one more waits and then fails; a request counts until its body
 /// is dropped, and one that failed counts no more.
 #[test]

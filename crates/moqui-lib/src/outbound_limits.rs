@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The limits on what [`crate::http::RestClient`] sends: how long a URL and a request's headers may be (OWASP ASVS 4.2.5:
+//! The limits on what [`crate::http::RestClient`] and [`crate::http::send_limited`] send: how long a URL and a request's headers may be (OWASP ASVS 4.2.5:
 //! a receiver answers one that is too long with an error of its own, or none), and how many requests are open at once
 //! (13.2.6: without a limit a slow service that many calls wait on takes the threads and sockets of the process). A server
 //! gives the conf's (`resource-facade@outbound-max-uri-length` and beside it, [`install`]); a client program has none.
@@ -49,9 +49,16 @@ pub(crate) fn installed() -> Limits {
 }
 
 impl Limits {
-    /// Refuse a request whose URL or headers are longer than the limits, before a connection is made for it. `shown` is
-    /// the URL as a message may show it.
-    pub(crate) fn check_size(self, url: &str, headers: &[(String, String)], shown: &str) -> Result<(), Error> {
+    /// Those of the conf as shipped, for a setting that is not a number.
+    pub const SHIPPED: Self = Self {
+        max_uri_length: 16_384,
+        max_header_bytes: 65_536,
+        max_connections: 512,
+    };
+
+    /// Refuse a request whose URL or headers (`header_bytes`, names and values together) are longer than the limits,
+    /// before a connection is made for it. `shown` is the URL as a message may show it.
+    pub(crate) fn check_size(self, url: &str, header_bytes: usize, shown: &str) -> Result<(), Error> {
         if self.max_uri_length > 0 && url.len() > self.max_uri_length {
             return Err(Error::new(format!(
                 "the URL {shown} is {} characters long, more than the {} a request may have \
@@ -60,10 +67,9 @@ impl Limits {
                 self.max_uri_length
             )));
         }
-        let bytes: usize = headers.iter().map(|(name, value)| name.len() + value.len()).sum();
-        if self.max_header_bytes > 0 && bytes > self.max_header_bytes {
+        if self.max_header_bytes > 0 && header_bytes > self.max_header_bytes {
             return Err(Error::new(format!(
-                "the headers of the request to {shown} are {bytes} bytes, more than the {} a request may have \
+                "the headers of the request to {shown} are {header_bytes} bytes, more than the {} a request may have \
                  (resource-facade@outbound-max-header-bytes)",
                 self.max_header_bytes
             )));
@@ -99,15 +105,29 @@ impl Slots {
         while max > 0 && *open >= max {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() || stopped() {
-                return Err(Error::new(format!(
-                    "{max} requests to other servers are open, as many as may be \
-                     (resource-facade@outbound-max-connections)"
-                )));
+                return Err(Self::full(max));
             }
             open = wait_timeout(&self.freed, open, left.min(CHECK)).0;
         }
         *open += 1;
         Ok(Slot(self))
+    }
+
+    /// [`Self::take`] with no wait, for a caller that waits in its own way.
+    #[cfg(feature = "http")]
+    pub(crate) fn try_take(&'static self, max: usize) -> Option<Slot> {
+        let mut open = lock(&self.open);
+        (max == 0 || *open < max).then(|| {
+            *open += 1;
+            Slot(self)
+        })
+    }
+
+    pub(crate) fn full(max: usize) -> Error {
+        Error::new(format!(
+            "{max} requests to other servers are open, as many as may be \
+             (resource-facade@outbound-max-connections)"
+        ))
     }
 }
 

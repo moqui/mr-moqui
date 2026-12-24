@@ -756,7 +756,8 @@ impl RestClient {
     fn admit(&self, url: &str, headers: &[(String, String)], stopped: impl Fn() -> bool) -> Result<Slot, Error> {
         let limits = (self.limits)();
         let shown = redacted(url);
-        limits.check_size(url, headers, &shown)?;
+        let bytes = headers.iter().map(|(name, value)| name.len() + value.len()).sum();
+        limits.check_size(url, bytes, &shown)?;
         self.slots
             .take(limits.max_connections, self.connect_timeout, stopped)
             .map_err(|err| Error::new(format!("HTTP request to {shown} not sent")).with_source(err))
@@ -919,6 +920,63 @@ impl Call<'_> {
             max_response_bytes: self.max_response_bytes,
         })
     }
+}
+
+/// The response to [`send_limited`], with its request's place among those open at once, given back when this is dropped:
+/// read the body before.
+#[derive(Debug)]
+pub struct LimitedResponse {
+    pub response: reqwest::Response,
+    _slot: Slot,
+}
+
+/// Send `request` of an async client that is not a [`RestClient`] (a single sign-on provider's library, a printer, the spam
+/// filter) under what holds for every request of a `RestClient`: the limits on its size, its place among the requests open
+/// at once, waited for as long as a connection may take, and no framing header of the caller's. A server's own code sends
+/// no request of a `reqwest` client in another way (`every_http_client_is_the_rest_client_or_one_named_here`).
+///
+/// # Errors
+///
+/// Why it was not sent, the resolver's refusal of an address ([`guard_refusal`]) before reqwest's own text.
+pub async fn send_limited(request: reqwest::RequestBuilder) -> Result<LimitedResponse, String> {
+    send_under(
+        request,
+        outbound_limits::installed(),
+        &outbound_limits::OPEN,
+        CONNECT_TIMEOUT,
+    )
+    .await
+}
+
+async fn send_under(
+    request: reqwest::RequestBuilder,
+    limits: Limits,
+    slots: &'static Slots,
+    wait: Duration,
+) -> Result<LimitedResponse, String> {
+    let (client, request) = request.build_split();
+    let mut request = request.map_err(|err| err.to_string())?;
+    request.headers_mut().remove(reqwest::header::CONTENT_LENGTH);
+    request.headers_mut().remove(reqwest::header::TRANSFER_ENCODING);
+    let headers = request.headers().iter();
+    let bytes = headers.map(|(name, value)| name.as_str().len() + value.len()).sum();
+    let url = request.url().as_str();
+    limits
+        .check_size(url, bytes, &redacted(url))
+        .map_err(|err| err.message().to_string())?;
+    let until = std::time::Instant::now() + wait;
+    let slot = loop {
+        if let Some(slot) = slots.try_take(limits.max_connections) {
+            break slot;
+        }
+        if std::time::Instant::now() >= until {
+            return Err(Slots::full(limits.max_connections).message().to_string());
+        }
+        tokio::time::sleep(ABORT_CHECK).await;
+    };
+    let sent = client.execute(request).await;
+    let response = sent.map_err(|err| guard_refusal(&err).unwrap_or_else(|| err.to_string()))?;
+    Ok(LimitedResponse { response, _slot: slot })
 }
 
 /// `body` with its request's place among those open, given back when the caller is done with it.

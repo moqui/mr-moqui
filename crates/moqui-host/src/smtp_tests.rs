@@ -991,6 +991,25 @@ async fn rspamd_is_never_asked_at_a_link_local_address() {
     }
 }
 
+/// A sender's own long names do not keep its mail from the spam check: a request has headers of 64 KiB at most (ASVS
+/// 4.2.5), which a hundred recipients with a long tag would pass, and mail with no verdict is taken.
+#[tokio::test]
+async fn long_names_of_the_senders_do_not_keep_a_mail_from_rspamd() {
+    moqui_lib::outbound_limits::install(|| moqui_lib::outbound_limits::Limits::SHIPPED);
+    let session = moqui_mail::auth::Session {
+        client_ip: None,
+        helo: "h".repeat(4000),
+        mail_from: format!("{}@example.org", "a".repeat(4000)),
+        hostname: "mx.test".to_string(),
+    };
+    let recipients: Vec<String> = (0..100)
+        .map(|n| format!("bob+{n}{}@mx.test", "t".repeat(4000)))
+        .collect();
+    let url = fake_rspamd().await;
+    let verdict = rspamd(&url, b"Subject: x\r\n\r\nWire money\r\n", &session, "Q1", &recipients).await;
+    assert_eq!(verdict.map(|verdict| verdict.action).as_deref(), Ok("reject"));
+}
+
 /// Internet mode with Rspamd not reached: the mail is taken (fail open, logged), as not spam.
 #[tokio::test]
 async fn internet_mode_takes_the_mail_when_rspamd_is_not_reached() {

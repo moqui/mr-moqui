@@ -2441,10 +2441,16 @@ fn rspamd_client() -> Result<&'static reqwest::Client, String> {
         .map_err(Clone::clone)
 }
 
+/// The characters of a name or an address that Rspamd is told, those of the longest address there is.
+const RSPAMD_NAME: usize = 320;
+/// The bytes of the recipients that Rspamd is told; those past them it is not.
+const RSPAMD_RECIPIENTS: usize = 8 * 1024;
+
 /// A name or address the client gave as a header's value: in UTF-8, as Rspamd reads it, without its control characters,
-/// which no header holds. The check runs whatever the client called itself.
+/// which no header holds, and cut to [`RSPAMD_NAME`]. The check runs whatever the client called itself: headers over what a
+/// request may have (`resource-facade@outbound-max-header-bytes`) are not sent, and mail with no verdict is taken.
 fn header_text(text: &str) -> reqwest::header::HeaderValue {
-    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let clean: String = text.chars().filter(|c| !c.is_control()).take(RSPAMD_NAME).collect();
     reqwest::header::HeaderValue::from_bytes(clean.as_bytes())
         .unwrap_or_else(|_| reqwest::header::HeaderValue::from_static(""))
 }
@@ -2475,17 +2481,20 @@ async fn rspamd(
         .header("From", header_text(&session.mail_from))
         .header("Queue-Id", queue_id)
         .header("Hostname", header_text(&session.hostname));
-    for recipient in recipients {
-        request = request.header("Rcpt", header_text(recipient));
+    let mut told = 0;
+    for recipient in recipients.iter().map(|recipient| header_text(recipient)) {
+        told += recipient.len();
+        if told > RSPAMD_RECIPIENTS {
+            break;
+        }
+        request = request.header("Rcpt", recipient);
     }
-    let response = request.body(raw.to_vec()).send().await.map_err(|err| {
-        let reason = moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string());
-        format!("{url}: {reason}")
-    })?;
-    if !response.status().is_success() {
-        return Err(format!("{url}: {}", response.status()));
+    let sent = moqui_lib::http::send_limited(request.body(raw.to_vec()));
+    let sent = sent.await.map_err(|reason| format!("{url}: {reason}"))?;
+    if !sent.response.status().is_success() {
+        return Err(format!("{url}: {}", sent.response.status()));
     }
-    let body: serde_json::Value = response.json().await.map_err(|err| format!("{url}: {err}"))?;
+    let body: serde_json::Value = sent.response.json().await.map_err(|err| format!("{url}: {err}"))?;
     Ok(Rspamd {
         action: body["action"].as_str().unwrap_or("no action").to_ascii_lowercase(),
         score: body["score"].as_f64().unwrap_or(0.0),
