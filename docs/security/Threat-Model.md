@@ -240,7 +240,7 @@
 - input: crates and packages with their build scripts, git sources, downloaded archives (Postgres, Chromium, add-ons), translation rows and wiki data that a load writes
 - invariants:
   - I59 The embedded Postgres archive must match a pinned SHA-256, and the single binary checks its built-in runtime against a checksum. Enforced: `scripts/pg-payload.sh` `verify_pinned`; `crates/moqui-host/src/embedded_checksum.rs` `verify`. [Process:123]
-  - I60 A dependency comes only from crates.io or a git source that `deny.toml` allows; an unknown registry or git source is denied. Enforced: `deny.toml` `unknown-registry`, `unknown-git`. [code; Owner: kept as a promise; Plan:124 says the check runs in no pipeline]
+  - I60 A dependency comes only from crates.io or a git source that `deny.toml` allows; an unknown registry or git source is denied. Enforced: `deny.toml` `unknown-registry`, `unknown-git`. [code; Owner: kept as a promise; the nightly pipeline of `ci.xml` runs the check]
   - I61 A production archive leaves out `plan/`, tests and the dev set. Enforced: `crates/moqui-embedded/src/select.rs` `component_skip`. [BT:745-747] mr-l10n ships data only, with nothing that runs. [Owner]
 - sinks: the build machine and every machine that runs a release, data loads that write `LocalizedMessage` and wiki rows without the write-time check of I15
 

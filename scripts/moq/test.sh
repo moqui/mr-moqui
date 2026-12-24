@@ -946,13 +946,56 @@ repository's Cargo.lock changes, then commit the app locks. The desktop app's lo
 EOF
 }
 
-# The app crates outside the workspace and the targets each builds for: directory|target, one a word. deny-apps and
-# release-audit check each.
-DENY_APP_TARGETS='crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
-crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu'
+# The GPL helper's crates as cargo deny reads them, in a generated directory (write_deny_helper_crate).
+DENY_HELPER=target/mr-gpl-helper
 
-# The apps' dependencies checked against the RustSec advisory database (cargo deny), for the targets they build for:
-# their crates are outside the workspace, whose own check has the server archives' targets (SEC-CLI-104).
+# The app crates outside the workspace, and the GPL helper's, and the targets each builds for: directory|target, one a
+# word. deny-apps, advisories and release-audit check each.
+DENY_APP_TARGETS="crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
+crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu
+$DENY_HELPER|x86_64-unknown-linux-gnu $DENY_HELPER|aarch64-apple-darwin"
+
+# What cargo deny needs to read the crate in $1, a directory of DENY_APP_TARGETS: its lock, or the generated crate.
+deny_app_ready() {
+    if [ "$1" = "$DENY_HELPER" ]; then
+        [ -n "${DENY_HELPER_WRITTEN:-}" ] || write_deny_helper_crate
+        DENY_HELPER_WRITTEN=1
+        return 0
+    fi
+    seed_app_lock "$1"
+    [ "$1" != crates/moqui-desktop ] || write_desktop_app_crate
+}
+
+# Write the GPL helper's crates to DENY_HELPER from its clone (cloned first when it is not there): its manifest and
+# lock with its media feature on, as ./moq build builds it, and its mr-moqui crates this checkout's, so nothing is taken
+# from mr-moqui's git and the clone stays as it is. With no clone nothing is there, and the check reports it as not run.
+write_deny_helper_crate() {
+    local dir=$ROOT/$DENY_HELPER helper part arg patches=''
+    helper=$(gpl_helper_dir)
+    run_cmd rm -rf "$dir" || die "could not remove $DENY_HELPER"
+    [ "${MOQ_GPL_HELPER:-}" = 0 ] || gpl_helper_clone '' || true
+    if dry_run; then
+        show_cmd cp "$helper/Cargo.toml" "$helper/Cargo.lock" "$dir/"
+        return 0
+    fi
+    if [ ! -f "$helper/Cargo.toml" ]; then
+        warn "no $(rel "$helper"): the GPL helper's crates are not checked"
+        return 0
+    fi
+    mkdir -p "$dir" || die "could not make $DENY_HELPER"
+    for part in Cargo.lock build.rs src; do
+        [ ! -e "$helper/$part" ] || cp -R "$helper/$part" "$dir/" || die "could not copy $(rel "$helper/$part")"
+    done
+    while IFS= read -r arg; do [ "$arg" = --config ] || patches=$patches$arg$'\n'; done < <(gpl_helper_patches "$helper" "$ROOT/crates")
+    {
+        printf '%s' "$patches"
+        awk '{ print } /^\[features\]/ { print "default = [\"media\"]" }' "$helper/Cargo.toml"
+    } >"$dir/Cargo.toml" || die "could not write $DENY_HELPER/Cargo.toml"
+    gpl_helper_lock_crates "$dir" "$ROOT/crates" || die "could not write $DENY_HELPER/Cargo.lock"
+}
+
+# The apps' and the GPL helper's dependencies checked against the RustSec advisory database (cargo deny), for the targets
+# they build for: their crates are outside the workspace, whose own check has the server archives' targets (SEC-CLI-104).
 task_deny_apps() {
     [ $# -eq 0 ] || die "deny-apps takes no arguments"
     need_cargo
@@ -961,8 +1004,7 @@ task_deny_apps() {
     for line in $DENY_APP_TARGETS; do
         dir=${line%%|*}
         target=${line#*|}
-        seed_app_lock "$dir"
-        [ "$dir" != crates/moqui-desktop ] || write_desktop_app_crate
+        deny_app_ready "$dir"
         info "cargo deny: $dir for $target" >&2
         run_cmd cargo deny --manifest-path "$ROOT/$dir/Cargo.toml" --target "$target" check advisories sources \
             || failed="$failed $dir ($target)"
@@ -972,8 +1014,8 @@ task_deny_apps() {
 
 help_deny_apps() {
     cat <<EOF
-Checks the dependencies of the mobile app, the desktop app and the Tauri glue against the RustSec
-advisory database and the allowed sources (cargo deny check advisories sources, with the repository's
+Checks the dependencies of the mobile app, the desktop app, the Tauri glue and the GPL helper (cloned
+when it is not there; without it the check fails) against the RustSec advisory database and the allowed sources (cargo deny check advisories sources, with the repository's
 deny.toml), each for the targets it builds for: their crates are outside the workspace, whose own
 check covers the repository's crates. Needs cargo-deny (cargo install --locked cargo-deny) and the
 network. Not the bans or licenses checks: the apps' Tauri stack brings ring and MPL-2.0 crates that

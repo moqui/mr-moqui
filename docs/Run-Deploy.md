@@ -1751,9 +1751,13 @@ with the binary in it.
 
 - **What goes in**: the package's binary; `runtime/conf/MoquiProductionConf.xml` as `MoquiConf.xml` (`--conf FILE` puts
   in another, such as `conf/edge/MoquiEdgeConf.xml`); `README.txt`; and all of `runtime/` except `log/`, `tmp/`, `save/` and `install/`.
-- **`--no-data`** leaves out the database, the OpenSearch data, `.env`, `cert/`, the local models (`models/`) and the
-  instance's other files (`sftp/`, the exports, the Dev AIDE's worktrees), for a fresh instance or an upgrade.
-  Without it the embedded database goes in as files, so stop the server first.
+- **`--no-data`** is for a fresh instance or an upgrade: of `runtime/` only `components/`, `conf/` and the downloaded
+  programs (OpenSearch without its data, Chromium) go in. Every other entry is the instance's data and stays out: the
+  database, `.env`, `cert/`, the hosted repositories (`git/`), the terminal recordings (`terminal/`), `models/`, `sftp/`,
+  `import/`, `export/`, and any directory a setting names there. It names what it left out, and `--with-dir NAME` puts
+  one of them in, such as a directory of the site's own. A `.env` or `.env.*` file deeper in is left out too, and the
+  files of `conf/` that the repository does not have go in and are named. Without `--no-data` the embedded database goes
+  in as files, so stop the server first.
 - **`--no-downloads`** leaves out what was downloaded into the runtime: OpenSearch, Chromium and the local models.
 - **The seal** (`db/seal.json`) goes in only with the embedded database whose keys it keeps, whatever its method: with
   no database in the archive (an external one, none made yet, or `--no-data`) it is left out, and the archive's first

@@ -1205,6 +1205,7 @@ fn start_seeded_under(
         let extra_flags = LoadFlags {
             location: Some(extra.display().to_string()),
             data_types: data_types.map(|types| types.iter().map(|kind| (*kind).to_string()).collect()),
+            confirm_demo_data: true,
             ..LoadFlags::default()
         };
         load_data(&runtime, &framework, &cluster_dir, &extra_flags);
