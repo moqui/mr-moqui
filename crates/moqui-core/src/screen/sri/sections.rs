@@ -89,6 +89,7 @@ fn failure_text(label: &str, err: &Error) -> String {
 /// a JSON document, else [`encode_html`]. The text may quote what the request sent, and a Vue page is a template the
 /// client compiles: the encoding writes a brace as a character reference, so `{{ }}` is not an expression to run.
 fn write_error_text(state: &RenderState, text: &str) {
+    state.list_rows.failed(text);
     let body = if state.output_kind == OutputKind::Json {
         json_error_array(text)
     } else {

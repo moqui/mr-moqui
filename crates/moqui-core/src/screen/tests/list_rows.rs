@@ -109,6 +109,7 @@ fn a_view_is_the_users_and_reading_its_rows_changes_nothing() {
     );
     let refused = get(&ann, &[("moquiListRows", "Items.tree"), ("write", "A")]);
     assert_eq!(refused.status, 400, "{}", refused.body_text());
+    assert!(refused.body_text().contains("tree view"), "{}", refused.body_text());
     assert!(!written("RowsSpecA"));
     let denied = get(&bob, &[("moquiListRows", "Items.tree")]);
     assert_eq!(denied.status, get(&bob, &[]).status);

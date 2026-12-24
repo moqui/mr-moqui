@@ -60,6 +60,8 @@ pub(crate) struct ListRows {
     /// Where the rows start in the body, and the page's own end text, held while the rows are written.
     started: RefCell<Option<(usize, String, String)>>,
     rows: RefCell<Option<String>>,
+    /// The first error the page would show in place of what it stopped.
+    failure: RefCell<Option<String>>,
 }
 
 impl ListRows {
@@ -78,6 +80,13 @@ impl ListRows {
     /// The rows are written: the rest of the screen has nothing to add.
     pub fn done(&self) -> bool {
         self.rows.borrow().is_some()
+    }
+
+    /// An error written in the page, which is the answer when the rows are not reached.
+    pub fn failed(&self, text: &str) {
+        if self.asked().is_some() {
+            self.failure.borrow_mut().get_or_insert_with(|| text.to_string());
+        }
     }
 
     /// Whether the form-list `name` is not the one asked for, so its rows are not read.
@@ -114,7 +123,7 @@ pub(crate) fn end(state: &RenderState) {
 }
 
 /// The answer of a request for rows once the screen has rendered: the rows alone, in place of the page. A screen that
-/// did not get to them answers an error, with what its messages say; an answer its actions sent stands.
+/// did not get to them answers an error, with what its messages or the page say; an answer its actions sent stands.
 pub(super) fn answer(state: &RenderState) {
     if state.list_rows.asked().is_none() {
         return;
@@ -129,7 +138,10 @@ pub(super) fn answer(state: &RenderState) {
     if state.dont_do_render.get() || !state.list_rows.rendering.get() || !web::discard_output() {
         return;
     }
-    let errors = ExecutionContext::with_current(|ec| ec.message().errors().join("\n")).unwrap_or_default();
+    let mut errors = ExecutionContext::with_current(|ec| ec.message().errors().join("\n")).unwrap_or_default();
+    if errors.is_empty() {
+        errors = state.list_rows.failure.take().unwrap_or_default();
+    }
     if errors.is_empty() {
         web::send_json_error(404, "The list is no longer on this page. Load the page again.");
     } else {

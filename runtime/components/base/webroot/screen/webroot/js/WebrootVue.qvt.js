@@ -7871,7 +7871,8 @@
     // form request for every row of the find while it shows. The tree is m-list-tree over the same rows (a tree_{index} slot per row of
     // the page, else the tree slot). With a peek-url and from 1280 px, the Peek toggle puts a pane at the right of the views: a click on
     // a row, a card or a tree row (not on a control) loads its detail there with peek=true, Up and Down move to the next row, Escape
-    // closes it; the key is in the URL as peekId, and the pane's width is kept for the tab.
+    // closes it; the key is in the URL as peekId, and the pane's width is kept for the tab. A server-merged page has the rows of the
+    // view it opens with; another view's are read when it is picked (askView).
     // What the peek pane shows while the page is loaded again in place: {pref, key, url, at}; the pane made anew opens there.
     let keptPane = null;
     // The element of an id in a peek pane has the focus again once it is drawn anew, unless the user has gone elsewhere by then.
