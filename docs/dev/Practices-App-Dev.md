@@ -313,7 +313,7 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   - Rows held by the people or things joined to them take a map with `_exists`, which the database answers row by row, rather than
     a list of their ids: `({_exists: "mantle.work.effort.WorkEffortParty", _on: {workEffortId: "workEffortId"}, _where: {partyId: me}})`.
     `_on` and `_where` are both needed (`_where: {}` for any record), and an index of the named entity begins with the
-    fields of `_on`.
+    fields of `_on`. With `_not: true` beside them it holds the rows that no such record names.
   - On MySQL a sorted page of a very large table can take a few hundred milliseconds under a mark or `_exists`, as MySQL joins and
     sorts before it takes the page, and on any database a count of all under `any` takes seconds once a million records count.
     For such a table prefer a filter on a field of its own.

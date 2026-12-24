@@ -2214,7 +2214,7 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    Dev Assist's `dev-explore` and `dev-review` find nothing.
 
    A `filterMap` or `writeMap` of the installation's own closes its entity when it has a key that begins with `_` and is not
-   `_comp`, `_join`, `_list` or `_exists` with its `_on` and `_where`; before, such a key was passed over. The log says
+   `_comp`, `_join`, `_list` or `_exists` with its `_on`, `_where` and `_not`; before, such a key was passed over. The log says
    `entity filter failed closed` with the entity and the key.
 
    Since December 2026 a write outside the entity filters of the user's grant is refused. Load the filters that say what a

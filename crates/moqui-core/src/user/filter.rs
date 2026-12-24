@@ -1254,7 +1254,7 @@ fn map_fields(map: &BTreeMap<String, Value>, fields: &mut BTreeSet<String>) {
 
 /// The condition of one filter map, as Java's `makeCondition(Map)`: `_comp` is the comparison for this map's fields,
 /// `_join` (`or` or `and`) joins them, and `_list` holds more maps, each its own condition in that join. `_exists` names an
-/// entity one of whose records names the row ([`naming_record`]).
+/// entity one of whose records names the row ([`naming_record`]), or with `_not` one none of whose records does.
 fn map_conditions(
     model: &Arc<EntityModel>,
     entity: &EntityDefinition,
@@ -1297,15 +1297,12 @@ fn map_conditions(
         }
     }
     if let Some(name) = map.get("_exists") {
-        parts.extend(naming_record(
-            model,
-            entity,
-            filter_entity,
-            relation,
-            map,
-            name,
-            allow_missing,
-        )?);
+        let named = naming_record(model, entity, filter_entity, relation, map, name, allow_missing)?;
+        if matches!(map.get("_not"), Some(Value::Bool(true))) {
+            parts.extend(named.into_iter().map(|named| Condition::Not(Box::new(named))));
+        } else {
+            parts.extend(named);
+        }
     }
     for (field, value) in map {
         if field.starts_with('_') {
@@ -1336,8 +1333,12 @@ fn check_keys(map: &BTreeMap<String, Value>) -> Result<(), moqui_lib::error::Err
                     }
                 }
             }
-            "_on" | "_where" if map.contains_key("_exists") => {}
-            "_on" | "_where" => return wrong(format!("has {key} and no _exists")),
+            "_on" | "_where" | "_not" if !map.contains_key("_exists") => {
+                return wrong(format!("has {key} and no _exists"));
+            }
+            "_on" | "_where" => {}
+            "_not" if matches!(value, Value::Bool(_)) => {}
+            "_not" => return wrong("has a _not that is neither true nor false".to_string()),
             other => return wrong(format!("has the key {other}, which is none it may have")),
         }
     }
