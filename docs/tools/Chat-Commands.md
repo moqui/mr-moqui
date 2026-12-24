@@ -196,7 +196,8 @@ the mark, whatever a script does with authorization:
   passwords and codes, SSH keys, password history, device credentials and the apps' and an edge node's pairing codes,
   delegated sessions, SSO hand-offs, MCP and XMPP tokens, a mailbox's OAuth tokens, a SIP device's verifier, chat
   devices and keys, API clients and MCP OAuth grants); links and shares that let someone in (guest shares, chat
-  invite links, call links) and the chat bridges; who holds what (groups, members, group permissions, permissions, capability bundles, artifact
+  invite links, call links, an application's invitations of staff and outside contacts, the leave for an outside
+  pipeline run) and the chat bridges; who holds what (groups, members, group permissions, permissions, capability bundles, artifact
   groups, grants and filters, entity filters, the terminal's OS accounts, the sign-in providers and their role maps);
   the keyring and sealed values, a vault's members, machine access and keys; work that runs later (service jobs, their
   parameters and users, the outbox, a scheduled chat message); and what holds code (a wiki space, the database

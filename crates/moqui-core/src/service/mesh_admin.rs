@@ -1719,6 +1719,8 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   verifier, and the chat devices and keys that read a user's end-to-end encrypted rooms;
 /// - who holds what: groups and their members and permissions, permissions, capability bundles, artifact groups,
 ///   grants and filters, entity filters, the terminal's OS accounts, and the sign-in providers and their role maps;
+/// - who is let in: chat invite and call links, the applications' invitations of staff and of outside contacts and the
+///   contacts' grants, and the leave for an outside pipeline run;
 /// - the keyring and sealed values, and a vault's members, machine access and keys;
 /// - work that runs later as its user: service jobs, their parameters and users, the tx rules' outbox, a scheduled chat
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
@@ -1730,6 +1732,11 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   git repositories and their mirrors and leases, CI environments, runner pools, runners and secrets, deployments,
 ///   external data sources (credentials), a managed instance's actions and its recovery and sealed shares, and a
 ///   deployed component's attestation and history.
+///
+/// This is every write, a service's own among them, so it is not every entity the generic tools leave to its services
+/// (`sensitive::is_write_refused`, which those tools ask over a mesh too): an agent's run and its approvals, a chat
+/// room's members, a log, and the link or grant that an order, an invoice or a closed case makes are written as the
+/// user's work goes on.
 pub const GUARDED_ENTITIES: &[&str] = &[
     // the mesh
     "ChatAddress",
@@ -1776,6 +1783,13 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ChatInviteLink",
     "CallLink",
     "ChatBridge",
+    // an invitation of the applications and what it gives (mr-mantle's): an account's groups, a site's portal
+    "UserInvitation",
+    "UserInvitationGroup",
+    "PublicSiteInvitation",
+    "ExternalAccessContact",
+    // the leave for an outside pipeline run
+    "SmithyRunApproval",
     // nontransactional, granting access or running later
     "ResourceDrive",
     "ResourceDriveMember",

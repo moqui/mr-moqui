@@ -681,6 +681,9 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.basic.DataSource",
         "moqui.security.UserPasswordHistory",
         "moqui.security.UserResetPassword",
+        "mantle.party.UserInvitation",
+        "mantle.party.UserInvitationGroup",
+        "mantle.party.ExternalAccessContact",
     ] {
         assert!(guarded_write(entity), "{entity}");
     }
@@ -690,6 +693,7 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.database.DatabaseAudit",
         "moqui.chat.ChatRoomMember",
         "moqui.agent.AgentRun",
+        "moqui.agent.AgentApproval",
         "moqui.resource.wiki.WikiPageHistory",
         "moqui.screen.form.FormResponse",
         "moqui.etl.EtlRun",
