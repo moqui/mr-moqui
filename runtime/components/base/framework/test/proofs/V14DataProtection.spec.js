@@ -142,18 +142,20 @@ feature("v5.0.0-14.3.1: signing out removes the drafts and unsent messages the b
     },
 })
 
-// The shell answers any path under /qapps, for the screens there; a path that ends in a file's name and is no screen's is
-// not found, so neither a browser nor a cache takes the page for the file.
+// The shell answers any path under /qapps, for the screens there, and menuData the user's menu for it; a path that ends in a
+// file's name and is no screen's is not found, so neither a browser nor a cache takes the answer for the file. Also when the
+// name is written another way that a cache may read as the file's: escaped, with a path parameter or with a slash at its end.
 // Does not prove: a screen that takes extra path of its own (a wiki page, a file of a repository), which answers for it.
 feature("v5.0.0-14.2.5: a missing file is a 404 that no cache keeps, not the shell's page", {
     when() {
         const { username, password } = account()
         const s = session({ user: username, password })
-        const missing = ["/qapps/none.css", "/qapps/AppList/none.js", "/js/none.js", "/none.png"].map((path) => s.get(path))
+        const names = ["none.css", "AppList/none.js", "none%2Ecss", "none.css;x", "none.css%3Bx", "none.css/", "none.css%2F", "AppList;none.css"]
+        const missing = ["/js/none.js", "/none.png", ...names.flatMap((name) => ["/qapps/" + name, "/menuData/qapps/" + name])].map((path) => s.get(path))
         return {
             missing: missing.map((res) => `${res.url} ${res.status}`),
             kept: missing.filter((res) => /public|max-age=[1-9]/i.test(res.header("Cache-Control") ?? "")).map((res) => res.url),
-            shell: ["/qapps", "/qapps/AppList"].map((path) => s.get(path).status),
+            shell: ["/qapps", "/qapps/AppList", "/qapps/AppList/", "/menuData/qapps", "/menuData/qapps/AppList"].map((path) => s.get(path).status),
         }
     },
     then({ missing, kept, shell }) {

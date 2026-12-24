@@ -26,8 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
           the shell answered in place of the transition. sri.buildUrl of the path under /apps says whether it is one; a
           screen's path stays here and opens in the shell.
         - A path that names a file no app has (/qapps/none.css): the shell answered it with its page and a 200, which a
-          browser or a cache takes for the file. It is a 404 (OWASP ASVS 14.2.5); a screen that takes extra path (a wiki
-          page, a file of a repository) is one the path finds, so it stays.
+          browser or a cache takes for the file. It is a 404 (OWASP ASVS 14.2.5; includes/ShellPath.js, which menuData uses too).
         Only a GET or HEAD: a redirect would turn a POST into a GET. The location is this request's own path under /apps,
         never one the request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The
         answer is a 302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's
@@ -41,17 +40,15 @@ along with this software (see the LICENSE.md file). If not, see
             const tail = qappsMatch[1] || ''
             const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
             let transition = false
-            let missingFile = false
             if (!documentMode && tail.length > 1) {
                 try {
-                    const target = sri.buildUrl('/apps' + tail)
-                    transition = target.isTransition()
-                    missingFile = !transition && !target.isScreenUrl() && /\.[a-z][a-z0-9]{1,11}$/i.test(tail)
+                    transition = sri.buildUrl('/apps' + tail).isTransition()
                 } catch (err) {
                     transition = false
                 }
             }
-            if (missingFile) {
+            const names = Array.from(sri.getScreenUrlInfo()?.extraPathNameList || [])
+            if (!documentMode && !transition && ec.resource.script('component://webroot/screen/includes/ShellPath.js').isMissingFile(sri, names)) {
                 const missing = new Error('Not found')
                 missing.moquiErrorKind = 'NotFound'
                 throw missing
