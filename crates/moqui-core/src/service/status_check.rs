@@ -23,8 +23,7 @@ use crate::entity::{EntityFacade, EntityValue};
 
 /// `EntityAutoServiceRunner.checkStatus`: when an update passes `statusId` for an entity with that field, the results
 /// get `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old to the new. A
-/// status that a flow has is not cleared from a request ([`super::from_request`]): it would leave the flow, and the record
-/// could then be given any status.
+/// status that a flow has is not cleared from a request ([`super::from_request`]).
 /// Out: whether the user finds the row; `None` when there is no status to check.
 pub(super) fn check_status(
     facade: &EntityFacade,

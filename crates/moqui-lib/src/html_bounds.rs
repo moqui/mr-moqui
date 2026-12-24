@@ -12,10 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Bounds on HTML before a parser has it. html5ever compares each attribute of a tag with every other of the tag, and
-//! its tree builder opens again, in each new block, the formatting elements an earlier one left open, so the work and
-//! the memory of a text can grow with the square of its length. Text people write or paste has neither: a tag has a few
-//! attributes, and what a block leaves open is little.
+//! Bounds on HTML before a parser has it: a tag with more attributes than a page has is written as text, and a text whose
+//! tree would be far larger than itself is written as text whole. Text people write or paste is within both.
 //!
 //! [`bounded`] is asked by everything here that uses html5ever: it writes a tag with more than [`MAX_ATTRIBUTES`] as text.
 //! [`builds`] is asked where a tree is built ([`crate::safe_html`]).
