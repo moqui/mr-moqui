@@ -790,7 +790,16 @@ fn sessions_ended_on_another_server_by_their_user_end_here() {
     assert_eq!([live(&first), live(&kept), live(&other)], [false, true, true]);
     ends(serde_json::json!({ "ofVisits": ["V-4"] }));
     assert_eq!([live(&kept), live(&other)], [true, false]);
-    ends(serde_json::json!({ "ofEverybody": true, "except": [] }));
+    // one signed in to after the end the message tells of goes on
+    let signed_in = |id: &String, at: i64| {
+        let mut table = lock_sessions(&factory);
+        let attributes = &mut table.sessions.get_mut(id).unwrap().attributes;
+        attributes.insert(SIGNED_IN.to_string(), Json::from(at.to_string()));
+    };
+    signed_in(&kept, 2_000);
+    ends(serde_json::json!({ "ofUser": "ada-4", "except": [], "endedAt": 1_999 }));
+    assert!(live(&kept));
+    ends(serde_json::json!({ "ofEverybody": true, "except": [], "endedAt": 2_000 }));
     assert!(!live(&kept));
     flush_dirty(&factory).unwrap();
     assert!([first, kept, other]
@@ -3224,10 +3233,11 @@ fn ending_a_visit_continues_after_one_session_delete_fails() {
     })
     .unwrap();
     assert_eq!(*attempted.borrow(), ["a", "b", "c"]);
-    assert_eq!(
-        published.lock().unwrap().as_slice(),
-        &[serde_json::json!({"sessionIds":["a","c"],"ofVisits":["independent"]})]
-    );
+    let published = published.lock().unwrap();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0]["sessionIds"], serde_json::json!(["a", "c"]));
+    assert_eq!(published[0]["ofVisits"], serde_json::json!(["independent"]));
+    assert!(published[0]["endedAt"].is_i64());
     assert!(load_session_optional(&facade, "a").is_none());
     assert!(load_session_optional(&facade, "b").is_some());
     assert!(load_session_optional(&facade, "c").is_none());

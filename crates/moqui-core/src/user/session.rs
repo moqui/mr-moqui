@@ -1745,7 +1745,8 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
 }
 
 /// Tell every other server to end the sessions of `user_id` (of everybody for None) that it holds, but this one: a server
-/// writes a new session some time after its request, and until then only that server knows it.
+/// writes a new session some time after its request, and until then only that server knows it. The message says when, so a
+/// session signed in to after that goes on ([`live_sessions_of`]).
 fn publish_sessions_of(factory: &ExecutionContextFactory, facade: &EntityFacade, user_id: Option<&str>) {
     let bound = with_session(|session| session.bound_id.clone());
     let kept: BTreeSet<String> = bound
@@ -1753,13 +1754,14 @@ fn publish_sessions_of(factory: &ExecutionContextFactory, facade: &EntityFacade,
         .flat_map(|id| [current_id(factory, &id), id])
         .collect();
     let body = match user_id {
-        Some(user_id) => serde_json::json!({ "ofUser": user_id, "except": kept }),
-        None => serde_json::json!({ "ofEverybody": true, "except": kept }),
+        Some(user_id) => serde_json::json!({ "ofUser": user_id, "except": kept, "endedAt": now_millis() }),
+        None => serde_json::json!({ "ofEverybody": true, "except": kept, "endedAt": now_millis() }),
     };
     publish_session(facade, body);
 }
 
-/// The live sessions here that a message of another server names by their user or visit ([`publish_sessions_of`]).
+/// The live sessions here that a message of another server names by their user or visit ([`publish_sessions_of`]), but
+/// those signed in to after the end it tells of.
 fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<String> {
     let texts = |name: &str| -> BTreeSet<&str> {
         let list = body.get(name).and_then(Json::as_array);
@@ -1768,6 +1770,9 @@ fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<Strin
     let user_id = body.get("ofUser").and_then(Json::as_str);
     let everybody = body.get("ofEverybody").and_then(Json::as_bool).unwrap_or_default();
     let (visits, except) = (texts("ofVisits"), texts("except"));
+    let ended_at = body.get("endedAt").and_then(Json::as_i64);
+    let later =
+        |live: &LiveSession| ended_at.is_some_and(|end| signed_in_of(&live.attributes).is_some_and(|at| at > end));
     if user_id.is_none() && !everybody && visits.is_empty() {
         return Vec::new();
     }
@@ -1779,7 +1784,7 @@ fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<Strin
     lock_sessions(factory)
         .sessions
         .iter()
-        .filter(|(id, live)| !live.retired && !except.contains(id.as_str()) && named(&live.columns))
+        .filter(|(id, live)| !live.retired && !except.contains(id.as_str()) && named(&live.columns) && !later(live))
         .map(|(id, _)| id.clone())
         .collect()
 }
@@ -1998,7 +2003,7 @@ fn end_sessions_using(
             publish_session_end(facade, &ended_ids, None);
         }
     } else if !visit_set.is_empty() {
-        let body = serde_json::json!({ "sessionIds": ended_ids, "ofVisits": visit_set });
+        let body = serde_json::json!({ "sessionIds": ended_ids, "ofVisits": visit_set, "endedAt": now_millis() });
         publish_session(facade, body);
     }
     Ok(ended_ids.len())
@@ -3515,13 +3520,18 @@ pub(crate) fn absolute_millis(factory: &ExecutionContextFactory) -> Option<i64> 
     Some(millis)
 }
 
+/// When the user of a session with these attributes signed in ([`SIGNED_IN`]).
+fn signed_in_of(attributes: &BTreeMap<String, Json>) -> Option<i64> {
+    attribute_text(attributes.get(SIGNED_IN)).and_then(|at| at.parse().ok())
+}
+
 /// Whether a session with a sign-in is past the absolute limit `absolute`. One that has a user and does not say since when
 /// is: no sign-in leaves it so.
 fn is_spent(columns: &Columns, attributes: &BTreeMap<String, Json>, now: i64, absolute: Option<i64>) -> bool {
     let Some(absolute) = absolute else {
         return false;
     };
-    match attribute_text(attributes.get(SIGNED_IN)).and_then(|at| at.parse::<i64>().ok()) {
+    match signed_in_of(attributes) {
         Some(at) => now.saturating_sub(at) > absolute,
         None => columns.user_id.as_deref().is_some_and(|user_id| !user_id.is_empty()),
     }
