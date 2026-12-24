@@ -114,8 +114,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
 
     <transition name="topicSubscriptions" method="post"><service-call name="store#moqui.security.user.NotificationTopicUser"/>
-    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <default-response url="."/></transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <!-- one public file link the account made, or all of them (shareId empty with allLinks) -->
     <transition name="endFileLinks" method="post">
@@ -304,8 +304,9 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                 </box-toolbar><box-body-nopad>
+                    <!-- a membership with no end can only be ended here, which does not ask -->
                     <!-- hemp: tools:outline/UserAccounts#epgls -->
-                    <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember">
+                    <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember" recent-auth="${thruDate ? 'true' : 'false'}">
                         <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                         <field name="userId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="Group">

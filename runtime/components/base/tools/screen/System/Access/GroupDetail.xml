@@ -682,8 +682,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                             </box-toolbar>
                             <box-body>
+                                <!-- here and in the members: a grant with no end can only be ended, which does not ask -->
                                 <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                <form-list name="UserGroupPermissionList" list="ugPermList" transition="updateUserGroupPermission" paginate="false">
+                                <form-list name="UserGroupPermissionList" list="ugPermList" transition="updateUserGroupPermission" paginate="false"
+                                        recent-auth="${thruDate ? 'true' : 'false'}">
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.security.UserPermission" value-field="userPermission"/>
                                     </row-actions>
@@ -784,7 +786,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </box-toolbar>
                             <box-body>
                                 <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                                <form-list name="UserGroupMemberList" list="ugmList" transition="updateUserGroupMember">
+                                <form-list name="UserGroupMemberList" list="ugmList" transition="updateUserGroupMember" recent-auth="${thruDate ? 'true' : 'false'}">
                                     <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="userId">
@@ -835,7 +837,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body>
                         <!-- hemp: tools:outline/AccessGroups#e53xq -->
-                        <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz"
+                        <form-list name="ArtifactAuthzList" list="authzList" transition="updateArtifactAuthz" recent-auth="true"
                                 extends="component://tools/screen/System/Access/ArtifactGroupDetail.xml#ArtifactAuthzList">
                             <field name="userGroupId"><default-field><hidden/></default-field></field>
                             <field name="artifactGroupId">

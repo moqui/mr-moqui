@@ -344,6 +344,20 @@ fn move_screen(
     let old_location = location_of(root, &from.relative).unwrap_or_default();
     let new_location = location_of(root, &to.relative).unwrap_or_default();
     let refs = screen_refs(&context, &old_location)?;
+    // a mount in a conf is asked about before anything moves
+    if text(parameters, "updateRefs") == "true" {
+        for entry in &refs {
+            let (Some(root_id), Some(path)) = (entry["rootId"].as_str(), entry["path"].as_str()) else {
+                continue;
+            };
+            let Ok(ref_root) = context.root(root_id) else {
+                continue;
+            };
+            if let Ok(resolved) = context.resolve(ref_root, path) {
+                context.confirm_conf(ref_root, &resolved)?;
+            }
+        }
+    }
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &to.relative)?;
     if let Some(parent) = to.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| LibError::new(err.to_string()))?;

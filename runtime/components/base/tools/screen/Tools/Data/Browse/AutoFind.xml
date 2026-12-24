@@ -58,7 +58,9 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
+    <pre-actions><script>ec.resource.script('component://tools/template/ListExport.js').ask(sri)</script></pre-actions>
     <actions>
         <set field="entityName" from="aen"/><if condition="WebUtilities.isRestrictedGenericEntity(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
         <set field="aenDef" from="ec.entity.getEntityDefinition(aen)"/>
@@ -67,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="recordCount" from="ec.entity.find(aen).count()"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container>
             <link url="list" text="Entity List" link-type="hidden-form"/>
             <container-dialog id="FindValueDialog" button-text="Find Options" width="800">
@@ -91,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <!-- hemp: tools:outline/BrowseRecords#e7ceh -->
         <form-list name="ListEntityValue" list="entityValueList" list-entry="entityValue" header-dialog="true" skip-form="true" dynamic="true"
-                show-csv-button="true" show-xlsx-button="true" show-page-size="true">
+                show-csv-button="true" show-xlsx-button="true" show-page-size="true" recent-auth="true">
             <entity-find entity-name="${aen}" list="entityValueList" offset="0" limit="50" cache="false" use-clone="true">
                 <search-form-inputs require-parameters="${recordCount &gt; 1000000 ? 'true' : 'false'}"/></entity-find>
 

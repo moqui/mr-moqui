@@ -1267,13 +1267,14 @@
                     else out += '<a data-btn="default" href="' + e(pageUrl("pageNoLimit", "true")) + '">' + e(L("Show All")) + "</a>";
                 }
             }
+            const asks = xn(at(n, "recent-auth")) === "true" ? " data-recent-auth" : "";
             if (at(n, "show-csv-button") === "true") {
                 const csv = sri.getScreenUrlInstance().cloneUrlInstance().addParameter("renderMode", "csv").addParameter("pageNoLimit", "true").addParameter("lastStandalone", "true").addParameter("saveFilename", at(n, "name") + ".csv");
-                out += '<a data-btn="default" href="' + e(csv.getUrlWithParams()) + '">' + e(L("CSV")) + "</a>";
+                out += '<a data-btn="default" href="' + e(csv.getUrlWithParams()) + '"' + asks + '>' + e(L("CSV")) + "</a>";
             }
             if (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx")) {
                 const xlsx = sri.getScreenUrlInstance().cloneUrlInstance().addParameter("renderMode", "xlsx").addParameter("pageNoLimit", "true").addParameter("lastStandalone", "true").addParameter("saveFilename", at(n, "name") + ".xlsx");
-                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLSX")) + "</a>";
+                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '"' + asks + '>' + e(L("XLSX")) + "</a>";
             }
             if (at(n, "show-text-button") === "true") {
                 out += "<button" + A({ type: "button", "data-dialog": formId + "_TextDialog", title: L("Text") }) + '><i class="fa fa-share"></i> ' + e(L("Text")) + "</button>";
@@ -1501,13 +1502,14 @@
             if (!(multi || skipForm) && info.count > 0) {
                 // the inputs every row's form has, written once (the token and the list's hidden parameters do not change)
                 const rowInputs = hiddenInput("moquiSessionToken", token()) + hiddenInputs();
-                const rowAction = a1("method", "post") + a1("action", listUrl.url) + (xn(at(n, "recent-auth")) === "true" ? " data-recent-auth" : "") + ">" + rowInputs;
+                const rowAction = a1("method", "post") + a1("action", listUrl.url);
                 for (let i = 0; i < info.count; i++) {
                     sri.startFormListRow(info, i);
                     try {
                         st.entry = String(i);
                         // as A writes name, id, method and action
-                        w("<form" + a1("name", formId + "_" + i) + a1("id", formId + "_" + i) + rowAction);
+                        w("<form" + a1("name", formId + "_" + i) + a1("id", formId + "_" + i) + rowAction +
+                            (xn(at(n, "recent-auth")) === "true" ? " data-recent-auth" : "") + ">" + rowInputs);
                         hiddenRows(cfg.hiddenCells);
                         w("</form>\n");
                         st.entry = "";

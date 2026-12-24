@@ -182,7 +182,7 @@ const operator = () => {
     return { s, post: (path, form) => ({
         byKey: session().post(path, { form, loginKey, expect: null }),
         signedIn: s.post(path, { form, csrf: s.token(), expect: null }),
-    }) }
+    }), get: (path) => ({ byKey: session().get(path, { loginKey, expect: null }), signedIn: s.get(path, { expect: null }) }) }
 }
 const askedFor = (res) => res.header("X-Moqui-Reauth") == "required"
 
@@ -198,6 +198,27 @@ feature("v5.0.0-7.5.3: records are exported only to a caller who signed in a mom
         // the control: the same account and request after a password
         !askedFor(signedIn)
         signedIn.text.includes("uomId=\"")
+    },
+})
+
+// The other way to every record of an entity, by an address alone: Browse's list as a file.
+feature("v5.0.0-7.5.3: a list of an entity's records is a file only for a caller who signed in a moment ago", {
+    when() {
+        const { get } = operator()
+        const list = "/apps/tools/Data/Browse/AutoFind?aen=moqui.basic.Uom"
+        const file = (mode) => get(`${list}&renderMode=${mode}&pageNoLimit=true&lastStandalone=true&saveFilename=ListEntityValue.${mode}`)
+        return { csv: file("csv"), xlsx: file("xlsx").byKey, page: get(`${list}&renderMode=html`).byKey }
+    },
+    then({ csv, xlsx, page }) {
+        // an error, not a file that holds the refusal
+        askedFor(csv.byKey) && csv.byKey.status == 400
+        !csv.byKey.text.includes("Kilogram")
+        askedFor(xlsx) && xlsx.status == 400
+        // the controls: the same address after a password, and the list a page at a time
+        !askedFor(csv.signedIn)
+        csv.signedIn.text.includes("Kilogram")
+        !askedFor(page)
+        page.status == 200
     },
 })
 

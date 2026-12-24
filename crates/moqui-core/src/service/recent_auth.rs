@@ -96,6 +96,19 @@ pub(crate) fn assert_recent_auth() -> Result<(), LibError> {
     Err(refusal())
 }
 
+/// The same rule for work that disabled authorization for itself, of a person it knows to ask ([`asks_a_person`], asked
+/// before that).
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub fn assert_person_confirmed() -> Result<(), LibError> {
+    if recently_confirmed(false) {
+        return Ok(());
+    }
+    Err(refusal())
+}
+
 fn refusal() -> LibError {
     crate::context::Error::of_kind(crate::context::ErrorKind::BadRequest, localized(REAUTH_TEXT)).into()
 }
@@ -128,7 +141,12 @@ impl OpenedTool {
     /// it opens nothing.
     #[must_use]
     pub fn needs_no_sign_in(self) -> bool {
-        authz_off() || self.is_open() || is_confirmed()
+        self.is_answered() || is_confirmed()
+    }
+
+    /// Whether a run asks nobody: the caller answers for it, the person has the tool open, or its SQL is [`SavedSql`].
+    fn is_answered(self) -> bool {
+        authz_off() || (self == Self::SqlRunner && SAVED_SQL.with(std::cell::Cell::get)) || self.is_open()
     }
 
     /// The caller asked for the recent sign-in: the tool is open for the session's user.
@@ -142,18 +160,29 @@ impl OpenedTool {
 /// a refusal is that one's.
 #[must_use = "false is a refusal"]
 pub fn require_opened_tool(tool: OpenedTool) -> bool {
-    if authz_off() || tool.is_open() {
-        return true;
+    let opened = assert_opened_tool(tool).is_ok();
+    if !opened {
+        add_error(localized(REAUTH_TEXT));
     }
-    let confirmed = require_recent_auth();
-    if confirmed {
-        tool.open();
-    }
-    confirmed
+    opened
 }
 
-/// Whether the caller is one these rules ask, for a service that turns authorization on for its own run before it knows
-/// what it is asked for.
+/// [`require_opened_tool`] with its refusal returned, for work that ends there.
+///
+/// # Errors
+///
+/// Returns the refusal, with [`REAUTH_HEADER`] set on the response.
+pub fn assert_opened_tool(tool: OpenedTool) -> Result<(), LibError> {
+    if tool.is_answered() {
+        return Ok(());
+    }
+    assert_person_confirmed()?;
+    tool.open();
+    Ok(())
+}
+
+/// Whether the caller is one these rules ask, for a service that turns authorization on or off for its own run before it
+/// knows what it is asked for.
 #[must_use]
 pub fn asks_a_person() -> bool {
     !authz_off()
@@ -189,6 +218,26 @@ thread_local! {
     static START_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Nobody is to be asked for what is written on this thread ([`Answered`]).
     static ANSWERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The SQL read on this thread is a saved document's ([`SavedSql`]).
+    static SAVED_SQL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While this is held, the SQL read on this thread asks nobody ([`OpenedTool::SqlRunner`]): it is a saved document's, which was
+/// asked about when it was saved, read in a sign-in the server makes as its owner or a recipient (a schedule's run). The
+/// permission to run SQL is that user's own and is checked as ever. Puts back the one before when dropped.
+pub struct SavedSql(bool);
+
+impl SavedSql {
+    #[must_use = "the answer ends when it is dropped"]
+    pub fn enter() -> Self {
+        Self(SAVED_SQL.with(|slot| slot.replace(true)))
+    }
+}
+
+impl Drop for SavedSql {
+    fn drop(&mut self) {
+        SAVED_SQL.with(|slot| slot.set(self.0));
+    }
 }
 
 /// While this is held [`assert_recent_auth`] asks nobody: a rule gives what is written, not the person whose request it is

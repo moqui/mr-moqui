@@ -87,13 +87,13 @@ agent's tool and a script meet the same check:
 
 | Operation | Asked at | Not asked |
 | --- | --- | --- |
-| Data exports: Tools' Export and AutoEdit export, a data document's records, the data grid's file, a Calc workbook opened from Tools, a snapshot (`export#EntityDataSnapshot` and its job), System › Data › Export data (`run#ExportRequest`) | each export | a report's, a list's or a dataset's own download in an application, which has its own rules; the grid's pages and entity REST, which read a page at a time |
+| Data exports: Tools' Export and AutoEdit export, Browse's list and a data view as a file or with no page limit (`ListExport.js`), a data document's records, the data grid's file, a Calc workbook opened from Tools, a snapshot (`export#EntityDataSnapshot` and its job), System › Data › Export data (`run#ExportRequest`) | each export | a report's, a list's or a dataset's own download in an application, which has its own rules; the grid's pages and entity REST, which read a page at a time |
 | Backups: `run#Backup`, `backup#EmbeddedDatabase`, the start or a change of its job, and a change of where backups go (`BackupDestination.js`, besides `ADMIN_BACKUP_DOWNLOAD`). A backup is downloaded and restored on the server's host, by no page | each | the schedule |
-| The SQL Runner, and any other SQL a person writes: a data grid, a Calc sheet or an ETL mapping over SQL | when it is opened | each run after that |
+| The SQL Runner, and any other SQL a person writes: a data grid, a Calc sheet or an ETL mapping over SQL, a workbook with new SQL as it is saved, and a report of one sent now (`ask_for_sql`) | when it is opened | each run after that; a workbook on its schedule (`SavedSql`), whose SQL was asked about as it was saved, or came by a repository's own pull |
 | The command line (`js` is code on the server, as Moqui Java's Groovy shell), its lines sent by chat, and an expression in an ETL mapping | when it is opened | each line after that; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
 | Components: `load#Component`, `load#ComponentData`, `deploy#Component`, `update#Component`, `remove#Component` | each | a preview, a scan, discarding a staged one; the command line's own commands, a start, an attested deploy |
-| Conf: `save#ConfFile` | each save, when the text can be saved | `reload#Conf`, which reads the files the server has |
-| Access: a write that gives a group membership, a permission, an artifact authorization or an artifact of a group (`Security.eecas.xml` `RecentAuthGrant*`, `GrantRecentAuth.js`), an invitation of staff | each | ending one, or ending it earlier; what a rule gives |
+| Conf: `save#ConfFile`; in Dev-AIDE a save, new file, move, delete or replace of a file of `runtime/conf` or a `MoquiConf.xml` (`Context::confirm_conf`) | each save, when the text can be saved | `reload#Conf`, which reads the files the server has; an agent's write, which its tier and approvals allow; a worktree or a hosted branch, which is not loaded; what git writes (a pull, a merge's own files, a discard) |
+| Access: a write that gives a group membership, a permission, an artifact authorization or an artifact of a group (`Security.eecas.xml` `RecentAuthGrant*`, `GrantRecentAuth.js`), an invitation of staff | each | ending one, ending it earlier or starting it later; what a rule gives |
 
 **A tool that is opened** (`require_opened_tool`): the session keeps that its user opened it after a recent sign-in, and
 every use keeps it open, until an hour with no use, a sign-out or another user's sign-in. A run in a session that never
@@ -165,8 +165,10 @@ and sends the form once more; a cancel shows the refusal. A page's own request d
 A `form-single` with `recent-auth="true"` asks before it is sent, in the qvt and html modes (`ensure()`), so a large file is
 sent once and stays chosen when the user cancels. An account that confirms at its provider leaves the page for it, so it
 chooses the file again. A `link` with it to a transition (a download) asks before the browser follows it, or before its form is
-sent, and a `form-list` before a row is. It may be an expression, as on System › Operations › Job, whose forms ask only for a
-job that imports or exports a snapshot or backs up the database (`UserSecurityChecks.jobAsksRecentAuth`). The attribute is a convenience: the server asks itself.
+sent, and a `form-list` before a row is, or before its CSV or XLSX link is followed. It may be an expression, as on System ›
+Operations › Job, whose forms ask only for a job that imports or exports a snapshot or backs up the database
+(`UserSecurityChecks.jobAsksRecentAuth`); in the rows of a list it is each row's own, so a membership with no end, which its
+row can only end, does not ask. The attribute is a convenience: the server asks itself.
 
 An SSO-only account (no password) confirms one of two ways:
 
@@ -189,10 +191,11 @@ An SSO-only account (no password) confirms one of two ways:
 
 In the terminal, BasicComms Settings, My devices has a "Confirm it is you" form (password and code), and the Import form
 of Tools › Data › Snapshots has the same two fields when the sign-in is not recent; its Download is then a form with
-them, posted (`confirmDownload`), as an address must hold no password. So has the form of the conf editor, always, as an
-edit may take longer than five minutes. The other pages with an operation that asks have "Confirm it is you" at their
+them, posted (`confirmDownload`), as an address must hold no password. So has the form of the conf editor, and of Dev-AIDE's
+Workspace for a conf file, always, as an edit may take longer than five minutes. The other pages with an operation that asks have "Confirm it is you" at their
 top while the sign-in is not recent (F5 shows it on a page opened before): a screen takes in the transition and the
-section of `component://tools/template/ConfirmSignIn.xml`. The SQL page has a refused statement again after it. An
+section of `component://tools/template/ConfirmSignIn.xml`, whose transition is the screen's own (RecentAuthOperations checks
+each screen that asks). The SQL page has a refused statement again after it. An
 account that signs in through a provider confirms in a browser.
 
 ## SSO sign-in hook
