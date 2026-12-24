@@ -570,15 +570,22 @@ struct Staging {
 }
 
 impl Staging {
-    /// The directory's name in the mirror's; one a server that stopped left there is replaced.
+    /// The directory's name in the mirror's.
     const DIR: &'static str = "moqui-incoming";
+
+    /// Remove what a server that stopped in a fetch left in `mirror`.
+    fn clear(mirror: &FsStore) -> Result<(), Error> {
+        let path = mirror.path.join(Self::DIR);
+        if path.exists() {
+            std::fs::remove_dir_all(&path)
+                .map_err(|err| git_error("cannot remove a fetch cut short in", &path, err))?;
+        }
+        Ok(())
+    }
 
     fn beside(mirror: &FsStore, branch: &str, refs: &[(String, ObjectId)]) -> Result<Self, Error> {
         let path = mirror.path.join(Self::DIR);
         let failed = |err: std::io::Error| git_error("cannot stage a fetch in", &path, err);
-        if path.exists() {
-            std::fs::remove_dir_all(&path).map_err(failed)?;
-        }
         FsStore::init(&path, branch)?;
         let objects = std::path::absolute(mirror.path.join("objects")).map_err(failed)?;
         let info = path.join("objects").join("info");
@@ -698,6 +705,9 @@ pub(crate) fn fetch(
             "{} is not fetched: only an https, http or ssh address is, while internal addresses are denied",
             moqui_core::outbound::redacted(url)
         )));
+    }
+    if mirror {
+        Staging::clear(&store)?;
     }
     let staging = if mirror && moqui_core::resource::malware::is_on() {
         Some(Staging::beside(&store, branch, &before)?)

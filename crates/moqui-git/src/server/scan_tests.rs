@@ -16,7 +16,11 @@
 //! of a file it finds something in are refused and nothing of them can be read; the same with no answer of the scanner; an
 //! ordinary file passes each.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use super::tests::*;
+use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::EntityValue;
 use moqui_core::resource::malware::stand_in::{eicar, StandIn};
 use moqui_lib::object::{to_plain_string, Value};
@@ -155,6 +159,159 @@ fn a_push_a_fetch_and_an_import_of_a_refused_file_move_no_ref() {
             assert_eq!(head_of(&fixture, id, main).is_some(), passes, "{id}");
         }
     }
+}
+
+/// A mirror has one fetch at a time: a second one is told so at once. While the scan of the first waits, with the mirror's
+/// lock held and its worker lent, a job that waits for that lock takes the pool's one place, and both come to their end.
+#[test]
+fn a_second_fetch_is_told_at_once_and_a_wait_for_the_mirror_stops_no_fetch() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let scanner = StandIn::start().unwrap();
+    let fixture = scanned_fixture("malware-turn", &scanner);
+    let home = fixture.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let url = source(&fixture, &home, "source", "ordinary");
+    define_remote(&fixture, "mirror", &url);
+    let factory = fixture.context.factory();
+    let pool = moqui_core::service::RequestPool::idle();
+    pool.start(1, 8).unwrap();
+    let fetch = || {
+        let provider = crate::provider(factory).unwrap();
+        pool.try_submit(Arc::clone(factory), move || {
+            let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+            Ok::<_, Error>(provider.fetch("mirror").map_err(|err| err.message().to_string()))
+        })
+        .unwrap()
+    };
+    let soon = Duration::from_secs(10);
+    scanner.slow(Duration::from_secs(1));
+    let first = fetch();
+    let until = Instant::now() + soon;
+    while scanner.connections() == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(scanner.connections(), 1);
+    let second = fetch().recv_timeout(Duration::from_millis(700));
+    let told = second
+        .expect("a second fetch waits for the first")
+        .unwrap()
+        .unwrap_err();
+    assert!(told.contains("is running"), "{told}");
+    let waits = {
+        let provider = crate::provider(factory).unwrap();
+        pool.try_submit(Arc::clone(factory), move || {
+            let lock = provider.lock_of("mirror");
+            drop(moqui_lib::sync::lock(&lock));
+            Ok::<_, Error>(())
+        })
+        .unwrap()
+    };
+    assert!(first.try_recv().is_err(), "the first was over before the others came");
+    let head = first.recv_timeout(soon).expect("the fetch waits for a place").unwrap();
+    assert!(head.unwrap().is_some());
+    waits.recv_timeout(soon).unwrap().unwrap();
+    // and its turn is over
+    scanner.slow(Duration::ZERO);
+    fetch().recv_timeout(soon).unwrap().unwrap().unwrap();
+}
+
+/// A scan that takes longer than a service's transaction has: the fetch has none around it. In one of its caller's the
+/// scan ends in time for the caller to go on, and what the fetch did is on record whatever becomes of that one. What a
+/// server that stopped left of a fetch is gone with the next, scanner or none.
+#[test]
+fn a_fetch_and_its_record_need_no_transaction_to_last() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let scanner = StandIn::start().unwrap();
+    let fixture = scanned_fixture("malware-long", &scanner);
+    let services = moqui_core::context::framework_dir().join("service/org/moqui/git/GitServices.xml");
+    {
+        let _entered = fixture.context.enter();
+        let failures = moqui_core::service::lint(&[services]).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let home = fixture.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let url = source(&fixture, &home, "source", "ordinary");
+    define_remote(&fixture, "mirror", &url);
+    let second = Some(Duration::from_secs(1));
+    let fetch = |options: &moqui_core::service::call::CallOptions| {
+        let parameters = [("repositoryId".to_string(), Value::string("mirror"))].into();
+        let name = "org.moqui.git.GitServices.fetch#GitRepository";
+        let out = moqui_core::service::call::sync_with(name, &parameters, options);
+        let errors = fixture.context.message().errors_text().join("; ");
+        fixture.context.message().clear();
+        (out, errors)
+    };
+    let state = |field: &str| {
+        let states = crate::repository_states(&fixture.entity, &["mirror".to_string()]).unwrap();
+        let state = states.get("mirror");
+        state
+            .and_then(|state| state.get(field))
+            .map(to_plain_string)
+            .unwrap_or_default()
+    };
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    scanner.slow(Duration::from_millis(1200));
+    let options = moqui_core::service::call::CallOptions {
+        timeout: second,
+        ..Default::default()
+    };
+    let (out, errors) = fetch(&options);
+    assert!(errors.is_empty(), "{errors}");
+    let head = out
+        .unwrap()
+        .get("headCommitId")
+        .map(to_plain_string)
+        .unwrap_or_default();
+    assert_eq!(head.len(), 40);
+    assert_eq!(state("headCommitId"), head);
+    assert!(!state("lastFetchDate").is_empty());
+
+    // a change, and a caller with a transaction that is shorter than the scan
+    write_file(&fixture.dir.join("source"), "docs/tool.txt", "changed");
+    git_ok(&fixture.dir.join("source"), &home, &["commit", "-a", "-m", "A change"]);
+    let transactions = fixture.entity.transactions_for(crate::GIT_REPOSITORY).unwrap();
+    let mut told = String::new();
+    let mut left = None;
+    let ran = transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, second, || {
+        told = fetch(&Default::default()).1;
+        left = transactions.time_remaining();
+        Ok(())
+    });
+    // the service's error rolls it back, not its time
+    assert!(ran.is_err() && left.is_some_and(|left| !left.is_zero()), "{left:?}");
+    assert!(told.contains("could not be checked for malware"), "{told}");
+    let error = state("lastFetchError");
+    assert!(error.contains("could not be checked for malware"), "{error:?}");
+    assert_eq!(state("headCommitId"), head);
+    // and one with a transaction that comes to nothing
+    scanner.slow(Duration::ZERO);
+    let ran = transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+        let (fetched, errors) = fetch(&Default::default());
+        assert!(fetched.is_ok() && errors.is_empty(), "{errors}");
+        Err::<(), _>(moqui_lib::error::Error::new("the caller's own work fails"))
+    });
+    assert!(ran.is_err());
+    let moved = head_of(&fixture, "mirror", "refs/heads/main").unwrap().to_string();
+    assert_ne!(moved, head);
+    assert_eq!(state("headCommitId"), moved);
+    assert!(state("lastFetchError").is_empty());
+
+    let left = fixture.dir.join("mirror.git").join("moqui-incoming");
+    std::fs::create_dir_all(&left).unwrap();
+    let credentials = crate::fs::Credentials::default();
+    let path = fixture.dir.join("mirror.git");
+    let off = moqui_core::context::ExecutionContextFactory::test_context();
+    let _off = off.enter();
+    crate::fs::fetch(&path, &url, "main", &credentials, true, None, &|| Ok(())).unwrap();
+    assert!(!left.exists());
 }
 
 #[test]
