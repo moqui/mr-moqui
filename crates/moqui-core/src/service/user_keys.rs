@@ -391,10 +391,10 @@ fn revoke_access_token(
         .filter_map(|row| row.get("loginKey").map(to_plain_string))
         .find(|key| access_token_id(key) == given)
         .unwrap_or(given);
-    if crate::user::end_device_key(facade, &user_id, &key)? {
-        revoke_mcp_grants(facade, &user_id, &key, None)?;
-    } else {
+    if crate::user::end_device_key(facade, &user_id, &key)?.is_empty() {
         add_error("you have no such access token");
+    } else {
+        revoke_mcp_grants(facade, &user_id, &key, None)?;
     }
     Ok(BTreeMap::new())
 }
@@ -864,7 +864,9 @@ fn revoke_mcp_grants(facade: &EntityFacade, user_id: &str, key: &str, grant_id: 
 
 /// `revoke#UserDeviceKey`: sign one of the current user's devices out, by its `loginKey` (the stored hash). Its next
 /// request is refused, and its notification socket closes within a minute. An MCP client's key ends its grant too (the
-/// one the key names, or the device row's `grantId`), so the client cannot refresh it.
+/// one the key names, or the device row's `grantId`), so the client cannot refresh it. Out: `madeKeyList`, the keys for
+/// one service made on the device that still sign in ([`keys_made_on`]): one may be for another machine, so its owner
+/// ends it, by its own row of the device list.
 fn revoke_device_key(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -886,11 +888,47 @@ fn revoke_device_key(
         > 0;
     let grants = revoke_mcp_grants(facade, &user_id, &key, text(parameters, "grantId").as_deref())?;
     // with every key its renewals gave it, before or since, and what each made or sends
-    let ended = is_device && crate::user::end_device_key(facade, &user_id, &key)?;
-    if !ended && grants == 0 {
+    let ended = if is_device {
+        crate::user::end_device_key(facade, &user_id, &key)?
+    } else {
+        Vec::new()
+    };
+    if ended.is_empty() && grants == 0 {
         add_error("you have no such device");
+        return Ok(BTreeMap::new());
     }
-    Ok(BTreeMap::new())
+    Ok(out([(
+        "madeKeyList",
+        Value::List(keys_made_on(facade, &user_id, &ended)?),
+    )]))
+}
+
+/// The user's keys in date that were made on the device whose keys are `device_keys` (stored hashes), oldest first, each
+/// a Map of `loginKey` (its stored hash), `deviceName`, `scope`, `fromDate` and `thruDate`.
+fn keys_made_on(facade: &EntityFacade, user_id: &str, device_keys: &[String]) -> Result<Vec<Value>, LibError> {
+    if device_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = crate::user::now_millis();
+    let rows = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("userId", Value::string(user_id))
+        .condition(moqui_db::sql::Condition::is_in(
+            "madeByLoginKey",
+            device_keys.iter().map(Value::string).collect(),
+        ))
+        .order_by("fromDate", false)
+        .list()?;
+    Ok(rows
+        .iter()
+        .filter(|row| in_date(row, now))
+        .map(|row| {
+            Value::Map(row_map(
+                row,
+                &["loginKey", "deviceName", "scope", "fromDate", "thruDate"],
+            ))
+        })
+        .collect())
 }
 
 /// `renew#UserDeviceKey`: a new key for the device of this request's `login_key` header, with the same name and a full

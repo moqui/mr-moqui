@@ -210,7 +210,7 @@ touched.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Web sessions, with browser notices and PASS sign-ins | Yes, this one too | Yes | Yes, but the one that asks | Yes, at the next request | Yes, but the one that changes it | - | Yes, when it takes effect now and they work for no other organization here |
 | SSH connections signed in by the password | Yes | Yes | Yes, the caller's too | Yes | Yes | - | As the web sessions |
-| Login and device keys, access tokens, scoped keys, MCP connections | Yes | Yes | Yes | Refused | When chosen; always when mailed or by an administrator | That device's keys, those its renewals replaced or gave it too, with its notices and location shares | - |
+| Login and device keys, access tokens, scoped keys, MCP connections | Yes | Yes | Yes | Refused | When chosen; always when mailed or by an administrator | That device's keys, those its renewals replaced or gave it too, with its notices and location shares; keys for one service made on it go on and are named | - |
 | App passwords, with XMPP tokens | Yes | Yes | Yes | Refused | As the keys | Those made for the device | - |
 | Linked radios | Yes | Yes | Yes | Refused | As the keys | The command key its app made | - |
 | SSH keys; SIP phones | - | Yes | Yes | Refused | - | - | - |

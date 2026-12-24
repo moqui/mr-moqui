@@ -656,6 +656,9 @@ along with this software (see the LICENSE.md file). If not, see
             issues); mcp and presenter, made and taken by the MCP server and the presenter's sign-in alone. A key for one
             service signs in its own request alone, never the web session. Set when the key is made; a row with none is
             refused by every login.</description></field>
+        <field name="madeByLoginKey" type="text-medium"><description>A key for one service (create#UserScopedKey) made in a
+            request signed in by a device's key: that key's hash (loginKey), moved to its renewal. The key goes on when the
+            device signs out; revoke#UserDeviceKey names it (madeKeyList)</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <entity entity-name="UserLoginKeyUse" package="moqui.security" use="transactional" cache="never">

@@ -2124,12 +2124,15 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
     };
     let device: String = device.trim().chars().take(255).collect();
     let device = if device.is_empty() { scope.to_string() } else { device };
-    make_key(
+    make_key_signed_in(
         &user_id,
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
         None,
+        None,
+        // the device it is made on, which names it when the device is signed out
+        session::device_key().as_deref(),
     )
 }
 
@@ -2281,16 +2284,17 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         return Ok(false);
     }
     let _authz = without_authz();
-    end_device_key(&entity_facade()?, &user_id, &hashed)
+    Ok(!end_device_key(&entity_facade()?, &user_id, &hashed)?.is_empty())
 }
 
 /// End the user's key `hashed` (its stored hash) with every other key of its device ([`device_key_chain`]), and what
-/// each of them made or sends. Whether there was such a key.
+/// each of them made for itself or sends; a key for one service made on the device ([`get_scoped_key`]) may be another
+/// machine's and stays. The stored hashes of the device's keys, none when the user has no such key.
 ///
 /// # Errors
 ///
 /// Returns an error when the rows cannot be read or written.
-pub(crate) fn end_device_key(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<bool, Error> {
+pub(crate) fn end_device_key(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Vec<String>, Error> {
     let tx = facade.transactions_for(USER_LOGIN_KEY)?;
     let keys = tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
         let now = now_millis();
@@ -2315,7 +2319,7 @@ pub(crate) fn end_device_key(facade: &EntityFacade, user_id: &str, hashed: &str)
         // and its contacts sync's app password (plans/archive/Comms-Messaging2.md §4)
         revoke_key_app_passwords(facade, key);
     }
-    Ok(!keys.is_empty())
+    Ok(keys)
 }
 
 /// How long a renewed device's old key still signs in, so a request already on its way with it is not refused.
@@ -2443,6 +2447,12 @@ fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Op
         move_key_app_passwords(facade, &replaced, &renewed_hash);
         // and the record of the offline maps it downloaded, which the account's Devices list shows by the device's key
         move_map_package_downloads(facade, &replaced, &renewed_hash);
+        // the keys for one service made on it are its keys still
+        facade
+            .find(USER_LOGIN_KEY)?
+            .eq("userId", Value::string(user_id))
+            .eq("madeByLoginKey", Value::string(&replaced))
+            .update_all([("madeByLoginKey".to_string(), Value::string(&renewed_hash))])?;
     }
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
@@ -2594,6 +2604,7 @@ fn make_login_key_for(
         None,
         None,
         Some(signed_in.unwrap_or_else(now_millis)),
+        None,
     )
 }
 
@@ -2629,7 +2640,7 @@ fn make_key(
     scope: Option<&str>,
     description: Option<&str>,
 ) -> Result<String, Error> {
-    make_key_signed_in(user_id, hours, device, scope, description, None)
+    make_key_signed_in(user_id, hours, device, scope, description, None, None)
 }
 
 fn make_key_signed_in(
@@ -2639,6 +2650,7 @@ fn make_key_signed_in(
     scope: Option<&str>,
     description: Option<&str>,
     signed_in: Option<i64>,
+    made_by: Option<&str>,
 ) -> Result<String, Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
@@ -2663,6 +2675,9 @@ fn make_key_signed_in(
     row.set("scope", Value::string(scope.unwrap_or(ACCOUNT_KEY_SCOPE)));
     if let Some(description) = description {
         row.set("description", Value::string(description));
+    }
+    if let Some(made_by) = made_by {
+        row.set("madeByLoginKey", Value::string(made_by));
     }
     // A device's key made right after a strong sign-in of this session (a second factor, SSO) is a strong one: it
     // counts toward strong_recent_auth with a recent sign-in on the device. One made after a password alone is not,

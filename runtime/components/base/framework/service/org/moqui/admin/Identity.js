@@ -648,6 +648,31 @@ function heldLoginKeys(userId) {
     return rows(LOGIN_KEY, {userId})
 }
 
+// The stored hashes of the keys of the device whose key is loginKey, among keys (the account's rows): that key, those its
+// renewals replaced and those that replaced it.
+function keysOfDevice(keys, loginKey) {
+    const line = new Set(loginKey ? [loginKey] : [])
+    for (let size = 0; size !== line.size; ) {
+        size = line.size
+        for (const row of keys) {
+            if (!row.description?.startsWith(renewedMark)) continue
+            const pair = [row.loginKey, row.description.slice(renewedMark.length)]
+            if (pair.some(key => line.has(key))) pair.forEach(key => line.add(key))
+        }
+    }
+    return line
+}
+
+// The keys for one service made on the device whose key was loginKey that still sign in (UserLoginKey.madeByLoginKey), as
+// rows of leftOfAccount: one may be for another machine, so ending the device ends none.
+function leftOfDevice(userId, loginKey) {
+    const keys = rows(LOGIN_KEY, {userId})
+    const device = keysOfDevice(keys, loginKey)
+    return keys
+        .filter(row => row.madeByLoginKey && device.has(row.madeByLoginKey) && before("thruDate")(row))
+        .map(row => ({kind: "scopedKey", id: row.loginKey, name: row.deviceName || row.scope, where: row.scope}))
+}
+
 // End the account's login keys, all or the one credentialId (its stored hash): with the MCP OAuth grant the one belongs to
 // and every key of it, so its client cannot refresh, and with the other keys of its device, those its renewals replaced and
 // those that replaced it. All but keptKey, when it is given.
@@ -661,15 +686,7 @@ function endLoginKeys(userId, credentialId, keptKey = null) {
     const marks = new Set(grants.map(grant => mcpGrantMark + grant.mcpOAuthGrantId))
     // read again after the grants ended (endMcpGrants)
     const keys = heldLoginKeys(userId)
-    const meant = new Set(credentialId ? [credentialId] : [])
-    for (let size = 0; size !== meant.size; ) {
-        size = meant.size
-        for (const row of keys) {
-            if (!row.description?.startsWith(renewedMark)) continue
-            const line = [row.loginKey, row.description.slice(renewedMark.length)]
-            if (line.some(key => meant.has(key))) line.forEach(key => meant.add(key))
-        }
-    }
+    const meant = keysOfDevice(keys, credentialId)
     const ended = []
     for (const row of keys) {
         if (credentialId && !meant.has(row.loginKey) && !marks.has(row.description || "")) continue
@@ -882,7 +899,7 @@ function revokeAccountAccess(p) {
         if (!recent) return {revokedCounts: {}, failedKinds: [], leftList: [], reasonCode: "reauthRequired"}
     }
     const {counts, failed} = endAccess(userId, kinds, single ? text(p.credentialId) || null : null, !single)
-    const leftList = single ? [] : leftOfAccount(userId)
+    const leftList = !single ? leftOfAccount(userId) : p.credentialId ? leftOfDevice(userId, text(p.credentialId)) : []
     // logged first, so what was ended leaves a trace when the audit row cannot be written
     ec.logger.warn(
         "Account access of " +
@@ -893,7 +910,7 @@ function revokeAccountAccess(p) {
             JSON.stringify(counts) +
             ")" +
             (failed.length ? ", not revoked: " + failed.join(", ") : "") +
-            (leftList.length ? ", left: " + JSON.stringify(leftList.map(row => row.kind + " " + row.id)) : "") +
+            (leftList.length ? ", left: " + JSON.stringify(leftList.map(row => row.kind + " " + (row.kind === "scopedKey" ? row.name : row.id))) : "") +
             (reason ? ": " + reason : "")
     )
     // the evidence of it (impl-admin P17): the kinds and how many of each, never a credential

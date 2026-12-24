@@ -836,6 +836,49 @@ fn a_device_that_renews_again_goes_on_with_one_key() {
     assert!([&key, &unanswered, &renewed].iter().all(|key| ends_at(key) <= now));
 }
 
+/// A key for one service made on a device names it, through its renewals: signing the device out leaves the key, as it may
+/// be another machine's, and names it.
+#[test]
+fn a_device_signed_out_names_the_keys_made_on_it() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.maker"));
+        row.set("username", Value::string("keys.maker"));
+        row.create(&facade).unwrap();
+    }
+    let hash = |key: &str| crate::user::hash_login_key(key).unwrap();
+    let device = crate::user::issue_device_key("keys.maker", "Laptop").unwrap();
+    crate::user::login_user_key(&device).unwrap();
+    let made = crate::user::get_scoped_key("git", "Build host").unwrap();
+    let (renewed, _) = crate::user::renew_device_key(&device).unwrap().unwrap();
+    crate::user::logout().unwrap();
+    let (out, errors) = call_as(
+        "keys.maker",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&renewed)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    let keys = maps(&out, "madeKeyList");
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert_eq!(keys[0]["loginKey"], hash(&made));
+    assert_eq!(keys[0]["deviceName"], "Build host");
+    assert_eq!(keys[0]["scope"], "git");
+    // it goes on, listed under its own name, until it is ended itself
+    let listed = call_as("keys.maker", "get#UserDeviceKeys", &[]).0;
+    assert_eq!(maps(&listed, "deviceList").len(), 1);
+    let (out, errors) = call_as(
+        "keys.maker",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&made)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(maps(&out, "madeKeyList").is_empty());
+}
+
 /// A key made for one service alone is not a device's: an MCP access token is not renewed as one, and it names its
 /// grant (`MCP_GRANT_MARK`), which its device row carries.
 #[test]

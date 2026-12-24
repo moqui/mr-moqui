@@ -344,6 +344,29 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
     }
 })
 
+feature("ending one device's key ends its other keys and names the keys for one service made on it", {
+    when() {
+        const key = fields => make("moqui.security.UserLoginKey", Object.assign({userId: targetId, scope: "account",
+            deviceName: "Spec laptop", fromDate: ec.user.nowTimestamp, thruDate: new Date(Date.now() + 3600000)}, fields))
+        key({loginKey: "SPEC_SES_DEVICE_OLD", description: "renewed:SPEC_SES_DEVICE_NEW"})
+        key({loginKey: "SPEC_SES_DEVICE_NEW"})
+        key({loginKey: "SPEC_SES_DEVICE_GIT", scope: "git", deviceName: "Spec build host", madeByLoginKey: "SPEC_SES_DEVICE_NEW"})
+        return as(operator, () => {
+            confirm()
+            return invoke(S + "revoke#AccountAccess",
+                {userId: targetId, credentialKind: "deviceKey", credentialId: "SPEC_SES_DEVICE_OLD"})
+        })
+    },
+    then({error, revokedCounts, leftList}) {
+        const inDate = loginKey => Number(one("moqui.security.UserLoginKey", {loginKey}).thruDate) > Date.now()
+        error == ""
+        revokedCounts.deviceKey == 2
+        !inDate("SPEC_SES_DEVICE_OLD") && !inDate("SPEC_SES_DEVICE_NEW")
+        inDate("SPEC_SES_DEVICE_GIT")
+        leftList.length == 1 && leftList[0].kind == "scopedKey" && leftList[0].name == "Spec build host" && leftList[0].where == "git"
+    }
+})
+
 // As the user's page and the account lifecycle call it: with a new transaction asked for, each kind commits on its own.
 feature("what revoke#AccountAccess ended stays ended and is counted, whatever becomes of the caller's transaction", {
     when() {
