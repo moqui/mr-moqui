@@ -820,11 +820,11 @@ impl Connector {
                     fail(&mut response, ROOT_REFUSED);
                     break 'put;
                 }
-                let entry = self.entry(&location)?;
                 let content = other_text("content");
-                // the file's name may be any, so its text is scanned as an uploaded file was as it arrived
+                // the file's name may be any, so its text is scanned as an uploaded file was as it arrived; before the
+                // file is looked up, which may take a database connection
                 let file = malware::Incoming {
-                    name: entry.location.rsplit('/').next().unwrap_or_default(),
+                    name: location.rsplit('/').next().unwrap_or_default(),
                     place: "elFinder",
                     giver: malware::Giver::Caller,
                 };
@@ -832,6 +832,7 @@ impl Connector {
                     fail(&mut response, refused.message());
                     break 'put;
                 }
+                let entry = self.entry(&location)?;
                 self.put_bytes(&entry, content.as_bytes())?;
                 response.insert("changed".to_string(), Value::List(vec![self.info(&entry)?]));
             }

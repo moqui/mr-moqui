@@ -15,8 +15,12 @@
 //! Per-factory request workers. Drop stops and joins only this pool's threads.
 //!
 //! **A worker lent.** A job that waits for something outside the server for longer than a moment (the malware scanner)
-//! waits in [`outside`]: its worker's place goes to the next job, on a thread more, and the job waits for a place again
-//! before it goes on. So no more jobs run at once than the pool has places, which the connection pools are sized for.
+//! waits in [`outside`]: its worker's place goes to the next job, on a thread more. A job that comes back goes on at
+//! once and never waits for a place, so no lock it holds can keep the jobs that wait for that lock, and with them the
+//! pool, from going on. The next job of the queue waits instead, until fewer run than the pool has places. No more jobs
+//! are outside at a time than the pool has places, so it never has more than twice as many begun: the connection pools, with
+//! two for each request and each service worker ([`check_serve_caps`]), have more connections than there are jobs still, so
+//! one that holds a connection and waits for its second gets it.
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -50,8 +54,6 @@ struct Shared {
     workers: usize,
     queue_cap: usize,
     handles: Mutex<Vec<JoinHandle<()>>>,
-    /// Told when a place may be free for a job that comes back ([`outside`]).
-    back: Condvar,
 }
 
 #[derive(Default)]
@@ -62,8 +64,8 @@ struct State {
     running: usize,
     /// The jobs waiting outside, their places lent.
     away: usize,
-    /// The jobs back from outside that wait for a place; they go before the queue.
-    returning: usize,
+    /// Those of them that hold a database connection.
+    away_connected: usize,
     /// The threads alive or being started.
     threads: usize,
     /// The workers waiting for work, woken one at a time (plans/archive/Profiling3.md W13).
@@ -439,7 +441,6 @@ fn make_shared(workers: usize, queue: usize) -> Result<Arc<Shared>, Error> {
         workers,
         queue_cap: queue,
         handles: Mutex::new(Vec::new()),
-        back: Condvar::new(),
     });
     lock(&shared.state).threads = workers;
     let handles = spawn_all(&shared, workers)?;
@@ -475,62 +476,64 @@ thread_local! {
 }
 
 /// Run `work`, which waits for something outside the server, with this worker's place lent to the jobs that wait: see
-/// the module. On a thread that is no worker of a pool, it only runs. `None`, and nothing run,
-/// when as many jobs as the pool has places are outside already: the caller answers that the server is busy.
+/// the module. On a thread that is no worker of a pool, it only runs. `None`, and nothing run, when as many jobs as the
+/// pool has places are outside already, or when this one holds a database connection and a quarter as many are outside
+/// with one: the caller answers that the server is busy.
 ///
-/// It is for a wait with a time limit of its own; the job keeps what it holds, so hold no transaction with a connection
-/// and no lock.
+/// It is for a wait with a time limit of its own. The job keeps what it holds meanwhile, a transaction's row locks among
+/// it, so a caller waits before its transaction's first statement where it can.
 pub fn outside<T>(work: impl FnOnce() -> T) -> Option<T> {
     let Some(shared) = WORKER.take() else {
         return Some(work());
     };
+    let connected = usize::from(crate::transaction::thread_holds_connection());
     {
         let mut state = lock(&shared.state);
-        if state.away >= shared.workers {
+        let few = (shared.workers / 4).max(1);
+        if state.away >= shared.workers || state.away_connected + connected > few {
             drop(state);
             WORKER.set(Some(shared));
             return None;
         }
         state.running -= 1;
         state.away += 1;
+        state.away_connected += connected;
         cover(&shared, &mut state);
     }
-    let _back = Back(shared);
+    let _back = Back { shared, connected };
     Some(work())
 }
 
-/// A job outside: its end waits for a place in the pool again.
-struct Back(Arc<Shared>);
+/// A job outside; dropped, it is back.
+struct Back {
+    shared: Arc<Shared>,
+    connected: usize,
+}
 
 impl Drop for Back {
     fn drop(&mut self) {
-        let shared = &self.0;
-        let mut state = lock(&shared.state);
+        let mut state = lock(&self.shared.state);
         state.away -= 1;
-        state.returning += 1;
-        while state.running >= shared.workers && !state.stop {
-            state = wait(&shared.back, state);
-        }
-        state.returning -= 1;
+        state.away_connected -= self.connected;
         state.running += 1;
         // the thread that stood in for this one goes, if it has no job
-        if state.threads > shared.needed(&state) {
+        if state.threads > self.shared.needed(&state) {
             state.idle.wake_one();
         }
         drop(state);
-        WORKER.set(Some(Arc::clone(shared)));
+        WORKER.set(Some(Arc::clone(&self.shared)));
     }
 }
 
 impl Shared {
-    /// The threads the pool has use for: one a place, and those of the jobs that wait outside or for a place.
+    /// The threads the pool has use for: one a place, and those of the jobs outside.
     fn needed(&self, state: &State) -> usize {
-        self.workers + state.away + state.returning
+        self.workers + state.away
     }
 
     /// Whether a job of the queue may run now.
     fn has_place(&self, state: &State) -> bool {
-        state.running + state.returning < self.workers
+        state.running < self.workers
     }
 }
 
@@ -573,9 +576,6 @@ fn next_work(shared: &Arc<Shared>, waiter: &Arc<Condvar>, ran: bool) -> Option<W
     let mut state = lock(&shared.state);
     if ran {
         state.running -= 1;
-        if state.returning > 0 {
-            shared.back.notify_one();
-        }
     }
     loop {
         if state.stop {
@@ -622,7 +622,6 @@ fn shutdown(shared: &Shared) {
         let mut state = lock(&shared.state);
         state.stop = true;
         state.idle.wake_all();
-        shared.back.notify_all();
         std::mem::take(&mut state.queue)
     };
     for work in pending {

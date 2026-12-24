@@ -496,7 +496,7 @@ withConf("resource-facade/malware-scan@address", scanner.start(), () => { /* wha
 ```
 
 `start()` answers its address, `stop()` has it hang up on every client, as a scanner that is down, until the next `start()`,
-and `connections()` counts them. Only the `moqui test` runner allows it. For a client spec see `scanner` in
+`slow(milliseconds)` has it take that long over each file, and `connections()` counts its clients. Only the `moqui test` runner allows it. For a client spec see `scanner` in
 [JS-Test-Client](JS-Test-Client.md#--serve).
 
 ## Agent specs

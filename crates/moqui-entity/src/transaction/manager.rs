@@ -1844,6 +1844,12 @@ pub fn thread_holds_connection() -> bool {
     })
 }
 
+/// The time left to the transaction of this thread that ends first, of any manager, active or suspended; `None` with none.
+pub fn thread_time_remaining() -> Option<Duration> {
+    let deadline = STACKS.with(|stacks| stacks.borrow().values().flatten().map(|frame| frame.deadline).min());
+    deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+}
+
 /// True on a target without threads, or when the entered context's factory uses the inline
 /// executor. No other thread will return a connection or fire a deadline.
 pub fn single_threaded() -> bool {
