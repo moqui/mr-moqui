@@ -817,8 +817,15 @@ pub struct RunOutcome {
     pub timed_out: bool,
 }
 
-/// Write the audit row of an attempt that was refused before anything ran.
-fn audit_refusal(facade: &EntityFacade, actor: &Actor, db: &str, run_id: &str, sql_text: &str, refusal: &Refusal) {
+/// Write the audit row of an attempt that was refused before anything ran, with changes or a `read`, and return the
+/// refusal.
+fn audit_refusal(
+    facade: &EntityFacade,
+    actor: &Actor,
+    db: &str,
+    (run_id, sql_text, read): (&str, &str, bool),
+    refusal: Refusal,
+) -> Refusal {
     audit::record_as(
         facade,
         &AuditEntry {
@@ -826,7 +833,7 @@ fn audit_refusal(facade: &EntityFacade, actor: &Actor, db: &str, run_id: &str, s
             db: Some(db.to_string()),
             run_id: valid_run_id(run_id).then(|| run_id.to_string()),
             statement_text: Some(sql_text.to_string()),
-            is_change: true,
+            is_change: !read,
             duration_ms: Some(0),
             error_text: Some(refusal.0.clone()),
             detail_json: Some(serde_json::json!({"refused": true, "ran": false}).to_string()),
@@ -834,6 +841,7 @@ fn audit_refusal(facade: &EntityFacade, actor: &Actor, db: &str, run_id: &str, s
         },
         actor,
     );
+    refusal
 }
 
 /// The typed database name a change on production needs.
@@ -860,11 +868,20 @@ pub fn run(
     actor: &Actor,
     production: bool,
 ) -> Result<RunOutcome, Refusal> {
-    if request.allow_changes {
-        refuse_mesh_change()?;
-    }
     let group = request.group.as_str();
     let db = catalog::db_text(group);
+    // an attempt with changes is audited
+    let refused = |refusal: Refusal| {
+        if request.allow_changes {
+            let attempt = (request.run_id.as_str(), request.sql_text.as_str(), false);
+            audit_refusal(facade, actor, &db, attempt, refusal)
+        } else {
+            refusal
+        }
+    };
+    if request.allow_changes {
+        refuse_mesh_change().map_err(refused)?;
+    }
     let syntax = syntax_of(facade, group);
     let statements = statements(facade, group, &request.sql_text).map_err(|err| Refusal::new(err.to_string()))?;
     if statements.is_empty() {
@@ -892,18 +909,9 @@ pub fn run(
                 "Running with changes allowed needs the confirmation of these statements; confirm them again",
             ))
         };
-        if let Err(refusal) = confirmed {
-            audit_refusal(facade, actor, &db, &request.run_id, &request.sql_text, &refusal);
-            return Err(refusal);
-        }
+        confirmed.map_err(refused)?;
     }
     // a refusal after the confirmation was taken is audited as the confirmation's was (SEC-TLS-102)
-    let refused = |refusal: Refusal| {
-        if request.allow_changes {
-            audit_refusal(facade, actor, &db, &request.run_id, &request.sql_text, &refusal);
-        }
-        refusal
-    };
     let mut bound = Vec::with_capacity(statements.len());
     for statement in &statements {
         bound.push(bind_parameters(&statement.sql, syntax, &request.params, false).map_err(refused)?);
@@ -1459,11 +1467,15 @@ pub fn explain(
     if analyze && changes && target.read_only {
         return Err(Refusal::new("This connection is read only"));
     }
+    let refused = |refusal: Refusal| {
+        let attempt = (request.run_id.as_str(), request.sql_text.as_str(), !changes);
+        audit_refusal(facade, actor, &db, attempt, refusal)
+    };
     if analyze && !changes {
-        refuse_analyzed_read(&statement.sql, syntax)?;
+        refuse_analyzed_read(&statement.sql, syntax).map_err(refused)?;
     }
     if analyze && changes {
-        refuse_mesh_change()?;
+        refuse_mesh_change().map_err(refused)?;
         let confirmed = if take_token(facade, &request.token, actor.user_id.as_deref(), &db, &request.sql_text) {
             if production {
                 check_database_name(facade, group, &request.confirm_database_name)
@@ -1475,10 +1487,7 @@ pub fn explain(
                 "Explain Analyze runs the statement, which may change data: it needs the confirmation of the statement",
             ))
         };
-        if let Err(refusal) = confirmed {
-            audit_refusal(facade, actor, &db, &request.run_id, &request.sql_text, &refusal);
-            return Err(refusal);
-        }
+        confirmed.map_err(refused)?;
     }
     let (sql, values) = bind_parameters(&statement.sql, syntax, &request.params, false)?;
     let mysql = syntax == SqlSyntax::Mysql;

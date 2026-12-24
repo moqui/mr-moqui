@@ -389,6 +389,40 @@ fn sql_runs_are_read_only_by_default_confirmed_audited_and_cancelled() {
         0,
         "the analyzed insert was rolled back"
     );
+    // a read that a read-only run refuses is not analyzed, and the attempt is audited as a read
+    let read = ExplainRequest {
+        run_id: "analyze-read-1".to_string(),
+        sql_text: "SELECT pg_read_file('PG_VERSION')".to_string(),
+        token: String::new(),
+        ..analyze.clone()
+    };
+    let refused = explain(&facade, &read, &ana, false).unwrap_err();
+    assert!(refused.0.contains("does not run read only"), "{}", refused.0);
+    let rows = audit_rows(&facade, "analyze-read-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "isChange"), "N");
+    assert_eq!(field(&rows[0], "errorText"), refused.0);
+    // a command over a mesh analyzes no change; its attempt is audited and the confirmation is still good after it
+    analyze.run_id = "analyze-mesh-1".to_string();
+    analyze.token = token(write, &ana);
+    {
+        let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        );
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        context.set_mesh_origin("S1");
+        let refused = explain(&facade, &analyze, &ana, false).unwrap_err();
+        assert!(refused.0.contains("over a mesh"), "{}", refused.0);
+    }
+    let rows = audit_rows(&facade, "analyze-mesh-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "isChange"), "Y");
+    analyze.run_id = String::new();
+    assert!(explain(&facade, &analyze, &ana, false).unwrap().analyzed);
 
     // cancel stops a pg_sleep(30); another user may not cancel it
     let started = Instant::now();
