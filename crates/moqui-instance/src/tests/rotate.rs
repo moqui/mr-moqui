@@ -846,6 +846,13 @@ fn machine_access_keeps_to_the_docker_hosts_and_images_of_before() {
     assert!(open(&planned(), None));
     assert!(planned().machine_access);
 
+    // a look at the server when its Docker host does not tell the image's digests changes neither
+    let mut seen = crate::lifecycle::check_container(&facade, &pg).unwrap().unwrap();
+    seen.repo_digests = None;
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(planned().operation, before.operation);
+    assert!(planned().machine_access);
+
     // the server's Docker host has another address: another operation, which an approver lets through once
     set_row(
         &facade,
@@ -860,6 +867,81 @@ fn machine_access_keeps_to_the_docker_hosts_and_images_of_before() {
     let lease_id = approved(&mut fleet.vault, &facade, &registry, &moved);
     assert!(!open(&moved, Some(&lease_id)));
     assert!(planned().machine_access);
+}
+
+/// An instance's image is what its host tells of its container: the registry digest, or the id of an image from no
+/// registry. What the host does not tell is not known, and never the image of the container before.
+#[test]
+fn an_instances_image_is_only_what_its_host_tells() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "told", FakeEngine::docker());
+    let registry = lease::registry(ctx.factory());
+    let (pg, _) = provisioned(&facade, &mut fleet, &registry, "told");
+    let kept = || {
+        field_of(
+            &facade,
+            "moqui.server.instance.AppInstanceObserved",
+            "appInstanceId",
+            &pg,
+            "imageHash",
+        )
+    };
+    let mut seen = crate::lifecycle::check_container(&facade, &pg).unwrap().unwrap();
+    let digest = seen.repo_digests.as_ref().unwrap()[0].clone();
+    assert_eq!(kept(), digest);
+
+    seen.repo_digests = None;
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), digest);
+    let mut row = crate::plan::instance(&facade, &pg).unwrap();
+    crate::lifecycle::took_container(&mut row, "another");
+    crate::common::store_detail(&facade, &row).unwrap();
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), "");
+    seen.repo_digests = Some(Vec::new());
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), seen.image_id);
+}
+
+/// The place of a login is the image's repository on the Docker host, the same for its tag, its digest, the full name
+/// some engines give and the id of an image from no registry; a registry login's is the Docker host that pulls.
+#[test]
+fn a_place_is_the_same_however_the_image_is_named() {
+    use crate::plan::{Destination, RunImage};
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut host = facade.make_value("moqui.server.instance.InstanceHost").unwrap();
+    host.set("instanceHostId", Value::string("h1"));
+    host.set("hostAddress", Value::string("docker.example.com"));
+    let id = format!("sha256:{}", "ab".repeat(32));
+    let place = |reference: &str, named: &str| {
+        let image = RunImage::new(reference, named);
+        Destination::in_container("b", "app", &host, &image).place.unwrap()
+    };
+    let expected = place("postgres:18", "postgres:18");
+    assert!(expected.starts_with("container of postgres on InstanceHost h1 at docker.example.com:"));
+    for reference in [
+        id.clone(),
+        format!("postgres@{id}"),
+        format!("docker.io/library/postgres@{id}"),
+    ] {
+        assert_eq!(place(&reference, "postgres:18"), expected, "{reference}");
+    }
+    assert_ne!(place("registry.example.com:5000/postgres:18", "postgres:18"), expected);
+
+    let mut image = facade.make_value("moqui.server.instance.InstanceImage").unwrap();
+    image.set("instanceImageId", Value::string("i1"));
+    image.set("registryLocation", Value::string("https://registry.example.com/"));
+    let login = Destination::registry_login(&image, &host);
+    assert_eq!(login.binding, "InstanceImage:i1:registry");
+    assert!(login
+        .to
+        .starts_with("registry.example.com by InstanceHost h1 at docker.example.com:"));
+    assert!(login
+        .place
+        .unwrap()
+        .ends_with(login.to.trim_start_matches("registry.example.com ")));
 }
 
 /// The operation holds the whole list when it fits a lease; a longer one is cut to whole items, with how many more and

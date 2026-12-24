@@ -550,8 +550,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="linkMember" type="id"><description>While linked, the manager's cluster member that holds the link
             (ClusterMember.instanceId): once that one is gone the link is taken as down since its last
             heartbeat</description></field>
-        <!-- the version: the image's digest (a SHA-256, as the registry gives it) and the component commits (JSON, M3),
-            and the schema hash its link last reported (a rollback across a change of it is refused) -->
+        <!-- the version: the image's digest (a SHA-256, as the registry gives it; the image's id for one from no
+            registry; empty while its host has not told it) and the component commits (JSON, M3), and the schema hash
+            its link last reported (a rollback across a change of it is refused) -->
         <field name="imageHash" type="text-medium"/>
         <field name="componentCommits" type="text-long"/>
         <field name="schemaHash" type="text-medium"/>

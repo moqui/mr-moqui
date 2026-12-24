@@ -242,7 +242,7 @@ fn on_docker_the_secret_files_are_put_into_the_created_container_before_it_start
     assert_eq!(info.image_id, format!("sha256:{}", "ab".repeat(32)));
     assert_eq!(
         info.repo_digests,
-        [format!("example.com/app@sha256:{}", "ab".repeat(32))]
+        Some(vec![format!("example.com/app@sha256:{}", "ab".repeat(32))])
     );
     assert_eq!(info.labels["moqui.instance"], "pg-main");
     assert_eq!(host.logs(&id, 50).unwrap(), "pg-main started\nready\n");

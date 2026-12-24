@@ -64,7 +64,7 @@ use crate::common::{
     connect_host, fail, field, find, host_needs_key, one, rows, ACTION, ENVIRONMENT, IMAGE, INSTANCE_DEPENDENCY,
     INSTANCE_DETAIL, INSTANCE_SECRET, KIND, SERVICE_PACKAGE,
 };
-use crate::plan::{self, Destination};
+use crate::plan::{self, Destination, RunImage};
 
 const PIPELINE_RUN: &str = "moqui.resource.GitPipelineRun";
 const DEPLOYMENT: &str = "moqui.resource.GitDeployment";
@@ -517,15 +517,21 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
                 )));
             }
             let image_before = field(&action, "versionBefore");
+            let row_before = field(&action, "instanceImageIdBefore");
+            if image_before.is_empty()
+                && !row_before.is_empty()
+                && row_before != field(&target.instance, "instanceImageId")
+            {
+                return Err(fail(format!(
+                    "The image AppInstance {} ran before InstanceAction {action_id} is not known, as its Docker host \
+                     did not tell: deploy InstanceImage {row_before} instead (reasonCode imageNotKnown)",
+                    target.id()
+                )));
+            }
             if !image_before.is_empty() && image_before != target.image_before {
                 target.image_after = Some(image_before);
                 // the image it ran before, whose registry login a pull of that digest takes
-                let image_row = one(
-                    facade,
-                    IMAGE,
-                    "instanceImageId",
-                    &field(&action, "instanceImageIdBefore"),
-                )?;
+                let image_row = one(facade, IMAGE, "instanceImageId", &row_before)?;
                 if let Some(image_row) = image_row.as_ref().filter(|image| field(image, "registryLogin") == "Y") {
                     plan::check_registry(image_row)?;
                 }
@@ -582,8 +588,10 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
         let Some(image) = target.image_after.as_deref() else {
             continue;
         };
+        let named = target.image_row.as_ref().map(|row| field(row, "imageName"));
+        let image = RunImage::new(image, named.as_deref().unwrap_or_default());
         let host = crate::lifecycle::host_of(facade, &target.instance)?;
-        made.push(plan::container(&target.name(), &host, image));
+        made.push(plan::container(&target.name(), &host, &image.reference));
         if host_needs_key(&host) {
             add(plan::host_destination(&host));
         }
@@ -592,10 +600,7 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
             .as_ref()
             .filter(|image| field(image, "registryLogin") == "Y")
         {
-            add(Destination::new(
-                format!("InstanceImage:{}:registry", field(image, "instanceImageId")),
-                plan::registry_name(&field(image, "registryLocation")),
-            ));
+            add(Destination::registry_login(image, &host));
         }
         for secret in rows(facade, INSTANCE_SECRET, "appInstanceId", &target.id())? {
             if !field(&secret, "fileName").is_empty() {
@@ -603,7 +608,7 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
                     field(&secret, "bindingKey"),
                     &target.name(),
                     &host,
-                    image,
+                    &image,
                 ));
             }
         }
@@ -1320,7 +1325,7 @@ fn restore_old(
     host.rename(old, name)?;
     host.start(old)?;
     let mut row = plan::instance(facade, instance_id)?;
-    row.set("instanceUuid", Value::string(old));
+    crate::lifecycle::took_container(&mut row, old);
     crate::common::store_detail(facade, &row)?;
     let info = host.inspect(old)?;
     crate::lifecycle::observe(facade, instance_id, info.as_ref())
@@ -1400,7 +1405,7 @@ fn replace(facade: &EntityFacade, target: &Target, image: &str, report: &mut Vec
         }
     };
     let mut row = plan::instance(facade, &id)?;
-    row.set("instanceUuid", Value::string(&made));
+    crate::lifecycle::took_container(&mut row, &made);
     crate::common::store_detail(facade, &row)?;
     let info = host.inspect(&made)?;
     crate::lifecycle::observe(facade, &id, info.as_ref())?;

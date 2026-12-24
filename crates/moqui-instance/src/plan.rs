@@ -59,10 +59,10 @@ pub enum Reach {
     /// files and makes them there. Nothing crosses another network, and the server publishes no port for it.
     Network {
         /// The `InstanceHost` row of the server's host.
-        host: EntityValue,
+        host: Box<EntityValue>,
         network: String,
         /// The server's image, whose client the one-shot runs.
-        image: String,
+        image: RunImage,
         /// The server's container name on the network.
         server: String,
         port: String,
@@ -125,18 +125,39 @@ impl Step {
     }
 }
 
+/// The image a container is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunImage {
+    /// What the engine is asked for: a name with its tag, a registry digest, or the id of an image from no registry.
+    pub reference: String,
+    /// The repository it is of, which a place names ([`Destination::place`]).
+    repository: String,
+}
+
+impl RunImage {
+    /// The image `reference`, of the repository `named` (the name of its `InstanceImage` row) when it is an id, which
+    /// names none.
+    pub fn new(reference: &str, named: &str) -> Self {
+        let is_id = reference.starts_with("sha256:");
+        Self {
+            reference: reference.to_string(),
+            repository: repository(if is_id && !named.is_empty() { named } else { reference }).to_string(),
+        }
+    }
+}
+
 /// A leased item and where its value goes, in the lease's operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     pub binding: String,
     pub to: String,
-    /// For a login that goes into a container: the kind of container, and the Docker host and image that a use under
-    /// machine access keeps to ([`machine_access`]).
+    /// For a login that goes into a container or to the Docker host itself: what it is for, and the Docker host, with
+    /// the container's image repository, that a use under machine access keeps to ([`machine_access`]).
     pub place: Option<String>,
 }
 
 impl Destination {
-    /// A login that goes to what `to` names itself: a server, a registry, a Docker host, an instance over its link.
+    /// A login that goes to what `to` names itself: a server, a Docker host, an instance over its link.
     pub fn new(binding: impl Into<String>, to: String) -> Self {
         Self {
             binding: binding.into(),
@@ -147,23 +168,40 @@ impl Destination {
 
     /// A server's login, used by a one-shot client container of `image` on `host`: the image the server itself runs
     /// ([`server_image`]). Its place is that image's repository on the Docker host.
-    pub fn by_client(binding: impl Into<String>, server: &str, port: &str, host: &EntityValue, image: &str) -> Self {
+    pub fn by_client(
+        binding: impl Into<String>,
+        server: &str,
+        port: &str,
+        host: &EntityValue,
+        image: &RunImage,
+    ) -> Self {
         let engine = engine(host);
         Self {
             binding: binding.into(),
-            to: format!("{server}:{port} by {image} on {engine}"),
-            place: Some(format!("client of {} on {engine}", repository(image))),
+            to: format!("{server}:{port} by {} on {engine}", image.reference),
+            place: Some(format!("client of {} on {engine}", image.repository)),
+        }
+    }
+
+    /// The registry login of the `InstanceImage` row `image`: the registry takes it from the Docker host that pulls,
+    /// which it is sent to.
+    pub fn registry_login(image: &EntityValue, host: &EntityValue) -> Self {
+        let engine = engine(host);
+        Self {
+            binding: format!("InstanceImage:{}:registry", field(image, "instanceImageId")),
+            to: format!("{} by {engine}", registry_name(&field(image, "registryLocation"))),
+            place: Some(format!("registry login by {engine}")),
         }
     }
 
     /// A secret file of the container `name`, made from `image` on `host`. A new version of the image is a deploy's
     /// own business (its gate); its place is the image's repository on the Docker host.
-    pub fn in_container(binding: impl Into<String>, name: &str, host: &EntityValue, image: &str) -> Self {
+    pub fn in_container(binding: impl Into<String>, name: &str, host: &EntityValue, image: &RunImage) -> Self {
         let engine = engine(host);
         Self {
             binding: binding.into(),
-            to: container(name, host, image),
-            place: Some(format!("container of {} on {engine}", repository(image))),
+            to: container(name, host, &image.reference),
+            place: Some(format!("container of {} on {engine}", image.repository)),
         }
     }
 }
@@ -183,27 +221,28 @@ fn engine(host: &EntityValue) -> String {
     )
 }
 
-/// An image name without its tag and digest.
+/// An image name without its tag and digest, one of Docker Hub in its short form, as some engines give its full one.
 fn repository(image: &str) -> &str {
     let name = image.split_once('@').map_or(image, |(name, _)| name);
-    match name.rsplit_once(':') {
+    let name = match name.rsplit_once(':') {
         // a port of the registry is not a tag
         Some((repository, tag)) if !tag.contains('/') => repository,
         _ => name,
-    }
+    };
+    let short = name.strip_prefix("docker.io/").unwrap_or(name);
+    short.strip_prefix("library/").unwrap_or(short)
 }
 
 /// The image a one-shot client of the server instance `row` runs: the one its container runs (`imageHash`, as its host
-/// told), so a change of the image row chooses nothing for a login; the row's name before its host told one.
-pub(crate) fn server_image(row: &EntityValue, image: &EntityValue) -> String {
-    Some(field(row, "imageHash"))
-        .filter(|hash| !hash.is_empty())
-        .unwrap_or_else(|| field(image, "imageName"))
+/// told), so a change of the image row chooses nothing for a login; the row's name while its host told none.
+pub(crate) fn server_image(row: &EntityValue, image: &EntityValue) -> RunImage {
+    let (hash, named) = (field(row, "imageHash"), field(image, "imageName"));
+    RunImage::new(if hash.is_empty() { &named } else { &hash }, &named)
 }
 
 /// Whether an operation of `environment` runs under its machine access: it has it, and each login that goes into a
-/// container goes where one went before. A login for another Docker host or image repository waits for an approver once,
-/// by a lease, as in an environment without machine access; the log names it.
+/// container, or to a Docker host for a pull, goes where one went before. A login for another Docker host or image
+/// repository waits for an approver once, by a lease, as in an environment without machine access; the log names it.
 pub(crate) fn machine_access(
     facade: &EntityFacade,
     environment: &EntityValue,
@@ -492,18 +531,17 @@ pub fn build(facade: &EntityFacade, target_id: &str) -> Result<Plan, LibError> {
         ));
         if field(&image, "registryLogin") == "Y" {
             check_registry(&image)?;
-            add(Destination::new(
-                format!("InstanceImage:{image_id}:registry"),
-                registry_name(&field(&image, "registryLocation")),
-            ));
+            add(Destination::registry_login(&image, &host));
         }
+        let named = field(&image, "imageName");
+        let named = RunImage::new(&named, &named);
         let secrets = rows(facade, INSTANCE_SECRET, "appInstanceId", &id)?;
         for leased in secrets.iter().filter(|secret| field(secret, "generated") != "Y") {
             add(Destination::in_container(
                 field(leased, "bindingKey"),
                 &field(&row, "instanceName"),
                 &host,
-                &field(&image, "imageName"),
+                &named,
             ));
         }
         let database = database_use(facade, &row, &made_here, &vault_id)?;
@@ -639,7 +677,7 @@ fn database_use(
             admin_user: if conf_name == "postgres" { "postgres" } else { "root" }.to_string(),
             conf_name,
             reach: Reach::Network {
-                host,
+                host: Box::new(host),
                 network: field(&other, "networkName"),
                 image: server_image(&other, &image),
                 server: server.clone(),

@@ -212,7 +212,9 @@ pub fn act(
     crate::provision::finish(facade, &action_id, &opened, ran, report)
 }
 
-/// Writes what the host says of an instance's container: its state (or `missing`), health, image digest and when.
+/// Writes what the host says of an instance's container: its state (or `missing`), health, image digest and when. An
+/// image that came from no registry is kept by its id; with digests the host did not say, what is kept stays: the
+/// container's own, as a new container starts with none ([`took_container`]).
 pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&ContainerInfo>) -> Result<(), LibError> {
     instance(facade, instance_id)?;
     let mut row = Parts::new(instance_id);
@@ -223,13 +225,11 @@ pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&Container
                 "observedHealth",
                 info.health.as_deref().map_or(Value::Null, Value::string),
             );
-            let digest = info
-                .repo_digests
-                .first()
-                .cloned()
-                .unwrap_or_else(|| info.image_id.clone());
-            if !digest.is_empty() {
-                row.set("imageHash", Value::string(digest));
+            if let Some(digests) = &info.repo_digests {
+                let image = digests.first().unwrap_or(&info.image_id);
+                if !image.is_empty() {
+                    row.set("imageHash", Value::string(image));
+                }
             }
         }
         None => {
@@ -239,6 +239,13 @@ pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&Container
     }
     row.set("observedDate", now());
     row.store(facade)
+}
+
+/// Has `row`, an instance read with its extensions, name `container` as its own: its image is not known until its host
+/// says ([`observe`]).
+pub(crate) fn took_container(row: &mut EntityValue, container: &str) {
+    row.set("instanceUuid", Value::string(container));
+    row.set("imageHash", Value::Null);
 }
 
 /// Marks an instance's host as not answering.
