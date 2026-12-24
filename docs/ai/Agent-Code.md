@@ -14,7 +14,7 @@ crate [crates/moqui-code](../../crates/moqui-code), and the socket in `crates/mo
 The `/agentws` endpoint of the webroot webapp is the one switch of Agent Code: while it is on, the socket and the
 descriptor are mounted; while it is off, they are 404 and every `org.moqui.code` service a client can call refuses
 ("Agent Code is off on this instance"), so the REST resources and MCP tools built on those services are off too
-(`moqui_code::switched_on`). A change waits for a restart.
+(`moqui_code::switched_on`). It is read at each request, so a change holds as soon as the conf has it.
 
 ```xml
 <webapp name="webroot">

@@ -92,8 +92,9 @@ calls names the host who turned it on), else the agent user, else the call's hos
 `api` quota is checked when the session starts and before each say (`say.error` `quotaExceeded`) and each turn
 (`ignored` `failed`, `error` `quotaExceeded`), and each sentence spoken and each turn heard is kept as an `LlmCall`
 (`clientId` `call-agent:<callSessionId>`, its use estimated, no price on the built-in engine). A turn the session's end
-cuts is not kept. An edge or all-in-one node counts what it speaks and hears for a paired node's call against no user:
-that node's users are not its own, and `calls/agent@local-legs` bounds the legs.
+cuts is not kept. An edge or all-in-one node counts what it speaks and hears for a paired node's call against no user,
+since that node's users are not its own. `calls/agent@local-legs` bounds these legs together with the node's own, on
+the built-in worker alone: the legs of an external `ws://` worker have no bound here, so set one in the worker.
 
 **Options** are the URL's query, with the fields of `session.start` (`join#AgentLeg`'s `sessionOptions`) over them:
 

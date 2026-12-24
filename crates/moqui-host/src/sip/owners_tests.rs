@@ -16,7 +16,7 @@ use moqui_core::edge::owner::Owner;
 use serde_json::json;
 
 use super::{
-    bare_ids, key, key_ids, merge_config, number_owner, owner_in, owner_of, phone_key, realm_owner, trunk_of,
+    bare_ids, key, key_ids, merge_config, number_owner, owner_in, owner_of, phone_keys, realm_owner, trunk_of,
     RealmOwner,
 };
 
@@ -94,15 +94,26 @@ fn the_same_phone_username_in_two_domains_stays_apart() {
         ("local-2".to_string(), "sip.two.example".to_string()),
         ("local-3".to_string(), String::new()),
     ];
-    let one = phone_key("desk", &Owner::paired("local-1"), &pairings);
-    let two = phone_key("desk", &Owner::paired("local-2"), &pairings);
-    assert_ne!(one, two);
-    assert_eq!(one, moqui_sip::ua::aor_key("desk", Some("sip.one.example")));
-    assert_eq!(phone_key("desk", &Owner::Own, &pairings), "desk");
+    let keys =
+        |owner: &Owner, dedicated: bool, pairings: &[(String, String)]| phone_keys("desk", owner, dedicated, pairings);
+    let in_domain = moqui_sip::ua::aor_key("desk", Some("sip.one.example"));
+    let other_domain = moqui_sip::ua::aor_key("desk", Some("sip.two.example"));
+    assert_ne!(in_domain, other_domain);
+    assert_eq!(keys(&Owner::paired("local-1"), false, &pairings), [in_domain.as_str()]);
     assert_eq!(
-        phone_key("desk", &Owner::paired("local-3"), &pairings),
-        "desk",
-        "a pairing with no domain registers in the edge node's own realm"
+        keys(&Owner::paired("local-2"), false, &pairings),
+        [other_domain.as_str()]
+    );
+    assert_eq!(keys(&Owner::Own, false, &pairings), ["desk"]);
+    // a pairing with no domain has phones in a dedicated edge node's own realm, while it is the only one
+    let no_domain = Owner::paired("local-3");
+    assert_eq!(keys(&no_domain, true, &pairings[2..]), ["desk"]);
+    assert!(keys(&no_domain, true, &pairings).is_empty());
+    assert!(keys(&no_domain, false, &pairings[2..]).is_empty());
+    // so has the only pairing with a domain, for a phone that registered there before the domain was set
+    assert_eq!(
+        keys(&Owner::paired("local-1"), true, &pairings[..1]),
+        [in_domain.as_str(), "desk"]
     );
 }
 
