@@ -527,6 +527,36 @@ fn status_flow_field_requires_a_separate_text_column_and_status() {
     assert!(model.entity("t.Fixed").is_ok());
 }
 
+/// An alias of a member's key field is a key field of the view, but for one that says `is-pk="false"`.
+#[test]
+fn a_view_alias_may_leave_a_member_key_out_of_the_view_key() {
+    let document = MNode::parse_text(
+        "entities.xml",
+        r#"<entities>
+            <entity entity-name="Owner" package="t" no-update-stamp="true">
+                <field name="ownerId" type="id" is-pk="true"/>
+            </entity>
+            <entity entity-name="Method" package="t" no-update-stamp="true">
+                <field name="methodId" type="id" is-pk="true"/>
+                <field name="ownerId" type="id"/>
+            </entity>
+            <view-entity entity-name="MethodDetail" package="t">
+                <member-entity entity-alias="M" entity-name="t.Method"/>
+                <member-entity entity-alias="O" entity-name="t.Owner" join-from-alias="M">
+                    <key-map field-name="ownerId"/></member-entity>
+                <alias-all entity-alias="M"/>
+                <alias entity-alias="O" name="oOwnerId" field="ownerId" default-select="false" is-pk="false"/>
+            </view-entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[document]).unwrap();
+    assert!(model.problems().is_empty(), "{:?}", model.problems());
+    let view = model.entity("t.MethodDetail").unwrap();
+    assert_eq!(view.pk_field_names(), ["methodId"]);
+    assert!(view.alias("oOwnerId").is_some());
+}
+
 /// A relationship marked `filter-through` leads to the record that holds the row, by its whole primary key.
 #[test]
 fn a_filter_through_mark_leads_to_the_record_that_holds_the_row() {

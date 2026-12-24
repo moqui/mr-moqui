@@ -718,6 +718,12 @@ along with this software (see the LICENSE.md file). If not, see
                     not split the groups. A find that names it selects it.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="is-pk" type="boolean">
+                <xs:annotation><xs:documentation>False for the key of a joined member that is no key of the view's rows,
+                    such as one aliased for an entity filter: a find of one row by the key fields does not ask for it. By
+                    default an alias of a member's key field is a key field of the view.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="is-aggregate" type="boolean">
                 <xs:annotation><xs:documentation>Specify if the function is an aggregate function.
                     If unspecified determined automatically from function attribute.
