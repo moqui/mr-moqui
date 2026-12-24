@@ -6,7 +6,7 @@ For the agent that takes over. The plan, with its decisions (O, T and F numbers)
 ## In short
 
 **Taken over on 2026-12-24.** Upstream (the first pass of the security proofs) is merged into local master; more sets follow, when the user says so. In work: release on cancel (its
-review's fixes), returns and locks (the last points), custom fields (checks before its review), and the fourth review of the mail answers, which land last and are in 0.1.0 (the user).
+review's fixes), returns and locks (the last points) and custom fields (its review's fixes). Answers by mail are past 0.1.0.
 Agents' briefs start at `briefs/OTC-session2.md`. The heads and states below are those of the handover.
 
 All batches are on local master but four pieces, each on a branch of its own in a checkout under `/mnt/bigdisk/worktrees`. Then come small leftovers
@@ -26,10 +26,8 @@ A branch has the same name in the framework checkout and in the component reposi
 
 ### State of each, as last reported
 
-**Answers by mail** (`OTC-batch10-fixes3-report.md`): built, trees clean, nothing half done. Heads: framework 59e6e10c3, mr-mantle d7597d4e4, mr-boss
-8f29818c, mr-l10n 25410ae. Private notes get no reply address and no mail is ever deleted: two rounds of rules for private answers each had
-a hole. Next: run `WorkItemMail,ProjectRequests,CommsHome,MailSettings,CustomerServiceChannels` (not rerun after the last small changes), a review
-with the probes in `briefs/probes/rev-mail/` (`own4.js`, `own5.js`), land. It can wait past 0.1.0 without harm: an organization with no reply account has none of it.
+**Answers by mail: past 0.1.0** (the user, 2026-12-24), after two more reviews each found a High. The branch `otc/commands` is kept, with its checkout `otc-framework`; its reports are `OTC-batch10-*`, the
+probes `probes/rev-mail*`. What was learned and the ways on are in [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail).
 
 **Custom fields** (`OTC-batch11-report2.md`): tasks (6), import (7) and orders (8) built and committed, not reviewed; demo fields (9) not started. Trees clean. Heads:
 framework f87abf918, mr-mantle f617c3a49, mr-boss 54f9ca2fb, mr-l10n e4eb19a. It changes Rust: build its own server. Next: merge local master, rerun `cargo lint`,
@@ -72,6 +70,6 @@ All agents of the session that wrote this have stopped, and every `otc-*` checko
 
 ## For the user to do or decide
 
-- Authorize.Net in a sandbox before card entry is used with real customers, and real replies from Gmail, Outlook and Apple Mail before mail answers are turned on ([Testing-Needed](Testing-Needed.md)). PayTrace's card fields stay off in production until they have a host name of their own.
+- Authorize.Net in a sandbox before card entry is used with real customers ([Testing-Needed](Testing-Needed.md)). PayTrace's card fields stay off in production until they have a host name of their own.
 - Decisions made for them that they may change: O17, O18, T11, T12, F11. Settled by them on 2026-12-24: an employee's custom fields belong to the employment, not the person (F11), and what is released on a completed order (O19).
 - Answered by them on 2026-12-24: authorizations on orders cancelled earlier are released by the daily job after a look-up at the gateway.

@@ -879,6 +879,24 @@ From [Order-Task-Screens](Order-Task-Screens.md) (part B). The user held this fo
   To settle with it: a field that only some groups may see, a required field or an option list that differs on the target, several
   source records for one target (an invoice of two orders), and whether a later change of the source follows.
 
+## Answering a work item's notice by mail
+
+From [Order-Task-Screens](Order-Task-Screens.md) (C.4, T12). A person answers the mail of a notice and the answer becomes a comment, with optional
+command lines. It is built and not merged: branch `otc/commands` in mr-moqui, mr-mantle, mr-boss and mr-l10n. The user moved it past 0.1.0 on
+2026-12-24, when its fifth review found another way to pass a person's rights on. Commit commands are merged and do not need it. Its entities
+are new ones (`WorkItemReplyToken`, `WorkItemReply`), so adding them after the release costs no migration.
+
+What five reviews found is mostly one thing: **the address that takes an answer is in the mail, and mail is forwarded.** Whoever gets a copy has the
+address, and a mail's signature proves less than it seems to. It often leaves out the Message-ID, the content type or the recipients, and none covers the
+envelope. So a partner could hand a person's own mail in again, changed, and have it taken as theirs. Rules added against each case opened others.
+
+Left on the branch: that High (require Message-ID, Content-Type and Content-Transfer-Encoding signed as To and Cc are), an answer marked private that is filed from a
+copy, a true answer held without telling its sender, and four small ones. Before going on with it, choose between:
+- closing them as the last review says, with one more full review and real mail through Gmail, Microsoft 365 and Apple Mail;
+- an answer that is a comment only once its author confirms it, by a link to the item's page or while signed in. A mail then proves nothing by itself, and
+  most of the rules go;
+- answers taken only straight from the sender's own server (SPF of their domain), and none that came through a forwarder.
+
 ## One day for everyone on an order
 
 From [Order-Task-Screens](Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
