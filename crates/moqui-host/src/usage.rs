@@ -1048,6 +1048,9 @@ moqui operator <command> [--socket PATH | --files]
                              moves its values) or only verifies for the purpose's lifetime (a signing key);
                              --emergency makes a previous signing key verify nothing from now on, on every member at
                              once; --force makes a pending rotation active without the members that have not loaded it
+    retire KEY_ID            Destroy a keyring key a rotation replaced (field.1; System > Security > Keys lists them):
+                             its row is deleted. Refused while a value of the database is under it, while a signing
+                             key still verifies, and within a day of the rotation. Older backups still hold it
     ssh-host-key status|next|switch
                              Roll the SSH host key: next makes the coming key and shows its fingerprint for the
                              clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
@@ -1471,7 +1474,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH | --files]"
         }

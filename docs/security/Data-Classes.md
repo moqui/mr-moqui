@@ -34,7 +34,7 @@ code does less today; an application's own document names its fields.
 | --- | --- | --- | --- |
 | **Secret** | Encryption, integrity | Stored only encrypted with authentication (AES-256-GCM), or as a hash; TLS on the network | - |
 | | Access, privacy | Read by the server's code; not shown again, but for a card or account number to its owner and to who has the permission for such numbers | - |
-| | Logging, retention | Never in a log; each read recorded; removed when it is replaced or no longer needed | An old version of a keyring key is not destroyed |
+| | Logging, retention | Never in a log; each read recorded; removed when it is replaced or no longer needed | An old version of a keyring key stays until an operator destroys it (`moqui operator retire`) |
 | **Restricted** | Encryption | Identification numbers and door codes encrypted by the server; the rest at least by an encrypted disk, which the deployer sets up | Fields an application's document names as not encrypted; the answers of a filed W-2 or 1099 form, which hold the taxpayer's number (`FormResponseAnswer.valueText`); content whose document says it relies on the disk |
 | | Access, privacy | The person, those it is shared with, and a named permission; an identification number by its last four characters; to an AI model outside the server only when the user is told | Only some fields are kept from AI models |
 | | Integrity, logging | A change is in the audit log; the content is never in a log line | Not every field has an audit log, and a log line is masked by a parameter's name only |

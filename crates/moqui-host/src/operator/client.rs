@@ -292,6 +292,11 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["retire", key_id] => {
+            to.call(json!({"command": "retire", "name": key_id}))?;
+            println!("Destroyed: {key_id}. Backups from before still hold it.");
+            Ok(())
+        }
         ["keyring-reset", purpose, options @ ..] => {
             let accept = options.contains(&"--accept");
             if options.iter().any(|option| *option != "--accept") {

@@ -1223,3 +1223,91 @@ fn a_sealed_value_opens_only_as_sealed_and_a_lost_mesh_radio_key_is_refused_whil
         assert!(refused.message().contains("holds encrypted values"), "{refused}");
     });
 }
+
+/// v5.0.0-11.1.1, the last phase of a key: `retire` deletes a replaced version's row once nothing needs it, and what is
+/// under the new version still reads. Refused while the database holds a value under it (a live one or a copy in the
+/// audit log), for an active key, for a signing key that still verifies and within a day of the rotation. Not shown: a
+/// backup from before still holds the key.
+#[test]
+fn a_replaced_key_is_destroyed_only_once_nothing_needs_it() {
+    const NOW: std::time::Duration = std::time::Duration::ZERO;
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let refused = |key_id: &str, wait, why: &str| {
+        let err = retire_after(&keeper, &facade, key_id, wait).unwrap_err();
+        assert!(err.message().contains(why), "{key_id}: {err}");
+    };
+    put_secret(&facade, "R1", "moved by the rewrap");
+    refused("field.1", NOW, "is active");
+    refused("field.7", NOW, "holds no key");
+    refused("nothing.1", NOW, "nothing");
+
+    rotate(&keeper, &facade, FIELD, false).unwrap();
+    refused("field.1", NOW, "a value of moqui.test.TestSecret.secretText");
+    moqui_entity::entity::rewrap::rewrap_entity(&facade, "moqui.test.TestSecret").unwrap();
+    let day = retire(&keeper, &facade, "field.1").unwrap_err();
+    assert!(day.message().contains("less than 24 hours ago"), "{day}");
+    retire_after(&keeper, &facade, "field.1", NOW).unwrap();
+    assert_eq!(field_rows(&facade).len(), 1, "the row and its wrapped key are gone");
+    assert_eq!(facade.field_keys().unwrap().unwrap().ids(), ["field.2"]);
+    assert_eq!(read_secret(&facade, "R1").as_deref(), Some("moved by the rewrap"));
+    let next = rotate(&keeper, &facade, FIELD, false).unwrap();
+    assert_eq!(next.key_id, "field.3", "its id is not used again");
+    moqui_entity::entity::rewrap::rewrap_entity(&facade, "moqui.test.TestSecret").unwrap();
+    let mut copy = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
+    copy.set("auditHistorySeqId", Value::string("R1"));
+    copy.set("oldValueText", Value::string("v2:field.2:a copy"));
+    copy.create(&facade).unwrap();
+    refused("field.2", NOW, "EntityAuditLog.oldValueText");
+
+    // a signing key: while it verifies, and once an emergency ended that
+    purpose_versions(&keeper, &facade, SESSION).unwrap();
+    rotate(&keeper, &facade, SESSION, false).unwrap();
+    refused("session.1", NOW, "still verifies");
+    rotate(&keeper, &facade, SESSION, true).unwrap();
+    retire_after(&keeper, &facade, "session.1", NOW).unwrap();
+    assert_eq!(state_of(&facade, "session.3"), ACTIVE);
+}
+
+/// The other encryption purposes: a radio's kept key names its version, and a vault item under machine access, which
+/// names none, counts as under the old one until it opens under the new.
+#[test]
+fn a_radios_key_or_a_vault_items_machine_access_keeps_its_key_version() {
+    const NOW: std::time::Duration = std::time::Duration::ZERO;
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    with_test_ring(Arc::clone(&keeper), facade.clone(), || {
+        let mut radio = facade.make_value("moqui.chat.MeshRadio").unwrap();
+        radio.set("meshRadioId", Value::string("MR1"));
+        let sealed = || Value::string(seal_value(MESH_RADIO_KEY, "x", &[b"MR1"], b"key").unwrap().unwrap());
+        radio.set("keySealed", sealed());
+        radio.create(&facade).unwrap();
+        rotate(&keeper, &facade, MESH_RADIO_KEY, false).unwrap();
+        let held = retire_after(&keeper, &facade, "mesh-radio-key.1", NOW).unwrap_err();
+        assert!(held.message().contains("moqui.chat.MeshRadio"), "{held}");
+        radio.set("keySealed", sealed());
+        radio.update(&facade).unwrap();
+        retire_after(&keeper, &facade, "mesh-radio-key.1", NOW).unwrap();
+
+        let machine = || sealing_keys(VAULT_MACHINE, VAULT_MACHINE).unwrap().unwrap().remove(0).1;
+        let item = |key: &Key32| {
+            let sealed = moqui_vault::machine::seal(key, "E1", "V1", "I1", &Key32::random(&mut OsRng), &mut OsRng);
+            Value::string(moqui_vault::text::hex(&sealed))
+        };
+        let mut access = facade.make_value(MACHINE_ACCESS).unwrap();
+        for (name, value) in [("environmentId", "E1"), ("vaultId", "V1"), ("vaultItemId", "I1")] {
+            access.set(name, Value::string(value));
+        }
+        access.set("sealedItemKey", item(&machine()));
+        access.create(&facade).unwrap();
+        rotate(&keeper, &facade, VAULT_MACHINE, false).unwrap();
+        let held = retire_after(&keeper, &facade, "vault-machine.1", NOW).unwrap_err();
+        assert!(held.message().contains(MACHINE_ACCESS), "{held}");
+        access.set("sealedItemKey", item(&machine()));
+        access.update(&facade).unwrap();
+        retire_after(&keeper, &facade, "vault-machine.1", NOW).unwrap();
+    });
+}

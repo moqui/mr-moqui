@@ -210,6 +210,20 @@ fn a_keyring_reset_needs_the_operator_a_purpose_and_accept() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `retire` destroys a key, so it is the operator's alone and names the version.
+#[test]
+fn a_key_is_retired_by_the_operator_and_by_its_id() {
+    let (keeper, dir) = keeper("retire");
+    let named = r#"{"command":"retire","name":"field.1"}"#;
+    let own_user = run(&keeper, Access::Status, 1000, named);
+    assert!(own_user["error"].as_str().unwrap().contains("only status"));
+    let unnamed = run(&keeper, Access::All, 0, r#"{"command":"retire"}"#);
+    assert!(unnamed["error"].as_str().unwrap().contains("name the replaced key"));
+    let not_serving = run(&keeper, Access::All, 0, named);
+    assert!(not_serving["error"].as_str().unwrap().contains("does not serve"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Rolling the SSH host key is an operator's command, on a serving server; a host key's fingerprint is that of the key
 /// the SSH server would offer for it, so the one `next` shows is the one clients see after the switch.
 #[test]

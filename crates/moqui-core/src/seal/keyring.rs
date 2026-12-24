@@ -45,10 +45,8 @@ pub const ENTITY: &str = "moqui.security.SecretKeyring";
 pub const FIELD: &str = "field";
 /// A version new values are written under.
 pub const ACTIVE: &str = "active";
-/// A version that only decrypts, until the rewrap has moved every value off it.
+/// A version that only decrypts, until the rewrap has moved every value off it and an operator destroys it ([`retire`]).
 pub const DECRYPT_ONLY: &str = "decrypt-only";
-/// A version no value uses, kept until the next backup.
-pub const RETIRED: &str = "retired";
 /// A version a rotation made on a member of a cluster, waiting until every live member has loaded it (§3.4): it
 /// decrypts and verifies on every member that loaded it, and nothing is written or signed under it until it is active
 /// ([`promote_ready`]). A rotation on a server with no live peers makes the new version active at once.
@@ -504,7 +502,7 @@ fn unchecked<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
 }
 
 /// The rows of `purpose` as read: how many there are and their highest generation, opened or not, and the versions
-/// that open and are not retired. A row that does not open is logged and left out (failure tolerance): it counts for
+/// that open. A row that does not open is logged and left out (failure tolerance): it counts for
 /// nothing but the generation a new version is made above.
 struct Read {
     rows: usize,
@@ -536,9 +534,6 @@ fn read_versions(keyring_key: &Key32, facade: &EntityFacade, purpose: &str) -> R
     for row in rows.iter() {
         let generation: u64 = text(row, "generation").trim().parse().unwrap_or(0);
         read.highest = read.highest.max(generation);
-        if text(row, "stateCode") == RETIRED {
-            continue;
-        }
         match open_row(keyring_key, purpose, row) {
             Some(version) => read.opened.push(version),
             None => tracing::error!(
@@ -1782,6 +1777,139 @@ fn demote_version(
             Ok(())
         })
         .map_err(Into::into)
+}
+
+/// How long after the rotation that replaced it, and after the last write counted under it, a version may be destroyed:
+/// by then every member has read the keyring again, the transactions that wrote under it have ended, and a daily backup
+/// has its successor.
+const RETIRE_AFTER: std::time::Duration = std::time::Duration::from_secs(DAY);
+
+/// Destroy the version `key_id` (`field.1`) that nothing uses any more (`moqui operator retire`): its row, the only
+/// place its key is kept, is deleted. A backup from before still holds it, wrapped under the keyring key. Refused for
+/// a version that is active or pending, for one replaced less than [`RETIRE_AFTER`] ago, for a signing key while it
+/// still verifies, and for an encryption key while the database holds a value under it, or one that cannot be read to
+/// know. A value in a table this server has no entity for is not seen.
+///
+/// # Errors
+///
+/// Those refusals, an unknown version, or sealed.
+pub fn retire(keeper: &Keeper, facade: &EntityFacade, key_id: &str) -> Result<(), Error> {
+    retire_after(keeper, facade, key_id, RETIRE_AFTER)
+}
+
+fn retire_after(keeper: &Keeper, facade: &EntityFacade, key_id: &str, wait: std::time::Duration) -> Result<(), Error> {
+    let name = key_id.rsplit_once('.').map_or(key_id, |(name, _)| name);
+    let def = purpose(name)?;
+    if name == FIELD {
+        flush_write_counts(keeper, facade);
+    }
+    // refused as any use of the keyring is; and the versions that still decrypt or verify
+    let held = versions(keeper, facade, name)?;
+    let keyring = keeper.keyring()?;
+    let read = read_versions(&keyring.key, facade, name)?;
+    let Some(version) = read.opened.iter().find(|version| version.key_id == key_id) else {
+        return Err(Error::new(format!("the keyring holds no key {key_id} that opens")));
+    };
+    if version.state != DECRYPT_ONLY {
+        return Err(Error::new(format!(
+            "{key_id} is {}: only a key that a rotation replaced can be destroyed",
+            version.state
+        )));
+    }
+    if def.kind == Kind::Encryption {
+        if let Some(place) = first_value_under(facade, name, version, &held)? {
+            return Err(Error::new(format!(
+                "{key_id} is still in use, by a value of {place}: it is destroyed once no value is under it"
+            )));
+        }
+    } else if held.iter().any(|version| version.key_id == key_id) {
+        return Err(Error::new(format!("{key_id} still verifies what was signed under it")));
+    }
+    facade
+        .transactions_for(ENTITY)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            let _authz = (moqui_entity::hooks::get().disable_authz)();
+            let row = facade
+                .find(ENTITY)?
+                .eq("secretKeyringId", Value::string(key_id))
+                .use_cache(false)
+                .for_update(true)
+                .one()?;
+            let Some(row) = row.filter(|row| text(row, "stateCode") == DECRYPT_ONLY) else {
+                return Err(moqui_lib::error::Error::new(format!(
+                    "the key row {key_id} changed meanwhile"
+                )));
+            };
+            let changed_at = match row.get("lastUpdatedStamp") {
+                Some(Value::Timestamp(at)) => at.as_millisecond(),
+                _ => i64::MAX,
+            };
+            let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+            if now_millis().saturating_sub(changed_at) < wait {
+                return Err(moqui_lib::error::Error::new(format!(
+                    "{key_id} was replaced or written under less than {} hours ago: destroy it later, once every \
+                     server has the new key and a backup holds it",
+                    wait / 3_600_000
+                )));
+            }
+            row.clone().delete(facade)?;
+            Ok(())
+        })?;
+    changed();
+    if name == FIELD {
+        facade.clear_field_keys();
+    }
+    forget_cached(keeper);
+    notify_members(facade, name);
+    tracing::warn!("The keyring's {name} key {key_id} was destroyed: no value was under it");
+    crate::security_events::note(crate::security_events::ROTATION, &format!("{key_id} destroyed"));
+    Ok(())
+}
+
+/// Where the database holds a value under `version` of the encryption purpose `name`, if it does. The rows of the
+/// vault's machine access do not name their key: one that does not open under the active version (`held`'s first)
+/// counts, a stale one too.
+fn first_value_under(
+    facade: &EntityFacade,
+    name: &str,
+    version: &Version,
+    held: &[Version],
+) -> Result<Option<String>, Error> {
+    let defined = |entity: &str| moqui_entity::entity::info::is_entity_defined(facade, entity);
+    match name {
+        FIELD => Ok(moqui_entity::entity::rewrap::first_value_under(
+            facade,
+            &version.key_id,
+        )?),
+        MESH_RADIO_KEY if defined(MESH_RADIO) => {
+            let under = Condition::Begins(
+                FieldRef::new("keySealed"),
+                Value::string(format!("{}:", version.key_id)),
+            );
+            let count = unchecked(|| Ok(facade.find(MESH_RADIO)?.condition(under).use_cache(false).count()?))?;
+            Ok((count > 0).then(|| MESH_RADIO.to_string()))
+        }
+        VAULT_MACHINE if defined(MACHINE_ACCESS) => {
+            // the label of moqui-vault-server's machine key is the purpose's name
+            let active = held
+                .first()
+                .map(|active| moqui_vault::kdf::hkdf_sha256(active.key.as_bytes(), b"", VAULT_MACHINE.as_bytes()));
+            let rows = unchecked(|| Ok(facade.find(MACHINE_ACCESS)?.use_cache(false).list()?))?;
+            let elsewhere = rows.iter().any(|row| {
+                let ids = ["environmentId", "vaultId", "vaultItemId"].map(|id| text(row, id));
+                let sealed = moqui_vault::text::unhex(&text(row, "sealedItemKey")).unwrap_or_default();
+                !active
+                    .as_ref()
+                    .is_some_and(|key| moqui_vault::machine::open(key, &ids[0], &ids[1], &ids[2], &sealed).is_ok())
+            });
+            Ok(elsewhere.then(|| MACHINE_ACCESS.to_string()))
+        }
+        MESH_RADIO_KEY | VAULT_MACHINE => Ok(None),
+        // an encryption purpose added without saying where its values are
+        _ => Ok(Some(format!(
+            "the purpose {name}, whose values this command does not know"
+        ))),
+    }
 }
 
 /// One purpose's versions, read for each use of a key from code (a session's signature on each request): kept for

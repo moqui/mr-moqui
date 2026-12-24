@@ -2111,7 +2111,10 @@ key), and `--emergency` makes it verify nothing from then on and lists the crede
 an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
 each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
-later rotations: `seal.json` keeps each signing purpose's floor.
+later rotations: `seal.json` keeps each signing purpose's floor. `moqui operator retire KEY_ID` (`field.1`) destroys a
+replaced version by deleting its row. It refuses while a value of the database is under it (naming where), while a
+signing key still verifies, and within a day of the rotation; it does not see a value in a table no component defines
+any more, which nothing could read afterwards.
 
 On a member of a cluster with other live members a rotation is **pending** first: the new version decrypts and
 verifies on each member that loaded it, and nothing is written or signed under it yet. Each member's heartbeat loads

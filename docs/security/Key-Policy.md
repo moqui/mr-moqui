@@ -52,7 +52,7 @@ The keyring holds a versioned key for each purpose (`crates/moqui-core/src/seal/
 | Replaced, encryption key | `decrypt-only` | Only opens. For `field` the rewrap job moves every row to the new version; a `vault-machine` item is sealed again at its next use, a radio's kept key within a minute |
 | Replaced, signing key | `decrypt-only` with an end time | Only verifies, for the purpose's lifetime below, then nothing |
 | Refused | `decrypt-only`, below the purpose's floor in `seal.json` | After an emergency rotation a signing key verifies nothing, and no later rotation brings it back |
-| Destroyed | - | Not done: the row of an old version stays, wrapped, since a backup may still need it. `retired` is a state the code would skip and nothing sets. `moqui operator rotate-root` and new backups are what take an old version out of an attacker's reach |
+| Destroyed | The row is deleted | By the operator: `moqui operator retire KEY_ID` (`field.1`), refused while a value of the database is under the version, while a signing key still verifies, and within a day of the rotation. The key is then in no place of the server. A backup made before still holds it, wrapped, and its values: destroying old backups is the deployer's |
 
 | Purpose | Kind | Protects, and nothing else | A replaced version verifies for |
 | --- | --- | --- | --- |
