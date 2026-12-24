@@ -106,8 +106,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   all organizations; a person makes an item in a first status of its flow, an import in any; the Default flow gets no roles or field rules.
 - T12. Commands (2026-12-24, recommended in the design; the user may change them): one refused line of a mail refuses all its commands and keeps
   the comment; no answer when all went well; each organization has its reply account; commits log time only where an organization turns it
-  on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; the mail of a
-  private reply is deleted once its note is saved; a word may name several items.
+  on, and for who pushed their own commit; a mirror's commit completes items but makes no move kept for a role and logs no time; a private note is answered
+  on the page and not by mail, and no mail is deleted; a word may name several items.
 - F11. Custom fields on BOSS's screens (2026-12-24, recommended; the user may change them): an employee's fields belong to the employment; fields of an
   approved order or issued invoice still change, as the company's own notes; client contacts see none; "one screen" is one record in one app.
 

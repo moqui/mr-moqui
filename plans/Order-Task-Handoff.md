@@ -15,14 +15,19 @@ A branch has the same name in the framework checkout and in the component reposi
 
 | Piece | Checkout, branch | Brief and reports (`/mnt/bigdisk/worktrees/briefs/`) | State |
 |---|---|---|---|
-| A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest`; a copy with master for review in `otc-quantity`, `otc/release-review` | `OTC-release-on-cancel.md`, `-report.md`, `OTC-release-review.md` | built; see below |
+| A cancelled order releases its card authorizations (O19) | `otc-orders`, `otc/orders-rest`; a copy with master for review in `otc-quantity`, `otc/release-review` | `OTC-release-on-cancel.md`, `-report.md`, `OTC-release-review.md` | built, in review; see below |
 | Returns, billing and one order of locks (batch 17) | `otc-payments`, `otc/returns` | `OTC-batch17-notes.md`, `-brief.md`, `-plan.md`, `-step2.md`, `-report1.md`, `-report2.md` | see below |
 | Answers to a work item's notice by mail (batch 10, 4 to 6) | `otc-framework`, `otc/commands` | `OTC-batch10-design.md`, `-build.md`, `-fixes2.md`, `-fixes3.md`, `-review2-report.md`, `-review3-report.md` | see below |
 | Custom fields on tasks, import, orders, demo fields (batch 11, 6 to 9) | `otc-review`, `otc/custom-fields` | `OTC-batch11-design.md`, `-build.md`, `-report1.md`, `-fixes1.md` | see below |
 
 ### State of each, as last reported
 
-(being filled in)
+**Answers by mail** (`OTC-batch10-fixes3-report.md`): built, trees clean, nothing half done. Heads: framework 59e6e10c3, mr-mantle d7597d4e4, mr-boss
+8f29818c, mr-l10n 25410ae. Private notes get no reply address and no mail is ever deleted: two rounds of rules for private answers each had
+a hole. Next: run `WorkItemMail,ProjectRequests,CommsHome,MailSettings,CustomerServiceChannels` (not rerun after the last small changes), a review
+with the probes in `briefs/probes/rev-mail/` (`own4.js`, `own5.js`), land. It can wait past 0.1.0 without harm: an organization with no reply account has none of it.
+
+(more being filled in)
 
 ## Order of what is left
 
