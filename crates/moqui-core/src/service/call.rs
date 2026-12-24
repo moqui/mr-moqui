@@ -1650,6 +1650,24 @@ pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamD
     validate::declared_in(&def, facade.as_ref()).ok()
 }
 
+/// Which of `names` the service `name` declares as results and not as in-parameters, and did not give (`given`).
+pub(crate) fn left_out(name: &str, names: &[String], given: impl Fn(&str) -> bool) -> Vec<String> {
+    let Ok(def) = resolve(&canonical(name), current_facade().as_ref()) else {
+        return Vec::new();
+    };
+    let declares =
+        |params: &[super::define::ParamDef], name: &str| params.iter().any(|param| param.name.as_str() == name);
+    let (takes, gives) = (
+        super::define::merged_in_params(&def),
+        super::define::merged_out_params(&def),
+    );
+    names
+        .iter()
+        .filter(|name| declares(&gives, name) && !declares(&takes, name) && !given(name))
+        .cloned()
+        .collect()
+}
+
 /// Whether a call of `name` with the whole context leaves out the maps in it: an entity-auto service that a screen calls
 /// (a transition, or an action of one). Its call takes the context as it is, and what a screen's context holds came with
 /// the request; a screen that writes nested records passes them in its in-map.
