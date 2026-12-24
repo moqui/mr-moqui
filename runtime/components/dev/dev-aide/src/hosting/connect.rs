@@ -607,9 +607,15 @@ fn finish_connect(
     }
     store_token(&context, &server.id, &server.base, &keys.token, "")?;
     for name in ["tasksKey", "gatewayKey", "appKey"] {
-        let earlier = field(&row, name);
-        if !earlier.is_empty() {
-            revoke_on_server(&server, &earlier, name);
+        match row.secret_text(name) {
+            Ok(Some(earlier)) => {
+                revoke_on_server(&server, &earlier, name);
+            }
+            Ok(None) => {}
+            Err(err) => tracing::error!(
+                "Dev AIDE: the earlier sign-in's {name} was not ended on {}, end it there: {err}",
+                server.base
+            ),
         }
     }
     row.set("tasksKey", keys.tasks.as_deref().map_or(Value::Null, Value::string));
