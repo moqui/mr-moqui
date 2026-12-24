@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use moqui_core::context::{BootOptions, ExecutionContextFactory, Executor};
 use moqui_core::driver::DbDriver;
+use moqui_core::entity::load_feed::{load_entity_data, LoadOptions};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::transaction::PoolConfig;
 use moqui_host::db::entity_facade::{attach, open_entity_facade};
@@ -147,7 +148,7 @@ fn filter_speed() {
         let _entered = context.enter();
         {
             let _authz = context.disable_authz();
-            seed(&facade);
+            seed(&facade, &runtime);
             moqui_core::user::internal_login_user(USER).expect("login");
         }
         context.user_context().insert(
@@ -327,76 +328,65 @@ fn store(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     value.create(facade).unwrap_or_else(|err| panic!("{entity}: {err}"));
 }
 
-/// The user, the grant with its filter set, and the rows.
-fn seed(facade: &EntityFacade) {
-    store(
-        facade,
-        "moqui.security.UserAccount",
-        &[("userId", "SPEED_FILTER"), ("username", USER)],
-    );
-    store(
-        facade,
-        "moqui.security.ArtifactGroupMember",
-        &[
-            ("artifactGroupId", "SPEED_HOLD"),
-            ("artifactName", r"speed\.hold\..*"),
-            ("artifactTypeEnumId", "AT_ENTITY"),
-            ("nameIsPattern", "Y"),
-        ],
-    );
-    store(
-        facade,
-        "moqui.security.ArtifactAuthz",
-        &[
-            ("artifactAuthzId", "SPEED_HOLD_AUTHZ"),
-            ("userGroupId", "ALL_USERS"),
-            ("artifactGroupId", "SPEED_HOLD"),
-            ("authzTypeEnumId", "AUTHZT_ALLOW"),
-            ("authzActionEnumId", "AUTHZA_ALL"),
-        ],
-    );
-    store(
-        facade,
-        "moqui.security.EntityFilterSet",
-        &[("entityFilterSetId", "SPEED_ORG"), ("organizationScope", "Member")],
-    );
+/// The user and the grant with its filter set, as the data file they are loaded from: grants are not written directly.
+fn grant_data() -> String {
+    let filter = |id: &str, entity: &str, map: &str| {
+        format!(
+            r#"<moqui.security.EntityFilter entityFilterId="{id}" entityFilterSetId="SPEED_ORG" entityName="{entity}"
+                filterMap="{map}"/>"#
+        )
+    };
     let others = (0..OTHER_FILTERS).map(|index| format!("speed.other.Entity{index}"));
     let held = [ORDER, ASSET, "speed.hold.Own"].map(String::from);
-    for (index, entity) in held.into_iter().chain(others).enumerate() {
-        store(
-            facade,
-            "moqui.security.EntityFilter",
-            &[
-                ("entityFilterId", &format!("SPEED_ORG_{index}")),
-                ("entityFilterSetId", "SPEED_ORG"),
-                ("entityName", &entity),
-                ("filterMap", "({ ownerPartyId: filterOrgIds })"),
-            ],
-        );
-    }
+    let mut filters: Vec<String> = held
+        .into_iter()
+        .chain(others)
+        .enumerate()
+        .map(|(index, entity)| {
+            filter(
+                &format!("SPEED_ORG_{index}"),
+                &entity,
+                "({ ownerPartyId: filterOrgIds })",
+            )
+        })
+        .collect();
     let listed = "({ orderId: Array.from(ec.entity.find('speed.hold.Member').condition('partyId', 'in', filterOrgIds)\
-                  .disableAuthz().list(), row => row.orderId) })";
+                  .disableAuthz().list(), row => row.orderId) })"
+        .replace('>', "&gt;");
     let named = "({ _exists: 'speed.hold.Member', _on: { orderId: 'orderId' }, _where: { partyId: filterOrgIds } })";
-    for (entity, map) in [("speed.hold.Listed", listed), ("speed.hold.Named", named)] {
-        store(
-            facade,
-            "moqui.security.EntityFilter",
-            &[
-                ("entityFilterId", entity),
-                ("entityFilterSetId", "SPEED_ORG"),
-                ("entityName", entity),
-                ("filterMap", map),
-            ],
-        );
-    }
-    store(
-        facade,
-        "moqui.security.ArtifactAuthzFilter",
-        &[
-            ("artifactAuthzId", "SPEED_HOLD_AUTHZ"),
-            ("entityFilterSetId", "SPEED_ORG"),
-        ],
-    );
+    filters.push(filter("speed.hold.Listed", "speed.hold.Listed", &listed));
+    filters.push(filter("speed.hold.Named", "speed.hold.Named", named));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<entity-facade-xml type="seed">
+    <moqui.security.UserAccount userId="SPEED_FILTER" username="{USER}"/>
+    <moqui.security.UserGroup userGroupId="ALL_USERS"/>
+    <moqui.security.ArtifactGroup artifactGroupId="SPEED_HOLD"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="SPEED_HOLD" artifactName="speed\.hold\..*"
+            artifactTypeEnumId="AT_ENTITY" nameIsPattern="Y"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SPEED_HOLD_AUTHZ" userGroupId="ALL_USERS" artifactGroupId="SPEED_HOLD"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <moqui.security.EntityFilterSet entityFilterSetId="SPEED_ORG" organizationScope="Member"/>
+    {}
+    <moqui.security.ArtifactAuthzFilter artifactAuthzId="SPEED_HOLD_AUTHZ" entityFilterSetId="SPEED_ORG"/>
+</entity-facade-xml>
+"#,
+        filters.join("\n    ")
+    )
+}
+
+/// The user, the grant with its filter set, and the rows.
+fn seed(facade: &EntityFacade, directory: &Path) {
+    let file = directory.join("FilterSpeedData.xml");
+    std::fs::write(&file, grant_data()).expect("grant data");
+    let location = file.display().to_string();
+    // the framework's own data is not loaded: its enumerations are stood in for
+    let options = LoadOptions {
+        dummy_fks: true,
+        ..LoadOptions::default()
+    };
+    let loaded = load_entity_data(facade, &location, &options).expect("load the grant");
+    assert!(loaded.failures.is_empty(), "load the grant: {:?}", loaded.failures);
 
     facade.begin(ORDER, None).expect("begin");
     for order in 0..ORDERS {
