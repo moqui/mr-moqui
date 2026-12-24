@@ -305,14 +305,9 @@ impl EventSink {
                     let owner = owner.clone();
                     let done = factory.service_pools().call(move || {
                         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                        // a paired node named it: it runs there or not at all
-                        let paired = matches!(owner, moqui_core::edge::owner::Owner::Paired(_));
                         moqui_core::edge::owner::with(owner, || {
-                            if paired {
-                                moqui_core::edge::delegate::sync_delegated(&service, &parameters).map(|_| ())
-                            } else {
-                                moqui_core::service::sync(&service, &parameters).map(|_| ())
-                            }
+                            // one that a paired node named runs there or not at all
+                            moqui_core::edge::delegate::sync_for_owner(&service, &parameters).map(|_| ())
                         })
                     });
                     if let Err(err) = done {

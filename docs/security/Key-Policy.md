@@ -3,7 +3,8 @@
 How the server makes, keeps, uses, replaces and ends each kind of key, and the inventory of its keys, algorithms and
 certificates with what each may and may not be used for. Where each secret is kept, by setting, is the
 [secret inventory](Attack-Surface-Data.md#secret-inventory); how the seal works is
-[Sealed start](../Run-Deploy.md#sealed-start); what to do after a breach is [Incident response](Incident-Response.md).
+[Sealed start](../Run-Deploy.md#sealed-start); what to do after a breach is [Incident response](Incident-Response.md). The
+credentials of people, links and machines are in [Credentials](Credentials.md).
 
 The phases are those of NIST SP 800-57 part 1: a key is made, is active, only opens or verifies what it made before,
 and is then useless or destroyed. What the server does in each phase is below, and what it leaves to the deployer is
@@ -95,7 +96,7 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 | `mail-delivery/dkim@key`, `@key-next` | RSA-3072 for one made here, SHA-256; one set by hand as it is | Signing outgoing mail | In two steps: `roll#DkimKey` `next`, publish the record, `switch` | Nothing once DNS answers |
 | `acme@account-key` | ECDSA P-256 from its SHA-256 | The ACME account | By hand | The next order opens a new account |
 | `cluster-member@tls-key`, `@tls-cert` | ECDSA P-256 | Mutual TLS between members, pinned | By hand, on every member | Members with another pair |
-| `edge@link-key`; `edge/node@key`, `edge/front-node@key`; `edge-member-key` | Ed25519; ECDSA P-256; Ed25519 | The two ends of an edge link and a member's proof on it, pinned | Pair again; `forget#EdgeMember` for a member's own | The link until it is paired |
+| `edge@link-key`; `edge/node@key`, `edge/front-node@key`; `edge-member-key` | Ed25519; ECDSA P-256; Ed25519 | The two ends of an edge link and a member's proof on it, pinned | Pair again; `forget#EdgeMember` for a member's own | The link until it is paired. An app reaches the server on the local network again once it has learned the new key over the public name |
 | `runtime/db/manage_link_key` (a file, mode 0600; a TPM credential with `manage@key-store="systemd-creds"`) | Ed25519, and X25519 with ML-KEM-768 | The link to a manager, which has to work while the server is sealed | Remove it and pair again | The link until it is paired |
 | `media-server/turn-server@auth-secret` | HMAC-SHA1, as TURN's REST credentials are defined | TURN credentials | By hand | Credentials handed out before |
 | `chat@store-key-secret` | HMAC-SHA256 | The key a browser's chat store is sealed under | By hand | Devices can no longer open their stores |

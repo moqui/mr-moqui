@@ -176,7 +176,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `end#UserVisit` | `visitId*` → `sessionCount`: end another session of the current user |
 | `get#UserAuthcFactorInfo` | `userId*` → `secondFactorRequired`, `factorTypeEnumIds`, `userAuthcFactorList`, `sendableFactors` |
 | `create#UserAuthcFactorEmail`, `create#UserAuthcFactorSms` | `userId*`, `factorOption*` (the address or number) → `factorId` |
-| `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR values `qrUri`, `dataUri` |
+| `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR code's text `qrUri` |
 | `validate#UserAuthcFactorCode` | `userId*`, `code*` → `verified`, `factorId` |
 | `create#SingleUseAuthcCodes` | `userId*`, `numberOfCodes` → `singleUseCodes` |
 | `create#UserAccessToken`, `revoke#UserAccessToken` | `description`, `expireDays` → `accessToken`, `tokenId`, `loginKey`, `thruDate`. The token is shown once; revoke takes `tokenId` (or `loginKey`, the stored hash) |

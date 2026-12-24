@@ -160,17 +160,28 @@ pub(crate) fn realm_owner(realm: &str, own: &str, dedicated: bool, pairings: &[(
     }
 }
 
-/// The engine's key of the phone `username` of `owner` among the registrar's bindings: a pairing's phone registered
-/// in its own domain is keyed by the domain, as the registrar keys the bindings of a device realm
-/// (`moqui_sip::ua::aor_key`), so two pairings' phones of one username stay apart; the server's own, and a phone in
-/// a dedicated edge node's own realm, by the username alone.
-pub(crate) fn phone_key(username: &str, owner: &Owner, pairings: &[(String, String)]) -> String {
-    let domain = owner
-        .node()
-        .and_then(|node| pairings.iter().find(|(paired, _)| paired == node))
-        .map(|(_, domain)| domain.as_str())
-        .filter(|domain| !domain.is_empty());
-    moqui_sip::ua::aor_key(username, domain)
+/// The engine's keys of the phone `username` of `owner` among the registrar's bindings, by the realms its phones register
+/// in ([`realm_owner`]): the server's own by the username alone; a pairing's in its domain by that domain, as the
+/// registrar keys the bindings of a device realm (`moqui_sip::ua::aor_key`), so two pairings' phones of one username
+/// stay apart, and in a dedicated edge node's own realm, while it is the only pairing, by the username alone. So a phone
+/// that registered there before its pairing had a domain is found too, after the domain's. None for a pairing that can
+/// have no phone here.
+pub(crate) fn phone_keys(username: &str, owner: &Owner, dedicated: bool, pairings: &[(String, String)]) -> Vec<String> {
+    let alone = moqui_sip::ua::aor_key(username, None);
+    let Some(node) = owner.node() else {
+        return vec![alone];
+    };
+    let Some((_, domain)) = pairings.iter().find(|(paired, _)| paired == node) else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    if !domain.is_empty() {
+        keys.push(moqui_sip::ua::aor_key(username, Some(domain)));
+    }
+    if dedicated && pairings.len() == 1 {
+        keys.push(alone);
+    }
+    keys
 }
 
 /// The engine's configuration from the server's own (`own`, `get#EngineConfig`'s answer, `None` on a dedicated edge

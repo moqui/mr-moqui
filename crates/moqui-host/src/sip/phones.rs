@@ -274,13 +274,13 @@ fn transport_code(transport: Transport) -> &'static str {
 }
 
 impl Engine {
-    /// The registrar's key of the bindings of the phone a control names (its `username`, `sipDeviceId`): a pairing's
-    /// phone's are in that pairing's domain when it has one (E12, E16, `owners::phone_key`), so the same username in
-    /// two domains rings each its own phone.
-    fn device_aor(&self, body: &Json) -> String {
+    /// The registrar's keys of the bindings of the phone a control names (its `username`, `sipDeviceId`): a pairing's
+    /// phone's are in that pairing's domain when it has one (E12, E16, `owners::phone_keys`), so the same username in
+    /// two domains rings each its own phone. None for a phone of a pairing that can have none here.
+    fn device_aors(&self, body: &Json) -> Vec<String> {
         let username = text(body, "username");
         let pairings = lock(&self.paired).clone().unwrap_or_default();
-        owners::phone_key(&username, &owners::owner_in(body), &pairings)
+        owners::phone_keys(&username, &owners::owner_in(body), self.dedicated, &pairings)
     }
 
     /// A binding added, refreshed or removed: kept as its `SipRegistration` row.
@@ -309,6 +309,14 @@ impl Engine {
     pub(super) fn ring_device(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
+        // the first with a live binding; with none of them it ends as a phone that is not registered
+        let aors = self.device_aors(body);
+        let live = aors.iter().find(|aor| !self.ua.bindings(aor).is_empty());
+        let Some(username) = live.or(aors.first()).cloned() else {
+            // as a phone with no live binding
+            self.note_leg(&room, &leg, "failed", Some(480), "no phone of this node registers here");
+            return;
+        };
         let started = self.local_media(false).and_then(|(socket, mut plain)| {
             plain.codecs = DEVICE_CODECS.to_vec();
             let mut srtp = plain.clone();
@@ -326,7 +334,7 @@ impl Engine {
         };
         let ring = DeviceRing {
             leg: leg.clone(),
-            username: self.device_aor(body),
+            username,
             from: text(body, "fromUser"),
             from_name: Some(text(body, "fromName")).filter(|n| !n.is_empty()),
             offer_plain: sdp::offer(&plain),
@@ -390,7 +398,7 @@ impl Engine {
     pub(super) fn drop_device(&mut self, body: &Json) {
         let username = text(body, "username");
         let device = text(body, "sipDeviceId");
-        let ended = self.ua.drop_device(&self.device_aor(body));
+        let ended: usize = self.device_aors(body).iter().map(|aor| self.ua.drop_device(aor)).sum();
         let legs: Vec<String> = self
             .legs
             .iter()
