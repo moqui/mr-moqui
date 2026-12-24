@@ -344,6 +344,8 @@ selects low effort. See [Assist](Assist.md#choosing-a-model) for the independent
 
 Glimmer reserves space for its optional projector when loading. If it cannot load the projector,
 text remains available and requests with images are refused. Each image uses up to 1,024 tokens.
+A request's images are encoded one at a time, between the tokens of the model's other calls, and one
+whose images do not fit the context is refused before any is encoded.
 Turns with images are encoded again, including images from earlier messages in the prompt.
 
 ### Qwen4 images

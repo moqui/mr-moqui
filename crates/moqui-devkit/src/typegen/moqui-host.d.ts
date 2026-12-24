@@ -2628,6 +2628,7 @@ interface MoquiMlGlimmer {
     readonly pipeline: boolean;
     readonly plan: string;
     readonly vision: boolean;
+    image_tokens(bytes: Uint8Array): number;
     encode(bytes: Uint8Array): MoquiTensor;
     readonly contexts: number;
     tokenizer(): MoquiMlTokenizer;
