@@ -169,7 +169,7 @@ if (true) {
 
 #### An out-map and the request's values
 
-In a screen or a transition every value of the request is a context name, so a request can have a value under a name the
+In a screen, a transition or an agent tool every value of the request (of the page, for a tool) is a context name, so a request can have a value under a name the
 actions use for results. After a `<service-call>` such a name holds the service's answer alone:
 
 - **`out-map="found"`.** When `found` is still what the request sent, the results begin a map of their own. After a call that
