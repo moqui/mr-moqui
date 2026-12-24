@@ -391,7 +391,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
 | 9 | Tasks | merged 2026-12-24: each item's own flow, flows for each type, moves by role, field rules, and their settings |
 | 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail are past 0.1.0 (the user, 2026-12-24; [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail)) |
-| 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import and orders merged the same day; demo fields last ([handoff](Order-Task-Handoff.md)) |
+| 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import, orders and the demo fields merged the same day |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |

@@ -29,8 +29,7 @@ A branch has the same name in the framework checkout and in the component reposi
 **Answers by mail: past 0.1.0** (the user, 2026-12-24), after two more reviews each found a High. The branch `otc/commands` is kept, with its checkout `otc-framework`; its reports are `OTC-batch10-*`, the
 probes `probes/rev-mail*`. What was learned and the ways on are in [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail).
 
-**Custom fields: merged 2026-12-24** (tasks, import, orders). Left: the demo fields (commit 9, about 100 lines in mr-boss `data/demo`, section 7 of the design), alone and last, as the specs share
-that data.
+**Custom fields: merged 2026-12-24** (tasks, import, orders).
 
 **Release on cancel: merged 2026-12-24** after three reviews (`OTC-release-*`, probes `briefs/probes/release*`). Beyond O19: money that a gateway took by hand and that is another amount than ours is never
 recorded as ours; the payment is charged no more until Accounting records the amount taken (`GatewaySends.js` `takenOther`, `settleTaken`). Left: BOSS cannot settle an amount the gateway does not tell, nor of a
@@ -43,7 +42,7 @@ these changes alone.
 **Leftovers: merged 2026-12-24** (`OTC-leftovers1-*`): the browser tests, the focus after a save, moves of a task between projects and out of one, a sister company's kits, two broken views. Also a kit
 short of a part, which was made and billed at times. What waits until after 0.1.0 is in [Future-Plans](Future-Plans.md#small-points-left-by-the-order-and-task-work).
 
-**Demo custom fields** (`otc-review`, `otc/demo-fields`; `OTC-batch11-demo.md`): in the works.
+**Demo custom fields: merged 2026-12-24** (`OTC-batch11-demo*`), which ends batch 11.
 
 **Upstream:** the user's follow-up set is merged (1a0b4a18a and its components), so the stop before the full run is over once the last pieces are in.
 
