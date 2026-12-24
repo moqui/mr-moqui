@@ -889,10 +889,10 @@
     const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))
         .some((sub) => !!sub && sub.children.some((widget) => INPUT_WIDGETS.includes(widget.name)));
 
-    // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     // The form of a row-selection action, also one that is made for its user or for the render: its element is then the call
     // that does so.
     const actionForm = (action) => ["form-single", "form-for-user", "render-dynamic-form"].map((name) => child(action, name)).find((form) => form);
+    // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     const headerSub = (field) => child(field, "header-field") || child(field, "default-field") || childrenNamed(field, "conditional-field")[0];
 
     // Whether a list field's header-field is one the user fills in to find (a text-find, a drop-down, a date range...): not a

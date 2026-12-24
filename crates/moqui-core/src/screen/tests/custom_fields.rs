@@ -696,12 +696,15 @@ fn a_form_says_for_one_render_which_fields_are_required_and_read_only() {
     assert!(!none.contains("customFields"), "{none}");
 }
 
-/// The form of an action on the selected rows of a list is there with the custom fields and without any.
+/// The form of an action on the selected rows of a list is there with the custom fields and without any, also in a list that
+/// is made anew for its user, as one with custom fields of its own is.
 #[test]
 fn the_form_of_a_row_selection_has_custom_fields() {
-    let screen = r#"<screen require-authentication="false">
+    let screen = |of_list: &str| {
+        format!(
+            r#"<screen require-authentication="false">
         <transition name="change"><default-response url="."/></transition>
-        <actions><script>rows = [{testId: 'R1'}]; many = {testId: '_many'}</script></actions>
+        <actions><script>rows = [{{testId: 'R1'}}]; many = {{testId: '_many'}}</script></actions>
         <widgets><form-list name="Rows" list="rows" skip-form="true">
             <row-selection id-field="testId" parameter="ids" list-mode="true">
                 <action><dialog button-text="Change all"/><form-single name="Bulk" transition="change" map="many">
@@ -709,19 +712,24 @@ fn the_form_of_a_row_selection_has_custom_fields() {
                     <auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>
                 </form-single></action>
             </row-selection>
-            <field name="testId"><default-field title="Record"><display/></default-field></field>
-        </form-list></widgets></screen>"#;
-    let site = Site::of("bulk", screen, define);
-    for mode in ["qvt", "tui"] {
-        let page = site.get("ada", mode, &[]);
-        assert!(
-            page.contains("customFields.due") && page.contains("Medium"),
-            "{mode}: {page}"
-        );
-    }
+            <field name="testId"><default-field title="Record"><display/></default-field></field>{of_list}
+        </form-list></widgets></screen>"#
+        )
+    };
+    let columns = r#"<auto-fields-custom entity-name="moqui.test.TestCustomLocked"/>"#;
     // one world at a time
-    drop(site);
-    let site = Site::of("bulk-none", screen, |_| {});
+    for (name, of_list) in [("bulk", ""), ("bulk-columns", columns)] {
+        let site = Site::of(name, &screen(of_list), define);
+        for mode in ["qvt", "tui"] {
+            let page = site.get("ada", mode, &[]);
+            // what a form of one record started from is in none of a list
+            assert!(
+                page.contains("customFieldsRead") && page.contains("customFields.due") && page.contains("Medium"),
+                "{name} {mode}: {page}"
+            );
+        }
+    }
+    let site = Site::of("bulk-none", &screen(columns), |_| {});
     for mode in ["qvt", "tui"] {
         let page = site.get("ada", mode, &[]);
         assert!(
