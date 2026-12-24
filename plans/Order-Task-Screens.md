@@ -366,7 +366,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 5 | Orders | |
 | 6 | Tasks | merged 2026-12-23 |
 | 7 | Tasks | merged 2026-12-23 |
-| 8 | Tasks | the list, bulk edit and new item built, in review; copy, project screens and the framework parts next |
+| 8 | Tasks | the list, bulk edit and new item merged 2026-12-24; copy, project screens and the framework parts being built |
 | 9 | Tasks | |
 | 10 | Tasks | |
 | 11 | Last | |
