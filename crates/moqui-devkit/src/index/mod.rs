@@ -220,9 +220,7 @@ pub fn locate_in_crates(crates: &Path, path: &Path) -> Option<Located> {
 #[must_use]
 pub fn tagged_crate_files(crates: &Path) -> Vec<Located> {
     let crates = canonical(crates);
-    let mut paths = Vec::new();
-    walk(&crates, &mut paths);
-    paths
+    files_of(&crates)
         .iter()
         .filter_map(|path| locate_in_crates(&crates, path))
         .filter(|file| has_tag(&file.path))
@@ -313,41 +311,16 @@ pub fn component_files(factory: &ExecutionContextFactory) -> Vec<Located> {
 #[must_use]
 pub fn directory_files(name: &str, dir: &Path) -> Vec<Located> {
     let root = canonical(dir);
-    let mut paths = Vec::new();
-    walk(&root, &mut paths);
-    paths
+    files_of(&root)
         .iter()
         .filter_map(|path| locate_in_with(name, &root, path, true))
         .collect()
 }
 
-/// The files under `root`, a real path. A link to a directory is not followed, so a loop cannot hold the walk up, and
-/// one to a file only when that is under `root` too: a component's files are its own.
-fn walk(root: &Path, into: &mut Vec<PathBuf>) {
-    walk_in(root, root, into);
-}
-
-fn walk_in(root: &Path, dir: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<(PathBuf, Option<std::fs::FileType>)> = entries
-        .flatten()
-        .map(|entry| (entry.path(), entry.file_type().ok()))
-        .collect();
-    paths.sort_by(|one, other| one.0.cmp(&other.0));
-    for (path, kind) in paths {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if kind.is_some_and(|kind| kind.is_dir()) {
-            if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name) {
-                walk_in(root, &path, into);
-            }
-        } else if kind.is_none_or(|kind| !kind.is_symlink())
-            || std::fs::canonicalize(&path).is_ok_and(|real| real.starts_with(root) && real.is_file())
-        {
-            into.push(path);
-        }
-    }
+/// The files under `root`, but in the directories the index does not walk.
+fn files_of(root: &Path) -> Vec<PathBuf> {
+    let enters = |name: &str| !name.starts_with('.') && !SKIPPED_DIRS.contains(&name);
+    crate::walk::files_under(root, &enters, &|_| true)
 }
 
 fn canonical(path: &Path) -> PathBuf {

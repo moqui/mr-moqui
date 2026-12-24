@@ -55,29 +55,24 @@ fn scanned_component(dir: &Path) -> bool {
 
 /// Screen files below `roots`: `*.xml` in a `screen` directory whose root element is `screen`.
 pub(crate) fn screen_files(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let enters = |name: &str| !name.starts_with('.') && !matches!(name, "node_modules" | "build" | "libs");
     let mut found = Vec::new();
-    let mut stack: Vec<(PathBuf, bool)> = roots.iter().map(|root| (root.clone(), false)).collect();
-    while let Some((dir, in_screen)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
+    for root in roots {
+        let takes = |path: &Path| {
+            let in_screen = path
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::parent)
+                .is_some_and(|dirs| dirs.iter().any(|dir| dir == "screen"));
+            in_screen
+                && path.extension().is_some_and(|ext| ext == "xml")
+                && std::fs::read_to_string(path).is_ok_and(|text| {
+                    MNode::parse_root_only(&path.to_string_lossy(), &text).is_ok_and(|root| root.has_name("screen"))
+                })
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
-                if name.starts_with('.') || name == "node_modules" || name == "build" || name == "libs" {
-                    continue;
-                }
-                stack.push((path, in_screen || name == "screen"));
-            } else if in_screen && name.ends_with(".xml") {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    if MNode::parse_root_only(&path.to_string_lossy(), &text).is_ok_and(|root| root.has_name("screen"))
-                    {
-                        found.push(path);
-                    }
-                }
-            }
-        }
+        // a root that cannot be read has no screens
+        found
+            .extend(moqui_devkit::walk::project_files(std::slice::from_ref(root), &enters, &takes).unwrap_or_default());
     }
     found.sort();
     found.dedup();

@@ -144,7 +144,7 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
     let mut files = Vec::new();
     for path in &paths {
         if path.is_dir() {
-            collect_xml(path, &mut files);
+            files.extend(xml_files(path)?);
         } else {
             files.push(path.clone());
         }
@@ -555,27 +555,17 @@ fn git(args: &[&str]) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn collect_xml(dir: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// The XML files under `dir` that `moqui check` reads.
+fn xml_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    // the XSDs' own catalog is not a Moqui file
+    let enters = |name: &str| !name.starts_with('.') && !matches!(name, "target" | "node_modules" | "xsd");
+    let takes = |path: &Path| {
+        path.extension().is_some_and(|ext| ext == "xml")
+            && !path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        // The XSDs' own catalog is not a Moqui file.
-        let skipped = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with('.') || matches!(name, "target" | "node_modules" | "xsd"));
-        if skipped {
-            continue;
-        }
-        if path.is_dir() {
-            collect_xml(&path, into);
-        } else if path.extension().is_some_and(|ext| ext == "xml") {
-            into.push(path);
-        }
-    }
+    moqui_devkit::walk::project_files(std::slice::from_ref(&dir.to_path_buf()), &enters, &takes)
 }
 
 pub(crate) use moqui_devkit::project::ModelDirs;

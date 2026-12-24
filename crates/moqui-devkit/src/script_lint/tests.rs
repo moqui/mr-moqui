@@ -465,7 +465,7 @@ fn write_library_baseline() {
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect();
-    let (report, _) = lint_files(&components, &roots, &model());
+    let (report, _) = lint_files(&components, &roots, &model()).unwrap();
     let prefix = format!("{} ", library_copies::RULE);
     let entries: BTreeSet<&str> = report
         .findings

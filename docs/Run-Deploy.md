@@ -404,7 +404,9 @@ a changed conf file without a restart where what reads the setting allows it (Sy
 or SIGHUP, and the file watcher on a dev instance), and lists the rest as waiting for a restart
 ([Component-Deploy](tools/Component-Deploy.md)). Conf merges add components but never remove one. To leave a component out, keep it out of `runtime/components/addon`. The example dev
 component is the exception: `example_disabled=true` leaves it out. The demo dev component is off until
-`demo_disabled=false` or a conf names it ([Public demo server](#public-demo-server)).
+`demo_disabled=false` or a conf names it ([Public demo server](#public-demo-server)). The commands that only read a
+project (`moqui check`, `refs`, `lsp`, `lint`, `types`, `autodoc`) take these two from the environment alone, not from
+`runtime/.env`.
 
 ### Settings and the environment
 
