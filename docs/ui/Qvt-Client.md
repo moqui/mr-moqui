@@ -1276,8 +1276,10 @@ of the view (on a focused list row its row keys move, `j` and `k` too, and the p
 again), so a peeked row is a link; the peeked row is the list's selected row. A record screen may declare `<parameter name="peek"/>`
 to draw a compact form in the pane, but no URL the server builds carries `peek` (`NEVER_CARRIED` in `screen/url.rs`): a link out of
 the pane opens the full screen. A form or an in-place edit in the pane whose answer is the peeked record's own screen leaves the user
-at the list: the list and the pane load again, or, with `_openDialog` in the answer, the pane alone with that dialog open. Any other
-answer opens its screen.
+at the list: the list and the pane load again, or, with `_openDialog` in the answer, the pane alone with that dialog open. An in-place
+edit in the pane whose answer names no screen has the list's rows read again. The pane loads with the parameters it has at that time,
+not those it was opened with, and the element that made the change (by its `id`) has the focus again when it is drawn, unless the user
+has gone elsewhere. Any other answer opens its screen.
 
 ## Scan input
 
