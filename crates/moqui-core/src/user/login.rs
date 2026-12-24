@@ -71,17 +71,48 @@ const HOUR_MILLIS: f64 = 60.0 * 60.0 * 1000.0;
 /// error. The code then comes through `validate#ExternalUserAuthcCode` and [`internal_login_user`].
 ///
 /// A session that already holds this user moves to a new id too, and keeps its session token ([`session::renew_id`]).
+/// While it waits for the code of their second factor it goes on as they signed in to it before.
 pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
-    match password_login(username, password)? {
+    let renew = password_login(username, password)?;
+    let signed_in = leave_other_user(renew);
+    match renew {
         Renew::Whole => session::rotate_on_password_login()?,
         Renew::Id => session::renew_id()?,
     }
-    // a password login of its own (the login form) is a person's; a header login marks the session again after it
-    for mark in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF] {
-        session::set_session_attribute(mark, None);
+    if signed_in {
+        // a password login of its own (the login form) is a person's; a header login marks the session again after it
+        for mark in [HEADER_LOGIN, KEY_LOGIN, session::BROWSER_OF] {
+            session::set_session_attribute(mark, None);
+        }
+        session::note_person_signed_in();
     }
-    session::note_person_signed_in();
     Ok(())
+}
+
+/// After a right password: whether it signed its user in. While that waits for a second factor nobody is signed in by it,
+/// so another user the session held is signed out of it now, with how they had signed in, and the code finds nobody.
+fn leave_other_user(renew: Renew) -> bool {
+    if !session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) {
+        return true;
+    }
+    let held = session::current_user_id()
+        .ok()
+        .flatten()
+        .is_some_and(|id| !id.is_empty());
+    if renew == Renew::Whole && held {
+        for name in [
+            HEADER_LOGIN,
+            KEY_LOGIN,
+            session::BROWSER_OF,
+            LAST_AUTH,
+            LAST_STRONG_AUTH,
+            REAUTH_PASSWORD,
+        ] {
+            session::set_session_attribute(name, None);
+        }
+        session::clear_login();
+    }
+    false
 }
 
 /// [`login_user`] for a password the request itself carries (HTTP Basic, the `authUsername` parameters), as a program sends
@@ -91,11 +122,15 @@ pub fn login_user(username: &str, password: &str) -> Result<(), Error> {
 ///
 /// Returns the [`login_user`] errors.
 pub fn login_request_user(username: &str, password: &str) -> Result<(), Error> {
-    if password_login(username, password)? == Renew::Whole {
+    let renew = password_login(username, password)?;
+    let signed_in = leave_other_user(renew);
+    if renew == Renew::Whole {
         session::rotate_on_password_login()?;
     }
-    session::set_session_attribute(HEADER_LOGIN, None);
-    session::set_session_attribute(KEY_LOGIN, None);
+    if signed_in {
+        session::set_session_attribute(HEADER_LOGIN, None);
+        session::set_session_attribute(KEY_LOGIN, None);
+    }
     Ok(())
 }
 
@@ -150,14 +185,18 @@ pub fn header_login_session() -> bool {
 
 /// Check the password and set the user for one piece of work, as Java's `loginUser` paired with `logoutLocal`. The
 /// bound session keeps its id, and dropping the returned guard puts back the user, locale and time zone the context
-/// had before. A failed login is undone the same way.
+/// had before. A failed login is undone the same way. A password that waits for a second factor is of nobody signed in:
+/// the work does not run as another user the context had.
 ///
 /// # Errors
 ///
 /// Returns the [`login_user`] errors.
 pub(crate) fn login_user_local(username: &str, password: &str) -> Result<LocalLogin, Error> {
     let restore = LocalLogin(session::identity());
-    password_login(username, password)?;
+    let renew = password_login(username, password)?;
+    if renew == Renew::Whole && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED) {
+        session::clear_login();
+    }
     Ok(restore)
 }
 
@@ -1107,6 +1146,8 @@ fn internal_login(
             // nobody's session that is somebody's now is a sign-in too, as the end of a forced password change; one that
             // was another user's is Login as
             if proved || (before.is_none() && matches!(credential, Credential::Internal)) {
+                // a session a header's login began before is the person's now
+                session::set_session_attribute(HEADER_LOGIN, None);
                 session::note_person_signed_in();
             }
             if session::session_made_for_request() {
