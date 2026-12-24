@@ -312,7 +312,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="status-type-id" type="xs:string"><xs:annotation><xs:documentation>The status type whose
                     statuses are the columns, when the rows may not show every status.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="status-flow-id" type="xs:string"><xs:annotation><xs:documentation>The status flow whose
-                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given.
+                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given,
+                    _NA_ when the rows are of several flows, so every column is outlined.
                     Only the hints: the transition still decides, by the record's own flow.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="all-rows" type="xs:boolean" default="false"><xs:annotation><xs:documentation>The board
                     shows every row of the find, not the list's page: while it shows, it asks the screen's form request (the
