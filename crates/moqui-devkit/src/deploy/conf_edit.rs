@@ -276,6 +276,10 @@ fn save_conf_file(
         );
         return Ok(out);
     }
+    // the conf decides what the server runs and lets in: a person who saves it confirms who they are, once it can be saved
+    if !moqui_core::service::require_recent_auth() {
+        return Ok(out);
+    }
     if let Err(err) = write_replacing(path, &text) {
         add_caught(format!("{} could not be written: {err}", path.display()), &err);
         return Ok(out);

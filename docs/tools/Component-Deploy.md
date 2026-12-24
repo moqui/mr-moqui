@@ -61,8 +61,9 @@ Secrets are masked as `••••••`: an attribute the conf schema marks s
 attribute matches. The terminal shows the same tree. Viewing needs the `ADMIN` group (`get#ConfView`).
 
 **Edit** changes one conf file at a time. Choose the file, or open it from a source on Settings, which goes to its
-line. Reading and saving need the sealed `CONF_EDIT` permission, which `ADMIN_ADV` has. The editor is the framework's
-XML code editor:
+line. Reading and saving need the sealed `CONF_EDIT` permission, which `ADMIN_ADV` has, and saving a sign-in in the last five
+minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks and saves what was typed; the terminal's form has the
+password for it. The editor is the framework's XML code editor:
 
 - completion comes from `mr-moqui-conf.xsd`;
 - the gutter marks each element's class: **L** live (in effect when saved), **A** apply (built again when saved) and
